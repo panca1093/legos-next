@@ -434,7 +434,9 @@ precmd() {
   await organization.waitFor();
   assert(await organization.evaluate((button) => document.activeElement === button));
   const requested = await api('/pair-requests', 'POST', { device_name: 'F2 disposable', platform: 'macos' }, 201, '');
+  const approved = ownerPage.waitForResponse((res) => res.request().method() === 'POST' && res.url().includes(`/pair-requests/${requested.id}/`));
   await general.getByRole('region', { name: 'Pending approvals' }).getByRole('button', { name: 'Approve', exact: true }).click();
+  assert((await approved).ok());
   const approval = await fetch(`${origin}/api/v1/pair-requests/${requested.id}`, { headers: { 'X-Pair-Secret': requested.secret } });
   assert.equal(approval.status, 200);
   const disposable = await approval.json();

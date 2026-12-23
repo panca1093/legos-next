@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Download, Lock, Plus } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
+import { FOUND_IN_HARNESSES, IMPORT_CHANGES, type FoundItem, type FoundSource, type ImportChange } from '../data/agentHome';
 import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
 import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
@@ -23,6 +23,81 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
 }
 
 export type SourceOutcome = 'conflict' | 'partial' | 'moved';
+
+const ORIGINAL_STATE = { unchanged: 'Unchanged since import', changed: 'Changed since import', missing: 'Missing from the latest scan', moved: 'Missing from the latest scan' };
+
+function comparisonText({ original, studio }: ImportChange) {
+  const studioNote = studio === 'changed' ? ' The Studio copy changed; its edits stay independent.' : '';
+  if (original === 'changed') return studio === 'changed'
+    ? { line: 'Conflict: the original and the Studio copy both changed. Both versions are kept.', review: 'Review conflict' }
+    : { line: 'The original changed since import.', review: 'Review source changes' };
+  const line = original === 'moved' ? `Moved to Studio. Studio removed the original itself.${studioNote}`
+    : original === 'missing' ? `The original source is missing. The Studio copy is kept.${studioNote}`
+      : studioNote.trim() || 'No changes since import.';
+  return { line, review: studio === 'changed' ? 'Review Studio changes' : undefined };
+}
+
+export function SourceComparison({ name, resourceId, location, outcomes }: {
+  name: string;
+  resourceId: string;
+  location?: string;
+  outcomes: Record<string, SourceOutcome>;
+}) {
+  const [reviewing, setReviewing] = useState(false);
+  const [observedAt, setObservedAt] = useState(() => Date.now());
+  const trigger = useRef<HTMLButtonElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  const reviewId = useId();
+  useEffect(() => { if (reviewing) reviewHeading.current?.focus(); }, [reviewing]);
+  const source = FOUND_IN_HARNESSES.flatMap(({ sources }) => sources).find((entry) => location && entry.location === location);
+  if (!source) return null;
+  const change: ImportChange = outcomes[source.id] === 'moved' ? { original: 'moved', studio: 'unchanged' }
+    : IMPORT_CHANGES[source.id] ?? { original: 'unchanged', studio: 'unchanged' };
+  const { line, review } = comparisonText(change);
+  const label = `${ENGINES[source.harness].name} · ${source.location}`;
+  const close = () => {
+    setReviewing(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  };
+  return (
+    <section aria-labelledby={titleId} className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 id={titleId} className="text-body font-semibold">Changes since import</h4>
+        <button type="button" className={BTN.quietSm} onClick={() => setObservedAt(Date.now())}>Refresh scan</button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-48">
+          <p className={review ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'}>{line}</p>
+          <p className="break-all text-label text-[var(--ink-muted)]">{label}</p>
+        </div>
+        {review ? <button ref={trigger} type="button" className={BTN.quietSm} onClick={() => setReviewing(true)}>{review}</button> : null}
+      </div>
+      {reviewing && review ? (
+        <section aria-labelledby={reviewId} className="space-y-2 border-t border-[var(--border-subtle)] pt-3" onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          close();
+        }}>
+          <h5 id={reviewId} ref={reviewHeading} tabIndex={-1} className="break-words text-body font-semibold">Source comparison for {name}</h5>
+          <p>{line}</p>
+          <dl className="space-y-1 break-all">
+            {[
+              ['Original', ORIGINAL_STATE[change.original]],
+              ['Studio copy', `${ORIGINAL_STATE[change.studio]} · ${name} (${resourceId})`],
+              ['Source', label],
+              ['Observed', new Date(observedAt).toLocaleString()],
+            ].map(([term, value]) => <div key={term}>
+              <dt className="text-label text-[var(--ink-muted)]">{term}</dt><dd>{value}</dd>
+            </div>)}
+          </dl>
+          <p className="text-label text-[var(--ink-muted)]">This review is read-only. Refresh scan reads both sides again without copying or removing anything.</p>
+          <div className="flex justify-end"><button type="button" className={BTN.quietSm} onClick={close}>Close</button></div>
+        </section>
+      ) : null}
+    </section>
+  );
+}
 
 export function FoundInHarnesses({
   kind, studioIds, outcomes, onOutcome, onImport, inlineReview, studioMatches = [],

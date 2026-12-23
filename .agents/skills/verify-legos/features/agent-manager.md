@@ -59,6 +59,10 @@ Run the standalone `f2-ui.mjs` and `f6-ui.mjs` with `--shots "$EVIDENCE_DIR"` so
 - Inventory reported hand-built ApprovalCard, GoalCard and StatusBar. Render diff completed with differences in the onboarding switch, selected Home chat and agent org chart. Home and Board had no matched style differences. Visual review remains open.
 - Skipped live providers, real model turns and the full Rust suite. Phase B must verify effective access using the [handoff matrix](mcp-connectors.md) before A+B release checks.
 
+### Phase B+C run · 2026-12-23
+
+- Checks 1, 2 and 8 were repeated on the B+C candidate: G11 UI 10, G11 memory 4, F2 12 and F6 10 checkpoints, identity 8 and promotion 2. The agent view and the inspector now read one access report. See the [combined run](mcp-connectors.md) for checks 3–7 and 9 and the skipped live checks.
+
 ### Automation flags
 
 - `auto_memory` travels from Auto-save space memory to `PATCH /workspace/settings`, then through boolean validation and persistence in `daemon/src/budget.rs`. A repository search in `daemon/src` finds no runtime reader of the field. Reusable lesson saving uses the reflection prompt and explicit `memory_save` with access, provenance and pending-goal gates in `daemon/src/memory.rs`. Successful goal settlement processes pending notes independently of the flag (`daemon/src/goal/mod.rs`, `daemon/src/goal/deliver.rs`).

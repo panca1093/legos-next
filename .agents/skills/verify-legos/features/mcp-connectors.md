@@ -53,9 +53,33 @@ The expected outcomes below are checks to run and record. See [Agent manager](ag
 | A10, UI of check 7 | Confirm target and effect, preserve a foreign entry on collision, install, restart and compare drifted config bytes. Confirm enabled Re-sync and direct removal during drift. Pause a connection and verify removal still works with Re-sync disabled. Simulate cleanup failure and assert the retry sends `{enabled:false}`. Check unsupported/unavailable targets, shared directories and unconfirmed command gates. | `f12-ui.mjs`, daemon harness tests; compare fixture files and gateway status. |
 | A11–A12, check 5 and UI of 7 | Author, import and discover skills. Compare, restore and test a version. Confirm an executable hash, change content and verify approval is required for the new hash. Reject disabled and executable installs. Check disable/re-enable, stale Assign and Unassign, and preservation of a concurrent exclusion. Run `cargo test --locked --manifest-path daemon/Cargo.toml g13_skill_scope` to verify conflicting edits return 409 without writing. Validate private visibility using an owner and second agent. | `f12-ui.mjs` exercises `skills-settings.mjs`, including retained assignment through text skill disable/re-enable and shared-library filtering. The private library fixture is UI evidence. Use the daemon private scope test for session selection. |
 
+## G13 B+C Wave 1 · Discovery and runtime evidence
+
+- Run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::discovery_ -- --test-threads=1`. Check that an empty scan is conclusive, broken inputs retain unaffected sources, and discovery leaves original files unchanged. Missing evidence from an older daemon is unknown.
+- Run `cargo test --locked --manifest-path daemon/Cargo.toml g13_ -- --test-threads=1` with fakeengine built. Compare two agents and upstream call counts for all, selected and zero tools. Revoke an active grant, check the independent proxy and verify sign-out removes credentials and prevents new leases. An existing lease can still try an unauthenticated request. Inspect fake ACP delivery for private skills, changed executable versions, disabled skills and engines without directory support.
+- Run the isolated G12 browser journey above. Verify Apps & MCP and Skills discovery refresh on entry and on demand. Break the disposable Codex config, keep the selected filter and last successful timestamp, and block transfers from stale rows. Retry after recovery. Verify the newest response wins, reconnect refreshes the active view, and gateway polling does not trigger discovery. Compare `web-g13-partial-discovery-{light,dark}.png` after cleanup.
+
+These fixtures establish Studio behavior. They cannot establish that a real engine loaded a native source.
+
+## G13 B+C · Access evidence and source comparison
+
+- **Access report, checks 4–7** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::capability_report -- --test-threads=1`. An excluded agent with zero tools keeps its verified original. A same-name source stays possible, an edited or absent install reports drift or missing, and a broken config reads unavailable while a readable empty one is a complete scan. No credential appears in the report.
+- **Comparison, checks 3 and 9** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::comparison -- --test-threads=1`. Both sides are classified for a server and a skill, across restart. Repeated copies and failed moves keep the first baseline. A skill import that stopped before its baseline recovers on the next copy. Legacy imports stay unknown. A symlinked skill folder is a read-only source and is never reported missing (`harness::tests::symlinked_skill`).
+- **Scan cost** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::discovery_scan_cost -- --test-threads=1 --nocapture`. It prints first and repeated scan times for 0, 15 and 500 sources.
+- **Browser** — the G12 journey compares the agent view, inspector and Studio, then edits the original, the Studio copy and both, deletes the source, breaks the config and recovers. It also moves a skill while another harness is unreadable and checks that the moved row leaves the list. The F12 journey checks a 10 second idle window, manual retry and reconnect in both views.
+- Run journeys one at a time per checkout. Vite refuses a second server for the same project. Separate worktrees can run side by side.
+
+### Combined run · 2026-12-23
+
+- One candidate, `29ac306`, plus a test-only wait added to `f6-ui.mjs`. Browser: G12 35, F12 26, F2 12, G11 UI 10, F6 10, F8 8, G11 memory 4. Python: identity 8, promotion 2. Rust: 327 daemon and 2 doctor tests. Web: 22 unit tests. Lint, typecheck, builds, API lint, clippy and format passed.
+- F2 first failed at pairing approval on this branch and on the Phase A head. The journey read the request before Approve finished. It now waits for that response. F6 failed in about one run in five because it typed before Cancel returned focus to the USD field. It now waits for that focus and passed 21 runs.
+- Debug build, warm file cache, one run: 15 sources scanned in 3.6 ms at first and 3.8 ms repeated with 4 comparisons. 500 sources took 88 ms at first and 211 ms repeated with 40 comparisons.
+- Idle for 10 seconds: zero discovery requests in both views. Manual retry took 49–63 ms. Reconnect took about 1.3 s after the node was healthy.
+- Skipped: live providers, real engine loading of native sources, real Keychain access and cold disk timing. Watchers stay deferred.
+
 ## Phase B access evidence handoff
 
-Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
+This is the Phase A handoff. The B+C run above records what was closed. Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
 
 | Agent, harness and chat kind | Available evidence and Phase A display | Missing evidence and fixture for B |
 | --- | --- | --- |

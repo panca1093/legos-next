@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, renameSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -31,7 +31,7 @@ const skillsDir = join(home, '.claude/skills');
 const skillPath = join(skillsDir, 'review-helper/SKILL.md');
 const codex = join(home, '.codex/config.toml');
 mkdirSync(join(home, '.codex'), { recursive: true });
-appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n");
+appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n\n[mcp_servers.codex-only]\ncommand = '/usr/bin/true'\n");
 const claudeJson = join(home, '.claude.json');
 mkdirSync(join(home, '.claude/skills/review-helper'), { recursive: true });
 writeFileSync(claudeJson, JSON.stringify({ claudeAiMcpServers: { 'Fixture connector': { url: 'http://127.0.0.1:9/mcp' } }, mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
@@ -56,6 +56,11 @@ const allowed = (s) => Object.entries(s.scope?.agents ?? {}).filter(([, v]) => v
 
 try {
   await page.addInitScript((v) => sessionStorage.setItem('legos.pairing', v), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
+  let stream;
+  await page.routeWebSocket('**/api/v1/stream?*', socket => {
+    socket.connectToServer();
+    stream = socket;
+  });
   await page.goto(state.web_url);
 
   const rail = page.getByRole('navigation', { name: 'Primary navigation' });
@@ -85,17 +90,116 @@ try {
   await tools.click();
   assert.equal((await (await homePrediction).json()).chat_kind, 'home');
   const found = page.getByRole('region', { name: 'Found in your harnesses' });
-  await page.route('**/api/v1/harness/found', (route) => route.abort('failed'), { times: 1 });
+  const discovery = '**/api/v1/harness/found';
+  const refreshScan = button('Refresh scan', found);
+  const nextScan = () => page.waitForResponse(discovery);
+  let scans = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/harness/found')) scans++;
+  });
+
+  async function retryScan() {
+    const response = nextScan();
+    await button('Retry scan', found).click();
+    const data = await (await response).json();
+    await found.getByText(/Scanning harnesses/).waitFor({ state: 'hidden' });
+    await refreshScan.waitFor();
+    return data;
+  }
+
+  async function checkDiscoveryRefresh() {
+    await found.getByText(/Could not scan harnesses/).waitFor();
+    assert.equal(await found.getByText(/Nothing found/).count(), 0);
+    await retryScan();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    pass('G13 scan failure and retry');
+    const codexFilter = button(/^Codex /, found);
+    await codexFilter.click();
+    assert.equal(await refreshScan.count(), 1, 'discovery has a manual refresh action');
+    await page.route(discovery, route => route.abort('failed'), { times: 1 });
+    await refreshScan.click();
+    await found.getByText(/Last successful scan/).waitFor();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    await retryScan();
+    assert.equal(await codexFilter.getAttribute('aria-pressed'), 'true');
+    pass('G13 refresh failure retains previous discovery and retry recovers');
+
+    const original = readFileSync(codex);
+    try {
+      writeFileSync(codex, '[incomplete');
+      const result = nextScan();
+      await refreshScan.click();
+      const partial = await (await result).json();
+      assert.equal(partial.observation.status, 'partial');
+      assert(partial.items.some(item => item.sources.some(source => source.harness === 'claude')));
+      assert(!partial.items.some(item => item.sources.some(source => source.harness === 'codex')));
+      await button('Retry scan', found).waitFor();
+      assert.equal(await codexFilter.getAttribute('aria-pressed'), 'true');
+      assert.equal(await found.getByText(/Nothing found/).count(), 0);
+      assert(await button('Copy harness-demo', found).isDisabled());
+      assert(await button('Move harness-demo', found).isDisabled());
+      assert.equal(readFileSync(codex, 'utf8'), '[incomplete');
+      await shot('g13-partial-discovery');
+    } finally {
+      writeFileSync(codex, original);
+    }
+    const full = await retryScan();
+    assert.equal(full.observation.status, 'complete');
+    await button('Copy harness-demo', found).click();
+    await button('Confirm copy', found).waitFor();
+    await page.route(discovery, route => route.fulfill({ json: {
+      items: [], observation: { status: 'unavailable', observed_at: new Date().toISOString() },
+    } }), { times: 1 });
+    await refreshScan.click();
+    await button('Retry scan', found).waitFor();
+    assert.equal(await found.locator('time').getAttribute('datetime'), full.observation.observed_at);
+    assert(await button('Confirm copy', found).isDisabled());
+    await button('Cancel', found).click();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    await retryScan();
+    await button(/^All sources/, found).click();
+    pass('G13 partial and unavailable scans retain context without treating unreadable sources as missing');
+
+    const idle = scans;
+    await page.waitForResponse('**/api/v1/gateway');
+    await page.waitForResponse('**/api/v1/gateway');
+    assert.equal(scans, idle, 'gateway health polling does not rescan discovery');
+
+    const delayed = Promise.withResolvers();
+    let held = false;
+    const overlap = async route => {
+      if (held) return route.fulfill({ json: { items: [] } });
+      held = true;
+      await delayed.promise;
+      await route.continue();
+    };
+    await page.route(discovery, overlap);
+    const pending = page.waitForRequest(discovery);
+    await refreshScan.click();
+    const first = await pending;
+    await refreshScan.click();
+    await found.getByText(/Nothing found/).waitFor();
+    const complete = page.waitForEvent('requestfinished', request => request === first);
+    delayed.resolve();
+    await complete;
+    await page.unroute(discovery, overlap);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await found.getByText(/Nothing found/).count(), 1, 'late scan cannot replace newer empty results');
+
+    const reconnected = nextScan();
+    await stream.close();
+    await reconnected;
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    pass('G13 newest scan wins, reconnect refreshes and idle discovery stays quiet');
+  }
+
+  await page.route(discovery, route => route.abort('failed'), { times: 1 });
   for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
     const caller = button(entry);
     await caller.click();
     assert.equal(await button(section, sections).getAttribute('aria-current'), 'page');
     if (section === 'Apps & MCP') {
-      await found.getByText(/Could not scan harnesses/).waitFor();
-      assert.equal(await found.getByText(/Nothing found/).count(), 0);
-      await button('Retry scan', found).click();
-      await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
-      pass('G13 scan failure and retry');
+      await checkDiscoveryRefresh();
     }
     await back.click();
     assert(await caller.evaluate((el) => document.activeElement === el));
@@ -148,7 +252,9 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shot('g13-copy-narrow');
   await page.setViewportSize({ width: 1440, height: 900 });
+  const afterCopy = nextScan();
   await button('Confirm copy', found).click();
+  await afterCopy;
   await found.getByText(/Copied harness-demo/).waitFor();
   const copies = (await servers()).filter((s) => s.name === 'harness-demo');
   assert.equal(copies.length, 1);
@@ -170,7 +276,9 @@ try {
   await viewAgent.click();
   await manageDemo.waitFor();
   assert(await focused(manageDemo));
-  await demo.getByText(/Claude original detected/).waitFor();
+  const possible = 'Possible Codex source · same name, not verified as the original';
+  await demo.getByText(possible).waitFor();
+  assert.equal(await demo.getByText(/original detected/).count(), 0);
   await agentGrant.selectOption('include');
   await demo.getByText(/All tools via Studio · Agent override/).waitFor();
   await manageDemo.click();
@@ -183,7 +291,7 @@ try {
   await demo.getByText(/No tools via Studio/).waitFor();
   await agentGrant.selectOption('exclude');
   await demo.getByText(/Excluded from Studio sessions · Agent override/).waitFor();
-  await demo.getByText(/Claude original detected/).waitFor();
+  await demo.getByText(possible).waitFor();
   await shot('g13-agent-exclusion');
   await page.setViewportSize({ width: 390, height: 844 });
   assert(await agentDialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth));
@@ -191,11 +299,83 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button('Close agent settings', agentDialog).click();
   assert.equal(await studioGrant.inputValue(), 'exclude');
-  await page.route('**/api/v1/harness/found', route => route.abort(), { times: 1 });
+  const report = '**/api/v1/agents/' + lead + '/capabilities?*';
+  const rewrite = change => async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    change(data);
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(report, rewrite(data => {
+    data.native_observation.status = 'unavailable';
+    data.items = data.items.filter(item => item.origin !== 'native');
+  }), { times: 1 });
   await viewAgent.click();
   await demo.getByText('Native access unknown').waitFor();
   await button('Retry apps and skills', agentDialog).click();
-  await demo.getByText(/Claude original detected/).waitFor();
+  await demo.getByText(possible).waitFor();
+
+  const scan = await api('/harness/found');
+  const source = scan.items.find(item => item.name === 'codex-only').sources.find(item => item.harness === 'codex');
+  await api('/harness/found/copy', { source_id: source.source_id });
+  const studioOnly = await api('/mcp-servers', { name: 'studio-only', transport: 'http', endpoint: 'http://127.0.0.1:9/studio-only' });
+  const card = name => agentDialog.getByRole('region', { name, exact: true });
+  const verified = card('codex-only').getByText('Codex original detected · access may be broader');
+  await verified.waitFor();
+  await card('studio-only').getByText('No Codex native source found').waitFor();
+  await card('codex-only').getByLabel('Studio grant for codex-only').selectOption('exclude');
+  await card('codex-only').getByText(/Excluded from Studio sessions/).waitFor();
+  await verified.waitFor();
+  pass('G13 revoked grant keeps verified native evidence; same name stays possible; completed empty scan says none');
+
+  await api('/mcp-servers/' + studioOnly.id + '/sync/codex', { enabled: true }, 'PUT');
+  await card('studio-only').getByText(/Codex shared proxy · Installation synced/).waitFor();
+  const synced = readFileSync(codex, 'utf8');
+  assert(synced.includes('mcp-proxy'));
+  writeFileSync(codex, synced.replaceAll('mcp-proxy', 'edited-proxy'));
+  await card('studio-only').getByLabel('Studio grant for studio-only').selectOption('exclude');
+  await card('studio-only').getByText(/Installation drift · The managed entry changed outside Studio/).waitFor();
+  await card('studio-only').getByText(/Excluded from Studio sessions/).waitFor();
+  pass('G13 shared drift is reported independently of the agent grant');
+
+  await button('Close agent settings', agentDialog).click();
+  await page.route(report, rewrite(data => {
+    delete data.native_observation;
+    data.items = data.items.filter(item => item.origin !== 'native');
+    for (const item of data.items) { delete item.source_observation; delete item.installation; delete item.tool_policy; }
+  }));
+  await viewAgent.click();
+  await card('codex-only').getByText('Native access unknown').waitFor();
+  assert.equal(await agentDialog.getByText(/original detected|native source found/).count(), 0);
+  await page.unroute(report);
+  await button('Close agent settings', agentDialog).click();
+  pass('G13 older daemon payload reads as unknown native access');
+
+  const release = Promise.withResolvers();
+  let held;
+  await page.route(report, async route => {
+    if (held) return route.fallback();
+    held = route.request();
+    const response = await route.fetch();
+    const data = await response.json();
+    for (const item of data.items) if (item.name === 'codex-only') item.tool_policy = [];
+    await release.promise;
+    await route.fulfill({ response, json: data });
+  });
+  const stale = page.waitForRequest(report);
+  await viewAgent.click();
+  await stale;
+  const newer = page.waitForResponse(response => response.url().includes(lead + '/capabilities') && response.request() !== held);
+  await api('/mcp-servers', { name: 'refresh-probe', transport: 'http', endpoint: 'http://127.0.0.1:9/probe' });
+  await newer;
+  await verified.waitFor();
+  const finished = page.waitForEvent('requestfinished', request => request === held);
+  release.resolve();
+  await finished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await card('codex-only').getByText('No tools via Studio').count(), 0, 'late report cannot replace a newer one');
+  await page.unroute(report);
+  pass('G13 late report from a superseded load is discarded');
   await agentGrant.selectOption('default');
   await demo.getByText(/Default harness scope/).waitFor();
   await page.keyboard.press('Escape');
@@ -209,7 +389,15 @@ try {
   await button('Back to Apps & MCP').click();
   await button('Skills', sections).click();
   await button('Add skill').click();
+  const skillEntry = nextScan();
   await button('Discover in harnesses').click();
+  await skillEntry;
+  await button('Move Review Helper', found).waitFor();
+  const skillRefresh = nextScan();
+  await refreshScan.click();
+  await skillRefresh;
+  await button('Move Review Helper', found).waitFor();
+  pass('G13 Skills scans on entry and on demand');
   const confirmMove = async () => {
     const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
     await button('Confirm move', found).click();
@@ -536,6 +724,14 @@ try {
   await panel.getByText(/context7/i).first().waitFor();
   await shot('tools-capabilities');
   pass('CP-8 capabilities list shows the allowed item');
+  const excluded = panel.getByRole('listitem').filter({ hasText: 'codex-only' }).first();
+  await excluded.getByText('Codex original detected · access may be broader').waitFor();
+  await excluded.getByText('Not delivered').waitFor();
+  const natives = panel.locator('details').filter({ hasText: 'Native sources (' });
+  assert.equal(await natives.getAttribute('open'), null);
+  await natives.locator('summary').click();
+  await natives.getByText(/harness-demo · Detected · (Possible match|Verified original)/).waitFor();
+  pass('G13 inspector, agent view and Studio report the same native evidence');
   await composer.click();
   await page.keyboard.insertText('Draft for the Studio round trip');
   const draft = await composer.textContent();
@@ -561,7 +757,204 @@ try {
   assert.equal(await composer.textContent(), draft);
   assert.equal(await tools.getAttribute('aria-selected'), 'true');
   pass('G13 Rhea → specific connection → Rhea restores tools, focus and draft with a single catalog');
+  await checkSourceComparison();
   console.log('G12 e2e OK; screenshots in ' + evidence);
 } finally {
   await browser.close();
+}
+
+async function checkSourceComparison() {
+  const slug = 'compare-skill';
+  const skillFile = join(skillsDir, slug, 'SKILL.md');
+  const skillText = (body) => '---\nname: ' + slug + '\ndescription: Compare fixture\n---\n' + body + '\n';
+  mkdirSync(join(skillsDir, slug), { recursive: true });
+  writeFileSync(skillFile, skillText('Original.'));
+  const config = JSON.parse(readFileSync(claudeJson, 'utf8'));
+  const withServer = (args) => JSON.stringify({ ...config, mcpServers: { ...config.mcpServers,
+    ...(args && { 'compare-server': { type: 'stdio', command: '/usr/bin/true', args } }) } }, null, 2);
+  writeFileSync(claudeJson, withServer([]));
+  const found = (await api('/harness/found')).items;
+  const copy = async name => api('/harness/found/copy', {
+    source_id: found.find(item => item.name === name).sources.find(item => item.harness === 'claude').source_id,
+  });
+  const server = (await copy('compare-server')).id;
+  await copy(slug);
+
+  await page.reload();
+  await button('Account menu').click();
+  await button('Settings, MCP & skills').click();
+  await button('Apps & MCP', page.getByRole('navigation', { name: 'Settings sections' })).click();
+  const apps = page.getByRole('navigation', { name: 'Apps & MCP sections' });
+  await button('Studio managed', apps).click();
+  await button('Review compare-server').click();
+  const changes = page.getByRole('region', { name: 'Changes since import' });
+  const review = page.getByRole('region', { name: /^Source comparison for/ });
+  const heading = review.getByRole('heading');
+  const line = text => changes.getByText(text).first().waitFor();
+  const refresh = () => button(/^(Refresh|Retry) scan$/, changes).click();
+  const focused = locator => locator.evaluate(el => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.activeElement === el)))));
+  const none = 'No changes since import.';
+  const originalChanged = 'The original changed since import.';
+  const conflict = /Conflict: the original and the Studio copy both changed/;
+  const studioChanged = 'The Studio copy changed; its edits stay independent.';
+  const gone = /The original source is missing\. The Studio copy is kept\./;
+  const narrow = async key => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(await changes.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await changes.scrollIntoViewIfNeeded();
+    await shot(key);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+
+  await line(none);
+  assert.equal(await changes.getByRole('button', { name: /^Review/ }).count(), 0);
+  await button('Edit connection').click();
+  const draftName = page.getByLabel('Name', { exact: true });
+  await draftName.fill('Unsaved comparison draft');
+
+  writeFileSync(claudeJson, withServer(['--source-edit']));
+  let bytes = sha(claudeJson);
+  await refresh();
+  await line(originalChanged);
+  const reviewSource = button('Review source changes', changes);
+  await reviewSource.focus();
+  await page.keyboard.press('Enter');
+  await heading.waitFor();
+  assert(await focused(heading));
+  await review.getByText(claudeJson, { exact: false }).waitFor();
+  await review.getByText('Changed since import', { exact: true }).waitFor();
+  await review.getByText(/^Unchanged since import · compare-server/).waitFor();
+  assert.deepEqual(await review.getByRole('button').allTextContents(), ['Close']);
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'detached' });
+  assert(await focused(reviewSource));
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  assert.equal(sha(claudeJson), bytes);
+  pass('G13 changed original offers a read-only keyboard review and keeps the draft and native file');
+
+  const path = '/mcp-servers/' + server;
+  const etag = (await fetch(origin + '/api/v1' + path, { headers: { authorization: 'Bearer ' + token } })).headers.get('etag');
+  const patched = await fetch(origin + '/api/v1' + path, { method: 'PATCH', body: JSON.stringify({ endpoint: '/usr/bin/true --studio-edit' }),
+    headers: { authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'If-Match': etag } });
+  assert(patched.ok);
+  await refresh();
+  await line(conflict);
+  const reviewConflict = button('Review conflict', changes);
+  await reviewConflict.click();
+  await heading.waitFor();
+  await changes.scrollIntoViewIfNeeded();
+  await shot('g13-comparison-conflict');
+  await narrow('g13-comparison-conflict-narrow');
+  await button('Close', review).click();
+  assert(await focused(reviewConflict));
+  await reviewConflict.click();
+  writeFileSync(claudeJson, withServer([]));
+  await refresh();
+  await review.getByText(/A newer scan changed this comparison/).waitFor();
+  await review.getByText('Unchanged since import', { exact: true }).waitFor();
+  await button('Close', review).click();
+  await line(studioChanged);
+  await button('Review Studio changes', changes).waitFor();
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  pass('G13 conflict keeps both sides, an open review follows a newer scan and Studio edits stay independent');
+
+  writeFileSync(claudeJson, withServer());
+  await refresh();
+  await line(gone);
+  await page.getByText(/Claude original not found in the latest scan/).waitFor();
+  await narrow('g13-comparison-missing-narrow');
+  writeFileSync(claudeJson, '{broken');
+  bytes = sha(claudeJson);
+  await button('Refresh scan', changes).or(button('Retry scan', changes)).click();
+  await line(/^Comparison unavailable\./);
+  assert.equal(await changes.getByText(/missing|original changed/).count(), 0);
+  await changes.getByText(/Last successful scan/).waitFor();
+  await button('Retry scan', changes).waitFor();
+  assert.equal(sha(claudeJson), bytes);
+  writeFileSync(claudeJson, withServer([]));
+  await refresh();
+  await button('Refresh scan', changes).waitFor();
+  await line(studioChanged);
+  await page.route('**/api/v1/harness/found', route => route.abort('failed'), { times: 1 });
+  await refresh();
+  await line(/^Comparison unavailable\./);
+  await changes.getByText(/The latest scan failed\. Last successful scan/).waitFor();
+  await refresh();
+  await line(studioChanged);
+  await page.route('**/api/v1/harness/found', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    delete data.comparisons;
+    await route.fulfill({ response, json: data });
+  }, { times: 1 });
+  await refresh();
+  await line(/^Comparison unknown\./);
+  assert.equal(await changes.getByText(/missing|changed/).count(), 0);
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  pass('G13 missing, broken, failed and older-daemon scans never invent a change, then recover');
+
+  await button('Back to Apps & MCP').click();
+  await button(/^Review context7/i).click();
+  await page.getByRole('region', { name: 'Connection', exact: true }).waitFor();
+  assert.equal(await changes.count(), 0);
+  await button('Skills', page.getByRole('navigation', { name: 'Settings sections' })).click();
+  await button('Review Helper').click();
+  await line(/Moved to Studio\. Studio removed the original itself\./);
+  await button('Back to skills').click();
+  await button(slug).click();
+  await line(none);
+  writeFileSync(skillFile, skillText('Edited at the source.'));
+  bytes = sha(skillFile);
+  await refresh();
+  await line(originalChanged);
+  await button('Review source changes', changes).click();
+  await heading.waitFor();
+  assert(await focused(heading));
+  await review.getByText(skillFile.replace('/SKILL.md', ''), { exact: false }).waitFor();
+  await shot('g13-comparison-skill-changed');
+  await narrow('g13-comparison-skill-changed-narrow');
+  await page.keyboard.press('Escape');
+  assert(await focused(button('Review source changes', changes)));
+  await api('/skills/' + slug, { files: { 'SKILL.md': skillText('Edited in Studio.') } }, 'PUT');
+  await refresh();
+  await line(conflict);
+  assert.equal(sha(skillFile), bytes);
+  await shot('g13-comparison-skill-conflict');
+  await narrow('g13-comparison-skill-narrow');
+  writeFileSync(skillFile, skillText('Original.'));
+  await refresh();
+  await line(studioChanged);
+  renameSync(skillFile, skillFile + '.away');
+  await refresh();
+  await line(gone);
+  renameSync(skillFile + '.away', skillFile);
+  await refresh();
+  await line(studioChanged);
+  pass('G13 skill view scans on entry and compares source, Studio copy, conflict, missing and moved');
+
+  for (const name of ['leaving-skill', 'staying-skill']) {
+    mkdirSync(join(skillsDir, name));
+    writeFileSync(join(skillsDir, name, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Partial scan fixture\n---\n');
+  }
+  await button('Back to skills').click();
+  await button('Add skill').click();
+  await button('Discover in harnesses').click();
+  const list = page.getByRole('region', { name: 'Found in your harnesses' });
+  await button('Move leaving-skill', list).waitFor();
+  const codexConfig = readFileSync(codex);
+  writeFileSync(codex, '[broken');
+  await button('Refresh scan', list).click();
+  await list.getByText(/Some sources could not be read/).waitFor();
+  await button('Move leaving-skill', list).click();
+  await button('Confirm move', list).click();
+  await list.getByText(/Moved leaving-skill to Studio/).waitFor();
+  await button('Retry scan', list).waitFor();
+  await list.getByRole('heading', { name: 'leaving-skill', exact: true }).waitFor({ state: 'detached' });
+  await list.getByRole('heading', { name: 'staying-skill', exact: true }).waitFor();
+  writeFileSync(codex, codexConfig);
+  await button('Retry scan', list).click();
+  await button('Refresh scan', list).waitFor();
+  pass('G13 a moved source leaves the list while another harness stays unreadable');
 }

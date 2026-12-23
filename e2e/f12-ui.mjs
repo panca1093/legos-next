@@ -351,6 +351,79 @@ try {
     sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
   }, { origin, token, deviceId: device.id });
   await openSettings(page, webOrigin);
+
+  let scans = 0;
+  let polls = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/v1/harness/found')) scans++;
+    if (req.url().endsWith('/api/v1/gateway')) polls++;
+  });
+  const found = page.getByRole('region', { name: 'Found in your harnesses' });
+  const failure = found.getByRole('alert').filter({ hasText: 'Could not scan harnesses.' });
+  const recovered = async () => {
+    await failure.waitFor({ state: 'hidden' });
+    await found.getByRole('button', { name: 'Refresh scan', exact: true }).waitFor();
+    await found.getByRole('status').getByText('Scanning harnesses…').waitFor({ state: 'hidden' });
+  };
+  const fail = async () => {
+    const intact = readFileSync(claudeConfig, 'utf8');
+    writeFileSync(claudeConfig, '{');
+    await namedButton(found, 'Refresh scan').click();
+    await failure.waitFor();
+    await found.getByText('Last successful scan:', { exact: false }).waitFor();
+    return () => writeFileSync(claudeConfig, intact);
+  };
+  for (const [view, open] of [
+    ['Apps & MCP', async () => {
+      await selectSection(page, 'Apps & MCP');
+      await namedButton(page, 'Found in harnesses').click();
+    }],
+    ['Skills', async () => {
+      await selectSection(page, 'Skills');
+      await namedButton(page, 'Add skill').click();
+      await namedButton(page, 'Discover in harnesses').click();
+    }],
+  ]) {
+    await open();
+    await found.getByText('personal', { exact: true }).first().waitFor();
+    await recovered();
+    await delay(1000);
+    const [scansBefore, pollsBefore] = [scans, polls];
+    const idleMs = 10_000;
+    await delay(idleMs);
+    assert.equal(scans - scansBefore, 0, `${view} must not scan while idle`);
+    assert(polls - pollsBefore >= 3, `${view} idle window must cover the gateway polls`);
+    pass(`${view} idle ${idleMs / 1000}s: ${scans - scansBefore} discovery requests, ${polls - pollsBefore} gateway polls`);
+
+    let restore = await fail();
+    restore();
+    let before = scans;
+    let started = performance.now();
+    await namedButton(found, 'Retry scan').click();
+    await recovered();
+    let elapsed = Math.round(performance.now() - started);
+    assert.equal(scans - before, 1);
+    pass(`${view} manual retry recovered in ${elapsed}ms with ${scans - before} discovery request`);
+
+    restore = await fail();
+    const stopped = once(daemon, 'exit');
+    daemon.kill();
+    await stopped;
+    restore();
+    before = scans;
+    await delay(1000);
+    assert.equal(scans, before, `${view} must not scan while disconnected`);
+    await failure.waitFor();
+    daemon = startDaemon();
+    await ready(`${origin}/api/v1/health`);
+    started = performance.now();
+    await recovered();
+    elapsed = Math.round(performance.now() - started);
+    assert(scans > before);
+    pass(`${view} reconnect recovered ${elapsed}ms after the node was healthy with ${scans - before} discovery request(s)`);
+  }
+  await openSettings(page, webOrigin);
+
   await openManagedApps(page);
   await openAppDetail(page, stdio.name, 'Harness sync');
   const stdioAssignment = namedButton(harnessGroup(page, stdio.name), 'Install in Claude');

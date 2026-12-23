@@ -11,7 +11,7 @@ import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type 
 import { AppTile } from './ConnectorSteps';
 import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
-import { FoundInHarnesses } from './CapabilitiesSettings';
+import { FoundInHarnesses, type SourceScan } from './CapabilitiesSettings';
 import { SkillLibrary } from './SkillLibrary';
 import type { AppUpdate } from './AppUpdate';
 import { GeneralSettings } from './GeneralSettings';
@@ -85,6 +85,12 @@ export function SettingsView({
     return APP_SECTIONS.find((item) => item === sessionStorage.getItem(APP_SECTION_KEY)) ?? 'Found in harnesses';
   });
   const [sources, setSources] = useState<Schema['HarnessFoundSource'][]>([]);
+  const [scanStatus, setScanStatus] = useState<Schema['DiscoveryObservation']['status']>();
+  const onSources = useCallback((next: Schema['HarnessFoundSource'][], status?: Schema['DiscoveryObservation']['status']) => {
+    setSources(next);
+    setScanStatus(status);
+  }, []);
+  const [sourceScan, setSourceScan] = useState<SourceScan>();
   const [foundCount, setFoundCount] = useState<number>();
   function chooseAppSection(next: AppSection) {
     setServerId(undefined);
@@ -135,6 +141,7 @@ export function SettingsView({
   async function syncHarness(resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) {
     try {
       await api.request(`${resource}/sync/${harness}`, 'PUT', { enabled });
+      setFoundRefresh((value) => value + 1);
     } finally {
       await loadGateway();
     }
@@ -222,6 +229,7 @@ export function SettingsView({
       setMcpDesc('');
       setMcpAuthorization('');
       setAddingMcp(false);
+      setFoundRefresh((value) => value + 1);
       await loadGateway();
       if (data.transport === 'stdio' && !data.confirmed) {
         setNotice(`Added "${data.name}". Confirm its command before testing or starting.`);
@@ -316,9 +324,11 @@ export function SettingsView({
               })}
             </nav>}
             <div hidden={appSection !== 'Found in harnesses'}>
-              <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
+              <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={revision + foundRefresh}
+                mode={appSection === 'Found in harnesses' ? 'discovery' : selected?.provenance ? 'sources' : 'idle'}
+                connected={daemonConnection === 'connected'} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
-                onCount={setFoundCount} onSources={setSources} />
+                onCount={setFoundCount} onSources={onSources} onScan={setSourceScan} />
             </div>
             {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
@@ -423,7 +433,8 @@ export function SettingsView({
             {appSection === 'Studio managed' && (selected ?
               <ConnectionDetails key={selected.id} initialAgentId={initialServerId === selected.id ? initialAgentId : undefined}
                 onViewAgent={(agent, trigger) => onViewAgent(agent, { kind: 'server', id: selected.id! }, trigger)} api={api} server={selected} agents={agents}
-                nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)}
+                nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)} scanStatus={scanStatus}
+                scan={sourceScan} onRefreshScan={() => setFoundRefresh((value) => value + 1)}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : <ul className="space-y-2">
                 {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}
@@ -444,7 +455,7 @@ export function SettingsView({
         {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
           <SkillLibrary initialSkillSlug={initialSkillSlug} initialAgentId={initialAgentId}
             onViewAgent={(agent, id, trigger) => onViewAgent(agent, { kind: 'skill', id }, trigger)} api={api} agents={agents} onAgentsChanged={onAgentsChanged}
-            revision={revision} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
+            revision={revision} connected={daemonConnection === 'connected'} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
         </Activity>}
       </div>
       </div>

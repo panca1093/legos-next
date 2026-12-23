@@ -1570,7 +1570,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   : pendingWork}
                 </div>
                 {showAgentInspector && inspectedAgent && <AgentInspector chatKind={homeCtx ? 'home' : 'agent_chat'} header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents}
-                  spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
+                  spaces={spaces} sessions={sessions} refresh={homeTick + settingsRevision} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
                   archived={Boolean(inspectedAgent.archived)}
                   onOpenAgentSettings={(target = 'overview', trigger) => setPanel({ agent: inspectedAgent, target, trigger })}
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}

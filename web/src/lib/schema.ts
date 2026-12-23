@@ -4046,6 +4046,45 @@ export interface components {
         };
         HarnessDiscovery: {
             items: components["schemas"]["HarnessFoundItem"][];
+            observation?: components["schemas"]["DiscoveryObservation"];
+            comparisons?: components["schemas"]["HarnessComparison"][];
+        };
+        DiscoveryObservation: {
+            /**
+             * @description Partial scans retain observed sources. An unavailable scan cannot establish absence.
+             * @enum {string}
+             */
+            status: "complete" | "partial" | "unavailable";
+            /**
+             * Format: date-time
+             * @description Timestamp of this scan attempt
+             */
+            observed_at: string;
+        };
+        HarnessComparison: {
+            managed: components["schemas"]["ManagedCapabilityRef"];
+            /** @enum {string} */
+            original: "unchanged" | "changed" | "missing" | "unavailable" | "unknown";
+            /** @enum {string} */
+            studio: "unchanged" | "changed" | "unavailable" | "unknown";
+            source?: components["schemas"]["SourceObservation"];
+        };
+        /** @description Safe evidence of an exact native source. Discovery cannot establish native runtime use. */
+        SourceObservation: {
+            /** @description Opaque identity of the exact source */
+            source_id: string;
+            harness: components["schemas"]["CapabilityHarness"];
+            /** @enum {string} */
+            kind: "server" | "connector" | "skill" | "plugin";
+            /** @enum {string} */
+            status: "observed" | "missing" | "unavailable";
+            /** Format: date-time */
+            observed_at: string;
+            /**
+             * @description Confidence of association with a Studio resource. Only verified provenance establishes an original.
+             * @enum {string}
+             */
+            confidence?: "verified" | "possible" | "unmatched";
         };
         HarnessFoundItem: {
             /** @enum {string} */
@@ -4073,6 +4112,7 @@ export interface components {
             has_headers: boolean;
             /** @description Opaque snapshot binding to this exact source and content. Present only for an individually movable source. */
             confirmation?: string;
+            observation?: components["schemas"]["SourceObservation"];
         };
         ManagedCapabilityRef: {
             /** @enum {string} */
@@ -4104,6 +4144,7 @@ export interface components {
             harness?: components["schemas"]["CapabilityHarness"];
             chat_kind: components["schemas"]["CapabilityChatKind"];
             items: components["schemas"]["AgentCapability"][];
+            native_observation?: components["schemas"]["DiscoveryObservation"];
         };
         /** @description A capability may have separate rows for Studio delivery and independent native access. */
         AgentCapability: {
@@ -4123,6 +4164,19 @@ export interface components {
             reason?: string;
             /** @description Tool names when known for the next session */
             tools?: string[];
+            /** @description Next-session Studio gateway tool policy when known. An empty list allows zero tools. */
+            tool_policy?: "all" | string[];
+            source_observation?: components["schemas"]["SourceObservation"];
+            installation?: components["schemas"]["CapabilityInstallation"];
+        };
+        /** @description Managed installation health independently of the agent's Studio grant. */
+        CapabilityInstallation: {
+            harness: components["schemas"]["Harness"];
+            enabled: boolean;
+            /** @enum {string} */
+            status: "off" | "synced" | "drift" | "missing" | "unavailable" | "unsupported";
+            /** @description Safe display explanation of the installation status */
+            reason?: string;
         };
         /** @enum {string} */
         CapabilityHarness: "claude" | "codex" | "gemini" | "antigravity" | "pi" | "opencode" | "kimi" | "copilot";

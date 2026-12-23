@@ -281,6 +281,7 @@ sys.exit(proc.wait())
                         route.post("/mcp", mcp::handle);
                         route.get("/oauth/callback", crate::mcp_oauth::callback);
                         route.post("/mcp/s/{id}", crate::mcp_gateway::handle);
+                        route.get("/mcp-proxy/{harness}/{id}", crate::mcp_proxy::proxy_upgrade);
                     });
                 })
                 .try_create()
@@ -798,6 +799,159 @@ async fn test_exec_skill_waits_for_confirmation_and_run_names_versions() {
         .find(|s| s["slug"] == "notes")
         .unwrap();
     assert_eq!(notes_entry["delivered"], false);
+}
+
+#[tokio::test]
+async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_state() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text":"ok"}]]}));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("session-new.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+    let executable = write_skill_dir("Executable", "v1", &[("scripts/check.sh", "#!/bin/sh\n")]);
+    let original = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": executable.path()})),
+            201,
+        )
+        .await;
+    let owner = env.new_skill_agent(&["executable", "private-notes"]).await;
+    let other = env.new_skill_agent(&["executable", "private-notes"]).await;
+    let private_dir = write_skill_dir("Private Notes", "fixture", &[]);
+    let (private, _) = env
+        .app
+        .scope(async || {
+            skills::save_skill(
+                &env.daemon,
+                private_dir.path(),
+                json!({"kind":"folder", "path":private_dir.path()}),
+                skills::SkillPolicy {
+                    private_agent_id: Some(owner.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+        })
+        .await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name":"skills"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let space_path = format!("/spaces/{space_id}");
+    let (_, _, etag) = env.call_raw(Method::GET, &space_path, None, &[]).await;
+    let (status, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &space_path,
+            Some(json!({"agent_ids":[owner,other]})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let path = |slug: &str, hash: &Value| {
+        env.data
+            .join("skills")
+            .join(slug)
+            .join(hash.as_str().unwrap())
+    };
+    let private_path = path("private-notes", &private["hash"]);
+    let original_path = path("executable", &original["hash"]);
+    let delivered = async |agent: &str| {
+        env.skill_turn(agent, space_id).await;
+        let log = fs::read_to_string(&log_path).unwrap();
+        let frame: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        frame["additionalDirectories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|dir| PathBuf::from(dir.as_str().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let capabilities = async |agent: &str| {
+        env.call(
+            Method::GET,
+            &format!("/agents/{agent}/capabilities?chat_kind=session"),
+            None,
+            200,
+        )
+        .await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "skill")
+            .map(|item| (item["name"].as_str().unwrap().to_owned(), item.clone()))
+            .collect::<HashMap<_, _>>()
+    };
+    let confirm = async |hash: &Value, status| {
+        env.call(
+            Method::POST,
+            &format!("/agents/{owner}/skills/executable/confirm"),
+            Some(json!({"hash":hash})),
+            status,
+        )
+        .await;
+    };
+
+    assert_eq!(delivered(&owner).await, std::slice::from_ref(&private_path));
+    let items = capabilities(&owner).await;
+    assert_eq!(items["Private Notes"]["origin"], "private");
+    assert_eq!(items["Private Notes"]["delivery"], "session_skills");
+    assert_eq!(items["Executable"]["reason"], "Waiting for confirmation");
+
+    confirm(&original["hash"], 200).await;
+    assert_eq!(
+        delivered(&owner).await,
+        [original_path, private_path.clone()]
+    );
+    assert!(delivered(&other).await.is_empty());
+    let items = capabilities(&other).await;
+    assert!(!items.contains_key("Private Notes"));
+    assert_eq!(items["Executable"]["reason"], "Waiting for confirmation");
+
+    let edited = env
+        .call(
+            Method::PUT,
+            "/skills/executable",
+            Some(skill_files_payload(
+                "Executable",
+                "v2",
+                &[("scripts/check.sh", json!("#!/bin/sh\n"))],
+            )),
+            201,
+        )
+        .await;
+    assert_ne!(edited["hash"], original["hash"]);
+    assert_eq!(edited["trust"], "exec");
+    confirm(&original["hash"], 409).await;
+    assert_eq!(delivered(&owner).await, std::slice::from_ref(&private_path));
+    assert_eq!(
+        capabilities(&owner).await["Executable"]["reason"],
+        "Waiting for confirmation"
+    );
+
+    confirm(&edited["hash"], 200).await;
+    assert_eq!(
+        delivered(&owner).await,
+        [path("executable", &edited["hash"]), private_path.clone()]
+    );
+    env.call(
+        Method::PATCH,
+        "/skills/executable",
+        Some(json!({"enabled":false})),
+        200,
+    )
+    .await;
+    assert_eq!(delivered(&owner).await, [private_path]);
+    assert_eq!(
+        capabilities(&owner).await["Executable"]["reason"],
+        "Turned off"
+    );
 }
 
 #[tokio::test]
@@ -2725,7 +2879,7 @@ async fn test_mcp_http_and_legacy_sse_lifecycle_and_acp_capabilities() {
 }
 
 #[tokio::test]
-async fn test_acp_skill_directories_negotiated_before_send_or_record() {
+async fn g13_runtime_skill_directories_negotiated_before_send_or_record() {
     let env = server().await;
     let _script = set_fake_script(json!({
         "Kai": [[{"text": "ok"}]],
@@ -2803,6 +2957,25 @@ async fn test_acp_skill_directories_negotiated_before_send_or_record() {
     );
     let runs2 = env.runs_of(&unsupported_agent, 1).await;
     assert_eq!(runs2[0]["skills"], json!([]));
+    let unsupported = env
+        .call(
+            Method::GET,
+            &format!("/agents/{unsupported_agent}/capabilities?chat_kind=session"),
+            None,
+            200,
+        )
+        .await;
+    let guide = unsupported["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "Guide")
+        .unwrap();
+    assert_eq!(guide["delivery"], "omitted");
+    assert_eq!(
+        guide["reason"],
+        "This harness needs an explicit skill install"
+    );
 
     // POST /engines/{id}/test must also report delivered: false when engine lacks additionalDirectories
     let probe_unsupported = env
@@ -7965,10 +8138,10 @@ mod g12_gateway {
     }
 
     #[tokio::test]
-    async fn http_headers_apply_upstream_and_leases_are_bound() {
+    async fn g13_gateway_policy_changes_keep_the_shared_proxy_independent() {
         let env = server().await;
         fs::write(env.daemon.config.data.join("secret.key"), [9_u8; 32]).unwrap();
-        let seen: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = seen.clone();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -7990,7 +8163,7 @@ mod g12_gateway {
                         captured
                             .lock()
                             .unwrap()
-                            .push((header("authorization"), header("x-key")));
+                            .push((header("authorization"), header("x-key"), body.clone()));
                         let result = match body["method"].as_str().unwrap_or("") {
                             "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":true}}}),
                             "tools/list" => json!({"tools":[{"name":"a"},{"name":"b"}]}),
@@ -8016,18 +8189,52 @@ mod g12_gateway {
         .await;
         let agent = env.new_skill_agent(&[]).await;
         let other = env.new_skill_agent(&[]).await;
-        env.patch_server(
-            &id,
-            json!({"scope":{"harnesses":"all","agents":{other.clone():"exclude"}}}),
-        )
-        .await;
+        // Seed the saved harness grant without writing any harness config.
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                let (mut row, _) = store::get(&mut db, "mcp_server", &id).await.unwrap();
+                row["harness_sync"] = json!({"codex": "fixture-revision"});
+                store::save(&mut db, &row).await.unwrap();
+            })
+            .await;
 
         let a = session(&env, &agent, "claude", true).await;
+        let b = session(&env, &other, "claude", true).await;
+        let tool_call = |id, name| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{"note":"zzz-argument"}}});
+        let mut proxy = crate::mcp_proxy::fixture_connect(&env.daemon, "codex", &id)
+            .await
+            .unwrap();
+        let proxy_init = proxy.rpc(rpc(40, "initialize")).await;
+        assert!(proxy_init["result"].is_object(), "{proxy_init}");
+        let count = || seen.lock().unwrap().len();
+        let calls_of = |name: &str| {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, _, rpc)| {
+                    rpc["method"] == "tools/call" && rpc["params"]["name"] == name
+                })
+                .count()
+        };
         let entry = a.lease.servers.to_string();
         for needle in ["up-secret", "up-header", &addr.to_string()] {
             assert!(!entry.contains(needle), "{entry}");
         }
         assert_eq!(a.lease.servers[0]["type"], "http");
+
+        let mut unsynced_proxy = crate::mcp_proxy::fixture_connect(&env.daemon, "claude", &id)
+            .await
+            .unwrap();
+        let before = count();
+        let native_denied = unsynced_proxy.rpc(rpc(45, "initialize")).await;
+        assert_eq!(native_denied["error"]["code"], -32000, "{native_denied}");
+        assert_eq!(
+            count(),
+            before,
+            "harness without a proxy grant reached upstream"
+        );
+
         let (status, init) = post(&env, &id, Some(&a.token), rpc(1, "initialize")).await;
         assert_eq!(status, 200);
         assert!(init["result"]["capabilities"]["tools"]["listChanged"].is_null());
@@ -8038,11 +8245,12 @@ mod g12_gateway {
         assert!(
             calls
                 .iter()
-                .all(|(auth, key)| auth == "Bearer up-secret" && key == "up-header")
+                .all(|(auth, key, _)| auth == "Bearer up-secret" && key == "up-header")
         );
 
-        let excluded = session(&env, &other, "claude", true).await;
-        assert!(excluded.lease.servers.as_array().unwrap().is_empty());
+        let (_, all_call) = post(&env, &id, Some(&a.token), tool_call(41, "b")).await;
+        assert!(all_call["result"].is_object(), "{all_call}");
+        assert_eq!(calls_of("b"), 1);
         let (status, _) = post(&env, &id, None, rpc(3, "tools/list")).await;
         assert_eq!(status, 401);
         let (status, _) = post(&env, &id, Some("nope"), rpc(3, "tools/list")).await;
@@ -8050,37 +8258,55 @@ mod g12_gateway {
         let (status, _) = post(&env, "mcs_other", Some(&a.token), rpc(3, "tools/list")).await;
         assert_eq!(status, 403);
 
+        env.patch_server(&id, json!({"tools_allowed":{agent.clone():["a"]}}))
+            .await;
+        let (_, subset) = post(&env, &id, Some(&a.token), rpc(5, "tools/list")).await;
+        assert_eq!(subset["result"]["tools"], json!([{"name":"a"}]));
+        let (_, allowed) = post(&env, &id, Some(&a.token), tool_call(6, "a")).await;
+        assert!(allowed["result"].is_object(), "{allowed}");
+        assert_eq!(calls_of("a"), 1);
+        let before = count();
+        let (_, refused) = post(&env, &id, Some(&a.token), tool_call(8, "b")).await;
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        assert_eq!(count(), before, "revoked tool reached upstream");
+
+        let (_, other_call) = post(&env, &id, Some(&b.token), tool_call(9, "b")).await;
+        assert!(other_call["result"].is_object(), "{other_call}");
+        assert_eq!(calls_of("b"), 2);
+        let native_call = proxy.rpc(tool_call(42, "b")).await;
+        assert!(native_call["result"].is_object(), "{native_call}");
+        assert_eq!(calls_of("b"), 3, "shared proxy keeps its harness grant");
+
+        env.patch_server(&id, json!({"tools_allowed":{agent.clone():[]}}))
+            .await;
+        let (_, empty) = post(&env, &id, Some(&a.token), rpc(10, "tools/list")).await;
+        assert_eq!(empty["result"]["tools"], json!([]));
+        let before = count();
+        let (_, zero_call) = post(&env, &id, Some(&a.token), tool_call(11, "a")).await;
+        assert_eq!(zero_call["error"]["code"], -32602, "{zero_call}");
+        assert_eq!(count(), before, "zero-tool policy reached upstream");
+
         env.patch_server(
             &id,
             json!({"scope":{"harnesses":"all","agents":{agent.clone():"exclude"}}}),
         )
         .await;
-        let (_, denied) = post(&env, &id, Some(&a.token), rpc(4, "tools/list")).await;
-        assert!(denied["error"].is_object(), "{denied}");
+        let before = count();
+        let (_, denied) = post(&env, &id, Some(&a.token), tool_call(12, "a")).await;
+        assert_eq!(denied["error"]["code"], -32000, "{denied}");
+        assert_eq!(count(), before, "excluded agent reached upstream");
+        let excluded = session(&env, &agent, "claude", true).await;
+        assert!(excluded.lease.servers.as_array().unwrap().is_empty());
 
-        env.patch_server(
-            &id,
-            json!({"scope":{"harnesses":"all","agents":{}},"tools_allowed":{agent.clone():["a"]}}),
-        )
-        .await;
-        let (_, subset) = post(&env, &id, Some(&a.token), rpc(5, "tools/list")).await;
-        assert_eq!(subset["result"]["tools"], json!([{"name":"a"}]));
-        let (_, allowed) = post(
-            &env,
-            &id,
-            Some(&a.token),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"a","arguments":{"note":"zzz-argument"}}}),
-        )
-        .await;
-        assert!(allowed["error"].is_null(), "{allowed}");
-        let (_, refused) = post(
-            &env,
-            &id,
-            Some(&a.token),
-            json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"b","arguments":{}}}),
-        )
-        .await;
-        assert!(refused["error"].is_object(), "{refused}");
+        let native_call = proxy.rpc(tool_call(43, "a")).await;
+        assert!(native_call["result"].is_object(), "{native_call}");
+        assert_eq!(calls_of("a"), 2);
+        env.patch_server(&id, json!({"enabled":false})).await;
+        let before = count();
+        let native_denied = proxy.rpc(tool_call(44, "a")).await;
+        assert_eq!(native_denied["error"]["code"], -32000, "{native_denied}");
+        assert_eq!(count(), before, "disabled proxy reached upstream");
+
         let rows: Vec<(String, String)> = env
             .app
             .scope(async || {
@@ -8097,7 +8323,7 @@ mod g12_gateway {
         let call = rows
             .iter()
             .map(|(actor, data)| (actor, serde_json::from_str::<Value>(data).unwrap()))
-            .find(|(_, data)| data["tool"] == "a")
+            .find(|(_, data)| data["tool"] == "a" && data["outcome"] == "allowed")
             .expect("gateway call recorded");
         assert_eq!(call.0, &agent);
         assert_eq!(call.1["agent"], json!(agent));
@@ -8251,9 +8477,15 @@ mod g12_gateway {
                                 .unwrap_or("")
                                 .to_owned()
                         };
-                        seen.lock()
-                            .unwrap()
-                            .push((get("x-api-key"), get("authorization")));
+                        let credentials = (get("x-api-key"), get("authorization"));
+                        let authenticated = !credentials.0.is_empty() || !credentials.1.is_empty();
+                        seen.lock().unwrap().push(credentials);
+                        if !authenticated {
+                            return (
+                                axum::http::StatusCode::UNAUTHORIZED,
+                                axum::Json(json!({"error":"Fixture credentials required"})),
+                            );
+                        }
                         let result = match body["method"].as_str().unwrap_or("") {
                             "initialize" => {
                                 json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}}})
@@ -8261,7 +8493,10 @@ mod g12_gateway {
                             "tools/list" => json!({"tools":[{"name":"a"}]}),
                             _ => json!({}),
                         };
-                        axum::Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result}))
+                        (
+                            axum::http::StatusCode::OK,
+                            axum::Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result})),
+                        )
                     }
                 },
             ),
@@ -8311,7 +8546,7 @@ mod g12_gateway {
     }
 
     #[tokio::test]
-    async fn signing_out_stops_the_gateway_sending_the_old_bearer_and_omits_the_server() {
+    async fn g13_gateway_signing_out_stops_sending_the_old_bearer_and_omits_the_server() {
         let env = server().await;
         let data = env.daemon.config.data.clone();
         fs::write(data.join("secret.key"), [9_u8; 32]).unwrap();
@@ -8337,25 +8572,32 @@ mod g12_gateway {
         let agent = env.new_skill_agent(&[]).await;
         let a = session(&env, &agent, "claude", true).await;
         assert_eq!(a.lease.servers.as_array().unwrap().len(), 1);
-        post(&env, &id, Some(&a.token), rpc(1, "tools/list")).await;
+        let (_, listed) = post(&env, &id, Some(&a.token), rpc(1, "tools/list")).await;
+        assert_eq!(listed["result"]["tools"], json!([{"name":"a"}]));
         assert_eq!(seen.lock().unwrap().last().unwrap().1, "Bearer tok-old");
 
         let before = seen.lock().unwrap().len();
-        env.call(
-            Method::DELETE,
-            &format!("/mcp-servers/{id}/sign-in"),
-            None,
-            200,
-        )
-        .await;
-        post(&env, &id, Some(&a.token), rpc(2, "tools/list")).await;
-        assert!(
-            seen.lock()
-                .unwrap()
-                .iter()
-                .skip(before)
-                .all(|(_, auth)| auth != "Bearer tok-old")
-        );
+        let state = env
+            .call(
+                Method::DELETE,
+                &format!("/mcp-servers/{id}/sign-in"),
+                None,
+                200,
+            )
+            .await;
+        assert_eq!(state["sign_in"], "needs_sign_in");
+        let (_, denied) = post(&env, &id, Some(&a.token), rpc(2, "tools/list")).await;
+        assert_eq!(denied["error"]["code"], -32000, "{denied}");
+        {
+            let seen = seen.lock().unwrap();
+            let attempts = &seen[before..];
+            assert!(!attempts.is_empty(), "expected a new connection attempt");
+            assert!(
+                attempts
+                    .iter()
+                    .all(|(key, auth)| key.is_empty() && auth.is_empty())
+            );
+        }
         let b = session(&env, &agent, "claude", true).await;
         assert!(b.lease.servers.as_array().unwrap().is_empty());
     }

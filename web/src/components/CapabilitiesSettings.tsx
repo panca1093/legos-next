@@ -7,31 +7,57 @@ import { AppTile } from './ConnectorSteps';
 type Item = Schema['HarnessFoundItem'];
 type Source = Schema['HarnessFoundSource'];
 type Outcome = { detail?: string };
-type Scan = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: Item[] };
+export type SourceScan = {
+  status: 'loading' | 'ready' | 'error';
+  comparisons?: Schema['HarnessComparison'][];
+  failed?: boolean;
+  items: Item[];
+  observed: Map<string, Source>;
+  lastSuccessfulAt?: string;
+  message?: string;
+};
+type ScanMode = 'discovery' | 'sources' | 'idle';
 type Action = { item: Item; mode: 'copy' | 'move'; sources: Source[]; source?: Source };
+
+function includeUnobserved(items: Item[], previous: Item[], observed: ReadonlyMap<string, Source>, comparisons: Schema['HarnessComparison'][] = []): Item[] {
+  const gone = new Set(comparisons.flatMap(({ source }) => source?.status === 'missing' ? [source.source_id] : []));
+  const result = items.map((item) => ({ ...item, sources: [...item.sources] }));
+  const currentGroups = new Map(result.flatMap((item) => item.sources.map((source) => [source.source_id, item] as const)));
+  for (const item of previous) {
+    const sources = item.sources.filter((source) => !observed.has(source.source_id) && !gone.has(source.source_id));
+    if (!sources.length) continue;
+    const group = item.sources.map((source) => currentGroups.get(source.source_id)).find((current) => current?.name === item.name);
+    if (group) group.sources.push(...sources);
+    else result.push({ ...item, sources });
+  }
+  return result;
+}
 
 export const HARNESS_NAMES: Record<Schema['CapabilityHarness'], string> = {
   claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', pi: 'pi', opencode: 'OpenCode', kimi: 'Kimi', copilot: 'Copilot',
 };
 
-export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSources = [], onCount, onSources }: {
+export function FoundInHarnesses({
+  api, kinds, refresh, mode = 'discovery', connected, onChanged, importedSources = [], onCount, onSources, onScan,
+}: {
   api: Client;
   kinds: Item['kind'][];
   refresh: number;
+  mode?: ScanMode;
+  connected: boolean;
   onChanged: () => void;
   importedSources?: readonly string[];
   onCount?: (count: number) => void;
-  onSources?: (sources: Source[]) => void;
+  onSources?: (sources: Source[], status?: Schema['DiscoveryObservation']['status']) => void;
+  onScan?: (scan: SourceScan) => void;
 }) {
   const titleId = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<{ button: HTMLElement; heading: HTMLElement | null }>(null);
   const scanId = useRef(0);
-  const [scan, setScan] = useState<Scan>({ status: 'loading' });
-  useEffect(() => {
-    onSources?.(scan.status === 'ready' ? scan.items.flatMap(({ sources }) => sources) : []);
-  }, [onSources, scan]);
+  const trigger = useRef<{ api: Client; mode: ScanMode; refresh: number; connected: boolean }>(null);
+  const [scan, setScan] = useState<SourceScan>({ status: 'loading', items: [], observed: new Map() });
   const [harness, setHarness] = useState<Source['harness'] | 'all'>('all');
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [action, setAction] = useState<Action>();
@@ -41,19 +67,53 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
+    if (trigger.current?.api !== api) return;
     const id = ++scanId.current;
-    setScan({ status: 'loading' });
+    setScan((previous) => ({ ...previous, status: 'loading' }));
     try {
       const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
-      if (id === scanId.current) setScan({ status: 'ready', items: data.items });
+      if (id !== scanId.current) return;
+      const { observation, items, comparisons } = data;
+      const sources = observation?.status === 'unavailable' ? [] : items.flatMap((item) => item.sources);
+      const observed = new Map(sources.map((source) => [source.source_id, source]));
+      if (observation?.status === 'unavailable') {
+        setScan((previous) => ({ ...previous, status: 'error', observed, comparisons, failed: false, message: undefined }));
+      } else if (observation?.status === 'partial') {
+        setScan((previous) => ({
+          ...previous, status: 'error', observed, comparisons, failed: false, items: includeUnobserved(items, previous.items, observed, comparisons),
+          message: 'Some sources could not be read.',
+        }));
+      } else {
+        setScan({ status: 'ready', items, observed, comparisons, lastSuccessfulAt: observation?.observed_at ?? new Date().toISOString() });
+      }
+      onSources?.(sources, observation?.status);
     } catch (reason) {
-      if (id === scanId.current) setScan({ status: 'error', message: errorText(reason) });
+      if (id !== scanId.current) return;
+      setScan((previous) => ({ ...previous, status: 'error', observed: new Map(), comparisons: undefined, failed: true, message: errorText(reason) }));
+      onSources?.([], 'unavailable');
     }
-  }, [api]);
+  }, [api, onSources]);
+
+  useEffect(() => onScan?.(scan), [onScan, scan]);
+
+  useEffect(() => () => {
+    trigger.current = null;
+    ++scanId.current;
+  }, []);
+
   useEffect(() => {
-    void load();
-    return () => { scanId.current++; };
-  }, [load, refresh]);
+    const previous = trigger.current;
+    if (mode === 'idle') {
+      trigger.current = null;
+      ++scanId.current;
+      return;
+    }
+    trigger.current = { api, mode, refresh, connected };
+    if (!previous || previous.api !== api || previous.mode !== mode
+      || previous.refresh !== refresh || (connected && !previous.connected)) {
+      void load();
+    }
+  }, [api, connected, load, mode, refresh]);
 
   useEffect(() => {
     if (action) reviewHeading.current?.focus();
@@ -110,7 +170,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
     setAction({ item, mode, sources, source: sources.length === 1 ? sources[0] : undefined });
   }
 
-  const items = scan.status === 'ready' ? scan.items.filter((item) => kinds.includes(item.kind)) : [];
+  const items = scan.items.filter((item) => kinds.includes(item.kind));
   const counts = new Map<Source['harness'], number>();
   const count = items.reduce((total, item) => {
     for (const entry of item.sources) counts.set(entry.harness, (counts.get(entry.harness) ?? 0) + 1);
@@ -123,22 +183,33 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   const source = action?.source;
   const retry = source && outcomes[source.source_id];
 
+  function canTransfer(mode: Action['mode'], sourceId: string) {
+    const current = scan.observed.get(sourceId);
+    return mode === 'copy' ? current?.access === 'copyable' : Boolean(current?.confirmation);
+  }
+
   return (
     <section aria-label="Found in your harnesses" className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
       <h3 ref={listHeading} tabIndex={-1} className="sr-only">Found in your harnesses</h3>
-      <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
+        <Button variant="quiet" size="sm" onClick={() => void load()}>{scan.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>
+      </div>
       {notice ? <p role="status" className="text-body-sm text-[var(--ink)]">{notice}</p> : null}
       {error ? <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p> : null}
-      {!action && scan.status === 'loading' ? <p role="status" className="text-body-sm text-[var(--ink-muted)]">Scanning harnesses…</p> : null}
-      {!action && scan.status === 'error' ? (
-        <div className="flex flex-wrap items-center gap-2">
+      {scan.status === 'loading' ? <p role="status" className="text-body-sm text-[var(--ink-muted)]">Scanning harnesses…</p> : null}
+      {scan.status === 'error' ? (
+        <div className="space-y-1">
           <p role="alert" className="text-body-sm text-[var(--danger)]">Could not scan harnesses. {scan.message}</p>
-          <Button variant="quiet" size="sm" onClick={() => void load()}>Retry scan</Button>
+          {scan.lastSuccessfulAt && <p className="text-body-sm text-[var(--ink-muted)]">
+            Last successful scan: <time dateTime={scan.lastSuccessfulAt}>{new Date(scan.lastSuccessfulAt).toLocaleString()}</time>
+          </p>}
         </div>
       ) : null}
-      {!action && scan.status === 'ready' ? items.length === 0 ? (
+      {!action && scan.status === 'ready' && items.length === 0 && (
         <p className="text-body-sm text-[var(--ink-muted)]">Nothing found in the harnesses on this machine.</p>
-      ) : (
+      )}
+      {!action && items.length > 0 ? (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by harness">
           <Chip label={`All sources (${count})`} on={filter === 'all'} onClick={() => setHarness('all')} />
           {Array.from(counts.entries()).map(([id, total]) => (
@@ -153,6 +224,8 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
           const copyable = sources.filter((entry) => entry.access === 'copyable' && !importedSources.includes(entry.source_id) && !outcomes[entry.source_id]);
           const movable = sources.filter((entry) => entry.confirmation && !outcomes[entry.source_id]);
           const partial = sources.filter((entry) => entry.confirmation && outcomes[entry.source_id]);
+          const currentCopies = copyable.filter((entry) => canTransfer('copy', entry.source_id));
+          const currentMoves = movable.filter((entry) => canTransfer('move', entry.source_id));
           const inStudio = sources.some((entry) => importedSources.includes(entry.source_id) || outcomes[entry.source_id]);
           return (
             <li key={item.sources[0].source_id} className="flex flex-wrap items-start gap-3 py-4">
@@ -164,6 +237,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
                   {sources.map((entry) => (
                     <li key={entry.source_id} className="text-label text-[var(--ink-muted)]">
                       <span className="break-all">{HARNESS_NAMES[entry.harness]}{entry.path ? ` · ${entry.path}` : ''}{entry.key ? ` · ${entry.key}` : ''}</span>
+                      {!scan.observed.has(entry.source_id) && <div>Source unavailable in the latest scan.</div>}
                       {entry.access === 'inherited' ? <div className="flex items-center gap-1"><Lock className="h-4 w-4" aria-hidden /> <span>Inherited</span> · {entry.reason || 'Native access is managed by the harness.'}</div> : null}
                       {entry.access === 'copyable' && !entry.confirmation ? <div>{entry.reason || 'Move is unavailable for this source.'}</div> : null}
                       {outcomes[entry.source_id] ? <div role="status" className="text-[var(--ink)]">Saved in Studio, original still present. {outcomes[entry.source_id].detail}</div> : null}
@@ -178,10 +252,10 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
                 if (button) returnFocus.current = { button, heading: button.closest('li')?.querySelector('h4') ?? null };
               }}>
                 {inStudio ? <span className="flex items-center gap-1 text-label text-[var(--ink)]"><Check className="h-4 w-4" aria-hidden /> In Studio</span> : null}
-                {copyable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'copy', copyable)}><Copy className="h-4 w-4" aria-hidden /> Copy<span className="sr-only"> {item.name}</span></Button> : null}
-                {movable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'move', movable)}>Move<span className="sr-only"> {item.name}</span></Button> : null}
+                {copyable.length ? <Button variant="quiet" size="sm" disabled={!currentCopies.length} onClick={() => start(item, 'copy', currentCopies)}><Copy className="h-4 w-4" aria-hidden /> Copy<span className="sr-only"> {item.name}</span></Button> : null}
+                {movable.length ? <Button variant="quiet" size="sm" disabled={!currentMoves.length} onClick={() => start(item, 'move', currentMoves)}>Move<span className="sr-only"> {item.name}</span></Button> : null}
                 {partial.map((entry) => (
-                  <Button key={entry.source_id} variant="quiet" size="sm" onClick={() => start(item, 'move', [entry])}>Retry move<span className="sr-only"> of {item.name} from {HARNESS_NAMES[entry.harness]}</span></Button>
+                  <Button key={entry.source_id} variant="quiet" size="sm" disabled={!canTransfer('move', entry.source_id)} onClick={() => start(item, 'move', [entry])}>Retry move<span className="sr-only"> of {item.name} from {HARNESS_NAMES[entry.harness]}</span></Button>
                 ))}
               </div>
             </li>
@@ -205,7 +279,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
               <legend className="pb-2">Choose one source</legend>
               {action.sources.map((entry) => (
                 <label key={entry.source_id} className="settings-toggle-row flex items-start gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
-                  <input data-ds-raw="radio" className="settings-checkbox mt-1 shrink-0" type="radio" name={titleId} value={entry.source_id} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
+                  <input data-ds-raw="radio" className="settings-checkbox mt-1 shrink-0" type="radio" name={titleId} value={entry.source_id} disabled={!canTransfer(action.mode, entry.source_id)} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
                   <span>{HARNESS_NAMES[entry.harness]}<span className="block break-all text-mono-sm text-[var(--ink-muted)]">{entry.path}{entry.key ? ` · ${entry.key}` : ''}</span></span>
                 </label>
               ))}
@@ -213,7 +287,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
           )}
           <div className="flex justify-end gap-2">
             <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
-            <Button variant="accent" disabled={busy || (!source && !selectedId)} onClick={() => {
+            <Button variant="accent" disabled={busy || !canTransfer(action.mode, source?.source_id ?? selectedId)} onClick={() => {
               if (source) { void run(action.item, action.mode, source); return; }
               const selected = action.sources.find((entry) => entry.source_id === selectedId);
               if (selected) setAction({ ...action, source: selected });
@@ -230,12 +304,177 @@ export const DELIVERY: Record<Schema['AgentCapability']['delivery'], string> = {
   inherited: 'Inherited', builtin: 'Built in', omitted: 'Not delivered', uncertain: 'Uncertain',
 };
 
-export function AgentCapabilityList({ items, agentName, available = [], onAccess }: {
-  items: Schema['AgentCapability'][];
+type Report = Partial<Pick<Schema['AgentCapabilities'], 'harness' | 'native_observation' | 'items'>>;
+
+export function originalLine(harness: Schema['CapabilityHarness'] | undefined, status?: Schema['SourceObservation']['status']) {
+  if (!harness || !status || status === 'unavailable') return 'Native access unknown';
+  return status === 'observed' ? `${HARNESS_NAMES[harness]} original detected · access may be broader`
+    : `${HARNESS_NAMES[harness]} original not found in the latest scan`;
+}
+
+export function nativeEvidence({ harness, native_observation: scan, items = [] }: Report,
+  resource: Schema['ManagedCapabilityRef'], name: string, original?: Schema['SourceObservation']) {
+  const possible = items.some((item) => item.origin === 'native' && item.kind === resource.kind
+    && item.source_observation?.confidence === 'possible'
+    && (resource.kind === 'server' ? item.name.toLowerCase() === name.toLowerCase()
+      : item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') === resource.id));
+  const lines = original ? [originalLine(harness, original.status)] : [];
+  if (harness && possible) lines.push(`Possible ${HARNESS_NAMES[harness]} source · same name, not verified as the original`);
+  if (!original) {
+    if (!harness || scan?.status !== 'complete') lines.push('Native access unknown');
+    else if (!possible) lines.push(`No ${HARNESS_NAMES[harness]} native source found`);
+  }
+  return lines;
+}
+
+export function installLine(state: Schema['CapabilityInstallation'] | Schema['HarnessState'] | undefined, kind: 'server' | 'skill') {
+  if (!state || !(state.enabled || state.status === 'drift')) return undefined;
+  const health = !state.enabled ? 'Cleanup pending' : state.status === 'synced' ? 'Installation synced'
+    : state.status === 'drift' ? 'Installation drift' : state.status === 'missing' ? 'Installation missing'
+      : state.status === 'unsupported' ? 'Installation unsupported' : 'Installation status unavailable';
+  return [`${HARNESS_NAMES[state.harness]} ${kind === 'skill' ? 'shared skill directory' : 'shared proxy'}`, health,
+    'reason' in state && state.reason].filter(Boolean).join(' · ');
+}
+
+type Comparison = Schema['HarnessComparison'];
+const ORIGINAL_STATE: Record<Comparison['original'], string> = {
+  unchanged: 'Unchanged since import', changed: 'Changed since import', missing: 'Missing from the latest scan',
+  unavailable: 'Could not be read', unknown: 'Unknown',
+};
+const STUDIO_STATE: Record<Comparison['studio'], string> = {
+  unchanged: 'Unchanged since import', changed: 'Changed since import', unavailable: 'Could not be read', unknown: 'Unknown',
+};
+
+function comparisonText({ original, studio }: Pick<Comparison, 'original' | 'studio'>, moved: boolean) {
+  const studioNote = studio === 'changed' ? ' The Studio copy changed; its edits stay independent.' : '';
+  if (original === 'changed') return studio === 'changed'
+    ? { line: 'Conflict: the original and the Studio copy both changed. Both versions are kept.', review: 'Review conflict' }
+    : { line: `The original changed since import.${studio === 'unchanged' ? '' : ' The Studio copy could not be compared.'}`, review: 'Review source changes' };
+  const line = original === 'missing'
+    ? (moved ? `Moved to Studio. Studio removed the original itself.${studioNote}` : `The original source is missing. The Studio copy is kept.${studioNote}`)
+    : original === 'unchanged'
+      ? studio === 'unchanged' ? 'No changes since import.' : studio === 'changed' ? studioNote.trim() : 'Comparison unavailable for the Studio copy.'
+      : `Comparison ${original}.${studioNote}`;
+  return { line, review: studio === 'changed' ? 'Review Studio changes' : undefined };
+}
+
+export function SourceComparison({ resource, name, provenance, scan, onRefresh }: {
+  resource: Schema['ManagedCapabilityRef'];
+  name: string;
+  provenance?: Schema['CapabilityProvenance'];
+  scan?: SourceScan;
+  onRefresh: () => void;
+}) {
+  const [review, setReview] = useState<{ sourceId?: string; opened: string }>();
+  const title = useRef<HTMLHeadingElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const reviewId = useId();
+  useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
+
+  const found = scan?.comparisons?.filter((row) => row.managed.kind === resource.kind && row.managed.id === resource.id) ?? [];
+  if (!provenance && !found.length) return null;
+  const rows = (found.length ? found : [{ managed: resource, original: 'unknown', studio: 'unknown' } satisfies Comparison])
+    .map((row: Comparison) => {
+      const sourceId = row.source?.source_id ?? provenance?.source_id;
+      const recorded = sourceId === provenance?.source_id ? provenance : undefined;
+      const known = sourceId ? scan?.observed.get(sourceId) : undefined;
+      const harness = row.source?.harness ?? recorded?.harness;
+      const path = recorded?.path ?? known?.path;
+      const key = recorded?.key || known?.key;
+      const { original, studio } = scan?.failed ? { original: 'unavailable' as const, studio: 'unavailable' as const } : row;
+      return {
+        sourceId, original, studio, observedAt: row.source?.observed_at, path, key,
+        label: [harness && HARNESS_NAMES[harness], path ?? (sourceId && `Source ${sourceId.slice(0, 12)}`), key].filter(Boolean).join(' · '),
+        ...comparisonText({ original, studio }, recorded?.action === 'move'),
+      };
+    });
+  const reviewed = review && (rows.find((row) => row.sourceId === review.sourceId) ?? rows[0]);
+  const checking = !scan || (scan.status === 'loading' && !scan.comparisons);
+
+  function close() {
+    setReview(undefined);
+    requestAnimationFrame(() => (trigger.current?.isConnected ? trigger.current : title.current)?.focus());
+  }
+
+  return (
+    <section aria-labelledby={titleId} className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 id={titleId} ref={title} tabIndex={-1} className="text-body font-semibold">Changes since import</h4>
+        <Button variant="quiet" size="sm" onClick={onRefresh}>{scan?.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>
+      </div>
+      {scan?.status === 'loading' ? <p role="status" className="text-[var(--ink-muted)]">Checking for changes…</p> : null}
+      {scan?.status === 'error' ? <p className="text-[var(--ink-muted)]">
+        {scan.failed ? 'The latest scan failed.' : 'The latest scan was incomplete.'}
+        {scan.lastSuccessfulAt && <> Last successful scan: <time dateTime={scan.lastSuccessfulAt}>{new Date(scan.lastSuccessfulAt).toLocaleString()}</time></>}
+      </p> : null}
+      {checking ? null : <ul className="space-y-2">
+        {rows.map((row, index) => <li key={row.sourceId ?? index} className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-48">
+            <p className={row.review ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'}>{row.line}</p>
+            {row.label ? <p className="break-all text-label text-[var(--ink-muted)]">{row.label}</p> : null}
+          </div>
+          {row.review ? <Button variant="quiet" size="sm" onClick={(event?: React.MouseEvent<HTMLButtonElement>) => {
+            trigger.current = event?.currentTarget ?? null;
+            setReview({ sourceId: row.sourceId, opened: `${row.original}/${row.studio}` });
+          }}>{row.review}</Button> : null}
+        </li>)}
+      </ul>}
+      {review && reviewed ? (
+        <section aria-labelledby={reviewId} className="space-y-2 border-t border-[var(--border-subtle)] pt-3" onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          close();
+        }}>
+          <h5 id={reviewId} ref={reviewHeading} tabIndex={-1} className="break-words text-body font-semibold">Source comparison for {name}</h5>
+          {review.opened !== `${reviewed.original}/${reviewed.studio}`
+            ? <p role="status" className="text-[var(--warn)]">A newer scan changed this comparison. The status below replaces what you opened.</p> : null}
+          <p>{reviewed.line}</p>
+          <dl className="space-y-1 break-all">
+            {([
+              ['Original', ORIGINAL_STATE[reviewed.original]],
+              ['Studio copy', `${STUDIO_STATE[reviewed.studio]} · ${name} (${resource.kind} ${resource.id})`],
+              ['Source', reviewed.label || 'Unknown'],
+              ['Observed', reviewed.observedAt ? new Date(reviewed.observedAt).toLocaleString() : 'Unknown'],
+            ] as const).map(([term, value]) => <div key={term}>
+              <dt className="text-label text-[var(--ink-muted)]">{term}</dt><dd>{value}</dd>
+            </div>)}
+          </dl>
+          <p className="text-label text-[var(--ink-muted)]">This review is read-only. Refresh scan reads both sides again without copying or removing anything.</p>
+          <div className="flex justify-end"><Button variant="quiet" size="sm" onClick={close}>Close</Button></div>
+        </section>
+      ) : null}
+    </section>
+  );
+}
+
+const CONFIDENCE = { verified: 'Verified original', possible: 'Possible match', unmatched: 'Unmatched' };
+
+export function NativeSources({ items }: { items: Schema['AgentCapability'][] }) {
+  if (!items.length) return null;
+  return <details>
+    <summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Native sources ({items.length})</summary>
+    <p className="pt-2 text-label text-[var(--ink-muted)]">Found in the harness. Studio cannot confirm that the harness loads them.</p>
+    <ul className="space-y-1 pt-2">
+      {items.map((item, index) => <li key={item.source_id ?? index} className="break-words text-body-sm text-[var(--ink-muted)]">
+        {item.name} · {item.delivery === 'inherited' ? 'Inherited' : 'Detected'}
+        {item.source_observation?.confidence && ` · ${CONFIDENCE[item.source_observation.confidence]}`}
+      </li>)}
+    </ul>
+  </details>;
+}
+
+export function AgentCapabilityList({ report, agentName, available = [], onAccess, onRetry }: {
+  report?: Report;
+  onRetry?: () => void;
   agentName?: string;
   available?: Schema['ConnectorCatalogEntry'][];
   onAccess?: (serverId: string, allow: boolean) => void;
 }) {
+  const items = report?.items ?? [];
+  const scan = report?.native_observation?.status;
+  const harness = report?.harness;
   const row = (item: Schema['AgentCapability'], index: number) => (
     <li key={`${item.kind}:${item.managed?.id ?? item.source_id ?? item.name}:${item.delivery}:${index}`} className="space-y-1 px-3 py-2">
       <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink)]">
@@ -244,6 +483,8 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
       </div>
       {item.reason ? <p className="text-label text-[var(--ink-muted)]">{item.reason}</p> : null}
       {item.tools ? <p className="text-mono-sm text-[var(--ink-muted)]">{item.tools.length ? item.tools.join(', ') : 'No tools via Studio'}</p> : null}
+      {item.managed && [installLine(item.installation, item.managed.kind), ...nativeEvidence(report!, item.managed, item.name, item.source_observation)]
+        .map((line) => line && <p key={line} className="text-label text-[var(--ink-muted)]">{line}</p>)}
       {item.delivery === 'harness_install' ? <p className="text-label text-[var(--ink-muted)]">{item.kind === 'server' ? 'Shared proxy access follows harness configuration.' : 'Skill loading depends on the harness.'}</p> : null}
       <div className="flex flex-wrap gap-2">
         {onAccess && item.origin === 'managed' && item.delivery !== 'omitted' && item.managed?.kind === 'server'
@@ -252,8 +493,8 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
     </li>
   );
   const studio = items.filter((item) => (item.origin === 'managed' || item.origin === 'private') && item.delivery !== 'harness_install');
-  const installs = items.filter((item) => item.delivery === 'harness_install');
-  const native = items.filter((item) => item.origin === 'native' && item.delivery !== 'harness_install');
+  const installs = items.filter((item) => item.delivery === 'harness_install' && item.origin !== 'native');
+  const native = items.filter((item) => item.origin === 'native');
   const builtin = items.filter((item) => item.origin === 'builtin');
   const availableRows = [...new Map(available.map((entry) => [entry.server_id, entry.route === 'composio' ? { ...entry, name: 'Composio' } : entry])).values()];
   const list = (rows: typeof items) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row)}</ul>;
@@ -277,8 +518,11 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
         </section>
       ) : null}
       {installs.length ? <section className="space-y-2"><h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Harness installations</h3>{list(installs)}</section> : null}
-      {native.length ? <section className="space-y-2"><h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Native sources</h3>{list(native)}</section> : null}
-      <p className="text-label text-[var(--ink-muted)]">Native access unknown{native.length ? ' for other sources' : ''}</p>
+      <NativeSources items={native} />
+      {!(harness && scan === 'complete') ? <div className="flex flex-wrap items-center gap-2">
+        <p className="text-label text-[var(--ink-muted)]">Native access unknown{native.length ? ' for other sources' : ''}</p>
+        {onRetry && (scan === 'partial' || scan === 'unavailable') ? <Button size="sm" variant="quiet" onClick={onRetry}>Retry native scan</Button> : null}
+      </div> : !native.length ? <p className="text-label text-[var(--ink-muted)]">No {HARNESS_NAMES[harness]} native sources found</p> : null}
       {builtin.length ? <details className="space-y-2"><summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Built-in tools</summary>{list(builtin)}</details> : null}
     </div>
   );

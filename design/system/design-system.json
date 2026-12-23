@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-23T08:50:51Z",
+    "at": "2026-12-23T17:29:58Z",
     "via": "Claude Code",
-    "note": "One Send and Stop button, queued messages with Edit and Steer, and time, Copy, Edit and Fork under a message"
+    "note": "Prototype: Studio settings and agent access, with a Changes since import panel and read-only source review"
   },
   "layout": "files",
   "libraries": [

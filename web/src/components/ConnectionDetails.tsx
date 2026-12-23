@@ -3,18 +3,21 @@ import { ArrowLeft } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { connectionHealth, errorText, patchMcpServer, scopeGrantsAgent, setAgentTools, type Client, type Schema } from '../lib/client';
 import { AppTile, McpOAuthSignIn } from './ConnectorSteps';
-import { HARNESS_NAMES, ScopeEditor, type AgentLink } from './CapabilitiesSettings';
+import { originalLine, ScopeEditor, SourceComparison, type AgentLink, type SourceScan } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
 const sections = ['Connection', 'Agent access', 'Harness sync'] as const;
 type Review = 'Confirm command' | 'Save changes' | 'Confirm sign out' | 'Confirm removal' | { server: Server; enabled: boolean };
 type Server = Schema['McpServer'];
 
-export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, agents, states, nativeSource, onChange, onBack, syncHarness }: AgentLink & {
+export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, agents, states, nativeSource, scanStatus, scan, onRefreshScan, onChange, onBack, syncHarness }: AgentLink & {
   api: Client;
   server: Server;
   agents: Schema['Agent'][];
   nativeSource?: Schema['HarnessFoundSource'];
+  scanStatus?: Schema['DiscoveryObservation']['status'];
+  scan?: SourceScan;
+  onRefreshScan: () => void;
   states?: Schema['HarnessState'][];
   onChange: () => void;
   onBack: () => void;
@@ -82,9 +85,11 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
       <ArrowLeft size={16} aria-hidden />Back to Apps &amp; MCP
     </button>
     <div className="flex items-center gap-3"><AppTile name={name || ''} /><h3 ref={heading} tabIndex={-1} className="break-all text-heading font-semibold">{name}</h3></div>
-    <p className="text-body-sm text-[var(--ink-secondary)]">{nativeSource
-      ? HARNESS_NAMES[nativeSource.harness] + ' original detected. A second installation may duplicate access. Studio grants do not limit the original.'
-      : 'Native access unknown. Studio grants apply only to Studio sessions.'}</p>
+    <p className="text-body-sm text-[var(--ink-secondary)]">{originalLine(nativeSource?.harness ?? server.provenance?.harness,
+      nativeSource ? 'observed' : server.provenance && scanStatus === 'complete' ? 'missing' : undefined)}. {nativeSource
+      ? 'A second installation may duplicate access. Studio grants do not limit the original.'
+      : 'Studio grants apply only to Studio sessions.'}</p>
+    {id && <SourceComparison resource={{ kind: 'server', id }} name={name || id} provenance={server.provenance} scan={scan} onRefresh={onRefreshScan} />}
     <nav aria-label="Connection sections" className="flex flex-wrap gap-2">
       {sections.map((tab) => <button key={tab} data-ds-raw="Connection section" type="button" aria-current={tab === section ? 'page' : undefined}
         className="rounded-ds-sm px-3 py-2 text-body-sm font-medium hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)]"
