@@ -65,6 +65,8 @@ try {
 
   const rail = page.getByRole('navigation', { name: 'Primary navigation' });
   const settings = button('Settings', rail);
+  const colour = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.equal(await colour(rail), await colour(page.locator('.workbench-header')), 'the rail has the header background');
   const sections = page.getByRole('navigation', { name: 'Settings sections' });
   const back = button('Back from settings');
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
