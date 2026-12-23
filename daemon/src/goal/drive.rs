@@ -159,7 +159,6 @@ pub(super) async fn block(daemon: &Daemon, id: &str, reason: &str) -> Result<()>
     if goal["status"] == "running" {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        handoff::on_goal_blocked(&mut tx, &goal, reason).await?;
         say(
             &mut tx,
             &goal,
@@ -334,15 +333,10 @@ async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instan
                         drive_state(&mut after, None, None);
                         store::save(&mut tx, &after).await?;
                         emit_changes(&mut tx, &before, &after).await?;
-                        let parts = match handoff::on_goal_finished(&mut tx, &after, &latest)
-                            .await?
-                        {
-                            Some(parts) => parts,
-                            None => json!([
-                                {"type":"text","text":format!("Ready for review: {}", field(&after, "title"))},
-                                {"type":"card","card":"goal_result","ref":id}
-                            ]),
-                        };
+                        let parts = json!([
+                            {"type":"text","text":format!("Ready for review: {}", field(&after, "title"))},
+                            {"type":"card","card":"goal_result","ref":id}
+                        ]);
                         say(&mut tx, &after, parts).await?;
                         tx.commit().await?;
                         hub::notify(daemon);

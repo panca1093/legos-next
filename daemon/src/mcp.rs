@@ -260,12 +260,18 @@ fn tools(kind: Kind) -> Vec<Value> {
         "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
         "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
         "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
-    let handoff = json!({"name":"handoff","description":"Offer to hand off work to another engine and optional model. Posts an offer card that the user must accept before any issue is created.",
-        "inputSchema":{"type":"object","required":["engine","title","brief"],"properties":{
-            "engine":{"type":"string","description":"Target engine id, key, or name"},
+    let handoff = json!({"name":"handoff","description":"Offer to hand off separate work to another agent. Pass exactly one of agent, new_agent or engine. Posts an offer card; nothing starts until the user accepts it, and accepting opens a new session led by that agent in its own branch, which cannot see unmerged work.",
+        "inputSchema":{"type":"object","required":["title","summary","brief","reason"],"properties":{
+            "agent":{"type":"string","description":"Name or id of an existing agent"},
+            "new_agent":{"type":"object","required":["name","purpose","engine"],"properties":{
+                "name":{"type":"string"},"purpose":{"type":"string","description":"At most 80 characters"},
+                "engine":{"type":"string","description":"Engine id, key, or name"}}},
+            "engine":{"type":"string","description":"Engine id, key, or name, when no particular agent is needed"},
             "model":{"type":"string","description":"Optional model id advertised by the target engine"},
             "title":{"type":"string"},
-            "brief":{"type":"string"}}}});
+            "summary":{"type":"string","description":"One sentence for the user: what is handed off"},
+            "reason":{"type":"string","description":"Why this agent"},
+            "brief":{"type":"string","description":"The full instruction for the agent; it sees nothing else from this chat"}}}});
     let mut list = match kind {
         Kind::Session => vec![propose, ask, handoff],
         Kind::Issue => vec![report],

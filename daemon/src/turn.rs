@@ -272,7 +272,7 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
             .filter(fits)
             .unwrap_or(Value::Null)
     };
-    // A handoff or job asked for this model: running another one instead would be a silent swap.
+    // A job asked for this model (a handoff session stores `required` itself): never swap it silently.
     if chat.kind == Kind::Issue && fits(&chat.data["model"]) {
         model["required"] = json!(true);
     }
@@ -653,6 +653,7 @@ async fn acquire(
     reservation: &Reservation,
     cwd: &Path,
     stats: Option<&Mutex<RunStats>>,
+    strict: bool,
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let canonical_cwd = cwd.canonicalize()?;
     let identity_root = crate::identity::root(&daemon.config.data)?;
@@ -686,7 +687,11 @@ async fn acquire(
         .await?
         .revision
     };
-    let model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
+    let mut model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
+    // The model picker must still open when a required model is missing, or no other can be picked.
+    if !strict && model.is_object() {
+        model["required"] = json!(false);
+    }
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
         && cached.config_rev == config_rev
@@ -829,7 +834,7 @@ pub async fn configure_model(
 ) -> Result<Value> {
     let daemon = Arc::from(daemon.clone());
     let cwd = cwd(&daemon, chat, &reservation.agent).await?;
-    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None)
+    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None, false)
         .await
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
@@ -1242,7 +1247,7 @@ async fn prompt(
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
-        peer = acquire(daemon,chat,reservation,&cwd,Some(stats)) => peer?,
+        peer = acquire(daemon,chat,reservation,&cwd,Some(stats), true) => peer?,
         _ = cancelled.wait_for(|stop| *stop) => return Ok(TurnOutcome {
             stop_reason: "cancelled".into(),
             usage: None,

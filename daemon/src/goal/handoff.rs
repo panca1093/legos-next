@@ -1,4 +1,5 @@
 use super::*;
+use crate::http::session;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/handoffs", list);
@@ -55,34 +56,272 @@ async fn resolve_space_id(
     agent_id: &str,
     explicit: Option<&str>,
 ) -> Result<String> {
-    if let Some(space) = explicit.filter(|s| !s.is_empty()) {
-        workspace::get_space(db, space).await?;
-        return Ok(space.to_owned());
-    }
     if chat.kind != Kind::Agent {
         return Ok(chat.space().to_owned());
     }
-    if !agent_id.is_empty()
-        && let Ok((agent, _)) = store::get(db, "agent", agent_id).await
-        && let Some(first) = agent["space_ids"]
-            .as_array()
-            .and_then(|ids| ids.first())
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    {
-        return Ok(first.to_owned());
+    if let Some(space) = explicit {
+        return Ok(space.to_owned());
     }
-    Ok(store::list(db, "space", None)
-        .await?
-        .into_iter()
-        .find_map(|space| {
-            let id = field(&space, "id");
-            (!id.is_empty()).then(|| id.to_owned())
-        })
-        .unwrap_or_default())
+    Ok(match store::get(db, "agent", agent_id).await {
+        Ok((agent, _)) => agent["space_ids"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        Err(_) => String::new(),
+    })
 }
 
-async fn emit_handoff(db: &mut SqliteConnection, handoff: &Value, event: &str) -> Result<()> {
+struct Offer {
+    title: String,
+    brief: String,
+    summary: Option<String>,
+    reason: Option<String>,
+    model_id: Option<String>,
+    target: Value,
+}
+
+/// MCP (`agent`, `engine`) and REST (`agent_id`, `engine_id`) share this shape.
+fn parse(body: &Value, mcp: bool) -> Result<Offer> {
+    let agent = optional_trimmed(body, &["agent_id", "agent"], 128)?;
+    let engine = optional_trimmed(body, &["engine_id", "engine"], 128)?;
+    let new_agent = body.get("new_agent").filter(|value| !value.is_null());
+    let target = match (agent, new_agent, engine) {
+        (Some(agent), None, None) => json!({"agent": agent}),
+        (None, Some(new), None) => {
+            let engine = optional_trimmed(new, &["engine_id", "engine"], 128)?
+                .ok_or_else(|| Error::invalid("new_agent.engine is required"))?;
+            // The limits `validate_agent` applies at accept, so a card can never be stuck.
+            json!({"new_agent": {
+                "name": http::required(new, "name", 40)?,
+                "purpose": http::required(new, "purpose", 80)?,
+                "engine": engine,
+            }})
+        }
+        (None, None, Some(engine)) => json!({"engine": engine}),
+        _ => {
+            return Err(Error::invalid(
+                "Pass exactly one of agent, new_agent or engine",
+            ));
+        }
+    };
+    let text = |key: &str| -> Result<Option<String>> {
+        if mcp {
+            return Ok(Some(http::required(body, key, 500)?.to_owned()));
+        }
+        optional_trimmed(body, &[key], 500)
+    };
+    Ok(Offer {
+        title: http::required(body, "title", 200)?.to_owned(),
+        brief: http::required(body, "brief", 8000)?.to_owned(),
+        summary: text("summary")?,
+        reason: text("reason")?,
+        model_id: optional_trimmed(body, &["model", "model_id"], 256)?,
+        target,
+    })
+}
+
+/// Turns names into ids, so accept acts on exactly what the card showed.
+async fn resolve_target(db: &mut SqliteConnection, daemon: &Daemon, raw: &Value) -> Result<Value> {
+    if let Some(query) = raw["agent"].as_str() {
+        let matches = |agent: &Value| {
+            field(agent, "id") == query || field(agent, "name").eq_ignore_ascii_case(query)
+        };
+        let mut found = store::list(db, "agent", None).await?;
+        found.retain(matches);
+        return match found.as_slice() {
+            [agent] => Ok(json!({"agent_id": agent["id"]})),
+            [] if store::list(db, "archived_agent", None)
+                .await?
+                .iter()
+                .any(matches) =>
+            {
+                Err(Error::invalid(format!(
+                    "Agent {query} is archived. Pick another agent"
+                )))
+            }
+            [] => Err(Error::invalid(format!(
+                "Unknown agent: {query}. Use an agent name or id from the roster, or new_agent"
+            ))),
+            _ => Err(Error::invalid(format!(
+                "Agent name {query} is ambiguous. Pass the agent id"
+            ))),
+        };
+    }
+    if let Some(engine) = raw["engine"].as_str() {
+        return Ok(json!({"engine_id": daemon.find_engine(engine)?.id()}));
+    }
+    let mut new_agent = raw["new_agent"].clone();
+    let engine = daemon.find_engine(field(&new_agent, "engine"))?.id();
+    new_agent.as_object_mut().map(|new| new.remove("engine"));
+    new_agent["engine_id"] = json!(engine);
+    Ok(json!({"new_agent": new_agent}))
+}
+
+struct Checked<'a> {
+    space: Value,
+    engine: &'a crate::acp::Engine,
+    /// None when accepting creates the agent.
+    agent: Option<Value>,
+}
+
+/// Run at offer and again at accept, since agents and spaces change in between.
+async fn check_target<'a>(
+    db: &mut SqliteConnection,
+    daemon: &'a Daemon,
+    space_id: &str,
+    from_agent_id: &str,
+    level: &str,
+    target: &Value,
+) -> Result<Checked<'a>> {
+    if space_id.is_empty() {
+        return Err(Error::invalid(
+            "This chat has no space. Add the agent to a space first",
+        ));
+    }
+    let (space, _) = workspace::get_space(db, space_id).await?;
+    let mut agent = None;
+    let engine_id = if let Some(id) = target["agent_id"].as_str() {
+        let found = match store::get(db, "agent", id).await {
+            Ok((found, _)) => found,
+            Err(_) => {
+                return Err(Error::invalid(
+                    "The agent is archived or gone. Pick another agent",
+                ));
+            }
+        };
+        let engine_id = field(&found, "engine_id").to_owned();
+        agent = Some(found);
+        engine_id
+    } else if let Some(new) = target.get("new_agent") {
+        let name = field(new, "name").to_lowercase();
+        if store::list(db, "agent", None)
+            .await?
+            .iter()
+            .any(|other| field(other, "name").to_lowercase() == name)
+        {
+            return Err(Error::conflict(format!(
+                "An agent named {} already exists. Offer it with agent, or pick another name",
+                field(new, "name")
+            )));
+        }
+        field(new, "engine_id").to_owned()
+    } else {
+        let id = field(target, "engine_id");
+        agent = store::list(db, "agent", None)
+            .await?
+            .into_iter()
+            .find(|agent| agent["implicit_engine"] == id);
+        id.to_owned()
+    };
+    if let Some(agent) = &agent {
+        let name = field(agent, "name");
+        if field(agent, "id") == from_agent_id {
+            return Err(Error::invalid(
+                "An agent cannot hand off to itself. Pick another agent or engine",
+            ));
+        }
+        if agent["can_receive"] == false {
+            return Err(Error::invalid(format!(
+                "Agent {name} cannot receive work. Pick another agent"
+            )));
+        }
+        if agent["can_lead"] != true {
+            return Err(Error::invalid(format!(
+                "Agent {name} cannot lead a session. Pick an agent that can lead"
+            )));
+        }
+    }
+    let engine = daemon.engine(&engine_id)?;
+    if !workspace::engine_installed(engine) {
+        return Err(Error::conflict(format!(
+            "Engine {} is not installed. Pick an installed engine",
+            engine.name
+        )));
+    }
+    if level == "plan" && !engine.read_only() {
+        return Err(Error::invalid(format!(
+            "This chat is in plan mode and {} cannot enforce read-only. Pick another engine",
+            engine.name
+        )));
+    }
+    Ok(Checked {
+        space,
+        engine,
+        agent,
+    })
+}
+
+/// What the card shows about the target.
+fn display(checked: &Checked, target: &Value) -> Value {
+    let new = &target["new_agent"];
+    let (id, name, role, character, placement) = match &checked.agent {
+        Some(agent) => {
+            let member = checked.space["agent_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&agent["id"]));
+            (
+                agent["id"].clone(),
+                agent["name"].clone(),
+                agent["role"].clone(),
+                agent["character"].clone(),
+                if member { "in_space" } else { "join" },
+            )
+        }
+        None if new.is_object() => (
+            Value::Null,
+            new["name"].clone(),
+            json!("Specialist"),
+            Value::Null,
+            "new",
+        ),
+        None => (
+            Value::Null,
+            json!(checked.engine.name),
+            json!("lead"),
+            Value::Null,
+            "new",
+        ),
+    };
+    let mut display = json!({"id":id,"name":name,"role":role,"engine_id":checked.engine.id(),
+        "engine_name":checked.engine.name,"placement":placement});
+    if !character.is_null() {
+        display["character"] = character;
+    }
+    display
+}
+
+/// Rows written before agent handoffs targeted an engine and ran as a goal.
+fn upgrade(row: &mut Value) {
+    if row.get("target").is_some() {
+        return;
+    }
+    let status = match field(row, "issue_status") {
+        "done" => json!("done"),
+        "blocked" => json!("failed"),
+        _ => Value::Null,
+    };
+    row["status"] = status;
+    row["result"] = row["summary"].take();
+    row["error"] = row["reason"].take();
+    row["session_id"] = Value::Null;
+    row["target"] = json!({"engine_id": row["engine_id"]});
+    row["agent"] = json!({"id":null,"name":row["engine_name"],"role":"lead",
+        "engine_id":row["engine_id"],"engine_name":row["engine_name"],"placement":"in_space"});
+    if let Some(row) = row.as_object_mut() {
+        for key in ["goal_id", "issue_id", "issue_status"] {
+            row.remove(key);
+        }
+    }
+}
+
+fn view(mut row: Value) -> Value {
+    upgrade(&mut row);
+    row.as_object_mut().map(|row| row.remove("target"));
+    row
+}
+
+async fn emit_handoff(db: &mut SqliteConnection, row: &Value, event: &str) -> Result<()> {
+    let handoff = &view(row.clone());
     let topic = chat_topic(
         field(handoff, "chat_kind"),
         field(handoff, "chat_external_id"),
@@ -96,54 +335,72 @@ async fn emit_handoff(db: &mut SqliteConnection, handoff: &Value, event: &str) -
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn create_offer(
     tx: &mut SqliteConnection,
+    daemon: &Daemon,
     chat: &Chat,
-    chat_external_id: &str,
-    space_id: String,
-    from_agent_id: String,
-    from_engine_id: String,
-    target: &crate::acp::Engine,
-    model_id: Option<String>,
-    title: String,
-    brief: String,
+    from_agent_id: &str,
+    explicit_space: Option<&str>,
+    offer: Offer,
 ) -> Result<Value> {
+    let chat_external_id = match chat.kind {
+        Kind::Session => chat.id().to_owned(),
+        Kind::Agent => field(&chat.data, "agent_id").to_owned(),
+        Kind::Issue => {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Handoff is unavailable in issue sessions",
+            ));
+        }
+    };
+    let from_engine_id = store::get(tx, "agent", from_agent_id)
+        .await
+        .map(|(agent, _)| field(&agent, "engine_id").to_owned())
+        .unwrap_or_default();
+    let space_id = resolve_space_id(tx, chat, from_agent_id, explicit_space).await?;
+    let level = crate::access::level(tx, chat).await?;
+    let target = resolve_target(tx, daemon, &offer.target).await?;
+    let checked = check_target(tx, daemon, &space_id, from_agent_id, level, &target).await?;
+    let agent = display(&checked, &target);
     let id = store::id("hof");
-    let kind_str = chat_kind_str(chat.kind);
+    let label = match &offer.model_id {
+        Some(model) => format!("{} ({model})", field(&agent, "name")),
+        None => field(&agent, "name").to_owned(),
+    };
+    let text = format!("Handoff offer to {label}: {}", offer.title);
     let handoff = json!({
         "id": id,
         "chat_id": chat.id(),
-        "chat_kind": kind_str,
+        "chat_kind": chat_kind_str(chat.kind),
         "chat_external_id": chat_external_id,
         "space_id": space_id,
         "from_agent_id": from_agent_id,
         "from_engine_id": from_engine_id,
-        "engine_id": target.id(),
-        "engine_name": target.name,
-        "model_id": model_id,
-        "title": title,
-        "brief": brief,
+        "engine_id": checked.engine.id(),
+        "engine_name": checked.engine.name,
+        "agent": agent,
+        "target": target,
+        "model_id": offer.model_id,
+        "title": offer.title,
+        "summary": offer.summary,
+        "reason": offer.reason,
+        "brief": offer.brief,
         "state": "pending",
-        "goal_id": Value::Null,
-        "issue_id": Value::Null,
-        "issue_status": Value::Null,
-        "summary": Value::Null,
-        "reason": Value::Null,
+        "status": Value::Null,
+        "session_id": Value::Null,
+        "result": Value::Null,
+        "error": Value::Null,
         "created_at": store::now(),
         "resolved_at": Value::Null,
     });
     store::add(tx, "handoff", chat.id(), &handoff).await?;
-    let label = match &handoff["model_id"] {
-        Value::String(model) => format!("{} ({model})", target.name),
-        _ => target.name.clone(),
-    };
     chat::write_message(
         tx,
         chat,
         json!({"kind":"system"}),
         json!([
-            {"type":"text","text":format!("Handoff offer to {label}: {title}")},
+            {"type":"text","text":text},
             {"type":"card","card":"handoff","ref":id}
         ]),
         "completed",
@@ -154,55 +411,18 @@ async fn create_offer(
 }
 
 pub async fn offer_from_mcp(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
-    let engine_query = http::required(args, "engine", 128)?;
-    let title = http::required(args, "title", 200)?.to_owned();
-    let brief = http::required(args, "brief", 8000)?.to_owned();
-    let model_id = optional_trimmed(args, &["model", "model_id"], 256)?;
-    let target = daemon.find_engine(engine_query)?;
-    if !workspace::engine_installed(target) {
-        return Err(Error::conflict(format!(
-            "Engine {} is not installed",
-            target.name
-        )));
-    }
-    let chat_external_id = match scope.chat.kind {
-        Kind::Session => scope.chat.id().to_owned(),
-        Kind::Agent => field(&scope.chat.data, "agent_id").to_owned(),
-        Kind::Issue => {
-            return Err(Error::new(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "Handoff is unavailable in issue sessions",
-            ));
-        }
-    };
+    let offer = parse(args, true)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let from_engine_id = store::get(&mut tx, "agent", &scope.agent)
-        .await
-        .map(|(agent, _)| field(&agent, "engine_id").to_owned())
-        .unwrap_or_default();
-    let space_id = resolve_space_id(&mut tx, &scope.chat, &scope.agent, None).await?;
-    let handoff = create_offer(
-        &mut tx,
-        &scope.chat,
-        &chat_external_id,
-        space_id,
-        scope.agent.clone(),
-        from_engine_id,
-        target,
-        model_id,
-        title,
-        brief,
-    )
-    .await?;
+    let handoff = create_offer(&mut tx, daemon, &scope.chat, &scope.agent, None, offer).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({
         "handoff_id": handoff["id"],
         "state": "pending",
-        "engine_id": target.id(),
-        "engine_name": target.name,
+        "agent": handoff["agent"]["name"],
+        "engine_id": handoff["engine_id"],
+        "engine_name": handoff["engine_name"],
     }))
 }
 
@@ -226,6 +446,7 @@ async fn list(req: Request) -> Result<Response> {
                 .is_none_or(|id| field(h, "space_id") == id)
         })
         .filter(|h| state.as_deref().is_none_or(|s| field(h, "state") == s))
+        .map(view)
         .collect();
     Ok(snapshot(
         json!({"items": items}),
@@ -239,7 +460,7 @@ async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (handoff, version) = store::get(&mut db, "handoff", &id).await?;
     Ok(snapshot(
-        handoff,
+        view(handoff),
         store::head(&mut db).await?,
         Some(version),
     ))
@@ -250,52 +471,68 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let body = http::body(&req)?;
     let kind = parse_chat_kind(http::required(&body, "chat_kind", 32)?)?;
     let chat_external_id = http::required(&body, "chat_id", 128)?.to_owned();
-    let engine_query = optional_trimmed(&body, &["engine_id", "engine"], 128)?
-        .ok_or_else(|| Error::invalid("engine_id is required"))?;
-    let title = http::required(&body, "title", 200)?.to_owned();
-    let brief = http::required(&body, "brief", 8000)?.to_owned();
-    let model_id = optional_trimmed(&body, &["model_id", "model"], 256)?;
     let explicit_space = optional_trimmed(&body, &["space_id"], 128)?;
-    let target = daemon.find_engine(&engine_query)?;
-    if !workspace::engine_installed(target) {
-        return Err(Error::conflict(format!(
-            "Engine {} is not installed",
-            target.name
-        )));
-    }
+    let offer = parse(&body, false)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let chat = chat::ensure(&mut tx, kind, &chat_external_id).await?;
-    let origin_agent = chat::pick_targets(&mut tx, &chat, "")
+    let from_agent_id = chat::pick_targets(&mut tx, &chat, "")
         .await
         .ok()
-        .and_then(|list| list.into_iter().next());
-    let from_agent_id = origin_agent
-        .as_ref()
-        .map(|a| field(a, "id").to_owned())
+        .and_then(|list| list.first().map(|agent| field(agent, "id").to_owned()))
         .unwrap_or_default();
-    let from_engine_id = origin_agent
-        .as_ref()
-        .map(|a| field(a, "engine_id").to_owned())
-        .unwrap_or_default();
-    let space_id =
-        resolve_space_id(&mut tx, &chat, &from_agent_id, explicit_space.as_deref()).await?;
     let handoff = create_offer(
         &mut tx,
+        &daemon,
         &chat,
-        &chat_external_id,
-        space_id,
-        from_agent_id,
-        from_engine_id,
-        target,
-        model_id,
-        title,
-        brief,
+        &from_agent_id,
+        explicit_space.as_deref(),
+        offer,
     )
     .await?;
     tx.commit().await?;
     hub::notify(&daemon);
-    Ok(json_response(StatusCode::CREATED, handoff))
+    Ok(json_response(StatusCode::CREATED, view(handoff)))
+}
+
+async fn pending(db: &mut SqliteConnection, id: &str, action: &str) -> Result<Value> {
+    let (mut handoff, _) = store::get(db, "handoff", id).await?;
+    if handoff["state"] != "pending" {
+        return Err(Error::conflict(format!(
+            "Only a pending handoff can be {action}"
+        )));
+    }
+    upgrade(&mut handoff);
+    Ok(handoff)
+}
+
+struct Origin {
+    chat: Chat,
+    level: &'static str,
+}
+
+async fn origin(db: &mut SqliteConnection, handoff: &Value) -> Result<Origin> {
+    let kind = parse_chat_kind(field(handoff, "chat_kind"))?;
+    let chat = chat::ensure(db, kind, field(handoff, "chat_external_id")).await?;
+    let level = crate::access::level(db, &chat).await?;
+    Ok(Origin { chat, level })
+}
+
+/// The origin session's own repository; an agent chat has one only when the space has exactly one.
+async fn origin_repo(
+    db: &mut SqliteConnection,
+    chat: &Chat,
+    space_id: &str,
+) -> Result<Option<Value>> {
+    if chat.kind == Kind::Session {
+        return match chat.data["source_id"].as_str() {
+            Some(id) => Ok(Some(session::repository(db, space_id, id).await?)),
+            None => Ok(None),
+        };
+    }
+    let mut repos = store::list(db, "source", Some(space_id)).await?;
+    repos.retain(|source| source["kind"] == "repo");
+    Ok(repos.pop().filter(|_| repos.is_empty()))
 }
 
 async fn accept(
@@ -304,120 +541,142 @@ async fn accept(
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut handoff, _) = store::get(&mut tx, "handoff", &id).await?;
-    if handoff["state"] != "pending" {
-        return Err(Error::conflict("Only a pending handoff can be accepted"));
-    }
-    let target = daemon.engine(field(&handoff, "engine_id"))?;
-    if !workspace::engine_installed(target) {
-        return Err(Error::conflict(format!(
-            "Engine {} is not installed",
-            target.name
-        )));
-    }
-    let space_id = field(&handoff, "space_id").to_owned();
-    let mut agent = workspace::ensure_engine_agent(&mut tx, &daemon, target).await?;
-    if !space_id.is_empty() {
-        workspace::get_space(&mut tx, &space_id).await?;
-        let before = agent.clone();
-        let ids = agent["space_ids"]
-            .as_array_mut()
-            .ok_or_else(Error::internal)?;
-        if !ids.iter().any(|item| item == &space_id) {
-            ids.push(json!(space_id));
-            workspace::link_agent(&mut tx, &agent, Some(&before)).await?;
-            store::save(&mut tx, &agent).await?;
+    // Spawned so a dropped client connection cannot leave a worktree behind.
+    let handoff = laravel::task::spawn(async move { accept_offer(&daemon, &id).await })
+        .await
+        .map_err(|_| Error::internal())??;
+    Ok(json_response(StatusCode::ACCEPTED, handoff))
+}
+
+async fn accept_offer(daemon: &Inject<Daemon>, id: &str) -> Result<Value> {
+    // Refuse what can be refused before doing any git work.
+    let source = {
+        let mut db = store::connection().await?;
+        let handoff = pending(&mut db, id, "accepted").await?;
+        let origin = origin(&mut db, &handoff).await?;
+        let space_id = field(&handoff, "space_id");
+        check_target(
+            &mut db,
+            daemon,
+            space_id,
+            field(&handoff, "from_agent_id"),
+            origin.level,
+            &handoff["target"],
+        )
+        .await?;
+        origin_repo(&mut db, &origin.chat, space_id).await?
+    };
+    let session_id = store::id("ses");
+    let prepared = match &source {
+        Some(source) => Some(
+            session::prepare_worktree(daemon, source, &json!({}), &session_id, "branch").await?,
+        ),
+        None => None,
+    };
+    let committed = {
+        let _paths = daemon.terminal_paths.lock().await;
+        commit_accept(daemon, id, &session_id, source.as_ref(), prepared.as_ref()).await
+    };
+    match committed {
+        Ok(accepted) => {
+            hub::notify(daemon);
+            turn::launch(
+                daemon,
+                accepted.chat,
+                accepted.reservation,
+                accepted.brief,
+                accepted.trigger,
+            );
+            Ok(view(accepted.handoff))
+        }
+        Err(error) => {
+            session::discard_worktree(source.as_ref(), prepared.as_ref()).await;
+            Err(error)
         }
     }
-    let git_source = if space_id.is_empty() {
-        None
-    } else {
-        store::list(&mut tx, "source", Some(&space_id))
-            .await?
-            .into_iter()
-            .find(|source| source["kind"] == "git")
+}
+
+struct Accepted {
+    handoff: Value,
+    chat: Chat,
+    reservation: turn::Reservation,
+    brief: String,
+    trigger: String,
+}
+
+async fn commit_accept(
+    daemon: &Daemon,
+    id: &str,
+    session_id: &str,
+    source: Option<&Value>,
+    prepared: Option<&session::PreparedWorktree>,
+) -> Result<Accepted> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let mut handoff = pending(&mut tx, id, "accepted").await?;
+    let origin = origin(&mut tx, &handoff).await?;
+    let space_id = field(&handoff, "space_id").to_owned();
+    let from = field(&handoff, "from_agent_id").to_owned();
+    let target = handoff["target"].clone();
+    let checked = check_target(&mut tx, daemon, &space_id, &from, origin.level, &target).await?;
+    let mut card = display(&checked, &target);
+    let engine = checked.engine;
+    let agent = match checked.agent {
+        Some(agent) => agent,
+        None if target["new_agent"].is_object() => {
+            let mut spec = target["new_agent"].clone();
+            spec["why"] = json!(field(&handoff, "reason"));
+            crate::draft::make_agent(&mut tx, daemon, &spec).await?
+        }
+        None => workspace::ensure_engine_agent(&mut tx, daemon, engine).await?,
     };
-    let (goal_type, issue_kind, source_id) = match git_source {
-        Some(source) => ("code", "edit", field(&source, "id").to_owned()),
-        None => ("research", "read", String::new()),
-    };
-    let now = store::now();
-    let goal_id = store::id("gol");
-    let session_id = if handoff["chat_kind"] == "session" {
-        field(&handoff, "chat_external_id").to_owned()
-    } else {
-        String::new()
-    };
-    let agent_chat_agent_id = if handoff["chat_kind"] == "agent" {
-        field(&handoff, "chat_external_id").to_owned()
-    } else {
-        String::new()
-    };
-    let title = field(&handoff, "title").to_owned();
-    let brief = field(&handoff, "brief").to_owned();
-    let goal = json!({
-        "id": goal_id,
-        "space_id": space_id,
-        "session_id": session_id,
-        "agent_chat_agent_id": agent_chat_agent_id,
-        "handoff_id": id,
-        "title": title,
-        "type": goal_type,
-        "status": "running",
-        "phase": "working",
-        "blocked_reason": Value::Null,
-        "outcome": Value::Null,
-        "limits": {"minutes": 30, "tokens": 200000},
-        "used": {"minutes": 0.0, "tokens": 0},
-        "candidate": Value::Null,
-        "delivery": Value::Null,
-        "created_at": now,
-        "started_at": now,
-        "closed_at": Value::Null,
-    });
-    store::add(&mut tx, "goal", &space_id, &goal).await?;
-    let issue_id = store::id("iss");
-    let issue = json!({
-        "id": issue_id,
-        "goal_id": goal_id,
-        "space_id": space_id,
-        "key": "handoff",
-        "agent_id": agent["id"],
-        "model_id": handoff["model_id"],
-        "kind": issue_kind,
-        "title": title,
-        "brief": brief,
-        "blocked_by": [],
-        "parent_id": Value::Null,
-        "escalates": Value::Null,
-        "source_id": source_id,
-        "worktree_id": Value::Null,
-        "status": "todo",
-        "run_id": Value::Null,
-        "reason": Value::Null,
-        "attempt": 0,
-        "report": Value::Null,
-        "review_notes": [],
-        "created_at": now,
-    });
-    store::add(&mut tx, "issue", &goal_id, &issue).await?;
-    handoff["state"] = json!("accepted");
-    handoff["goal_id"] = json!(goal_id);
-    handoff["issue_id"] = json!(issue_id);
-    handoff["issue_status"] = json!("todo");
-    handoff["resolved_at"] = json!(now);
-    store::save(&mut tx, &handoff).await?;
-    if !space_id.is_empty() {
-        hub::emit(&mut tx, &format!("space:{space_id}"), "goal.created", &goal).await?;
+    card["id"] = agent["id"].clone();
+    let title: String = field(&handoff, "title").chars().take(120).collect();
+    let input = json!({"mode": if source.is_some() { "branch" } else { "none" },
+        "title": title, "lead_agent_id": agent["id"]});
+    let mut extra = json!({"handoff_id": id, "access": origin.level});
+    if let Some(model) = handoff["model_id"].as_str() {
+        extra["model"] =
+            json!({"id":model,"engine_id":engine.id(),"agent_id":agent["id"],"required":true});
     }
-    emit_issue(&mut tx, &issue, "issue.created", &issue).await?;
+    let data = session::insert_session(
+        &mut tx, &space_id, session_id, &input, source, prepared, &extra,
+    )
+    .await?;
+    let chat = Chat {
+        kind: Kind::Session,
+        data,
+    };
+    let author = if store::get(&mut tx, "agent", &from).await.is_ok() {
+        json!({"kind":"agent","agent_id":from})
+    } else {
+        json!({"kind":"user"})
+    };
+    let brief = field(&handoff, "brief").to_owned();
+    let message = chat::write_message(
+        &mut tx,
+        &chat,
+        author,
+        json!([{"type":"text","text":brief}]),
+        "completed",
+    )
+    .await?;
+    let reservation = daemon.turns.admit(&mut tx, &chat, &agent, engine).await?;
+    handoff["agent"] = card;
+    handoff["state"] = json!("accepted");
+    handoff["status"] = json!("working");
+    handoff["session_id"] = json!(session_id);
+    handoff["resolved_at"] = json!(store::now());
+    store::save(&mut tx, &handoff).await?;
     emit_handoff(&mut tx, &handoff, "handoff.updated").await?;
     tx.commit().await?;
-    hub::notify(&daemon);
-    spawn(Arc::from(daemon.clone()), goal_id);
-    Ok(json_response(StatusCode::ACCEPTED, handoff))
+    Ok(Accepted {
+        handoff,
+        chat,
+        reservation,
+        brief,
+        trigger: field(&message, "id").to_owned(),
+    })
 }
 
 async fn decline(
@@ -428,74 +687,12 @@ async fn decline(
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut handoff, _) = store::get(&mut tx, "handoff", &id).await?;
-    if handoff["state"] != "pending" {
-        return Err(Error::conflict("Only a pending handoff can be declined"));
-    }
+    let mut handoff = pending(&mut tx, &id, "declined").await?;
     handoff["state"] = json!("declined");
     handoff["resolved_at"] = json!(store::now());
     store::save(&mut tx, &handoff).await?;
     emit_handoff(&mut tx, &handoff, "handoff.updated").await?;
     tx.commit().await?;
     hub::notify(&daemon);
-    Ok(json_response(StatusCode::OK, handoff))
-}
-
-pub(super) async fn on_goal_finished(
-    tx: &mut SqliteConnection,
-    goal: &Value,
-    latest: &Value,
-) -> Result<Option<Value>> {
-    let handoff_id = field(goal, "handoff_id");
-    if handoff_id.is_empty() {
-        return Ok(None);
-    }
-    let summary = latest["issues"]
-        .as_array()
-        .and_then(|issues| issues.first())
-        .and_then(|issue| issue["report"]["summary"].as_str())
-        .unwrap_or("")
-        .trim()
-        .to_owned();
-    let (mut handoff, _) = store::get(tx, "handoff", handoff_id).await?;
-    handoff["issue_status"] = json!("done");
-    if !summary.is_empty() {
-        handoff["summary"] = json!(summary);
-    }
-    store::save(tx, &handoff).await?;
-    emit_handoff(tx, &handoff, "handoff.updated").await?;
-    let engine = field(&handoff, "engine_name");
-    let title = field(goal, "title");
-    let text = if summary.is_empty() {
-        format!("Handoff completed on {engine}: {title}")
-    } else {
-        format!("Handoff completed on {engine}: {title}\n{summary}")
-    };
-    let parts = if goal["candidate"].is_object() {
-        json!([
-            {"type":"text","text":text},
-            {"type":"card","card":"goal_result","ref":goal["id"]}
-        ])
-    } else {
-        json!([{"type":"text","text":text}])
-    };
-    Ok(Some(parts))
-}
-
-pub(super) async fn on_goal_blocked(
-    tx: &mut SqliteConnection,
-    goal: &Value,
-    reason: &str,
-) -> Result<()> {
-    let handoff_id = field(goal, "handoff_id");
-    if handoff_id.is_empty() {
-        return Ok(());
-    }
-    if let Ok((mut handoff, _)) = store::get(tx, "handoff", handoff_id).await {
-        handoff["issue_status"] = json!("blocked");
-        handoff["reason"] = json!(reason);
-        store::save(tx, &handoff).await?;
-        emit_handoff(tx, &handoff, "handoff.updated").await?;
-    }
-    Ok(())
+    Ok(json_response(StatusCode::OK, view(handoff)))
 }
