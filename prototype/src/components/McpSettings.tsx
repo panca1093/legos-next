@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
-import { FoundInHarnesses, type SourceOutcome } from './CapabilitiesSettings';
+import { FoundInHarnesses, SourceComparison, type SourceOutcome } from './CapabilitiesSettings';
 import { BTN, FOCUS } from './OnboardingV3';
 import { appliesToAgent, FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
 import { ENGINES } from '../data/initialData';
@@ -120,6 +120,7 @@ export function McpSettings({
             <h3 tabIndex={-1} ref={focusHeading} className="text-heading font-semibold">{selected.name}</h3>
           </div>
           {nativeSources.map((source) => <p key={source.id} className="text-body-sm text-[var(--warn)]">{ENGINES[source.harness].name} original detected · access may be broader</p>)}
+          <SourceComparison key={selected.id} name={selected.name} resourceId={selected.id} location={selected.source} outcomes={outcomes} />
           <nav aria-label="Connection sections" className="flex flex-wrap gap-2">
             {details.map((tab) => <button key={tab} type="button" className={detail === tab ? activeSection : BTN.ghost} aria-current={detail === tab ? 'page' : undefined}
               onClick={() => { setDetail(tab); setConfirmation(undefined); setNotice(''); }}>{tab}</button>)}

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { X, Pin, BookOpen, Brain, Plug, UserRound } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { agentAppAccess, AGENT_FILES, AGENT_NOTES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
+import { agentAppAccess, AGENT_FILES, AGENT_NOTES, HARNESS_LIMITS, HARNESS_MODELS, nativeEvidence } from '../data/agentHome';
 import { HarnessModelPicker, type HarnessChoice } from './HarnessModelPicker';
 import { AgentIcon } from './AgentIcon';
 import { CharacterCarousel } from './AgentFigure';
@@ -268,14 +268,14 @@ export function AgentSettings({
             {section === 'tools' && (
               <div className="space-y-3">
                 <label className="block max-w-xs space-y-1 text-body-sm"><span>Chat kind</span><select value={chatKind} onChange={(event) => setChatKind(event.target.value)} className={SELECT}><option>Home chat</option><option>Workspace session</option><option>Goal job</option></select></label>
-                <p className="text-body-sm text-[var(--ink-secondary)]">{chatKind} · Agent {agent.name} · Native access unknown</p>
+                <p className="text-body-sm text-[var(--ink-secondary)]">{chatKind} · Agent {agent.name}</p>
                 <p className="text-body-sm text-[var(--ink-secondary)]">Studio gateway policies restrict tool calls through Studio. Shared proxy and native harness access are independent. Runtime delivery is unverified.</p>
                 {HARNESS_LIMITS[agent.engine] && <p className="text-body-sm text-[var(--ink-secondary)]">{HARNESS_LIMITS[agent.engine]}</p>}
                 <h4 className="text-body font-semibold">Apps &amp; MCP</h4>
                 {!mcpServers.length && <p className="text-body-sm text-[var(--ink-secondary)]">No Studio connections</p>}
                 {mcpServers.map((server) => {
                   const { scope, result } = agentAppAccess(server, agent);
-                  return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.source ? ` · ${server.source}` : ''}${server.status === 'error' ? ' · Connection failed' : ''}`}>
+                  return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.source ? ` · ${server.source}` : ''}${server.status === 'error' ? ' · Connection failed' : ''} · ${nativeEvidence(server, agent)}`}>
                     {!archived && <button type="button" className={BTN.quiet} aria-label={`Manage ${server.name} in Studio`} onClick={() => studio('mcp', server.id)}>Manage in Studio</button>}
                   </Row>;
                 })}

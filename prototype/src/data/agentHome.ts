@@ -1,3 +1,4 @@
+import { ENGINES } from './initialData';
 import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
 /** Models per harness for the harness and model picker (mock). */
@@ -108,6 +109,14 @@ export const FOUND_IN_HARNESSES: FoundItem[] = [
   },
 ];
 
+/** Sample result of comparing an imported app or skill with its original since the import. */
+export type ImportChange = { original: 'unchanged' | 'changed' | 'missing' | 'moved'; studio: 'unchanged' | 'changed' };
+export const IMPORT_CHANGES: Record<string, ImportChange> = {
+  'linear-codex': { original: 'changed', studio: 'changed' },
+  'release-claude': { original: 'changed', studio: 'unchanged' },
+  'release-codex': { original: 'missing', studio: 'unchanged' },
+};
+
 /** What a harness can take at launch (checked 2026-12-17; Pi takes no session MCP, Gemini no session skills). */
 export const HARNESS_LIMITS: Partial<Record<EngineId, string>> = {
   pi: 'Pi does not take MCP servers per session',
@@ -117,6 +126,14 @@ export const HARNESS_LIMITS: Partial<Record<EngineId, string>> = {
 export function appliesToAgent(server: McpServer, agent: AgentProfile) {
   return !server.agentsOff?.includes(agent.id) &&
     (server.agentsOn?.includes(agent.id) || !server.harnesses || server.harnesses.includes(agent.engine));
+}
+
+export function nativeEvidence(server: McpServer, agent: AgentProfile) {
+  const native = FOUND_IN_HARNESSES.flatMap(({ name, sources }) => sources.map((source) => ({ ...source, name })))
+    .filter(({ harness }) => harness === agent.engine);
+  if (native.some(({ location }) => location === server.source)) return `${ENGINES[agent.engine].name} original detected · access may be broader`;
+  if (native.some(({ name }) => name.toLowerCase() === server.name.toLowerCase())) return `Possible ${ENGINES[agent.engine].name} source · same name, not verified as the original`;
+  return `No ${ENGINES[agent.engine].name} native source found`;
 }
 
 export function agentAppAccess(server: McpServer, agent: AgentProfile) {

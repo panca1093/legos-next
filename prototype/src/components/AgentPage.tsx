@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES } from '../data/agentHome';
+import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES, nativeEvidence } from '../data/agentHome';
 import { AppTile } from './ConnectorCatalog';
 import { AgentIcon } from './AgentIcon';
 import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
@@ -219,6 +219,7 @@ export function AgentPage({
                   </summary>
                   <div className={`mb-2 ml-4 space-y-1 border-l border-[var(--border-subtle)] pl-6 ${muted}`}>
                     <p>{scope} · {server.transport.toUpperCase()}</p>
+                    <p>{nativeEvidence(server, agent)}</p>
                     {available && <ul>{granted.map((tool) => <li className="break-all font-mono text-mono-sm" key={tool}>{tool}</li>)}</ul>}
                     <button type="button" className="py-1 font-medium text-[var(--accent)] hover:underline" onClick={() => onOpenSettings('mcp', { agentId: agent.id, capabilityId: server.id })}>
                       Review in Studio

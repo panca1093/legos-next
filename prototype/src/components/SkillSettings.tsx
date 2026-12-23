@@ -3,7 +3,7 @@ import { ArrowLeft, BookOpen, SquareTerminal, Plus } from 'lucide-react';
 import type { FoundItem, FoundSource } from '../data/agentHome';
 import { ENGINES } from '../data/initialData';
 import type { EngineId, PluginSkill } from '../types/studio';
-import { FoundInHarnesses, type SourceOutcome } from './CapabilitiesSettings';
+import { FoundInHarnesses, SourceComparison, type SourceOutcome } from './CapabilitiesSettings';
 import { BTN, FIELD, FOCUS } from './OnboardingV3';
 import type { SettingsViewProps } from './SettingsView';
 
@@ -112,6 +112,7 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
           <h2 tabIndex={-1} className={`text-title font-semibold ${FOCUS}`}>{selected.name}</h2>
           <p className={muted}>v{version.label}{hash && <> · <code title={hash} className="font-mono">{hash.slice(0, 12)}</code></>} · {skillKind(selected)} · {owner ? 'Private' : 'Studio library'}</p>
         </header>
+        <SourceComparison key={selected.id} name={selected.name} resourceId={selected.id} location={selected.source} outcomes={outcomes} />
         <section className={section}>
           <h3 className={heading}>Instructions and trigger</h3>
           <p className="break-words whitespace-pre-wrap text-body">{version.instructions}</p>
