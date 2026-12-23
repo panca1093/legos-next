@@ -188,9 +188,10 @@ try {
   if (!(await editor.count())) await edit(file).click();
   assert.equal(await editor.inputValue(), 'Preserve my unfinished edit.');
   await page.route('**' + files + 'SOUL.md', route => route.request().method() === 'PUT'
-    ? route.fulfill({ status: 503, json: { detail: 'Fixture save failure' } }) : route.fallback(), { times: 1 });
+    ? route.fulfill({ status: 503, json: { detail: 'Fixture save failure' } }) : route.fallback());
   await button('Save', file).click();
   await file.getByRole('alert').getByText(/Fixture save failure/).waitFor();
+  await page.unroute('**' + files + 'SOUL.md');
   assert.equal(await editor.inputValue(), 'Preserve my unfinished edit.');
   await button('Retry', file).waitFor();
   const disk = await api(files + 'SOUL.md');
