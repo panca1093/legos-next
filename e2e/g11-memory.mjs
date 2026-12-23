@@ -66,7 +66,13 @@ const workspace = page.getByRole('complementary', { name: 'Workspace inspector' 
 const agentPanel = page.getByLabel(name + ' inspector', { exact: true });
 const button = (root, name) => root.getByRole('button', { name, exact: typeof name === 'string' });
 const tab = title => page.getByRole('tab', { name: title, exact: true });
-const count = (panel, value) => panel.getByText(value + ' saved', { exact: true }).waitFor();
+const count = (panel, value) => value ? panel.getByText(value + ' saved', { exact: true }).waitFor()
+  : panel.getByText('Nothing remembered yet', { exact: true }).waitFor();
+const note = title => new RegExp('^' + title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const openMemory = async () => {
+  await tab('Files').click();
+  await button(agentPanel, /^Memory/).click();
+};
 const inspector = button(page, 'Toggle inspector');
 async function openSession(session) {
   if (await tab(session.title).count()) await tab(session.title).click();
@@ -78,10 +84,10 @@ async function openFiles() {
   await button(page, 'View organization').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button(page, 'Open ' + name).click();
-  await tab('Files').click();
+  await agentPanel.waitFor();
 }
 async function checkSource(panel, title) {
-  await button(panel, new RegExp(title)).click();
+  await button(panel, note(title)).click();
   await panel.getByText('By ' + name, { exact: true }).waitFor();
   await button(panel, 'Open source').click();
   await page.getByRole('tab', { name: source.title, exact: true, selected: true }).waitFor();
@@ -92,9 +98,11 @@ const memoryRead = (scope, id) => url => url.pathname.endsWith('/api/v1/memory')
 
 async function checkRetry(open, panel, scope, id) {
   const matches = memoryRead(scope, id);
-  await page.route(matches, route => route.fulfill({ status: 503, json: { detail: 'Fixture read failure' } }), { times: 1 });
+  // Fails every read until the alert shows: the hidden workspace panel and live refreshes read this scope too.
+  await page.route(matches, route => route.fulfill({ status: 503, json: { detail: 'Fixture read failure' } }));
   await open();
   await panel.getByRole('alert').getByText(/Could not load memory/).waitFor();
+  await page.unroute(matches);
   const delayed = Promise.withResolvers();
   const release = Promise.withResolvers();
   await page.route(matches, async route => {
@@ -107,7 +115,7 @@ async function checkRetry(open, panel, scope, id) {
   try {
     await delayed.promise;
     await panel.getByRole('status').filter({ hasText: 'Loading memory…' }).waitFor();
-    assert.equal(await panel.getByText('No memories saved').count(), 0);
+    assert.equal(await panel.getByText('Nothing remembered yet').count(), 0);
   } finally {
     release.resolve();
   }
@@ -121,15 +129,15 @@ try {
   await openSession(source);
   await button(page, 'Space memory').click();
   await count(workspace, 0);
-  await workspace.getByText('No memories saved').waitFor();
+  await workspace.getByText('Notes shared in this space show up here.').waitFor();
   await create('/sessions/' + source.id + '/messages', { text: prompt });
   const sourceTurn = await completed(source);
   await count(workspace, 1);
-  await button(workspace, new RegExp(sharedTitle)).waitFor();
-  assert.equal(await button(workspace, new RegExp(privateTitle)).count(), 0);
+  await button(workspace, note(sharedTitle)).waitFor();
+  assert.equal(await button(workspace, note(privateTitle)).count(), 0);
   const [shared] = await notes('space', space.id);
   assert.equal(shared.title, sharedTitle);
-  assert.equal(await button(workspace, unverifiedTitle).count(), 0);
+  assert.equal(await button(workspace, note(unverifiedTitle)).count(), 0);
   const [privateNote] = await notes('agent', lead.id);
   for (const note of [shared, privateNote]) {
     assert.equal(note.saved_by, 'agent:' + lead.id);
@@ -142,7 +150,7 @@ try {
   console.log('PASS AF-12 workspace reflection, receipt, live refresh, count, attribution and exact turn provenance');
 
   await openFiles();
-  await checkRetry(() => button(agentPanel, 'memory/').click(), agentPanel, 'agent', lead.id);
+  await checkRetry(openMemory, agentPanel, 'agent', lead.id);
   await checkSource(agentPanel, privateTitle);
   await openSession(recall);
   await button(page, 'Explorer').click();
@@ -165,12 +173,12 @@ try {
     await captured.promise;
     const { etag } = await api('/memory/' + shared.id);
     await api('/memory/' + shared.id, { title: 'Updated ' + sharedTitle }, 'PATCH', { 'If-Match': etag });
-    await button(workspace, new RegExp('Updated ' + sharedTitle)).waitFor();
+    await button(workspace, note('Updated ' + sharedTitle)).waitFor();
     const stale = page.waitForResponse(response => response.headers()['x-verify-legos-stale'] === '1');
     release.resolve();
     await (await stale).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await button(workspace, new RegExp('Updated ' + sharedTitle)).waitFor();
+    await button(workspace, note('Updated ' + sharedTitle)).waitFor();
   } finally {
     release.resolve();
   }
@@ -187,7 +195,7 @@ try {
   assert(!recalled.memory.included.some(note => note.note_id === privateNote.id));
   await page.getByText('No new memory notes · 1 recalled').click();
   await button(page, 'Recalled from Space Memory').click();
-  await button(workspace, new RegExp(sharedTitle)).waitFor();
+  await button(workspace, note('Updated ' + sharedTitle)).waitFor();
   await page.screenshot({ path: join(evidence, 'af12-recalled-space-memory.png') });
 
   await openSession(outside);

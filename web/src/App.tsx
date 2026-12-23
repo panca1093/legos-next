@@ -4,6 +4,7 @@ import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { AgentApps } from './components/AgentApps';
+import { AgentDocument, type AgentDocumentName, type AgentFileTab } from './components/AgentFiles';
 import { ConnectorCatalog } from './components/ConnectorCatalog';
 import { AgentInspector, AgentSettingsPanel } from './components/AgentInspector';
 import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
@@ -54,6 +55,7 @@ import { isPhone, usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
+type StudioTab = Tab | AgentFileTab;
 const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 'Terminal' } as const;
 function newSessionTab(target: SessionTarget): Extract<Tab, { kind: 'new' }> {
   return { kind: 'new', id: 'new', key: `new:${crypto.randomUUID()}`, label: 'New session', target };
@@ -249,7 +251,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [showWork, setShowWork] = useState(false);
   const [tour, setTour] = useState<{ view: typeof view; active: string; left: boolean; right: boolean }>();
   const [messages, setMessages] = useState<Message[]>([]);
-  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [tabs, setTabs] = useState<StudioTab[]>([]);
   const [active, setActive] = useState('');
   const [tabScope, setTabScope] = useState('direct');
   const deferredCloseKey = `legos.deferred-close.${JSON.stringify([node.id, node.deviceId])}`;
@@ -425,7 +427,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
-  const tab = tabs.find((item) => item.key === active);
+  const activeTab = tabs.find((item) => item.key === active);
+  const fileTab = activeTab?.kind === 'agentfile' ? activeTab : undefined;
+  const tab = activeTab?.kind === 'agentfile' ? undefined : activeTab;
   const [draftTarget, setDraftTarget] = useState<SessionTarget | null>();
   const sessionTarget = tab?.kind === 'new' ? draftTarget : undefined;
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
@@ -440,8 +444,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }, [terminalAccess, terminalAvailable]);
   const goalsRef = useRef(goals);
   goalsRef.current = goals;
-  const tabRef = useRef<Tab | undefined>(tab);
-  tabRef.current = tab;
+  const tabRef = useRef<StudioTab | undefined>(activeTab);
+  tabRef.current = activeTab;
 
   const workspaceRequest = useRef(0);
   const confirmedHistory = useRef(new Map<string, { flag: boolean; through: number }>());
@@ -526,8 +530,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => window.removeEventListener('keydown', shortcut, true);
   }, [terminalAvailable]);
 
-  const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
-  const activeConversation = origin ?? tab;
+  const origin = isCodeTab(tab) ? tabs.find((item): item is Tab => item.kind !== 'agentfile' && item.key === tab.origin) : undefined;
+  // A file tab keeps its agent's conversation, so the inspector and stream stay on that agent.
+  const fileAgent = fileTab && (agents.find(({ id }) => id === fileTab.id) ?? (profile?.agent.id === fileTab.id ? profile.agent : undefined));
+  const activeConversation = fileAgent ? agentTab(fileAgent) ?? undefined : origin ?? tab;
   const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
@@ -720,14 +726,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       worktree: { id: tree.id, repo: source?.name || 'Repository', branch: tree.branch || undefined, path: tree.path, external: tree.external },
       spaceId: space?.id, sourceId: source?.id, sessions: tree.sessions,
     }] : []))), [trees]);
-  const scopeOf = useCallback((item: Tab): string | null => {
+  const scopeOf = useCallback((item: StudioTab): string | null => {
     if (item.kind === 'terminal') return null;
     if (item.kind === 'new') return item.target.spaceId;
-    if (item.kind === 'agent') return 'direct';
+    if (item.kind === 'agent' || item.kind === 'agentfile') return 'direct';
     if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
     return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
   }, [sessions, worktrees]);
-  const activeTabScope = tab ? scopeOf(tab) : null;
+  const activeTabScope = activeTab ? scopeOf(activeTab) : null;
   useEffect(() => {
     if (activeTabScope) setTabScope(activeTabScope);
   }, [activeTabScope]);
@@ -777,7 +783,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     open(existing ?? newSessionTab(target));
   }
 
-  function open(next: Tab | null) {
+  function open(next: StudioTab | null) {
     if (!next) return;
     setActivity(false);
     if (next.kind === 'session') {
@@ -796,7 +802,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     activate(next);
   }
 
-  function activate(next: Tab) {
+  function activate(next: StudioTab) {
     const scope = scopeOf(next);
     if (scope) setTabScope(scope);
     if (next.key === active) return;
@@ -838,6 +844,13 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
     const scope = closing ? scopeOf(closing) : null;
     const next = tabs.filter((item) => item.key !== key);
+    const previous = closing?.kind === 'agentfile' && key === active
+      ? [...back].reverse().find((item) => next.some((entry) => entry.key === item)) : undefined;
+    if (previous) {
+      setTabs(next);
+      setActive(previous);
+      return;
+    }
     if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
     if (key !== active) {
       setTabs(next);
@@ -1094,7 +1107,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       openNewSession({ spaceId });
     }
   }
-  const tabLabel = (item: Tab) => {
+  const tabLabel = (item: StudioTab) => {
     if (item.kind === 'session') return sessions.find((session) => session.id === item.id)?.title || item.label;
     if (item.kind !== 'new') return item.label;
     const { spaceId, sourceId, branch, agentId } = item.target;
@@ -1238,8 +1251,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setProfile(undefined);
     if (action !== 'restore') {
       const key = agentTab(agent)?.key;
-      setTabs(items => items.filter(item => item.key !== key));
-      if (active === key) setActive('');
+      setTabs(items => items.filter(item => item.key !== key && !(item.kind === 'agentfile' && item.id === agent.id)));
+      if (active === key || fileTab?.id === agent.id) setActive('');
     }
     await loadWorkspace();
   }
@@ -1533,10 +1546,17 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {conversation && <div className="conversation" hidden={isCodeTab(tab)}>
+              {fileTab && fileAgent && <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                <div className="mx-auto max-w-3xl space-y-2">
+                  <h2 className="text-title font-semibold">{fileTab.label.split(' · ').slice(1).join(' · ')}</h2>
+                  <AgentDocument api={api} agentId={fileTab.id} name={fileTab.name} archived={Boolean(fileAgent.archived)} refresh={homeTick}
+                    onSaved={async () => { await loadWorkspace(); }} />
+                </div>
+              </div>}
+              {conversation && <div className="conversation" hidden={isCodeTab(tab) || Boolean(fileTab)}>
                 {chatThread}
               </div>}
-              {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
+              {!activeTab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget}
@@ -1573,6 +1593,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   spaces={spaces} sessions={sessions} refresh={homeTick + settingsRevision} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
                   archived={Boolean(inspectedAgent.archived)}
                   onOpenAgentSettings={(target = 'overview', trigger) => setPanel({ agent: inspectedAgent, target, trigger })}
+                  activeFile={fileTab?.name}
+                  onOpenFile={(name: AgentDocumentName, label: string) => open({ kind: 'agentfile', id: inspectedAgent.id!,
+                    key: `agentfile:${inspectedAgent.id}:${name}`, label: `${inspectedAgent.name} · ${label}`, name })}
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
                   needs={profileNeeds}
                   onReload={async () => { await loadWorkspace(); }}

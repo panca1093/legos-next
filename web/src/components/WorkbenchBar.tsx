@@ -5,6 +5,7 @@ import { Icon } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
 import { agentDisplayName, isCustomAgent, type Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
+import type { AgentFileTab } from './AgentFiles';
 import { agentTab } from './WorkspaceSidebar';
 
 export type InspectorTab = 'now' | 'explorer' | 'memory' | 'history';
@@ -12,7 +13,7 @@ export type InspectorTab = 'now' | 'explorer' | 'memory' | 'history';
 type Props = {
   agents: Schema['Agent'][];
   engines: Schema['Engine'][];
-  tabs: Tab[];
+  tabs: (Tab | AgentFileTab)[];
   active: string;
   needsSessions: ReadonlySet<string>;
   sidebarOpen: boolean;
@@ -23,12 +24,12 @@ type Props = {
   agentInspector?: (node: HTMLDivElement | null) => void;
   canBack: boolean;
   canForward: boolean;
-  label: (tab: Tab) => string;
+  label: (tab: Tab | AgentFileTab) => string;
   onInspectorTab: (tab: InspectorTab) => void;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onNavigate: (direction: 'back' | 'forward') => void;
-  onOpen: (tab: Tab | null) => void;
+  onOpen: (tab: Tab | AgentFileTab | null) => void;
   onClose: (key: string) => void;
   onNewSession?: () => void;
   onTerminal?: () => void;
@@ -99,12 +100,12 @@ export function WorkbenchBar({
                   onOpen(tabs[next]);
                   event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
                 }}>
-                {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
+                {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'agentfile' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
                     : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
                       : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}
                 <span className="truncate">{label(tab)}</span>
-                {needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
+                {tab.kind !== 'agentfile' && needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
               </button>
               <button type="button" className="tab-close" aria-label={`Close ${label(tab)}`}
                 onClick={() => onClose(tab.key)}><X size={12} aria-hidden /></button>
