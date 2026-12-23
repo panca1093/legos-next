@@ -4150,6 +4150,11 @@ export interface components {
         SkillUpdate: {
             enabled?: boolean;
             scope?: components["schemas"]["CapabilityScope"];
+            /** @description Apply only changed agent overrides and harness selection against current scope. Mutually exclusive with scope. A conflicting change to the same override or harness selection returns 409 without writing. */
+            scope_change?: {
+                before: components["schemas"]["CapabilityScope"];
+                after: components["schemas"]["CapabilityScope"];
+            };
         };
         McpServerDefinition: {
             name?: string;
@@ -5760,6 +5765,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getSkillFiles: {

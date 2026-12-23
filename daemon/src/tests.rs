@@ -7548,6 +7548,71 @@ async fn g12_sealed_secrets_never_surface() {
 }
 
 #[tokio::test]
+async fn g13_skill_scope_preserves_concurrent_exclusions_and_rejects_stale_grants() {
+    let env = server().await;
+    let dir = write_skill_dir("Grant Review", "body", &[]);
+    let original = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path()})),
+            201,
+        )
+        .await;
+    let path = "/skills/grant-review";
+    let update = |before: &Value, after: Value| {
+        Some(json!({"scope_change": {"before": before, "after": after}}))
+    };
+    let base = &original["scope"];
+    let rhea = json!({"harnesses": "all", "agents": {"rhea": "exclude"}});
+    env.call(Method::PATCH, path, Some(json!({"scope": rhea})), 200)
+        .await;
+    let kai = json!({"harnesses": "all", "agents": {"kai": "include"}});
+    let changed = env.call(Method::PATCH, path, update(base, kai), 200).await;
+    assert_eq!(
+        changed["scope"]["agents"],
+        json!({"rhea": "exclude", "kai": "include"})
+    );
+    let stale = json!({"harnesses": "all", "agents": {"rhea": "include"}});
+    env.call(Method::PATCH, path, update(base, stale), 409)
+        .await;
+    let narrowed = json!({"harnesses": ["claude"], "agents": {}});
+    let changed = env
+        .call(Method::PATCH, path, update(base, narrowed), 200)
+        .await;
+    assert_eq!(changed["scope"]["agents"]["rhea"], "exclude");
+    env.call(
+        Method::PATCH,
+        path,
+        update(base, json!({"harnesses": ["codex"], "agents": {}})),
+        409,
+    )
+    .await;
+    env.call(
+        Method::PATCH,
+        path,
+        Some(json!({"scope": base, "scope_change": {"before": base, "after": base}})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::PATCH,
+        path,
+        Some(json!({"scope_change": {"before": base}})),
+        400,
+    )
+    .await;
+    let restored = json!({"harnesses": "all", "agents": {}});
+    let changed = env
+        .call(Method::PATCH, path, update(&rhea, restored), 200)
+        .await;
+    assert_eq!(
+        changed["scope"],
+        json!({"harnesses": ["claude"], "agents": {"kai": "include"}})
+    );
+}
+
+#[tokio::test]
 async fn g12_skill_scope_private_owner_and_content_round_trip() {
     let env = server().await;
     let dir = write_skill_dir("Scoped Skill", "body", &[("references/a.md", "a")]);

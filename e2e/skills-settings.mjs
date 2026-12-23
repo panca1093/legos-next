@@ -86,6 +86,22 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   await button('Unassign', access).waitFor();
   pass('Assigned text skill retains its agent through disable and re-enable');
   await exerciseStaleSkillAssignment({ page, api, access, agent, pass });
+  const path = '/skills/imported-text-fixture';
+  const grant = skills.getByRole('combobox', { name: 'Studio grant for Rhea', exact: true });
+  await page.route('**/api/v1' + path, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await api(path, 'PATCH', { scope: { harnesses: 'all', agents: { kai: 'exclude' } } });
+    }
+    await route.continue();
+  });
+  const [saved] = await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith(path) && res.request().method() === 'PATCH'),
+    grant.selectOption('include'),
+  ]);
+  assert.equal(saved.status(), 200);
+  assert.deepEqual((await saved.json()).scope.agents, { kai: 'exclude', [agent]: 'include' });
+  await page.unroute('**/api/v1' + path);
+  pass('Changing a skill grant preserves a concurrent exclusion for another agent');
   await back();
   assert(observedPrivate);
   assert.equal(await button('Private Owner Fixture').count(), 0);

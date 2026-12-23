@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Field, Icon } from 'virtual:legos-design-system';
-import { errorText, type Client, type Page, type Schema } from '../lib/client';
+import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import { FoundInHarnesses, ScopeEditor } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
@@ -386,7 +386,16 @@ function SkillDetail({
         {!activeAgents.length && <p className={muted}>No agents available.</p>}
       </div>
       <ScopeEditor initialAgentId={initialAgentId} onViewAgent={(agent, trigger) => onViewAgent(agent, slug, trigger)} scope={skill.scope} agents={agents} disabled={!enabled}
-        onScope={async (scope) => { await api.request(path, 'PATCH', { scope }); await onChanged(); }} />
+        onScope={async (after) => {
+          const before = skill.scope ?? { harnesses: 'all', agents: {} };
+          try {
+            await api.request(path, 'PATCH', { scope_change: { before, after } } satisfies Schema['SkillUpdate']);
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) await onChanged();
+            throw error;
+          }
+          await onChanged();
+        }} />
     </section>
     <section className={section}>
       <h3 className="text-heading font-semibold">Harness delivery</h3>
