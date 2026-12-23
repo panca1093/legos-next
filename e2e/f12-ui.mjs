@@ -179,7 +179,7 @@ async function openManagedApps(page) {
   await selectSection(page, 'Apps & MCP');
   const back = namedButton(page, 'Back to Apps & MCP');
   if (await back.isVisible()) await back.click();
-  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'Studio managed', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'In Studio', exact: true }).click();
 }
 const namedButton = (within, name) => within.getByRole('button', { name, exact: true });
 const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
@@ -188,7 +188,7 @@ async function waitStatus(group, status, harness = 'Claude') {
   await harnessRow(group, harness).getByRole('status').getByText(status, { exact: true }).waitFor();
 }
 async function openAppDetail(page, name, section = 'Connection') {
-  await namedButton(page, `Review ${name}`).click();
+  await page.getByRole('button', { name: new RegExp(`^Review ${name}(,|$)`) }).click();
   if (section !== 'Connection') await namedButton(page, section).click();
 }
 async function changeHarness(group, action, cancel = false) {
@@ -358,17 +358,17 @@ try {
     if (req.url().endsWith('/api/v1/harness/found')) scans++;
     if (req.url().endsWith('/api/v1/gateway')) polls++;
   });
-  const found = page.getByRole('region', { name: 'Found in your harnesses' });
+  const found = page.getByRole('region', { name: /^On this (computer|server)$/ });
   const failure = found.getByRole('alert').filter({ hasText: 'Could not scan harnesses.' });
   const recovered = async () => {
     await failure.waitFor({ state: 'hidden' });
-    await found.getByRole('button', { name: 'Refresh scan', exact: true }).waitFor();
+    await found.getByRole('button', { name: 'Retry scan', exact: true }).waitFor({ state: 'detached' });
     await found.getByRole('status').getByText('Scanning harnesses…').waitFor({ state: 'hidden' });
   };
   const fail = async () => {
     const intact = readFileSync(claudeConfig, 'utf8');
     writeFileSync(claudeConfig, '{');
-    await namedButton(found, 'Refresh scan').click();
+    await namedButton(found, 'Scan again').click();
     await failure.waitFor();
     await found.getByText('Last successful scan:', { exact: false }).waitFor();
     return () => writeFileSync(claudeConfig, intact);
@@ -376,12 +376,12 @@ try {
   for (const [view, open] of [
     ['Apps & MCP', async () => {
       await selectSection(page, 'Apps & MCP');
-      await namedButton(page, 'Found in harnesses').click();
+      await page.getByRole('button', { name: /^On this (computer|server)$/ }).click();
     }],
     ['Skills', async () => {
       await selectSection(page, 'Skills');
       await namedButton(page, 'Add skill').click();
-      await namedButton(page, 'Discover in harnesses').click();
+      await page.getByRole('button', { name: /^Find on this/ }).click();
     }],
   ]) {
     await open();
@@ -585,7 +585,8 @@ try {
   await selectSection(page, 'Skills');
   await selectSection(proto, 'Skills');
   await exerciseSkillLibrary({ page, api, temp, pass });
-  await namedButton(page, skill.name).click();
+  const skillRow = page.getByRole('button', { name: new RegExp(`^${skill.name},`) });
+  await skillRow.click();
   const skillGroup = harnessGroup(page, skill.name);
   await changeHarness(skillGroup, 'Install in Claude');
   await waitStatus(skillGroup, 'Synced');
@@ -602,11 +603,11 @@ try {
 
   for (const target of [page, proto]) {
     await selectSection(target, 'General');
-    await target.getByRole('button', { name: /^Switch to dark$/i }).click();
+    await target.getByRole('button', { name: target === proto ? 'Dark' : 'Switch to dark', exact: true }).click();
     await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
-  await namedButton(page, skill.name).click();
+  await skillRow.click();
   await waitStatus(skillGroup, 'Synced');
   await checkChipContrast(page);
   await changeHarness(skillGroup, 'Remove from Claude');

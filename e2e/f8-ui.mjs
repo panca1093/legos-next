@@ -195,7 +195,7 @@ try {
 
   // Now confirm stdio server and test both servers
   await page.getByRole('button', { name: 'Back to Apps & MCP' }).click();
-  await page.getByRole('button', { name: 'Review Local Filesystem' }).click();
+  await page.getByRole('button', { name: /^Review Local Filesystem,/ }).click();
   await page.getByRole('button', { name: 'Review command' }).click();
   await page.getByRole('button', { name: 'Confirm command' }).click();
   await page.getByText('Confirmed stdio command').waitFor();
@@ -204,7 +204,7 @@ try {
   await page.getByText('ping_stdio').waitFor();
   assert.equal(existsSync(sentinel), true, 'confirmed stdio server should execute on Test');
   await page.getByRole('button', { name: 'Back to Apps & MCP' }).click();
-  await page.getByRole('button', { name: 'Review Grafana Telemetry' }).click();
+  await page.getByRole('button', { name: /^Review Grafana Telemetry,/ }).click();
   await testBtns.first().click();
   await page.getByText('No tools returned').waitFor();
   emptyInventory = false;
@@ -214,8 +214,10 @@ try {
 
   // Skills
   await settingsSection(page, 'Skills').click();
-  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
-  await page.getByRole('button', { name: 'Author a skill', exact: true }).click();
+  await page.getByText('Teach your agents something').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Add skill', exact: true }).count(), 0, 'empty library offers the three ways only');
+  await page.screenshot({ path: join(shots, 'f8-skills-empty-light.png') });
+  await page.getByRole('button', { name: /^Write one/ }).click();
   await page.getByLabel('Skill name').fill('Terraform Plan Diff Checker');
   await page.getByLabel('Category').selectOption('Security');
   await page.getByLabel('Trigger').fill('When infra/*.tf changes');
@@ -238,7 +240,7 @@ try {
 
   // Add a second (auto-run text) skill
   await page.getByRole('button', { name: 'Add skill', exact: true }).click();
-  await page.getByRole('button', { name: 'Author a skill', exact: true }).click();
+  await page.getByRole('button', { name: /^Write one/ }).click();
   await page.getByLabel('Skill name').fill('Go Test Coverage Guard');
   await page.getByLabel('Category').selectOption('Testing');
   await page.getByLabel('Trigger').fill('On go test runs');
@@ -270,16 +272,16 @@ try {
   await proto.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await proto.screenshot({ path: join(shots, 'f8-proto-general-light.png') });
   await settingsSection(proto, 'Apps & MCP').click();
-  await appSection(proto, 'Studio managed').click();
+  await appSection(proto, 'In Studio').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-mcp-light.png') });
   await settingsSection(proto, 'Skills').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-skills-light.png') });
   await settingsSection(proto, 'General').click();
-  await proto.getByRole('button', { name: /^Switch to dark$/i }).click();
+  await proto.getByRole('button', { name: 'Dark', exact: true }).click();
   await sleep(150);
   await proto.screenshot({ path: join(shots, 'f8-proto-general-dark.png') });
   await settingsSection(proto, 'Apps & MCP').click();
-  await appSection(proto, 'Studio managed').click();
+  await appSection(proto, 'In Studio').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-mcp-dark.png') });
   await settingsSection(proto, 'Skills').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-skills-dark.png') });

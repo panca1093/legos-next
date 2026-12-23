@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   const skills = page.getByRole('region', { name: 'Skills', exact: true });
   const button = (name, within = skills) => within.getByRole('button', { name, exact: true });
+  const way = (label) => skills.getByRole('button', { name: new RegExp('^' + label) });
   const add = () => button('Add skill').click();
   const back = () => button('Back to skills').click();
   const [{ id: agent }] = (await api('/agents')).items;
@@ -19,7 +20,7 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   });
 
   await add();
-  await button('Author a skill').click();
+  await way('Write one').click();
   await skills.getByLabel('Skill name').fill('Version Fixture');
   await skills.getByLabel('Instructions').fill('Review the first version.');
   await skills.getByLabel(/Executable content requires/).check();
@@ -68,7 +69,7 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   mkdirSync(folder);
   writeFileSync(join(folder, 'SKILL.md'), '---\nname: Imported Text Fixture\ndescription: Review only.\n---\n\nReview fixture documentation.\n');
   await add();
-  await button('Import skill folder').click();
+  await way('Import a folder').click();
   await skills.getByLabel('Absolute folder path containing SKILL.md').fill(folder);
   await button('Import skill').click();
   await skills.getByRole('heading', { name: 'Imported Text Fixture' }).waitFor();
@@ -104,11 +105,12 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   pass('Changing a skill grant preserves a concurrent exclusion for another agent');
   await back();
   assert(observedPrivate);
-  assert.equal(await button('Private Owner Fixture').count(), 0);
+  await way('Version Fixture,').waitFor();
+  assert.equal(await way('Private Owner Fixture').count(), 0);
   await page.unroute(skillList);
   await add();
-  await button('Discover in harnesses').click();
-  await skills.getByRole('region', { name: 'Found in your harnesses' }).waitFor();
+  await way('Find on this').click();
+  await skills.getByRole('region', { name: /^On this (computer|server)$/ }).waitFor();
   await back();
   pass('Settings authored and imported skills, preserved exact-hash approval on restore, reviewed history and blocked invalid installs');
   await exerciseAssignedSkillLinks({ page, api, pass });
@@ -164,7 +166,8 @@ async function exerciseAssignedSkillLinks({ page, api, pass }) {
   const waitFocused = (locator) => locator.and(page.locator(':focus')).waitFor();
   const version = (await api('/skills/version-fixture')).latest.hash;
 
-  await button(skillName, skills).click();
+  const row = skills.getByRole('button', { name: new RegExp('^' + skillName + ',') });
+  await row.click();
   await viewTools.click();
   await skill.getByText(/Shared assignment/).waitFor();
   await skill.getByText(version, { exact: true }).waitFor();
@@ -190,6 +193,6 @@ async function exerciseAssignedSkillLinks({ page, api, pass }) {
   await button('Close agent settings', panel).click();
   await button('Settings', page.getByRole('navigation', { name: 'Primary navigation' })).click();
   await button('Skills', settingsNav).click();
-  await button(skillName, skills).waitFor();
+  await row.waitFor();
   pass('Rhea’s assigned skill → Studio → Rhea restores the selected skill and keyboard focus');
 }

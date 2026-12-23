@@ -6,12 +6,16 @@ import {
   Plug,
   Settings2,
   BookOpen,
+  Blocks,
+  Laptop,
+  Plus,
 } from 'lucide-react';
 import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type Schema } from '../lib/client';
 import { AppTile } from './ConnectorSteps';
 import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
 import { FoundInHarnesses, type SourceScan } from './CapabilitiesSettings';
+import { EmptyState, SettingsLink } from './SettingsControls';
 import { SkillLibrary } from './SkillLibrary';
 import type { AppUpdate } from './AppUpdate';
 import { GeneralSettings } from './GeneralSettings';
@@ -45,6 +49,7 @@ interface SettingsViewProps {
 
 const APP_SECTIONS = ['Found in harnesses', 'Studio managed', 'Add app'] as const;
 type AppSection = (typeof APP_SECTIONS)[number];
+const APP_SECTION_ICONS = { 'Found in harnesses': Laptop, 'Studio managed': Blocks, 'Add app': Plus };
 const APP_SECTION_KEY = 'legos.settings.apps.section';
 const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
 export function SettingsView({
@@ -91,7 +96,10 @@ export function SettingsView({
     setScanStatus(status);
   }, []);
   const [sourceScan, setSourceScan] = useState<SourceScan>();
-  const [foundCount, setFoundCount] = useState<number>();
+  const remote = terminalSettings?.remote;
+  const appSectionLabels: Record<AppSection, string> = {
+    'Found in harnesses': `On this ${remote ? 'server' : 'computer'}`, 'Studio managed': 'In Studio', 'Add app': 'Add app',
+  };
   function chooseAppSection(next: AppSection) {
     setServerId(undefined);
     setAppSection(next);
@@ -271,10 +279,10 @@ export function SettingsView({
       </aside>
       <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[844px] space-y-4 px-4 py-5 md:p-8">
-        <header className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-title font-semibold">{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
+        {activeTab !== 'skills' && <header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-display font-semibold">{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
           {activeTab === 'general' && <p className="basis-full text-body-sm text-[var(--ink-muted)]">Set workspace defaults and manage this node.</p>}
-        </header>
+        </header>}
         {!loaded && !error && <p role="status" className="text-body-sm text-[var(--ink-secondary)]">Loading settings…</p>}
         {!loaded && error && <Button variant="quiet" onClick={() => { setError(''); void loadAll(); }}>Retry settings</Button>}
         {loaded && serverId && activeTab === 'mcp' && !selected &&
@@ -313,12 +321,12 @@ export function SettingsView({
           <div role="region" aria-label="Apps &amp; MCP" className="space-y-4">
             {!selected && <nav aria-label="Apps &amp; MCP sections" className="flex flex-wrap gap-2">
               {APP_SECTIONS.map((name) => {
-                const count = name === 'Found in harnesses' ? foundCount : name === 'Studio managed' ? mcpServers.length : undefined;
+                const SectionIcon = APP_SECTION_ICONS[name];
                 return (
                   <button key={name} type="button" aria-current={appSection === name ? 'page' : undefined}
                     data-ds-raw="App subsection navigation" onClick={() => chooseAppSection(name)}
-                    className="flex items-center gap-2 rounded-ds-sm px-3 py-2 text-body-sm font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)]">
-                    {name}{count !== undefined && <span aria-hidden className="text-label tabular-nums">{count}</span>}
+                    className="flex items-center gap-2 rounded-ds-sm px-3 py-2 text-body-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)]">
+                    <SectionIcon size={16} aria-hidden />{appSectionLabels[name]}
                   </button>
                 );
               })}
@@ -326,9 +334,9 @@ export function SettingsView({
             <div hidden={appSection !== 'Found in harnesses'}>
               <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={revision + foundRefresh}
                 mode={appSection === 'Found in harnesses' ? 'discovery' : selected?.provenance ? 'sources' : 'idle'}
-                connected={daemonConnection === 'connected'} onChanged={reloadCapabilities}
+                connected={daemonConnection === 'connected'} remote={remote} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
-                onCount={setFoundCount} onSources={onSources} onScan={setSourceScan} />
+                onSources={onSources} onScan={setSourceScan} />
             </div>
             {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
@@ -436,24 +444,29 @@ export function SettingsView({
                 nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)} scanStatus={scanStatus}
                 scan={sourceScan} onRefreshScan={() => setFoundRefresh((value) => value + 1)}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
-              : <ul className="space-y-2">
-                {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}
-                {mcpServers.map((server) => (
-                  <li key={server.id} className="flex flex-wrap items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
-                    <AppTile name={server.name || ''} />
-                    <div className="min-w-0 flex-1">
-                      <strong className="block break-all text-body font-semibold">{server.name}</strong>
-                      <span className="text-body-sm text-[var(--ink-secondary)]">{server.transport?.toUpperCase()} · {connectionHealth(server)} · {agents.filter((agent) => scopeGrantsAgent(server.scope, agent)).length} agents in scope</span>
-                    </div>
-                    <Button variant="quiet" size="sm" onClick={() => openServer(server.id)}>Review<span className="sr-only"> {server.name}</span></Button>
-                  </li>
-                ))}
-              </ul>)}
+              : !mcpServers.length
+                ? <EmptyState icon={Blocks} title="No apps in Studio yet" detail={`Add one from this ${remote ? 'server' : 'computer'} or choose Add app.`} />
+                : <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+                  {mcpServers.map((server) => {
+                    const count = agents.filter((agent) => scopeGrantsAgent(server.scope, agent)).length;
+                    const health = connectionHealth(server);
+                    const [state, tone] = health.startsWith('Connected') ? ['Connected', 'bg-[var(--ok)]']
+                      : health === 'Paused' ? [health, 'bg-[var(--border-strong)]']
+                        : health === 'Test failed' ? ['Needs attention', 'bg-[var(--danger)]']
+                          : [health === 'Untested' ? 'Not tested yet' : health, 'bg-[var(--warn)]'];
+                    const detail = `${state} · ${count} ${count === 1 ? 'agent' : 'agents'}`;
+                    return <li key={server.id}>
+                      <SettingsLink media={<AppTile name={server.name || ''} />} label={server.name} ariaLabel={`Review ${server.name}, ${detail}`}
+                        detail={<span className="flex items-center gap-2"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${tone}`} />{detail}</span>}
+                        onClick={() => openServer(server.id)} />
+                    </li>;
+                  })}
+                </ul>)}
           </div>
         </Activity>}
 
         {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
-          <SkillLibrary initialSkillSlug={initialSkillSlug} initialAgentId={initialAgentId}
+          <SkillLibrary remote={remote} initialSkillSlug={initialSkillSlug} initialAgentId={initialAgentId}
             onViewAgent={(agent, id, trigger) => onViewAgent(agent, { kind: 'skill', id }, trigger)} api={api} agents={agents} onAgentsChanged={onAgentsChanged}
             revision={revision} connected={daemonConnection === 'connected'} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
         </Activity>}
