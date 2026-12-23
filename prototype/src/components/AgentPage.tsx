@@ -2,19 +2,26 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Brain, ChevronRight, Search,
+  BookOpen,
+  Brain,
+  ChevronRight,
   FileText,
+  Fingerprint,
   FolderOpen,
   House,
+  ListChecks,
   MessagesSquare,
   Pin,
   Plug,
+  Search,
   Settings,
   ShieldAlert,
 } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
 import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES, nativeEvidence } from '../data/agentHome';
+import { AGENT_DOCUMENTS, type AgentDocumentName } from './AgentDocument';
 import { AppTile } from './ConnectorCatalog';
+import { Reveal } from './SettingsControls';
 import { AgentIcon } from './AgentIcon';
 import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
 import type { AgentProfile, McpServer, SessionRecord, SettingsTab, WorkspaceSpace } from '../types/studio';
@@ -46,8 +53,9 @@ export function AgentPage({
   initialTarget,
   files,
   onSaveFile,
-  inspector, sessions, spaces, onChat,
+  inspector, sessions, spaces, onChat, onOpenFile,
 }: {
+  onOpenFile?: (name: AgentDocumentName) => void;
   agent: AgentProfile;
   archived: boolean;
   onLifecycle?: (action: AgentLifecycleAction) => void;
@@ -76,6 +84,8 @@ export function AgentPage({
   const [settings, setSettings] = useState(Boolean(initialTarget));
   const [target, setTarget] = useState<AgentSettingsTarget>(initialTarget ?? 'overview');
   const [query, setQuery] = useState('');
+  const [showMemory, setShowMemory] = useState(false);
+  const notes = agent.id === 'rhea' ? AGENT_NOTES : [];
   const led = sessions.filter((chat) => chat.leadAgentId === agent.id);
   const home = led.find((chat) => chat.spaceId === 'direct');
   const chats = led.map((chat) => {
@@ -243,29 +253,28 @@ export function AgentPage({
           </>}
 
           {tab === 'files' && <>
-            <p className="break-all font-mono text-mono-sm text-[var(--ink-muted)]">~/.legos/agents/{agent.id}/</p>
-            <h3 className={heading}>Instructions</h3>
-            {(['SOUL.md', 'AGENTS.md'] as const).map((name) => (
-              <button type="button" key={name} className={row} onClick={() => openSettings(name === 'SOUL.md' ? 'soul' : 'instructions')}>
-                <FileText size={16} aria-hidden />
-                <span className="min-w-0 flex-1"><span className="block font-mono text-mono">{name}</span>
-                  <span className={muted}>{name === 'SOUL.md' ? 'Identity and role' : 'Working agreements'}</span>
-                </span>
-                <ChevronRight size={14} aria-hidden />
-              </button>
-            ))}
-            <h3 className={heading}>Skills</h3>
-            <button type="button" className={row} onClick={() => openSettings('skillFile')}>
-              <FolderOpen size={16} aria-hidden />
-              <span className="min-w-0 flex-1"><span className="block">review-checklist</span><span className={muted}>SKILL.md</span></span>
-              <ChevronRight size={14} aria-hidden />
+            {(['SOUL.md', 'AGENTS.md', 'skills/review-checklist/SKILL.md'] as const).map((name) => {
+              const Icon = name === 'SOUL.md' ? Fingerprint : name === 'AGENTS.md' ? ListChecks : BookOpen;
+              const { label, detail } = AGENT_DOCUMENTS[name];
+              return (
+                <button type="button" key={name} title={name} aria-current={inspector?.activeId === `agentfile:${agent.id}:${name}` ? 'page' : undefined}
+                  className={row} onClick={() => onOpenFile ? onOpenFile(name) : openSettings(name === 'SOUL.md' ? 'soul' : name === 'AGENTS.md' ? 'instructions' : 'skillFile')}>
+                  <Icon size={16} aria-hidden className="shrink-0" />
+                  <span className="min-w-0 flex-1"><span className="block truncate font-medium">{label}</span><span className={`block truncate ${muted}`}>{detail}</span></span>
+                </button>
+              );
+            })}
+            <button type="button" aria-expanded={showMemory} className={row} onClick={() => setShowMemory(!showMemory)}>
+              <Brain size={16} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1"><span className="block font-medium">Memory</span><span className={`block ${muted}`}>{notes.length ? `${notes.length} things it learned` : 'Nothing remembered yet'}</span></span>
+              <ChevronRight size={14} aria-hidden className={`transition-transform duration-200 ${showMemory ? 'rotate-90' : ''}`} />
             </button>
-            <div className="mt-3 border-t border-[var(--border-subtle)] pt-2">
-              <button type="button" className={row} onClick={() => openSettings('memory')}>
-                <Brain size={16} aria-hidden /><span className="flex-1">Agent memory</span>
-                <span className={muted}>{agent.id === 'rhea' ? AGENT_NOTES.length : 0} saved</span><ChevronRight size={14} aria-hidden />
-              </button>
-            </div>
+            <Reveal open={showMemory}>
+              <ul className="space-y-2 pb-2 pl-8 pr-2 pt-1">
+                {notes.map((note) => <li key={note.id}><p className="font-medium">{note.title}</p><p className={muted}>{note.body}</p></li>)}
+                <li><button type="button" className="text-label font-medium text-[var(--accent)] hover:underline" onClick={() => openSettings('memory')}>Manage memory</button></li>
+              </ul>
+            </Reveal>
           </>}
         </div>
       </aside>
