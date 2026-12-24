@@ -1338,11 +1338,13 @@ a.explorer-source:hover { background: var(--surface-3); }
 .tok-fn { color: var(--code-fn); }
 .tok-cm { color: var(--code-cm); font-style: italic; }
 .markdown :not(pre) > code { color: var(--accent); }
-.md-table { overflow-x: auto; }
+.md-table { overflow-x: auto; border-radius: var(--ds-radius-radius-sm); }
 .md-table table { border-collapse: collapse; width: 100%; font-size: var(--type-body-size); }
-.md-table th, .md-table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
-.md-table th { position: relative; color: var(--muted); font-size: var(--type-label-size); font-weight: 600; white-space: nowrap; }
+.md-table th, .md-table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
+.md-table th { position: relative; background: var(--surface-3); color: var(--muted); font-size: var(--type-label-size); font-weight: 600; white-space: nowrap; }
+.md-table tbody tr:nth-child(even) td { background: var(--surface-2); }
 .user-message .md-table :is(th, td) { border-color: var(--line-strong); }
+.user-message .md-table th { background: var(--surface-2); }
 .md-table tr:last-child td { border-bottom: 0; }
 
 .working-ring {

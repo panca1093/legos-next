@@ -101,6 +101,9 @@ try {
   assert.equal(await page.locator('.markdown pre').count(), 1);
   const outline = (selector) => page.locator(selector).evaluate((el) => getComputedStyle(el).borderTopWidth);
   assert.deepEqual([await outline('.md-table'), await outline('.md-code')], ['0px', '0px'], 'tables and code blocks have no outline');
+  const fill = (selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const [head, odd, even] = [await fill('.md-table th'), await fill('.md-table tbody tr:nth-child(1) td'), await fill('.md-table tbody tr:nth-child(2) td')];
+  assert.equal(new Set([head, odd, even]).size, 3, 'the header is filled and rows alternate');
   assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
   await page.locator('.tool-group-toggle').click();
   await page.locator('button.tool-step').first().click();
