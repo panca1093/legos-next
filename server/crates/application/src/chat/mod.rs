@@ -11,6 +11,7 @@ use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 pub mod ports;
+pub mod send;
 pub mod sessions;
 
 use ports::{Adapters, ChatStore, Neighbours, Node, Records, Transcripts};

@@ -20,6 +20,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::IdentityUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable"),
         Kind::KeychainUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable"),
         Kind::EngineUnsupported => (StatusCode::UNPROCESSABLE_ENTITY, "engine_unsupported"),
+        Kind::IdempotencyConflict => (StatusCode::CONFLICT, "idempotency_conflict"),
         Kind::AlreadyAnswered => (StatusCode::CONFLICT, "already_answered"),
         Kind::KeyRejected => (StatusCode::UNPROCESSABLE_ENTITY, "api_key_rejected"),
         Kind::Network => (StatusCode::SERVICE_UNAVAILABLE, "network_error"),
