@@ -24,7 +24,9 @@ Read each hunk's surrounding code, callers and tests. When a signature, route, e
 Every finding needs a concrete case: this input or state gives this wrong result. No case, no finding. Re-read the lines to confirm it. No style taste, no "consider".
 
 ## 4. Checks (run each one)
-- **Checks (CI):** `gh pr checks <n>` on the head SHA (CI runs fmt, clippy `--all-targets`, `cargo test`, web lint and build). No CI result: run them yourself. Fakeengine only, never real engines.
+- **Checks:** two parts, both on the head SHA.
+  - *GitHub:* `gh pr checks <n>`. `ci` must pass. No result: run `scripts/check.sh` in the review worktree. Fakeengine only, never real engines.
+  - *This computer:* GitHub does not test Keychain code or build the app. Run `scripts/check.sh server` when `daemon/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. Both leave no tracked file changed. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
 - **Spec:** read the feature's `spec-` and `plan-` files in `.agents/adr-docs/`. Every acceptance point of this phase is in the diff and has a test or other proof, nothing beyond the plan was added, and no test was weakened since the red tests. No spec (a small fix): compare with the plan. Missing or wrong behaviour is a BLOCKER.
 - **Repo rules** (`AGENTS.md`): openapi changed in the same PR; no raw `tokio::spawn`; engine env drops gh tokens; `web/` uses DS components and tokens only; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to the artifact.
 - **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match the code, or the PR says why not needed; no decision in a spec changed without the owner; `docs/v0.3.0/plan.md` row status; verify-legos `features/` entry; PR body has real Verify output.

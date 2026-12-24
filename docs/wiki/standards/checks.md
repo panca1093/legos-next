@@ -1,0 +1,57 @@
+---
+type: Standard
+title: Checks
+description: Which checks run on your computer, on a pull request and at a release, and why.
+tags: [ci, testing, release, standard]
+sources:
+  - {id: runs, resource: "GitHub Actions runs of panca1093/legos-next up to 2026-12-24"}
+generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T03:00:00+07:00"}
+---
+
+# Checks
+
+One script holds the commands: `scripts/check.sh`. Your computer and GitHub both use it, so a check is added in one place.
+
+| Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
+|---|---|---|---|
+| Server: format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
+| Keychain tests | Included on a Mac | No | Included |
+| App: lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
+| Trial build of the app | `scripts/check.sh app`, as far as your system can | No | - |
+| Real app builds and signing | No | No | Yes |
+| The app in a browser | `verify-legos` and `e2e/` | Not yet | - |
+| Real engines | Only after the owner's OK | Never | Never |
+
+## Why no macOS on a pull request
+
+GitHub often has no macOS machine free. Until 2026-12-24, 10 of 21 failed runs had that cause and no error in the code.[^runs] A check that is red for no reason teaches everyone to ignore red. A Mac runs the same tests, with the Keychain, in two to four minutes.
+
+What we give up: someone without a Mac can break Keychain code and only the release finds it. The release then stops before the app is built.
+
+## When is the trial app build needed?
+
+When `src-tauri/`, the packages of `web/`, `scripts/build-app.sh` or `release.yml` changed. To ask:
+
+```bash
+git diff --name-only --no-renames origin/main... | node scripts/ci-scope.mjs
+```
+
+`app=true` means yes. The build follows the system you work on:
+
+| Your system | What it does |
+|---|---|
+| Mac with Apple Silicon | Makes a debug app and a `.dmg` in a temporary folder, checks the signature and the version of the server inside, and deletes them |
+| Linux | Compiles the app window, without an installer. Needs the [Linux packages of Tauri](https://v2.tauri.app/start/prerequisites/). Tested with fake commands only, not yet on a real Linux |
+| Anything else | Skipped |
+
+A build that your system cannot do does not block the PR. Write in the PR what was checked and on which system; the release builds the Mac app for real. No system **starts** the app here, so a window that opens wrongly is not found.
+
+## How GitHub chooses
+
+`scripts/ci-scope.mjs` looks at the changed files. Documents run nothing. A file it does not know runs everything. The final check `ci` is red when any part failed or was cancelled; it is the only one to require in the GitHub settings.
+
+## Changing a check
+
+Change `scripts/check.sh` or the rule in `ci-scope.mjs`, and the test in `scripts/ci.test.mjs` first. The owner confirms the merge.
+
+[^runs]: Counted from the job results: "The job was not acquired by Runner of type hosted".

@@ -44,7 +44,7 @@ macOS (Apple Silicon only) and Linux (arm64 and x86_64). Linux needs glibc 2.39 
 
 **Native app (macOS, Apple Silicon).** `Legos Studio.app` bundles its own `studio` node: opening it starts the node, pairs this Mac without a code and stops the node it started when you quit (a node that was already running is reused and left alone). Install it with `curl -fsSL https://raw.githubusercontent.com/panca1093/legos-next/main/install.sh | sh -s -- --app`, which puts it in `/Applications` (or `~/Applications`) and opens it, or download `legos-studio-aarch64-apple-darwin.dmg` from the release. The app is signed ad hoc, not notarized: a downloaded `.dmg` is quarantined and macOS asks you to approve it once (System Settings, Privacy & Security, Open Anyway), while the installer path is not quarantined. `scripts/build-app.sh` builds it locally, and `e2e/app-install.sh` installs the packaged app into a temp directory and checks it.
 
-A release is cut by pushing a tag `vX.Y.Z` that matches `version` in `daemon/Cargo.toml`: the `release` workflow builds the four targets and attaches `studio-<target>.tar.gz` and `SHA256SUMS`. `daemon/scripts/package.sh <target>` builds the same tarball locally, and `e2e/studio-start.sh` installs it into an empty HOME and starts it.
+Checks: `scripts/check.sh`. A release is cut by pushing a tag `vX.Y.Z` that matches `version` in `daemon/Cargo.toml`: the `release` workflow builds the four targets and attaches `studio-<target>.tar.gz` and `SHA256SUMS`. `daemon/scripts/package.sh <target>` builds the same tarball locally, and `e2e/studio-start.sh` installs it into an empty HOME and starts it.
 
 ## Run
 
