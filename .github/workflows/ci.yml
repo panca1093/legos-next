@@ -93,6 +93,7 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             prototype/package-lock.json
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - run: python3 -m pip install --break-system-packages websockets
       - run: scripts/check.sh journeys
       - if: failure()

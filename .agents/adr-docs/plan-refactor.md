@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: planning · Started 2026-12-23 · **Row 0 is done, rows 1 and 2 have started. Nothing of the server refactor is built yet.**
+Status: planning · Started 2026-12-23 · **Rows 0 to 2 are done. Rows 3 and 4 are being built in their own pull requests.**
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -11,8 +11,8 @@ Status: planning · Started 2026-12-23 · **Row 0 is done, rows 1 and 2 have sta
 | # | Work | Plan | Needs | Kind |
 |---|---|---|---|---|
 | 0 | [PR #74](https://github.com/panca1093/legos-next/pull/74) and [PR #77](https://github.com/panca1093/legos-next/pull/77) | In those PRs | | Merged 2026-12-24 |
-| 1 | Finish the document move (version folders are gone, small rest open) | [plan-work-records.md](plan-work-records.md) | 0 | Docs |
-| 2 | Safety net, CI and clean-up | [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) | 0 | Refactor |
+| 1 | Finish the document move. **Done 2026-12-24** | [plan-work-records.md](plan-work-records.md) | 0 | Docs |
+| 2 | Safety net, CI and clean-up. **Done 2026-12-24** | [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) | 0 | Refactor |
 | 3 | Updates that show up and reopen | [plan-update-reopen.md](plan-update-reopen.md) | 0 | Repair |
 | 4 | Server: workspace, shared base, memory moved | [plan-server-architecture.md](plan-server-architecture.md) phases 1 to 3 | 2 | Refactor |
 | | **Stop: the owner looks at the new structure** | | | |
