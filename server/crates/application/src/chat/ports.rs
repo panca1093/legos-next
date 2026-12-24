@@ -69,10 +69,6 @@ pub trait Records: Send {
     fn new_permission_id(&self) -> String;
     /// The stored form of the time this many seconds from now.
     fn later(&self, seconds: i64) -> String;
-    fn add_permission(
-        &mut self,
-        permission: &Permission,
-    ) -> impl Future<Output = Result<()>> + Send;
     fn save_permission(
         &mut self,
         permission: &Permission,

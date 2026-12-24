@@ -85,24 +85,6 @@ pub trait Host: Send + Sync {
     ) -> impl Future<Output = Result<()>> + Send;
 }
 
-async fn insert(
-    db: &mut SqliteConnection,
-    kind: &str,
-    parent: &str,
-    id: &str,
-    data: &(impl serde::Serialize + Sync),
-) -> Result<()> {
-    sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, ?, ?, ?)")
-        .bind(id)
-        .bind(kind)
-        .bind(parent)
-        .bind(serde_json::to_string(data).map_err(internal)?)
-        .execute(db)
-        .await
-        .map_err(internal)?;
-    Ok(())
-}
-
 fn session_record(data: String) -> Result<SessionRecord> {
     let value: Value = parse(&data)?;
     Ok(SessionRecord {
@@ -220,7 +202,7 @@ where
                 data[key] = value.clone();
             }
         }
-        insert(
+        put(
             self.conn(),
             "session",
             &session.space_id,
@@ -284,7 +266,7 @@ where
                 data[key] = source[key].clone();
             }
         }
-        insert(self.conn(), "session", space, id, &data).await?;
+        put(self.conn(), "session", space, id, &data).await?;
         let rows: Vec<String> =
             sqlx::query_scalar("SELECT data FROM messages WHERE chat_id=? AND seq<=? ORDER BY seq")
                 .bind(from)
@@ -358,7 +340,7 @@ where
             }
             PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree) => tree,
         };
-        insert(self.conn(), "worktree", source, &new.id, new).await?;
+        put(self.conn(), "worktree", source, &new.id, new).await?;
         Ok((new.id.clone(), new.source_id.clone()))
     }
 
@@ -374,20 +356,10 @@ where
         time(seconds)
     }
 
-    async fn add_permission(&mut self, permission: &Permission) -> Result<()> {
-        let record = PermissionRecord::from(permission);
-        put(
-            self.conn(),
-            "permission",
-            &permission.session_id,
-            &permission.id,
-            &record,
-        )
-        .await
-    }
-
     async fn save_permission(&mut self, permission: &Permission) -> Result<()> {
-        self.add_permission(permission).await
+        let (chat, id) = (&permission.session_id, &permission.id);
+        let record = PermissionRecord::from(permission);
+        put(self.conn(), "permission", chat, id, &record).await
     }
 
     async fn permission(&mut self, id: &str) -> Result<Permission> {

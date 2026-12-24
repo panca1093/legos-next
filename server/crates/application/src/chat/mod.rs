@@ -205,7 +205,7 @@ impl<A: Adapters> Chats<A> {
             expires_at: tx.later(ANSWER_SECONDS),
             rule,
         };
-        tx.add_permission(&permission).await?;
+        tx.save_permission(&permission).await?;
         for topic in ["needs".into(), format!("session:{}", chat.id)] {
             tx.publish(&Event::PermissionRequested {
                 topic,
