@@ -5259,6 +5259,7 @@ mod shared_base;
 mod skill_library;
 mod sources;
 mod spaces;
+mod takeover;
 mod terminal;
 mod turn;
 mod usage;
