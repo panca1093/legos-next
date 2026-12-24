@@ -45,6 +45,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Onboarding](./onboarding.md) covers `studio doctor`, local pairing, onboarding wizard, and implicit engine agent creation.
 - [Sessions and chat](./sessions-and-chat.md) covers creating sessions, warm multi-turn chat, engine/model picker, and MCP handoff.
 - [Goals and board](./goals-and-board.md) covers proposing/running goals, budget caps, transient retry recovery, and Board views.
+- [Spaces, repositories and terminals](./spaces-and-terminals.md) covers agents and spaces, sources and worktrees, and the terminal rules.
 - [App updates](./app-updates.md) covers the floating `UpdateCard`, per-version dismiss, Settings `UpdateRow`, and error states.
 - [Engine install](./engine-install.md) covers `POST /engines/{id}/prepare`, `engine.prepare` node events, managed installs under `~/.legos/engines`, checksum refusal, and `studio doctor` Node checks.
 - [Engine sign-in](./engine-sign-in.md) covers the login check, PTY sign-in (paste code, device code, browser only), "Use a different account", cancel and timeout.

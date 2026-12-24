@@ -32,7 +32,7 @@ function used(text) {
 }
 
 // Only these start `git` or `gh` that sign in to a forge; the terminal builds its environment from nothing.
-const MAY_USE_TOKENS = ['infrastructure/src/exec.rs', 'infrastructure/src/pty.rs', 'infrastructure/src/connections/skill_files.rs', 'legacy/src/http/workspace.rs'].map((file) => `server/crates/${file}`);
+const MAY_USE_TOKENS = ['infrastructure/src/exec.rs', 'infrastructure/src/pty.rs', 'infrastructure/src/connections/skill_files.rs', 'infrastructure/src/spaces/git.rs'].map((file) => `server/crates/${file}`);
 
 const problems = [];
 for (const layer of LAYERS) {

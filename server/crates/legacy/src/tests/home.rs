@@ -1081,11 +1081,10 @@ async fn g10_guarded_clone_via_http_and_size_limit() {
         !stored_remote.contains("tok_secret123"),
         "token leaked in remote_url: {stored_remote}"
     );
-    assert!(
-        std::path::Path::new(source["path"].as_str().unwrap())
-            .join("hello.txt")
-            .is_file()
-    );
+    let cloned = std::path::Path::new(source["path"].as_str().unwrap());
+    assert!(cloned.join("hello.txt").is_file());
+    let config = std::fs::read_to_string(cloned.join(".git/config")).unwrap();
+    assert!(!config.contains("tok_secret123"), "{config}");
 
     // Size limit enforcement removes partial directory.
     let tiny_dest = tmp.path().join("tiny");

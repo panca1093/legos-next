@@ -15,6 +15,11 @@ pub enum Kind {
     EngineUnsupported,
     KeyRejected,
     Network,
+    OutsideSpace,
+    Unprocessable,
+    FileUnavailable,
+    UnsupportedPreview,
+    ShuttingDown,
     ConfirmationRequired,
     Internal,
 }

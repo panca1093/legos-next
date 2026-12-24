@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::{Extension, extract::Request, middleware::Next, response::Response as AxumResponse};
 use domain::security::STREAM;
 use infrastructure::security::is_paired;
@@ -64,8 +64,7 @@ pub fn notify(daemon: &Daemon) {
     daemon.changed.send_replace(());
 }
 
-#[derive(Clone)]
-pub struct TicketQuery(pub String);
+pub use api::http::{TicketQuery, close};
 
 pub async fn redact_stream_query(mut req: Request, next: Next) -> AxumResponse {
     let path = req.uri().path();
@@ -131,17 +130,6 @@ async fn send(socket: &mut WebSocket, frame: Value) -> bool {
     )
     .await
     .is_ok_and(|result| result.is_ok())
-}
-
-pub async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
-    let _ = tokio::time::timeout(
-        Duration::from_millis(250),
-        socket.send(Message::Close(Some(CloseFrame {
-            code,
-            reason: reason.into(),
-        }))),
-    )
-    .await;
 }
 
 fn valid_topic(topic: &str) -> bool {

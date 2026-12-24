@@ -7,6 +7,7 @@ pub mod memory;
 pub mod ops;
 pub mod ports;
 pub mod security;
+pub mod spaces;
 
 use domain::{Error, Kind, Result};
 

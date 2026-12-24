@@ -163,6 +163,7 @@ dependencies = [
  "laravel-rust",
  "serde",
  "serde_json",
+ "tokio",
  "url",
 ]
 
@@ -1788,6 +1789,7 @@ dependencies = [
  "application",
  "axum",
  "base64 0.22.1",
+ "cap-primitives",
  "chrono",
  "domain",
  "futures-util",
@@ -2662,7 +2664,6 @@ dependencies = [
  "application",
  "axum",
  "base64 0.22.1",
- "cap-primitives",
  "chrono",
  "domain",
  "futures-util",

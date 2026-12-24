@@ -22,6 +22,11 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::EngineUnsupported => (StatusCode::UNPROCESSABLE_ENTITY, "engine_unsupported"),
         Kind::KeyRejected => (StatusCode::UNPROCESSABLE_ENTITY, "api_key_rejected"),
         Kind::Network => (StatusCode::SERVICE_UNAVAILABLE, "network_error"),
+        Kind::OutsideSpace => (StatusCode::UNPROCESSABLE_ENTITY, "outside_space"),
+        Kind::Unprocessable => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),
+        Kind::FileUnavailable => (StatusCode::UNPROCESSABLE_ENTITY, "file_unavailable"),
+        Kind::UnsupportedPreview => (StatusCode::UNPROCESSABLE_ENTITY, "unsupported_preview"),
+        Kind::ShuttingDown => (StatusCode::SERVICE_UNAVAILABLE, "shutting_down"),
         Kind::ConfirmationRequired => (StatusCode::CONFLICT, "confirmation_required"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }

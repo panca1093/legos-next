@@ -10,3 +10,4 @@ pub mod http;
 pub mod memory;
 pub mod ops;
 pub mod security;
+pub mod spaces;

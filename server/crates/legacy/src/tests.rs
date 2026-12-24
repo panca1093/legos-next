@@ -259,6 +259,9 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::engines::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::spaces::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
                     app.singleton(async |app| {
                         let daemon = app.resolve::<Daemon>().await?;
@@ -5241,6 +5244,8 @@ mod pairing_request;
 mod security;
 mod shared_base;
 mod skill_library;
+mod sources;
+mod spaces;
 mod terminal;
 mod usage;
 

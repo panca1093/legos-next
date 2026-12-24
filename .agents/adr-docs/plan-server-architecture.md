@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -17,7 +17,8 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight are
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
 - [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings, without finding what a harness has) is built; see [results](#phase-4-connections-settings). Left: that part, then PR 2 (delivery)
-- [ ] Phase 4, areas 6 to 8
+- [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [ ] Phase 4, areas 7 and 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -215,6 +216,26 @@ What a client can see:
 - Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`. `scripts/check-layers.mjs` names the new places of the files that may hand on tokens; the rule is the same.
 - **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
 - **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but does not miss one, except when saving breaks off at the commit itself. The old test of this passes with the new code.
+
+### Phase 4: spaces
+
+| What | Where it is now |
+|---|---|
+| Agents, spaces, sources, worktrees, terminals and their rules | `domain/src/spaces.rs` |
+| Use cases and the interfaces | `application/src/spaces/` |
+| Records and SQL, git and clone, worktree files and diff, the running shells | `infrastructure/src/spaces/` |
+| The 31 routes, with the terminal socket behind the interface `View` | `api/src/spaces.rs`, `api/src/spaces/stream.rs` |
+| What chat and work answer, `/engines/{id}/test`, `/spaces/{id}/tree`, and the old names that other code calls | `legacy/src/spaces.rs`, `legacy/src/http/workspace.rs` |
+
+- **Moved as they were:** git, the queue for worktree commands, clone, new repository, hiding credentials, listing folders, reading files and diffs, and the running shells. **Rewritten:** agents, spaces, their links and managers, attaching and detaching, when a worktree may go, and when a terminal may open.
+- **Answers and events are the stored record, unchanged.** This differs from the other areas, which answer only the fields of the contract: a change here would have been a change of behaviour. Each model carries its record, and only the fields a use case changed are written.
+- Fields of any type that are stored today (`icon`, `description`, `color`, `skills`, the budget) are still stored as sent. A wrong type is not refused.
+- `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner decided this on 2026-12-24.
+- `TicketQuery` and `close` of the socket moved from `legacy/src/hub.rs` to `api/src/http.rs`.
+- The level names of chat access stand in `api/src/spaces.rs` and in `legacy/src/access.rs`; `chat` takes over its own.
+- Tests of behaviour: 33, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`; the 31 written on the old code pass unchanged except one added import, and two more came from the independent review. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
 
 ### Independent review of the four areas
 

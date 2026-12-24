@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::{Error, Result, body, json_response, snapshot};
-use crate::{Daemon, hub, security, store, term};
+use crate::{Daemon, hub, security, spaces, store};
 
 pub fn public_routes(route: &mut Router) {
     route.get("/health", health);
@@ -118,7 +118,7 @@ pub async fn apply_terminal_setting(
 ) -> Result<Value> {
     config.terminal.enabled = enabled;
     if !enabled {
-        term::record_closed(daemon, daemon.terminals.revoke(None, 4010)).await?;
+        spaces::record_closed(daemon.terminals.revoke(None, 4010)).await?;
     }
     let data = json!({"terminal":config.terminal});
     let mut db = store::connection().await?;

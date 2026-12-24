@@ -160,11 +160,6 @@ pub async fn insert(tx: &mut SqliteConnection, draft: Draft) -> Result<Note> {
     application::memory::insert(&mut Session::within(tx, ActivityLog), draft).await
 }
 
-/// Removes a note in a transaction of the old code.
-pub async fn remove(tx: &mut SqliteConnection, id: &str) -> Result<()> {
-    application::memory::remove(&mut Session::within(tx, ActivityLog), id).await
-}
-
 fn caller<'a>(scope: &'a mcp::Scope, plan_mode: Result<bool>) -> Caller<'a> {
     Caller {
         agent: &scope.agent,

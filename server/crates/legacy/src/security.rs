@@ -5,19 +5,20 @@ use std::sync::Arc;
 use application::ports::Changes;
 use application::security::ports::{Adapters, Closing, Node};
 use application::security::{self, Security, authenticate};
+use application::spaces::ports::Shells;
 use axum::http::HeaderMap;
+use domain::Result;
 use domain::security::{Device, PairCode};
-use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::security::{OsRandom, SqliteDevices};
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 
 use crate::{
-    Daemon, http,
+    Daemon,
     hub::{ActivityLog, Running},
     node::Config,
-    term,
+    spaces,
 };
 
 #[cfg(test)]
@@ -32,14 +33,6 @@ impl Adapters for Legacy {
     type Devices = SqliteDevices;
     type Random = OsRandom;
     type Node = Running;
-}
-
-fn failed(error: http::Error) -> Error {
-    match error.1 {
-        "not_found" => Error::not_found(),
-        "invalid_transition" => Error::new(domain::Kind::InvalidTransition, error.2),
-        _ => Error::internal(),
-    }
 }
 
 impl Node for Running {
@@ -62,7 +55,7 @@ impl Node for Running {
     }
 
     fn check_terminal(&self, id: &str) -> Result<()> {
-        self.0.terminals.check(id).map_err(failed)
+        self.0.terminals.check(id)
     }
 
     async fn close_terminals(&self, device: &str, why: Closing) -> Result<()> {
@@ -72,7 +65,7 @@ impl Node for Running {
         };
         let closed = self.0.terminals.revoke(Some(device), code);
         self.notify();
-        term::record_closed(&self.0, closed).await.map_err(failed)
+        spaces::record_closed(closed).await
     }
 }
 
