@@ -11,6 +11,21 @@ pub async fn connection() -> Result<PoolConnection<Sqlite>> {
     pool.acquire().await.map_err(internal)
 }
 
+/// A new id such as `mem_01J...`.
+pub fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", ulid::Ulid::new())
+}
+
+/// A time this many seconds from now, as it is stored.
+pub fn time(offset_seconds: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(offset_seconds))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub fn now() -> String {
+    time(0)
+}
+
 pub(crate) fn internal<E>(_: E) -> Error {
     Error::internal()
 }
@@ -38,22 +53,32 @@ pub struct SqliteDatabase<A> {
     pub activity: A,
 }
 
+impl<A: Clone> SqliteDatabase<A> {
+    async fn start(&self, sql: &'static str) -> Result<OwnSession<A>> {
+        let pool = db::default_connection_for::<Sqlite>()
+            .map_err(internal)?
+            .native_pool()
+            .await
+            .map_err(internal)?;
+        let conn = pool.begin_with(sql).await.map_err(internal)?;
+        Ok(Session {
+            conn,
+            activity: self.activity.clone(),
+        })
+    }
+}
+
 pub type OwnSession<A> = Session<sqlx::Transaction<'static, Sqlite>, A>;
 
 impl<A: Clone + Send + Sync + 'static> Database for SqliteDatabase<A> {
     type Tx = OwnSession<A>;
 
     async fn begin(&self) -> Result<Self::Tx> {
-        let pool = db::default_connection_for::<Sqlite>()
-            .map_err(internal)?
-            .native_pool()
-            .await
-            .map_err(internal)?;
-        let conn = pool.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
-        Ok(Session {
-            conn,
-            activity: self.activity.clone(),
-        })
+        self.start("BEGIN IMMEDIATE").await
+    }
+
+    async fn read(&self) -> Result<Self::Tx> {
+        self.start("BEGIN").await
     }
 }
 

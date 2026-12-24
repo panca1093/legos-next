@@ -5,6 +5,8 @@ pub enum Kind {
     NotFound,
     InvalidTransition,
     Engine,
+    Forbidden,
+    PreconditionFailed,
     Internal,
 }
 

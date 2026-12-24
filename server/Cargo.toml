@@ -8,6 +8,10 @@ edition = "2024"
 
 [workspace.dependencies]
 axum = { version = "0.8", features = ["ws"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "now"] }
+libsqlite3-sys = "0.40"
+sqlite-vec = "=0.1.9"
+ulid = "1"
 laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["database-sqlite"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 tempfile = "3"

@@ -381,7 +381,7 @@ async fn g11_memory_fakeengine_outcomes_and_goal_gates() {
             let (mut data, _) = store::get(&mut db, "goal", &goal).await.unwrap();
             data["status"] = json!("done");
             store::save(&mut db, &data).await.unwrap();
-            crate::memory::settle(&env.daemon, &goal, true).await;
+            crate::memory::of(&env.daemon).settle(&goal, true).await;
         })
         .await;
     let settled = memory_items(&env, &private_query).await;

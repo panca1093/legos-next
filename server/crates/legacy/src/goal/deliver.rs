@@ -82,7 +82,7 @@ async fn claim(daemon: &Daemon, id: &str, publishing: bool) -> Result<(Value, bo
     tx.commit().await?;
     hub::notify(daemon);
     if !candidate {
-        crate::memory::settle(daemon, id, true).await;
+        crate::memory::of(daemon).settle(id, true).await;
     }
     Ok((after, !candidate))
 }

@@ -1779,15 +1779,20 @@ name = "infrastructure"
 version = "0.5.2"
 dependencies = [
  "application",
+ "chrono",
  "domain",
  "laravel-rust",
+ "libsqlite3-sys",
  "ort",
  "reqwest",
+ "serde",
  "serde_json",
  "sha2",
+ "sqlite-vec",
  "tempfile",
  "tokenizers",
  "tokio",
+ "ulid",
 ]
 
 [[package]]
@@ -2650,14 +2655,12 @@ dependencies = [
  "keyring",
  "laravel-rust",
  "libc",
- "libsqlite3-sys",
  "qrcode",
  "reqwest",
  "ring",
  "serde",
  "serde_json",
  "sha2",
- "sqlite-vec",
  "tempfile",
  "tokio",
  "tokio-tungstenite",

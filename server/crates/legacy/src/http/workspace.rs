@@ -862,13 +862,13 @@ async fn delete_agent(
     }
     identity::folder(&daemon.config.data, &id)?;
     update_archived_manager_links(&mut tx, &id, false).await?;
-    let notes: Vec<(i64, String)> =
-        sqlx::query_as("SELECT rowid,data FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
+    let notes: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
             .bind(format!("agent:{id}"))
             .fetch_all(&mut *tx)
             .await?;
-    for (row, note) in notes {
-        crate::memory::remove(&mut tx, row, &store::parse(&note)?).await?;
+    for note in notes {
+        crate::memory::remove(&mut tx, &note).await?;
     }
     sqlx::query(
         "DELETE FROM entities WHERE id = ?1 OR (kind='instruction_proposal' AND parent=?1)",

@@ -13,6 +13,8 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::InvalidTransition => (StatusCode::CONFLICT, "invalid_transition"),
         Kind::Engine => (StatusCode::BAD_GATEWAY, "engine_error"),
         Kind::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        Kind::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }
 

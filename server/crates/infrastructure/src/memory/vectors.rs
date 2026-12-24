@@ -1,3 +1,11 @@
+//! The vector index of saved notes (`sqlite-vec`).
+
+use domain::Result;
+use laravel::db::sqlx::{self, SqliteConnection};
+use serde_json::json;
+
+use crate::db::internal;
+
 pub fn register() {
     // Same trick as Go's vec.Auto(): sqlite3_auto_extension makes every connection sqlx opens load vec0, now and on pool growth.
     unsafe {
@@ -14,13 +22,6 @@ pub fn register() {
     }
 }
 
-use laravel::db::sqlx::{self, SqliteConnection};
-use serde_json::{Value, json};
-
-use crate::http::Result;
-
-pub const TOP_K: usize = 8;
-
 fn blob(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
@@ -33,12 +34,22 @@ pub async fn index(
     v: &[f32],
 ) -> Result<()> {
     unindex(db, rowid).await?;
+    insert(db, rowid, scope_key, blob(v)).await
+}
+
+async fn insert(
+    db: &mut SqliteConnection,
+    rowid: i64,
+    scope_key: &str,
+    vector: Vec<u8>,
+) -> Result<()> {
     sqlx::query("INSERT INTO memory_vec(note_id, scope_key, embedding) VALUES (?, ?, ?)")
         .bind(rowid)
         .bind(scope_key)
-        .bind(blob(v))
+        .bind(vector)
         .execute(db)
-        .await?;
+        .await
+        .map_err(internal)?;
     Ok(())
 }
 
@@ -46,7 +57,8 @@ pub async fn unindex(db: &mut SqliteConnection, rowid: i64) -> Result<()> {
     sqlx::query("DELETE FROM memory_vec WHERE note_id = ?")
         .bind(rowid)
         .execute(db)
-        .await?;
+        .await
+        .map_err(internal)?;
     Ok(())
 }
 
@@ -55,33 +67,29 @@ pub async fn move_scope(db: &mut SqliteConnection, rowid: i64, scope: &str) -> R
         sqlx::query_scalar("SELECT embedding FROM memory_vec WHERE note_id = ?")
             .bind(rowid)
             .fetch_optional(&mut *db)
-            .await?;
+            .await
+            .map_err(internal)?;
     if let Some(vector) = vector {
         unindex(db, rowid).await?;
-        sqlx::query("INSERT INTO memory_vec(note_id, scope_key, embedding) VALUES (?, ?, ?)")
-            .bind(rowid)
-            .bind(scope)
-            .bind(vector)
-            .execute(&mut *db)
-            .await?;
+        insert(db, rowid, scope, vector).await?;
     }
     Ok(())
 }
 
-// Pinned saved notes in scope first, then up to k (max TOP_K) nearest saved notes; no query vector degrades to pinned only.
+// Pinned saved notes in scope first, then up to `k` nearest saved notes; no query vector degrades to pinned only.
 // Every returned note has its uses incremented without a version bump, so a retrieval never stales an ETag.
-pub async fn retrieve(
+pub(super) async fn retrieve(
     db: &mut SqliteConnection,
     scopes: &[String],
     query: Option<&[f32]>,
     k: usize,
-) -> Result<Vec<Value>> {
-    let k = k.clamp(1, TOP_K);
+) -> Result<Vec<String>> {
     let scopes_json = json!(scopes).to_string();
     let mut notes: Vec<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE kind = 'memory' AND json_extract(data, '$.state') = 'saved' AND parent IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.pinned') = 1 ORDER BY id")
         .bind(&scopes_json)
         .fetch_all(&mut *db)
-        .await?;
+        .await
+        .map_err(internal)?;
     if let Some(query) = query {
         let mut hits = vec![];
         for scope in scopes {
@@ -97,10 +105,11 @@ pub async fn retrieve(
             )
             .bind(blob(query))
             .bind(scope)
-            .bind(TOP_K as i64)
+            .bind(application::memory::TOP_K as i64)
             .bind(scope)
             .fetch_all(&mut *db)
-            .await?;
+            .await
+            .map_err(internal)?;
             hits.extend(
                 hits_in_scope
                     .into_iter()
@@ -117,7 +126,8 @@ pub async fn retrieve(
                 .bind(rowid)
                 .bind(scope)
                 .fetch_optional(&mut *db)
-                .await?;
+                .await
+                .map_err(internal)?;
             if let Some(row) = row.filter(|row| notes.iter().all(|seen| seen.0 != row.0)) {
                 notes.push(row);
                 picked += 1;
@@ -128,10 +138,8 @@ pub async fn retrieve(
         sqlx::query("UPDATE entities SET data = json_set(data, '$.uses', coalesce(json_extract(data, '$.uses'), 0) + 1) WHERE id = ?")
             .bind(id)
             .execute(&mut *db)
-            .await?;
+            .await
+            .map_err(internal)?;
     }
-    notes
-        .iter()
-        .map(|(_, data)| Ok(serde_json::from_str(data)?))
-        .collect()
+    Ok(notes.into_iter().map(|(_, data)| data).collect())
 }

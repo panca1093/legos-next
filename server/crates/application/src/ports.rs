@@ -9,6 +9,9 @@ pub trait Database: Send + Sync {
 
     /// A transaction that holds the write lock from its start.
     fn begin(&self) -> impl Future<Output = Result<Self::Tx>> + Send;
+
+    /// A transaction that reads one snapshot and does not block writers.
+    fn read(&self) -> impl Future<Output = Result<Self::Tx>> + Send;
 }
 
 /// Dropped without `commit`, everything in it is undone.

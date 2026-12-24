@@ -1,3 +1,7 @@
+use crate::hub::ActivityLog;
+use application::memory::current_goal;
+use domain::memory::{Draft, Evidence};
+use infrastructure::db::Session;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -467,22 +471,14 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
             insert_packet(&mut tx, &packet).await?;
             update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
             for note in &notes {
-                let saved = memory::insert(
-                    &mut tx,
-                    &memory::Input {
-                        scope_key: &target_scope,
-                        title: field(note, "title"),
-                        body: field(note, "body"),
-                        by: "you",
-                        pinned: note["pinned"] == true,
-                        goal: None,
-                        source: None,
-                        evidence: None,
-                        review: false,
-                    },
-                )
-                .await?;
-                index_notes.push(field(&saved, "id").to_owned());
+                let mut draft = Draft::new(
+                    &target_scope,
+                    field(note, "title"),
+                    field(note, "body"),
+                    "you",
+                )?;
+                draft.pinned = note["pinned"] == true;
+                index_notes.push(memory::insert(&mut tx, draft).await?.id);
             }
             packet = update_packet(&mut tx, &packet_id, "completed", |p| {
                 p["completed_by"] = json!("you");
@@ -558,7 +554,7 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     tx.commit().await?;
     hub::notify(&daemon);
     for note_id in index_notes {
-        memory::index(&daemon.embedder, &note_id).await;
+        memory::of(&daemon).index(&note_id).await;
     }
     if spawn_goal {
         goal::spawn(Arc::from(daemon.clone()), goal_id.to_owned());
@@ -1185,26 +1181,25 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             for note in &notes {
                 let shared = target_scope.starts_with("space:");
                 let goal = if shared {
-                    memory::current_goal(&mut tx, &goal_id).await?
+                    current_goal(&mut Session::within(&mut tx, ActivityLog), &goal_id).await?
                 } else {
                     None
                 };
-                let saved = memory::insert(
-                    &mut tx,
-                    &memory::Input {
-                        scope_key: &target_scope,
-                        title: field(note, "title"),
-                        body: field(note, "body"),
-                        by: &by,
-                        pinned: note["pinned"] == true,
-                        goal,
-                        source: turn.as_deref().map(|turn| memory::source(scope, turn)),
-                        evidence: shared.then(|| json!({"kind":"unverified","reference":format!("Memory note {}", field(note, "id"))})),
-                        review: shared,
-                    },
-                )
-                .await?;
-                created_notes.push(field(&saved, "id").to_owned());
+                let mut draft = Draft::new(
+                    &target_scope,
+                    field(note, "title"),
+                    field(note, "body"),
+                    &by,
+                )?;
+                draft.pinned = note["pinned"] == true;
+                draft.goal = goal;
+                draft.source = turn.as_deref().map(|turn| memory::source(scope, turn));
+                draft.evidence = shared.then(|| Evidence {
+                    kind: "unverified".into(),
+                    reference: format!("Memory note {}", field(note, "id")),
+                });
+                draft.review = shared;
+                created_notes.push(memory::insert(&mut tx, draft).await?.id);
             }
             update_packet(&mut tx, &packet_id, "completed", |p| {
                 p["completed_by"] = json!(by);
@@ -1213,7 +1208,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             tx.commit().await?;
             hub::notify(daemon);
             for note_id in &created_notes {
-                memory::index(&daemon.embedder, note_id).await;
+                memory::of(daemon).index(note_id).await;
             }
             Ok(json!({
                 "packet_id": packet_id,

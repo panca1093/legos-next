@@ -36,7 +36,7 @@ struct Active {
     engine: String,
     stop: watch::Sender<bool>,
     waiting: bool,
-    memory: Option<Arc<crate::memory::Turn>>,
+    memory: Option<Arc<application::memory::Turn>>,
 }
 pub struct Reservation {
     active: Arc<Mutex<HashMap<Key, Active>>>,
@@ -195,7 +195,7 @@ impl Turns {
         if working { "working" } else { "idle" }
     }
 
-    pub fn memory(&self, chat: &str, agent: &str) -> Option<Arc<crate::memory::Turn>> {
+    pub fn memory(&self, chat: &str, agent: &str) -> Option<Arc<application::memory::Turn>> {
         self.active
             .lock()
             .ok()?
@@ -204,7 +204,7 @@ impl Turns {
             .clone()
     }
 
-    fn set_memory(&self, chat: &str, agent: &str, turn: Option<Arc<crate::memory::Turn>>) {
+    fn set_memory(&self, chat: &str, agent: &str, turn: Option<Arc<application::memory::Turn>>) {
         if let Ok(mut active) = self.active.lock()
             && let Some(item) = active.get_mut(&(chat.to_owned(), agent.to_owned()))
         {
@@ -983,7 +983,7 @@ async fn compose_prompt(
     } else if !memory_tools {
         "unavailable"
     } else {
-        static_preamble.push_str(crate::memory::REFLECTION);
+        static_preamble.push_str(domain::memory::REFLECTION);
         "none"
     };
     let preamble_hash = crate::http::device::hash(&static_preamble);
@@ -1014,19 +1014,21 @@ async fn compose_prompt(
     if leads {
         prompt.push_str(&crate::goal::handoff::outcomes(&mut db, chat.id()).await?);
     }
-    let (notes, retrieval) = crate::memory::recall(
-        daemon,
-        field(agent, "id"),
-        chat.space(),
-        task,
-        crate::vecmem::TOP_K,
-    )
-    .await
-    .unwrap_or_else(|error| {
-        eprintln!("memory recall failed: {error}");
-        (vec![], "unavailable")
-    });
-    let (memory, included) = crate::memory::prompt_block(&notes);
+    let (notes, retrieval) = crate::memory::of(daemon)
+        .recall(
+            field(agent, "id"),
+            chat.space(),
+            task,
+            application::memory::TOP_K,
+        )
+        .await
+        .map(|found| (found.notes, found.retrieval))
+        .unwrap_or_else(|error| {
+            eprintln!("memory recall failed: {error}");
+            (vec![], "unavailable")
+        });
+    let (memory, included) = domain::memory::prompt_block(&notes);
+    let included = api::memory::included(&included);
     prompt.push_str(&memory);
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
@@ -1380,7 +1382,7 @@ async fn prompt(
     daemon.turns.set_memory(
         chat.id(),
         &reservation.agent,
-        Some(Arc::new(crate::memory::Turn::new(
+        Some(Arc::new(application::memory::Turn::new(
             field(msg, "id"),
             trigger,
         ))),

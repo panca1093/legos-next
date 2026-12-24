@@ -241,10 +241,15 @@ sys.exit(proc.wait())
                 })
                 .with_services(move |app| {
                     let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
+                    let changed = watch::channel(()).0;
+                    let embedder = crate::embed::Embedder::new(
+                        app_config.data.join("models/multilingual-e5-small"),
+                    );
+                    app.instance(crate::memory::cases(embedder.clone(), changed.clone()));
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
-                        changed: watch::channel(()).0,
+                        changed,
                         pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
                         local_pairing_attempts: std::sync::Mutex::new((
                             std::time::Instant::now(),
@@ -254,9 +259,7 @@ sys.exit(proc.wait())
                         peers: Default::default(),
                         mcp: Default::default(),
                         drivers: Default::default(),
-                        embedder: crate::embed::Embedder::new(
-                            app_config.data.join("models/multilingual-e5-small"),
-                        ),
+                        embedder,
                         settings: tokio::sync::Mutex::new(app_config),
                         usage: Default::default(),
                         terminals: Default::default(),

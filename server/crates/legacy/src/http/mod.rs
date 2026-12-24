@@ -5,10 +5,10 @@ pub mod session;
 pub mod workspace;
 pub mod worktree;
 
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use domain::Kind;
 use laravel::http::{IntoResponse, Response};
-use laravel::prelude::{Json, Request};
+use laravel::prelude::Request;
 use serde_json::{Value, json};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -111,26 +111,14 @@ impl IntoResponse for Error {
     }
 }
 
+pub use api::http::{etag, json_response, put_header, query, snapshot};
+
 pub fn body(req: &Request) -> Result<Value> {
-    let data: Value = req
-        .json()
-        .map_err(|_| Error::invalid("Expected a JSON object"))?;
-    if !data.is_object() {
-        return Err(Error::invalid("Expected a JSON object"));
-    }
-    Ok(data)
+    Ok(api::http::body(req)?)
 }
 
 pub fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
-    data[key]
-        .as_str()
-        .map(str::trim)
-        .filter(|v| !v.is_empty() && v.chars().count() <= max)
-        .ok_or_else(|| Error::invalid(format!("{key} must contain 1–{max} characters")))
-}
-
-pub fn etag(version: i64) -> String {
-    format!("\"{version}\"")
+    Ok(api::http::required(data, key, max)?)
 }
 
 pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
@@ -148,28 +136,6 @@ pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn put_header(res: &mut Response, name: &'static str, value: String) {
-    if let Ok(value) = HeaderValue::from_str(&value) {
-        res.headers_mut().insert(name, value);
-    }
-}
-
-pub fn json_response(status: StatusCode, data: Value) -> Response {
-    if status == StatusCode::NO_CONTENT {
-        return status.into_response();
-    }
-    (status, Json(data)).into_response()
-}
-
-pub fn snapshot(data: Value, head: i64, version: Option<i64>) -> Response {
-    let mut res = json_response(StatusCode::OK, data);
-    put_header(&mut res, "x-event-seq", head.to_string());
-    if let Some(version) = version {
-        put_header(&mut res, "etag", etag(version));
-    }
-    res
-}
-
 pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
     let get_number = |key, default| {
         query(req, key).map_or(Ok(default), |v| {
@@ -185,9 +151,4 @@ pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
         return Err(Error::invalid("Invalid after_seq, limit or latest"));
     }
     Ok((after, limit, latest == "true"))
-}
-
-pub fn query(req: &Request, key: &str) -> Option<String> {
-    url::form_urlencoded::parse(req.uri().query()?.as_bytes())
-        .find_map(|(name, value)| (name == key).then(|| value.into_owned()))
 }

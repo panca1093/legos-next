@@ -112,18 +112,7 @@ pub async fn migrate(config: &Config) -> Result<()> {
     Ok(())
 }
 
-pub fn id(prefix: &str) -> String {
-    format!("{prefix}_{}", ulid::Ulid::new())
-}
-
-pub fn now() -> String {
-    time(0)
-}
-
-pub fn time(offset_seconds: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::seconds(offset_seconds))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
+pub use infrastructure::db::{new_id as id, now, time};
 
 pub fn parse(data: &str) -> Result<Value> {
     Ok(serde_json::from_str(data)?)
@@ -176,9 +165,7 @@ pub async fn save(db: &mut SqliteConnection, data: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn field<'a>(data: &'a Value, key: &str) -> &'a str {
-    data[key].as_str().unwrap_or_default()
-}
+pub use api::http::field;
 
 pub fn items(items: Vec<Value>) -> Value {
     json!({"items":items,"next_cursor":null})

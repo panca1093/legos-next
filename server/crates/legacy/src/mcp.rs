@@ -170,7 +170,7 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             let mut tools = tools.clone();
             let mut db = store::connection().await?;
             if crate::memory::memory_on(&mut db, &scope.agent).await {
-                tools.extend(crate::memory::tools());
+                tools.extend(api::memory::tools());
             }
             json!({"tools":tools})
         }
@@ -656,7 +656,7 @@ pub(crate) async fn select(
     };
     legos_tools.push(http::identity::tool());
     if crate::memory::memory_on(db, agent).await {
-        legos_tools.extend(crate::memory::tools());
+        legos_tools.extend(api::memory::tools());
     }
     let mut legos_item = json!({
         "kind": "legos", "name": "legos", "origin": "builtin", "delivery": legos.0,

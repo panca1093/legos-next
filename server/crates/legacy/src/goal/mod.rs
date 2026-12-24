@@ -251,7 +251,7 @@ pub(super) async fn update_goal(
     tx.commit().await?;
     hub::notify(daemon);
     if let Some(end @ ("done" | "discarded")) = to {
-        crate::memory::settle(daemon, id, end == "done").await;
+        crate::memory::of(daemon).settle(id, end == "done").await;
     }
     Ok(goal)
 }

@@ -39,7 +39,7 @@ mod term;
 mod tests;
 mod turn;
 mod usage;
-mod vecmem;
+use infrastructure::memory::vectors as vecmem;
 mod web;
 
 use std::collections::HashMap;
@@ -208,7 +208,13 @@ pub async fn run() -> anyhow::Result<()> {
     vecmem::register();
     let embedder = embed::Embedder::new(config.data.join("models/multilingual-e5-small"));
     let serve_embedder = embedder.clone();
-    embedder.on_ready(Box::new(|embedder| Box::pin(memory::reindex(embedder))));
+    embedder.on_ready(Box::new(|embedder| {
+        Box::pin(async move {
+            memory::cases(embedder, watch::channel(()).0)
+                .reindex()
+                .await
+        })
+    }));
     let app = Application::configure()
         // An empty one: the framework would read `.env` of the folder studio was started in.
         .replace_env(laravel::config::Env::default())
@@ -218,10 +224,12 @@ pub async fn run() -> anyhow::Result<()> {
             config.app.base_path = db_path.clone();
         })
         .with_services(move |app| {
+            let changed = watch::channel(()).0;
+            app.instance(memory::cases(embedder.clone(), changed.clone()));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
-                changed: watch::channel(()).0,
+                changed,
                 pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
                 local_pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
                 turns: Default::default(),
