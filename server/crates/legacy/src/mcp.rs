@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use application::connections::ports::{Adapters, Node, Upstreams};
 use application::connections::{Connections, New, SignIns};
-use domain::connections::Scope as Grants;
 use domain::connections::servers::{Provenance, Server};
+use domain::connections::{HarnessState, Scope as Grants};
 use infrastructure::connections::record::{self, Record};
 use infrastructure::connections::{
     ComposioService, HarnessConfigs, NodeSecrets, composio, secrets, skill_files::SkillLibrary,
@@ -24,7 +24,7 @@ use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     harness,
-    http::{self, Error, Result, body, json_response, snapshot},
+    http::{self, Error, Result, json_response},
     hub,
     hub::{ActivityLog, Running},
     mcp_gateway,
@@ -109,10 +109,7 @@ pub async fn callback(
 }
 
 pub fn routes(route: &mut Router) {
-    route.get("/gateway", gateway_status);
     route.get("/agents/{agent_id}/capabilities", agent_capabilities);
-    route.put("/skills/{slug}/install/{harness}", sync_skill);
-    route.put("/skills/{slug}/sync/{harness}", sync_skill);
     api::connections::routes::<Legacy>(route);
 }
 
@@ -987,53 +984,36 @@ pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str>
     }
 }
 
-fn sync_error(error: anyhow::Error) -> Error {
-    Error::conflict(error.to_string())
-}
-
-fn harness_state(
-    name: &str,
-    enabled: bool,
-    available: bool,
-    current: impl FnOnce() -> anyhow::Result<bool>,
-) -> Value {
-    let status = if !harness::supported(name) {
-        "unsupported"
-    } else if !enabled {
-        "off"
-    } else {
-        match current() {
-            Ok(false) => "drift",
-            Ok(true) if available => "synced",
-            Ok(true) | Err(_) => "unavailable",
-        }
-    };
-    json!({"harness":name,"enabled":enabled,"status":status})
-}
-
+// What the capability report asks about installs; it moves with delivery.
 fn server_install_state(
     daemon: &Daemon,
     home: &anyhow::Result<PathBuf>,
     server: &Value,
     name: &str,
 ) -> Value {
+    let name = harness::HARNESSES
+        .into_iter()
+        .find(|known| *known == name)
+        .unwrap_or_default();
     if harness::supported(name) && server["harness_sync"][name] == false {
         return json!({"harness":name,"enabled":false,"status":"drift"});
     }
-    harness_state(
+    json!(HarnessState::of(
         name,
+        harness::supported(name),
         server["harness_sync"][name].is_string(),
         gateway_revision(server, name).is_some(),
         || {
             harness::server_status(
-                home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                home.as_ref().ok()?,
                 name,
                 field(server, "id"),
                 daemon.config.port,
                 &daemon.config.data,
             )
+            .ok()
         },
-    )
+    ))
 }
 
 async fn skill_install_states(
@@ -1054,117 +1034,15 @@ async fn skill_install_states(
     Ok(harness::HARNESSES
         .into_iter()
         .map(|name| {
-            harness_state(name, on.iter().any(|h| h == name), enabled, || {
-                harness::skill_status(
-                    home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
-                    name,
-                    slug,
-                    &source,
-                )
-            })
+            json!(HarnessState::of(
+                name,
+                harness::supported(name),
+                on.iter().any(|h| h == name),
+                enabled,
+                || harness::skill_status(home.as_ref().ok()?, name, slug, &source).ok(),
+            ))
         })
         .collect())
-}
-
-async fn gateway_status(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let home = harness::default_home();
-    let mut servers = serde_json::Map::new();
-    for server in store::list(&mut tx, "mcp_server", None).await? {
-        let id = field(&server, "id");
-        let states =
-            harness::HARNESSES.map(|name| server_install_state(&daemon, &home, &server, name));
-        servers.insert(id.into(), json!(states));
-    }
-    let mut skills = serde_json::Map::new();
-    let versions: Vec<(String, String)> = sqlx::query_as(
-        "SELECT slug,hash FROM skill_versions WHERE seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug)"
-    ).fetch_all(&mut *tx).await?;
-    for (slug, hash) in versions {
-        let states = skill_install_states(&daemon, &mut tx, &home, &slug, &hash).await?;
-        skills.insert(slug, json!(states));
-    }
-    Ok(snapshot(
-        json!({"servers":servers,"skills":skills}),
-        seq,
-        None,
-    ))
-}
-
-fn sync_input(req: &Request, name: &str) -> Result<bool> {
-    if !harness::supported(name) {
-        return Err(Error::conflict("This harness is not supported yet"));
-    }
-    body(req)?["enabled"]
-        .as_bool()
-        .ok_or_else(|| Error::invalid("enabled must be a boolean"))
-}
-
-async fn sync_skill(
-    daemon: Inject<Daemon>,
-    Params((slug, name)): Params<(String, String)>,
-    req: Request,
-) -> Result<Response> {
-    let enabled = sync_input(&req, &name)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (hash, trust): (String, String) = sqlx::query_as(
-        "SELECT hash,trust FROM skill_versions WHERE slug=? ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(&slug)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(Error::not_found)?;
-    if enabled && (trust != "text" || !crate::skills::skill_enabled(&mut tx, &slug).await?) {
-        return Err(Error::conflict(
-            "Only enabled text skills can be installed into harnesses",
-        ));
-    }
-    let source = daemon.config.data.join("skills").join(&slug).join(hash);
-    let home = harness::default_home().map_err(sync_error)?;
-    let peers: Vec<String> = sqlx::query_scalar(
-        "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=?1 AND harness!=?2
-             UNION SELECT harness FROM skill_harness_sync WHERE slug=?1 AND harness!=?2",
-    )
-    .bind(&slug)
-    .bind(&name)
-    .fetch_all(&mut *tx)
-    .await?;
-    let shared = peers
-        .iter()
-        .any(|peer| harness::shares_skill_dir(&name, peer));
-    let owned = harness::ledger_get(&mut tx, "skill", &slug, &name)
-        .await
-        .map_err(sync_error)?;
-    if enabled || !shared {
-        harness::sync_skill(
-            &home,
-            &name,
-            &slug,
-            enabled.then_some(source.as_path()),
-            owned.as_ref().map(harness::WriteGuard::Ledger),
-        )
-        .map_err(sync_error)?;
-    }
-    if enabled {
-        let next = harness::owned_skill(&home, &name, &slug, &source).map_err(sync_error)?;
-        harness::ledger_put(&mut tx, "skill", &slug, &name, &next)
-            .await
-            .map_err(sync_error)?;
-    } else {
-        harness::ledger_drop(&mut tx, "skill", &slug, &name)
-            .await
-            .map_err(sync_error)?;
-    }
-    sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
-        .bind(&slug)
-        .bind(&name)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[derive(Default)]

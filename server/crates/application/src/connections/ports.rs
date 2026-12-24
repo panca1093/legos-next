@@ -61,6 +61,14 @@ pub trait Ledger: Send {
         id: &str,
         harness: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// Where a skill is installed, also by versions that kept no ledger.
+    fn skill_harnesses(&mut self, slug: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
+    /// Forgets the old record of an install, which the ledger replaces.
+    fn forget_old_skill(
+        &mut self,
+        slug: &str,
+        harness: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// Secrets at rest. `bound_to` must be the same to open one again.
@@ -82,6 +90,21 @@ pub trait HarnessFiles: Send + Sync {
     ) -> Result<Option<Owned>>;
     fn new_revision(&self) -> String;
     fn remove_skill(&self, harness: &str, slug: &str, owned: Option<&Owned>) -> Result<()>;
+    /// The harnesses that Studio can write to, in the order they are listed.
+    fn writable(&self) -> &'static [&'static str];
+    /// Harnesses that read the same skills folder.
+    fn shares_skills(&self, a: &str, b: &str) -> bool;
+    /// Copies a version of a skill into the harness, or takes it out, and returns what was written.
+    fn write_skill(
+        &self,
+        harness: &str,
+        slug: &str,
+        hash: Option<&str>,
+        owned: Option<&Owned>,
+    ) -> Result<()>;
+    fn written_skill(&self, harness: &str, slug: &str, hash: &str) -> Result<Owned>;
+    fn server_is_current(&self, harness: &str, id: &str) -> Option<bool>;
+    fn skill_is_current(&self, harness: &str, slug: &str, hash: &str) -> Option<bool>;
 }
 
 /// What the address and headers of a server may look like, and whether it answers.

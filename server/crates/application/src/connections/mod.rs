@@ -10,11 +10,13 @@ use domain::connections::servers::{
 use domain::connections::{Scope, conflict, invalid};
 
 mod catalog;
+mod installs;
 pub mod ports;
 mod sign_in;
 mod skills;
 
 pub use catalog::Add;
+pub use installs::Gateway;
 pub use sign_in::{SignIns, Started};
 pub use skills::{Access, Files, Import, SkillPolicy};
 

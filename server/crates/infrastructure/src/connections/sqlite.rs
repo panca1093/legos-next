@@ -115,6 +115,27 @@ where
     async fn forget(&mut self, kind: &str, id: &str, harness: &str) -> Result<()> {
         forget(self.conn(), kind, id, harness).await
     }
+
+    async fn skill_harnesses(&mut self, slug: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=?1
+             UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
+        )
+        .bind(slug)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)
+    }
+
+    async fn forget_old_skill(&mut self, slug: &str, harness: &str) -> Result<()> {
+        sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
+            .bind(slug)
+            .bind(harness)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
 }
 
 pub async fn owned(

@@ -31,6 +31,42 @@ pub struct Owned {
     pub hash: String,
 }
 
+/// How Studio's entry in one harness stands.
+#[derive(Debug, Clone, Serialize)]
+pub struct HarnessState {
+    pub harness: &'static str,
+    pub enabled: bool,
+    pub status: &'static str,
+}
+
+impl HarnessState {
+    /// `current` asks the harness whether the entry is as Studio wrote it; `None` when it cannot tell.
+    pub fn of(
+        harness: &'static str,
+        supported: bool,
+        enabled: bool,
+        available: bool,
+        current: impl FnOnce() -> Option<bool>,
+    ) -> Self {
+        let status = if !supported {
+            "unsupported"
+        } else if !enabled {
+            "off"
+        } else {
+            match current() {
+                Some(false) => "drift",
+                Some(true) if available => "synced",
+                Some(true) | None => "unavailable",
+            }
+        };
+        Self {
+            harness,
+            enabled,
+            status,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Harnesses {
     All,

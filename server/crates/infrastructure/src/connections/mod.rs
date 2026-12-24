@@ -72,15 +72,51 @@ impl HarnessFiles for HarnessConfigs {
     }
 
     fn remove_skill(&self, name: &str, slug: &str, owned: Option<&Owned>) -> Result<()> {
+        self.write_skill(name, slug, None, owned)
+    }
+
+    fn writable(&self) -> &'static [&'static str] {
+        &harness::HARNESSES
+    }
+
+    fn shares_skills(&self, a: &str, b: &str) -> bool {
+        harness::shares_skill_dir(a, b)
+    }
+
+    fn write_skill(
+        &self,
+        name: &str,
+        slug: &str,
+        hash: Option<&str>,
+        owned: Option<&Owned>,
+    ) -> Result<()> {
         let home = harness::default_home().map_err(conflict)?;
+        let source = hash.map(|hash| self.data.join("skills").join(slug).join(hash));
         harness::sync_skill(
             &home,
             name,
             slug,
-            None,
+            source.as_deref(),
             owned.map(harness::WriteGuard::Ledger),
         )
         .map_err(conflict)
+    }
+
+    fn written_skill(&self, name: &str, slug: &str, hash: &str) -> Result<Owned> {
+        let home = harness::default_home().map_err(conflict)?;
+        let source = self.data.join("skills").join(slug).join(hash);
+        harness::owned_skill(&home, name, slug, &source).map_err(conflict)
+    }
+
+    fn server_is_current(&self, name: &str, id: &str) -> Option<bool> {
+        let home = harness::default_home().ok()?;
+        harness::server_status(&home, name, id, self.port, &self.data).ok()
+    }
+
+    fn skill_is_current(&self, name: &str, slug: &str, hash: &str) -> Option<bool> {
+        let home = harness::default_home().ok()?;
+        let source = self.data.join("skills").join(slug).join(hash);
+        harness::skill_status(&home, name, slug, &source).ok()
     }
 }
 

@@ -1669,6 +1669,13 @@ async fn the_catalog_and_composio_without_a_key() {
         [&made["id"], &json!("needs_sign_in"), &json!(true)]
     );
 
+    let quiet = add(&env, json!({"catalog_id":"sentry"})).await;
+    assert_eq!(
+        quiet["scope"],
+        json!({"harnesses":[],"agents":{}}),
+        "a catalog app is for no agent unless one is named"
+    );
+
     let bad = |detail: &str| says(400, "validation_failed", detail);
     let key = "/composio/key";
     for value in ["  ".to_owned(), "x".repeat(513)] {

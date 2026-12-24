@@ -126,6 +126,9 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/mcp-servers/{id}/test", test::<A>);
     route.put("/mcp-servers/{id}/install/{harness}", install::<A>);
     route.put("/mcp-servers/{id}/sync/{harness}", install::<A>);
+    route.put("/skills/{slug}/install/{harness}", install_skill::<A>);
+    route.put("/skills/{slug}/sync/{harness}", install_skill::<A>);
+    route.get("/gateway", gateway::<A>);
 }
 
 async fn servers<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
@@ -198,21 +201,45 @@ async fn delete<A: Adapters>(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// Whether an install is asked for, of a harness that Studio can write to.
+fn wanted<A: Adapters>(
+    connections: &Connections<A>,
+    harness: &str,
+    req: &Request,
+) -> std::result::Result<bool, ApiError> {
+    if !connections.harness.supports(harness) {
+        return Err(
+            Error::new(Kind::InvalidTransition, "This harness is not supported yet").into(),
+        );
+    }
+    Ok(body(req)?["enabled"]
+        .as_bool()
+        .ok_or_else(|| Error::new(Kind::Validation, "enabled must be a boolean"))?)
+}
+
 async fn install<A: Adapters>(
     connections: Inject<Connections<A>>,
     Params((id, harness)): Params<(String, String)>,
     req: Request,
 ) -> Answer {
-    if !connections.harness.supports(&harness) {
-        return Err(
-            Error::new(Kind::InvalidTransition, "This harness is not supported yet").into(),
-        );
-    }
-    let enabled = body(&req)?["enabled"]
-        .as_bool()
-        .ok_or_else(|| Error::new(Kind::Validation, "enabled must be a boolean"))?;
+    let enabled = wanted(&connections, &harness, &req)?;
     connections.install(&id, &harness, enabled).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn install_skill<A: Adapters>(
+    connections: Inject<Connections<A>>,
+    Params((slug, harness)): Params<(String, String)>,
+    req: Request,
+) -> Answer {
+    let enabled = wanted(&connections, &harness, &req)?;
+    connections.install_skill(&slug, &harness, enabled).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn gateway<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
+    let (gateway, head) = connections.gateway().await?;
+    Ok(snapshot(json!(gateway), head, None))
 }
 
 async fn create<A: Adapters>(connections: Inject<Connections<A>>, req: Request) -> Answer {
