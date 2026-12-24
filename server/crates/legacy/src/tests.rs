@@ -277,6 +277,7 @@ sys.exit(proc.wait())
                             daemon.config.data.clone(),
                             daemon.config.port,
                         ))
+                    });
                     app.singleton(async |app| {
                         Ok(crate::chat_area::cases(app.resolve::<Daemon>().await?))
                     });
@@ -5238,8 +5239,8 @@ mod access;
 mod agents;
 mod api_contract;
 mod askmode;
-mod connections;
 mod chat;
+mod connections;
 mod cutover;
 mod engine_files;
 mod external_history;

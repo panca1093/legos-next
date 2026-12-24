@@ -3,8 +3,8 @@ mod access;
 mod agents;
 mod attachments;
 mod chat;
-#[cfg(test)]
 mod chat_area;
+#[cfg(test)]
 mod composio;
 mod draft;
 mod engines;

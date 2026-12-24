@@ -1,8 +1,8 @@
 //! Use cases, and the interfaces they call outward through.
 
 pub mod agents;
-pub mod connections;
 pub mod chat;
+pub mod connections;
 pub mod engines;
 pub mod memory;
 pub mod ops;

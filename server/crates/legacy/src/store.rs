@@ -112,7 +112,9 @@ pub async fn migrate(config: &Config) -> Result<()> {
     Ok(())
 }
 
-pub use infrastructure::db::{new_id as id, now, time};
+#[cfg(test)]
+pub use infrastructure::db::time;
+pub use infrastructure::db::{new_id as id, now};
 
 pub fn parse(data: &str) -> Result<Value> {
     Ok(serde_json::from_str(data)?)
