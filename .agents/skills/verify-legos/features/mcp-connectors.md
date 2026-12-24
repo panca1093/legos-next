@@ -67,7 +67,7 @@ These fixtures establish Studio behavior. They cannot establish that a real engi
 - **Comparison, checks 3 and 9** — run `cargo test --locked --manifest-path server/Cargo.toml harness::tests::comparison -- --test-threads=1`. Both sides are classified for a server and a skill, across restart. Repeated copies and failed moves keep the first baseline. A skill import that stopped before its baseline recovers on the next copy. Legacy imports stay unknown. A symlinked skill folder is a read-only source and is never reported missing (`harness::tests::symlinked_skill`).
 - **Scan cost** — run `cargo test --locked --manifest-path server/Cargo.toml harness::tests::discovery_scan_cost -- --test-threads=1 --nocapture`. It prints first and repeated scan times for 0, 15 and 500 sources.
 - **Browser** — the G12 journey compares the agent view, inspector and Studio, then edits the original, the Studio copy and both, deletes the source, breaks the config and recovers. It also moves a skill while another harness is unreadable and checks that the moved row leaves the list. The F12 journey checks a 10 second idle window, manual retry and reconnect in both views.
-- Run journeys one at a time per checkout. Vite refuses a second server for the same project. Separate worktrees can run side by side.
+- Journeys can run side by side: each starts its own node and ports. `scripts/check.sh journeys` runs three at a time.
 
 ### Combined run · 2026-12-23
 
