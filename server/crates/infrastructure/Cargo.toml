@@ -8,7 +8,6 @@ anyhow = "1"
 base64 = "0.22"
 application = { path = "../application" }
 cap-primitives = "4.0"
-base64 = "0.22"
 domain = { path = "../domain" }
 chrono = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }

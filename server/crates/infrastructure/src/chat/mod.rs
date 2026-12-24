@@ -9,8 +9,9 @@ pub mod runs;
 mod sqlite;
 pub mod worktrees;
 
-pub use sqlite::Host;
+pub use sqlite::{Host, repository_of};
 
+use domain::chat::Repo;
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
 use serde_json::Value;
@@ -18,6 +19,15 @@ use serde_json::Value;
 /// The text of a field, empty when it is missing or not text.
 fn field<'a>(data: &'a Value, key: &str) -> &'a str {
     data[key].as_str().unwrap_or("")
+}
+
+/// The repository of a stored source.
+pub fn repo(source: &Value) -> Repo {
+    Repo {
+        id: field(source, "id").into(),
+        path: field(source, "path").into(),
+        base_branch: field(source, "base_branch").into(),
+    }
 }
 
 /// The level a stored chat says for itself.

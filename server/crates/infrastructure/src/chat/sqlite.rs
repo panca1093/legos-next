@@ -4,6 +4,7 @@ use std::future::Future;
 use std::ops::DerefMut;
 
 use application::chat::ports::{Neighbours, Records};
+use application::spaces::space as spaces;
 use domain::chat::{
     ChatInfo, ChatKind, Event, NewSession, Permission, PreparedWorktree, Repo, Rule, RunFilter,
     SessionChanges, SessionRecord, StoredRule, Summary, fork_keeps,
@@ -17,8 +18,9 @@ use super::field;
 use super::record::{PermissionRecord, RuleRecord};
 use super::runs::run_view;
 use crate::db::{Session, all, internal, new_id, one, put, remove, time};
-use crate::events::Stored;
+use crate::events::{Activity, Stored};
 use crate::ops::run_at;
+use crate::spaces::git::worktree_live;
 
 /// Chats, goals and engines of agents, in code that has not moved.
 pub trait Host: Send + Sync {
@@ -44,38 +46,6 @@ pub trait Host: Send + Sync {
         db: &mut SqliteConnection,
         chat: &ChatInfo,
     ) -> impl Future<Output = Result<String>> + Send;
-    fn space_lead(
-        &self,
-        db: &mut SqliteConnection,
-        space: &str,
-    ) -> impl Future<Output = Result<String>> + Send;
-    fn ensure_can_lead(
-        &self,
-        db: &mut SqliteConnection,
-        agent: &str,
-    ) -> impl Future<Output = Result<()>> + Send;
-    fn join_space(
-        &self,
-        db: &mut SqliteConnection,
-        space: &str,
-        agent: &str,
-    ) -> impl Future<Output = Result<Vec<String>>> + Send;
-    fn repository(
-        &self,
-        db: &mut SqliteConnection,
-        space: &str,
-        source: &str,
-    ) -> impl Future<Output = Result<Repo>> + Send;
-    fn worktree_live(
-        &self,
-        db: &mut SqliteConnection,
-        id: &str,
-    ) -> impl Future<Output = bool> + Send;
-    fn worktree_usable(
-        &self,
-        db: &mut SqliteConnection,
-        id: &str,
-    ) -> impl Future<Output = Result<bool>> + Send;
     fn card(
         &self,
         db: &mut SqliteConnection,
@@ -96,8 +66,49 @@ fn session_record(data: String) -> Result<SessionRecord> {
     })
 }
 
+/// The stored record of a repository attached to this space.
+pub async fn repository_of(db: &mut SqliteConnection, space: &str, source: &str) -> Result<Value> {
+    let (data, _) = one(db, "source", source).await?;
+    let source: Value = parse(&data)?;
+    if source["space_id"] != space || source["kind"] != "repo" {
+        return Err(Error::new(
+            Kind::OutsideSpace,
+            "Pick a repository attached to this space",
+        ));
+    }
+    Ok(source)
+}
+
+/// A stored worktree, and whether its folder is still there.
+async fn tree(db: &mut SqliteConnection, id: &str) -> Result<(Value, bool)> {
+    let (data, _) = one(db, "worktree", id).await?;
+    let tree: Value = parse(&data)?;
+    let live = worktree_live(tree["external"] == true, field(&tree, "path"));
+    Ok((tree, live))
+}
+
 fn view(row: &str) -> Result<String> {
     Ok(run_view(parse(row)?).to_string())
+}
+
+/// What the use cases of `spaces` ask of the areas around them.
+pub trait SpaceHosts:
+    crate::spaces::Host
+    + crate::agents::Host
+    + crate::ops::Host
+    + crate::memory::Host
+    + Activity
+    + Clone
+{
+}
+impl<T> SpaceHosts for T where
+    T: crate::spaces::Host
+        + crate::agents::Host
+        + crate::ops::Host
+        + crate::memory::Host
+        + Activity
+        + Clone
+{
 }
 
 fn parse<T: serde::de::DeserializeOwned>(data: &str) -> Result<T> {
@@ -441,7 +452,7 @@ where
 impl<C, A> Neighbours for Session<C, A>
 where
     C: DerefMut<Target = SqliteConnection> + Send,
-    A: Host,
+    A: Host + SpaceHosts,
 {
     async fn ensure(&mut self, kind: ChatKind, external: &str) -> Result<ChatInfo> {
         self.activity.ensure(&mut self.conn, kind, external).await
@@ -460,29 +471,35 @@ where
     }
 
     async fn space_lead(&mut self, space: &str) -> Result<String> {
-        self.activity.space_lead(&mut self.conn, space).await
+        let mut tx = Session::within(&mut self.conn, self.activity.clone());
+        let (space, _) = spaces::get(&mut tx, space).await?;
+        Ok(space.lead_agent_id.unwrap_or_default())
     }
 
     async fn ensure_can_lead(&mut self, agent: &str) -> Result<()> {
-        self.activity.ensure_can_lead(&mut self.conn, agent).await
+        let mut tx = Session::within(&mut self.conn, self.activity.clone());
+        spaces::ensure_can_lead(&mut tx, agent).await
     }
 
     async fn join_space(&mut self, space: &str, agent: &str) -> Result<Vec<String>> {
-        self.activity.join_space(&mut self.conn, space, agent).await
+        let mut tx = Session::within(&mut self.conn, self.activity.clone());
+        let (mut space, _) = spaces::get(&mut tx, space).await?;
+        spaces::join(&mut tx, &mut space, agent).await?;
+        Ok(space.agent_ids.into_iter().flatten().flatten().collect())
     }
 
     async fn repository(&mut self, space: &str, source: &str) -> Result<Repo> {
-        self.activity
-            .repository(&mut self.conn, space, source)
-            .await
+        let source = repository_of(&mut self.conn, space, source).await?;
+        Ok(super::repo(&source))
     }
 
     async fn worktree_live(&mut self, id: &str) -> bool {
-        self.activity.worktree_live(&mut self.conn, id).await
+        matches!(tree(&mut self.conn, id).await, Ok((_, true)))
     }
 
     async fn worktree_usable(&mut self, id: &str) -> Result<bool> {
-        self.activity.worktree_usable(&mut self.conn, id).await
+        let (tree, live) = tree(&mut self.conn, id).await?;
+        Ok(tree["state"] == "active" && live)
     }
 
     async fn card(&mut self, chat: &ChatInfo, card: &str, reference: &str) -> Result<()> {

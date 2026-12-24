@@ -13,8 +13,6 @@ pub enum Kind {
     IdentityUnavailable,
     KeychainUnavailable,
     EngineUnsupported,
-    /// An agent or a source that is not part of the space.
-    OutsideSpace,
     AlreadyAnswered,
     KeyRejected,
     Network,

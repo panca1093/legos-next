@@ -113,9 +113,6 @@ fn private(route: &mut Router) {
     http::workspace::routes(route);
     spaces::routes(route);
     agents::routes(route);
-    http::session::routes(route);
-    access::routes(route);
-    http::worktree::routes(route);
     chat::routes(route);
     goal::routes(route);
     home::routes(route);

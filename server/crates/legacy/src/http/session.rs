@@ -5,14 +5,13 @@ use std::path::Path;
 
 use application::chat::sessions::{self, Draft};
 use domain::chat::WorktreeAsk;
-use infrastructure::chat::worktrees;
+use infrastructure::chat::{repo, worktrees};
 use laravel::db::sqlx::SqliteConnection;
 use serde_json::Value;
 
-use super::{Error, Result};
+use super::Result;
 use crate::{
-    Daemon,
-    chat_area::{self, SpaceGit, repo},
+    Daemon, chat_area,
     store::{self, field},
 };
 
@@ -36,14 +35,7 @@ pub(crate) async fn repository(
     space: &str,
     source: &str,
 ) -> Result<Value> {
-    let (source, _) = store::get(db, "source", source).await?;
-    if source["space_id"] != space || source["kind"] != "repo" {
-        return Err(Error::from(domain::Error::new(
-            domain::Kind::OutsideSpace,
-            "Pick a repository attached to this space",
-        )));
-    }
-    Ok(source)
+    Ok(infrastructure::chat::repository_of(db, space, source).await?)
 }
 
 pub(crate) async fn prepare_worktree(
@@ -60,19 +52,19 @@ pub(crate) async fn prepare_worktree(
         worktree_id: text("worktree_id"),
     };
     let data = &daemon.config.data;
-    Ok(worktrees::prepare_worktree(&SpaceGit, data, &repo(source), &ask, session, mode).await?)
+    Ok(worktrees::prepare_worktree(data, &repo(source), &ask, session, mode).await?)
 }
 
 /// Undoes `prepare_worktree` when the session was not committed.
 pub(crate) async fn discard_worktree(source: Option<&Value>, prepared: Option<&PreparedWorktree>) {
     let source = source.map(repo);
-    worktrees::discard_worktree(&SpaceGit, source.as_ref(), prepared).await
+    worktrees::discard_worktree(source.as_ref(), prepared).await
 }
 
 #[cfg(test)]
 pub(crate) async fn remove_new_worktree(source: &Path, tree: &Value, delete_branch: bool) {
     let tree = serde_json::from_value(tree.clone()).expect("a stored worktree");
-    worktrees::remove_new_worktree(&SpaceGit, source, &tree, delete_branch).await
+    worktrees::remove_new_worktree(source, &tree, delete_branch).await
 }
 
 /// Writes a session inside the caller's transaction; `extra` fields are stored on it.

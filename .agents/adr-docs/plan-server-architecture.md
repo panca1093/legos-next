@@ -232,7 +232,7 @@ What a client can see:
 - Fields of any type that are stored today (`icon`, `description`, `color`, `skills`, the budget) are still stored as sent. A wrong type is not refused.
 - `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner decided this on 2026-12-24.
 - `TicketQuery` and `close` of the socket moved from `legacy/src/hub.rs` to `api/src/http.rs`.
-- The level names of chat access stand in `api/src/spaces.rs` and in `legacy/src/access.rs`; `chat` takes over its own.
+- The level names of chat access stood in `api/src/spaces.rs` and in `legacy/src/access.rs`; with `chat` they stand in `domain` only.
 - Tests of behaviour: 33, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`; the 31 written on the old code pass unchanged except one added import, and two more came from the independent review. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
 
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
@@ -244,7 +244,7 @@ Way: direct, because it is the next area of an approved refactor and today's beh
 
 | | |
 |---|---|
-| Routes, 32 | Messages, queue, side question, stop, model and access of a session and of an agent chat; sessions of a space, one session, fork; `/history`, `/history/external`; `/runs`; `/permissions`, `/permission-rules`. Last, `/engines/{id}/test` |
+| Routes, 32 | Messages, queue, side question, stop, model and access of a session and of an agent chat; sessions of a space, one session, fork; `/history`, `/history/external`; `/runs`; `/permissions`, `/permission-rules`. Last, `/engines/{id}/test` and `/spaces/{id}/tree` |
 | Events | `message.created`, `message.delta`, `message.completed`, `session.typing`, `session.created`, `session.updated`, `chat.model_changed`, `chat.access_changed`, `permission.requested`, `permission.resolved`, `run.state_changed`; also `agent.status`, and `agent.updated` after `/engine` |
 | Records | `session`, `agent_chat`, `run`, `permission`, `rule`, and `worktree` when a session makes one |
 | Tables | `messages`, `attachments`, `idempotency`, `engine_sessions`, `external_sessions`, `started_native_ids` |
@@ -326,11 +326,13 @@ Differences from the outline above:
 
 - **A session record and a run record are passed on as they are stored,** as text, and not as a typed model. Several areas write fields into them (`source_id`, `model`, `effort`, `access`, `derived_title`, `wake`) that the contract does not list, and the owner has not decided about those yet. A typed answer would have dropped them.
 - **`Engine` and `Clock` are not interfaces yet.** Running a turn moves in pull request 3. A question waits on the node, which holds the time.
-- The `Work` of the outline is `Neighbours`: chats (`ensure`, `find`, `card`, the engine of the lead), the chat a goal started from, and from `spaces` the lead of a space, `join_space`, `ensure_can_lead`, a repository and the state of a worktree. It goes away as `spaces` moves and as pull request 2 moves messages.
-- Git of worktrees is an interface of `infrastructure` (`worktrees::Git`) that `legacy` answers.
-- Two kinds of error are new: `OutsideSpace` and `AlreadyAnswered`.
+- The `Work` of the outline is `Neighbours`: chats (`ensure`, `find`, `card`, the engine of the lead) and the chat a goal started from, answered by `legacy` until pull request 2 and `work` move them. What it asks of spaces (lead, `join`, `ensure_can_lead`, a repository, a worktree) `infrastructure/src/chat/sqlite.rs` answers itself, with the use cases and git of `spaces`.
+- A new session and its worktree have their own types in `domain/src/chat.rs`. `domain/src/spaces.rs` reads fewer fields of a stored worktree, so there are two.
+- One kind of error is new: `AlreadyAnswered`.
 
 One difference a caller could see: an answer of `/permissions` and `/permission-rules` holds only the fields of the contract. A field that a newer version stored stays in the database and is not sent.
+
+`/spaces/{id}/tree` stays in `legacy/src/http/workspace.rs` for now: half of its answer is the summaries of chats. It moves in pull request 3 with `/engines/{id}/test`, as the owner decided on 2026-12-24 that both move with chat.
 
 **Open for the owner:** should `wake` and the session fields above be in `openapi.yaml`? Nothing changes until that is decided. The owner accepted on 2026-12-24 that session and run records pass through as text for now; it is in the spec. A file without content still cannot be attached.
 

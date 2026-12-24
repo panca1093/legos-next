@@ -10,6 +10,7 @@ use application::spaces::terminals::{Open, Opened};
 use application::spaces::{Snapshot, Spaces};
 use axum::http::StatusCode;
 use domain::agents::Name;
+use domain::chat::parse_level;
 use domain::spaces::{Given, dimension};
 use domain::{Error, Kind, Result};
 use laravel::http::Response;
@@ -79,18 +80,8 @@ fn given(input: &Value, key: &str) -> Given<String> {
     }
 }
 
-const LEVELS: [&str; 3] = ["plan", "accept-edits", "full-access"];
-
 fn level(value: &Value) -> Result<&'static str> {
-    LEVELS
-        .into_iter()
-        .find(|level| value == *level)
-        .ok_or_else(|| {
-            Error::new(
-                Kind::Validation,
-                "level must be plan, accept-edits or full-access",
-            )
-        })
+    Ok(parse_level(value.as_str())?.name())
 }
 
 fn agent_view(shown: Shown<Value>) -> Value {
