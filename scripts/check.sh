@@ -17,6 +17,7 @@ packages() {
 }
 
 server() {
+  node scripts/check-layers.mjs
   cd server
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
@@ -36,7 +37,7 @@ docs() {
 }
 
 web() {
-  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs
+  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs scripts/check-layers.test.mjs
   packages web
   npm --prefix web run lint
   npm --prefix web run api:lint
