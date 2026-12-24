@@ -4178,6 +4178,13 @@ async fn f7_review_request_and_change_request_flow() {
         ],
     }));
 
+    // The check waits, or its automatic fix races with the CHANGE_REQUEST below and still uses Kai's first script.
+    let change_requested = script_dir.path().join("change-requested");
+    let check_run = format!(
+        "while [ ! -e '{}' ]; do sleep 0.05; done; grep -q '^fixed$' app.txt",
+        change_requested.display()
+    );
+
     let space = env
         .call(
             Method::POST,
@@ -4296,7 +4303,7 @@ async fn f7_review_request_and_change_request_flow() {
                     "n": 0,
                     "goal_id": goal_id,
                     "kind": "command",
-                    "spec": {"run": "grep -q '^fixed$' app.txt"},
+                    "spec": {"run": check_run},
                     "state": "pending",
                     "candidate_sha": null,
                     "evidence": "",
@@ -4420,6 +4427,7 @@ async fn f7_review_request_and_change_request_flow() {
             .unwrap()
             .unwrap();
             assert_eq!(res["status"], "delivered");
+            fs::write(&change_requested, "").unwrap();
         })
         .await;
 
@@ -6878,7 +6886,14 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
     assert_eq!(copied["items"].as_array().unwrap().len(), 3, "{copied}");
     assert!(text.contains("run first") && text.contains("see the plan"));
     assert!(!text.contains("cancel me") && !text.contains("goal_proposal"));
-    assert!(msgs["items"][1]["completed_at"].is_string(), "{msgs}");
+    // The reply can come after the withdrawn message, so find it by its author.
+    let reply = msgs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
+    assert!(reply["completed_at"].is_string(), "{msgs}");
     let first = msgs["items"][0]["id"].as_str().unwrap();
     let start = fork(first).await;
     let copied = env

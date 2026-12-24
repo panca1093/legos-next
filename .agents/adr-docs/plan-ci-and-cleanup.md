@@ -1,6 +1,6 @@
 # Plan: Safety net, CI and clean-up
 
-Status: step 4 done, step 7 done, the rest starts after PR #74 and PR #77 · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4)
+Status: step 4 done, step 7 done, step 2 started, the rest can start now that PR #74 and PR #77 are merged · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4), [#78](https://github.com/panca1093/legos-next/pull/78) (flaky tests of step 2)
 
 ## Progress of step 4
 
@@ -8,7 +8,7 @@ Status: step 4 done, step 7 done, the rest starts after PR #74 and PR #77 · Spe
 - [x] 1 Understand
 - [x] 2 Prove: red tests in `scripts/ci.test.mjs`; approved by the owner on 2026-12-24, with macOS tests on the Mac and at release, and a trial app build added
 - [x] 3 Build: all parts work on the Mac. Not proven: the trial build on a real Linux, and a release run on GitHub
-- [ ] 4 Review: results and merge are in the PR
+- [x] 4 Review: approved in round 3, merged into PR #78
 
 | Step | Work | Done when |
 |---|---|---|
@@ -31,5 +31,14 @@ Status: step 4 done, step 7 done, the rest starts after PR #74 and PR #77 · Spe
 | 4.5 | `scripts/check.sh app`: trial build of the app for the developer's system, used by step 3 of `zone-dev` and by `pr-review` | It passes and leaves nothing behind |
 
 ## Results
+
+**2026-12-24, step 2, server tests that failed at random:** both were mistakes in the test, not in the server.
+
+| Test | Cause | Forced bad timing, before | After |
+|---|---|---|---|
+| `f7_review_request_and_change_request_flow` | The automatic fix of a failed check raced with the reviewer's change request and used the agent's old script. The goal then stopped, so a longer wait never helped | 28 of 42 runs failed | 0 of 42 |
+| `g1_6_cancel_queued_message_prevents_dispatch` | It took the second message for the reply. When the agent starts late, the withdrawn message is second | 6 of 6 failed | 0 of 6 |
+
+Still open in step 2: the browser journeys `g4` and `g11`.
 
 **2026-12-24, experiment for step 4:** all checks of today, run at the same time on the owner's Mac, took 108 seconds. All 312 server tests passed, with the Keychain tests that Ubuntu cannot run. A debug build of the Mac app from nothing took 41 seconds. The prototype check failed only because its packages were out of date.
