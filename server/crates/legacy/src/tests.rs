@@ -7469,6 +7469,7 @@ async fn g1_6_side_question_requires_read_only_engine() {
     assert_eq!(body["code"], json!("engine_unsupported"), "{body}");
 }
 
+mod memory_api;
 mod memory_g11;
 
 // ---------- G12 scope, policy and sealed secrets ----------
