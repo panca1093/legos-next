@@ -314,7 +314,9 @@ try {
     if (replayingTree) return route.continue();
     const response = await route.fetch();
     const snapshot = await response.json();
-    if (!capturedTree && snapshot.loose_sessions.some((session) => session.title === 'Healthz refreshed')) {
+    // An earlier request goes through: the page sends the next one only after its answer.
+    if (!snapshot.loose_sessions.some((session) => session.title === 'Healthz refreshed')) return route.fulfill({ response });
+    if (!capturedTree) {
       assert.equal(snapshot.loose_sessions.find((session) => session.id === webhooks.id).in_history, false);
       capturedTree = true;
     }

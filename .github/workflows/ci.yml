@@ -69,9 +69,10 @@ jobs:
             prototype/package-lock.json
       - run: scripts/check.sh web
 
+  # Seven to nine minutes, so only after the merge. Before a PR they run on your computer.
   journeys:
     needs: scope
-    if: needs.scope.outputs.server == 'true' || needs.scope.outputs.web == 'true'
+    if: github.event_name == 'push' && (needs.scope.outputs.server == 'true' || needs.scope.outputs.web == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

@@ -20,7 +20,7 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 | App: unit tests, lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
 | Trial build of the app | `scripts/check.sh app`, as far as your system can | No | - |
 | Real app builds and signing | No | No | Yes |
-| Browser journeys with the fake engine | `scripts/check.sh journeys`, or the matching ones by name | Ubuntu, if the server or the app changed | - |
+| Browser journeys with the fake engine | `scripts/check.sh journeys`, if the server or the app changed. The result goes into the PR | `main` only, on Ubuntu | - |
 | Real engines | Only after the owner's OK | Never | Never |
 
 ## What the document check finds
@@ -39,6 +39,8 @@ It runs on every pull request, because deleting a code file can break a link in 
 ## Browser journeys
 
 `scripts/check.sh journeys` builds the server and runs every journey in `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to a new `legos-journeys-…` folder in the temporary folder; GitHub keeps them when a journey fails.
+
+Every PR that changes the server or the app needs them, run on your computer. GitHub repeats them on Ubuntu after the merge, not on the PR, because they take seven to nine minutes there. When they turn `main` red, repair that before a release.
 
 A new file in `e2e/` runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
 

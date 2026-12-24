@@ -53,7 +53,7 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
 - WebSockets via axum's `ws` feature. `sqlite-vec` pinned to `=0.1.9`.
 - Stream tickets and tokens are never logged at any level; access logs redact the query on stream URLs.
-- Checks before a PR: `scripts/check.sh`.
+- Checks before a PR: `scripts/check.sh`, and `scripts/check.sh journeys` when the server or the app changed.
 
 ## UI rules (`web/`)
 
@@ -62,7 +62,7 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 - If the prototype and the design system disagree: features and layout follow the prototype and the docs; visual style follows the design system.
 - Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
-- Checks before a PR: `scripts/check.sh`, and `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
+- Checks before a PR: `scripts/check.sh`, `scripts/check.sh journeys`, and `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
 - UI audit before a UI PR (from the repo root): `node scripts/ui-inventory.mjs` (components rebuilt by hand instead of using the design system) and `node scripts/ui-render-diff.mjs` (where `web/` differs from `prototype/`; build `daemon/target/debug/studio` and `daemon/target/fakeengine` first). Fix the differences you caused and paste the output in the PR.
 
 ### Design-system enforcement (`web/` and `prototype/`)
