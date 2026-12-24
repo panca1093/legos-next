@@ -22,7 +22,11 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Folder | Holds |
 |---|---|
 | `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
-| `crates/legacy/` | All code that has not moved yet. It only shrinks |
+| `crates/domain/` | Data and rules, standard library only: errors, `Device` |
+| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`) |
+| `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program |
+| `crates/api/` | HTTP: error answers, the login check of the private routes |
+| `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
 | `database/migrations/` | SQLite schema |
 | `testdata/` | The fake engine (Go) and test data |
 | `scripts/` | Build the fake engine, package a release |

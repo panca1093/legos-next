@@ -8,8 +8,8 @@ Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-
 
 - Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [x] 1 Understand
-- [ ] Phase 1: branch `claude/server-arch-1-workspace`
-- [ ] Phase 2
+- [x] Phase 1: [PR 84](https://github.com/panca1093/legos-next/pull/84)
+- [ ] Phase 2: branch `claude/server-arch-2-base`
 - [ ] Phase 3
 - [ ] Stop: the owner looks at the result
 
@@ -130,3 +130,17 @@ Measured on one Mac that was also doing other work, so treat the times as rough.
 - `build.rs` is shared by both crates: a link argument of a library does not reach the program that uses it.
 - The version is now in `server/Cargo.toml` under `[workspace.package]`.
 - Checks: `scripts/check.sh server` 332 + 2 + 3 tests pass. All browser journeys, one at a time: 32 of 33 at first; `f7-ui` then passed twice alone. `verify-legos` launch, doctor and cleanup pass.
+
+### Phase 2
+
+| Step | Result |
+|---|---|
+| 2.1 | Works. Code of the new crates runs inside a transaction that old code opened: `Session::within(&mut tx, ..)`. A test drops it and then commits it: the row, the event and the activity are all gone, or all there |
+| 2.2 | `domain` has the error kinds; `api` turns a kind into status and code. The old `http::Error` uses the same mapping, so there is one |
+| 2.3 | `Database`, `Transaction` and `Events` in `application`, done by `infrastructure`. The activity log is still old code, behind the `Activity` interface |
+| 2.4 | One check on the group of private routes. About 150 calls in handlers are gone. Six decisions that are taken after waiting for a lock still read the device again. The 401 test passes unchanged |
+| 2.5 | `infrastructure::process`: `command` removes tokens, `without_tokens` and `with_tokens` keep what each call had before. A test shows that a token does not reach the program |
+| 2.6 | `scripts/check-layers.mjs`, run by `scripts/check.sh server`: areas in the new crates, and no `Command::new` outside `process.rs`. Its test shows both fail |
+
+- One difference a caller could see: a request without a valid token is now refused before its handler reads anything, so it gets 401 where it may have got an error about the request.
+

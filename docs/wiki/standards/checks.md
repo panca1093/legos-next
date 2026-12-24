@@ -14,7 +14,7 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 
 | Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
 |---|---|---|---|
-| Server: format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
+| Server: areas and program starts, format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
 | Documents: links and wiki headers | `scripts/check.sh` | Ubuntu, always | - |
 | Keychain tests | Included on a Mac | No | Included |
 | App: unit tests, lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |

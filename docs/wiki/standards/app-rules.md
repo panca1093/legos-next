@@ -23,7 +23,8 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 ## Security
 
 - **Tokens and tickets are stored as hashes and never logged.** Access logs leave out the query of stream addresses. No token in an address.
-- **Every route asks for a login,** except the few that a new device needs.
+- **Every route asks for a login,** except the few that a new device needs. One check does it, on the group of private routes in `server/crates/legacy/src/lib.rs`, so a new route put there is closed.
+- **One place starts programs,** `server/crates/infrastructure/src/process.rs`. It removes forge tokens unless the call asks to keep them.
 - **Without a login the server shows only its web client.** The framework gets Studio's data folder as its own, never the folder in which the program was started. It reads no `.env` file, and Studio takes a web client only from `--web`, `STUDIO_WEB` or next to the program. `server/crates/studio/tests/start_folder.rs` checks this with the real program.
 - **Push goes only to the address stored when the repo was attached.** If git says something else, delivery stops with `remote_changed`.
 - **Engines, checks and agent commands never see GitHub credentials.** They run with `GH_TOKEN`, `GITHUB_TOKEN` and the `gh` settings removed.
