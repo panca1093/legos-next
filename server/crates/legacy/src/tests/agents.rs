@@ -2,23 +2,6 @@
 
 use super::*;
 
-async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
-    env.app
-        .scope(async || {
-            let mut db = store::connection().await.unwrap();
-            let rows: Vec<(String, String, String)> =
-                sqlx::query_as("SELECT topic,type,data FROM events WHERE type LIKE ? ORDER BY seq")
-                    .bind(like)
-                    .fetch_all(&mut *db)
-                    .await
-                    .unwrap();
-            rows.into_iter()
-                .map(|(topic, kind, data)| (topic, kind, serde_json::from_str(&data).unwrap()))
-                .collect()
-        })
-        .await
-}
-
 async fn agent(env: &Env, id: &str) -> Value {
     env.call(Method::GET, &format!("/agents/{id}"), None, 200)
         .await

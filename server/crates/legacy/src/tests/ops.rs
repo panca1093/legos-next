@@ -23,20 +23,11 @@ async fn stored(env: &Env, kind: &str) -> Vec<Value> {
 }
 
 async fn events(env: &Env, kind: &str) -> Vec<(String, Value)> {
-    env.app
-        .scope(async || {
-            let mut db = store::connection().await.unwrap();
-            let rows: Vec<(String, String)> =
-                sqlx::query_as("SELECT topic,data FROM events WHERE type=? ORDER BY seq")
-                    .bind(kind)
-                    .fetch_all(&mut *db)
-                    .await
-                    .unwrap();
-            rows.into_iter()
-                .map(|(topic, data)| (topic, serde_json::from_str(&data).unwrap()))
-                .collect()
-        })
-        .await
+    let events = super::events(env, kind).await;
+    events
+        .into_iter()
+        .map(|(topic, _, data)| (topic, data))
+        .collect()
 }
 
 async fn change(env: &Env, path: &str, body: Value, etag: &str) -> (u16, Value, Option<String>) {

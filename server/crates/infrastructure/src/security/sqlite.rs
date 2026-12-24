@@ -4,7 +4,7 @@ use std::ops::DerefMut;
 
 use application::security::ports::Store;
 use application::security::{Newcomer, Welcome};
-use domain::security::{Device, Event, PairRequest, Paired, RequestState, same_secret};
+use domain::security::{Device, Event, PairRequest, Paired, RequestState, SecretHash};
 use domain::{Error, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
@@ -272,37 +272,40 @@ where
         Ok(rows.into_iter().map(request).collect())
     }
 
-    async fn request(&mut self, id: &str) -> Result<Option<(PairRequest, RequestState)>> {
-        let row: Option<RequestRow> = sqlx::query_as(
-            "SELECT id,device_name,platform,code,requested_at,expires_at FROM pair_requests WHERE id = ?",
+    async fn request(
+        &mut self,
+        id: &str,
+    ) -> Result<Option<(PairRequest, RequestState, SecretHash)>> {
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        );
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT id,device_name,platform,code,requested_at,expires_at,state,secret_hash FROM pair_requests WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(self.conn())
         .await
         .map_err(internal)?;
-        let Some(row) = row else {
+        let Some((id, name, platform, code, requested_at, expires_at, state, hash)) = row else {
             return Ok(None);
         };
-        let state: String = sqlx::query_scalar("SELECT state FROM pair_requests WHERE id = ?")
-            .bind(id)
-            .fetch_one(self.conn())
-            .await
-            .map_err(internal)?;
         let state = RequestState::ALL
             .into_iter()
             .find(|known| known.name() == state)
             .ok_or_else(Error::internal)?;
-        Ok(Some((request(row), state)))
+        let request = request((id, name, platform, code, requested_at, expires_at));
+        Ok(Some((request, state, SecretHash(hash))))
     }
 
-    async fn is_secret_of(&mut self, id: &str, secret: &str) -> Result<bool> {
-        let stored: String =
-            sqlx::query_scalar("SELECT secret_hash FROM pair_requests WHERE id = ?")
-                .bind(id)
-                .fetch_one(self.conn())
-                .await
-                .map_err(internal)?;
-        Ok(same_secret(&stored, &token_hash(secret)))
+    fn hash(&self, secret: &str) -> SecretHash {
+        SecretHash(token_hash(secret))
     }
 
     async fn approve(&mut self, id: &str, welcome: &Welcome) -> Result<()> {

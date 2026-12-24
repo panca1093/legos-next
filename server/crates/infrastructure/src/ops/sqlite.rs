@@ -23,6 +23,11 @@ pub trait Host: Send + Sync {
         scope: Scope,
         id: &str,
     ) -> impl Future<Output = Result<Option<Cap>>> + Send;
+    fn agent(
+        &self,
+        db: &mut SqliteConnection,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<Agent>>> + Send;
     fn agents(&self, db: &mut SqliteConnection) -> impl Future<Output = Result<Vec<Agent>>> + Send;
     fn issues(
         &self,
@@ -49,6 +54,9 @@ where
 {
     async fn cap(&mut self, scope: Scope, id: &str) -> Result<Option<Cap>> {
         self.activity.cap(&mut self.conn, scope, id).await
+    }
+    async fn agent(&mut self, id: &str) -> Result<Option<Agent>> {
+        self.activity.agent(&mut self.conn, id).await
     }
     async fn agents(&mut self) -> Result<Vec<Agent>> {
         self.activity.agents(&mut self.conn).await

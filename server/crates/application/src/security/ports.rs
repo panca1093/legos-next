@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use domain::Result;
-use domain::security::{Device, Event, PairRequest, Paired, RequestState};
+use domain::security::{Device, Event, PairRequest, Paired, RequestState, SecretHash};
 
 use super::{Newcomer, Welcome};
 use crate::ports::{Changes, Database, Events, Moment, Random, Transaction};
@@ -75,12 +75,12 @@ pub trait Store: Send {
     ) -> impl Future<Output = Result<PairRequest>> + Send;
     /// The requests that still wait.
     fn requests(&mut self) -> impl Future<Output = Result<Vec<PairRequest>>> + Send;
+    /// A request, its state, and the hash of the secret that it is polled with.
     fn request(
         &mut self,
         id: &str,
-    ) -> impl Future<Output = Result<Option<(PairRequest, RequestState)>>> + Send;
-    fn is_secret_of(&mut self, id: &str, secret: &str)
-    -> impl Future<Output = Result<bool>> + Send;
+    ) -> impl Future<Output = Result<Option<(PairRequest, RequestState, SecretHash)>>> + Send;
+    fn hash(&self, secret: &str) -> SecretHash;
     fn approve(&mut self, id: &str, welcome: &Welcome) -> impl Future<Output = Result<()>> + Send;
     /// False when the request does not wait any more.
     fn deny(&mut self, id: &str) -> impl Future<Output = Result<bool>> + Send;

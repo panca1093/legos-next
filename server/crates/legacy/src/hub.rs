@@ -11,6 +11,7 @@ use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::{Daemon, http, security, store};
@@ -37,6 +38,24 @@ impl infrastructure::events::Activity for ActivityLog {
         data: &Value,
     ) -> domain::Result<()> {
         infrastructure::ops::record(db, topic, kind, data).await
+    }
+}
+
+/// The live stream, as the new crates see it.
+pub struct Stream(pub watch::Sender<()>);
+
+impl application::ports::Changes for Stream {
+    fn notify(&self) {
+        self.0.send_replace(());
+    }
+}
+
+/// The running node, as the new crates see it.
+pub struct Running(pub Arc<Daemon>);
+
+impl application::ports::Changes for Running {
+    fn notify(&self) {
+        notify(&self.0);
     }
 }
 

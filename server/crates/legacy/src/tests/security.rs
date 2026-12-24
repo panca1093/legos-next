@@ -18,24 +18,6 @@ async fn clear_limits(env: &Env) {
         .await;
 }
 
-/// The events of these kinds, oldest first.
-async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
-    env.app
-        .scope(async || {
-            let mut db = store::connection().await.unwrap();
-            let rows: Vec<(String, String, String)> =
-                sqlx::query_as("SELECT topic,type,data FROM events WHERE type LIKE ? ORDER BY seq")
-                    .bind(like)
-                    .fetch_all(&mut *db)
-                    .await
-                    .unwrap();
-            rows.into_iter()
-                .map(|(topic, kind, data)| (topic, kind, serde_json::from_str(&data).unwrap()))
-                .collect()
-        })
-        .await
-}
-
 async fn send(env: &Env, token: &str, method: Method, path: &str, body: Value) -> (u16, Value) {
     let mut request = env.client.request(method, format!("{}{path}", env.base));
     if !token.is_empty() {

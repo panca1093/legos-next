@@ -342,8 +342,8 @@ impl<A: Adapters> Security<A> {
     pub async fn poll(&self, id: &str, secret: &str) -> Result<(RequestState, Option<Welcome>)> {
         let mut tx = self.db.begin().await?;
         tx.expire_approved().await?;
-        let (request, state) = tx.request(id).await?.ok_or_else(Error::not_found)?;
-        if !tx.is_secret_of(id, secret).await? {
+        let (request, state, hash) = tx.request(id).await?.ok_or_else(Error::not_found)?;
+        if !same_secret(&hash.0, &tx.hash(secret).0) {
             return Err(Error::not_found());
         }
         let state = state.at(&tx.now(), &request.expires_at);
@@ -359,7 +359,7 @@ impl<A: Adapters> Security<A> {
     pub async fn approve(&self, caller: &Device, id: &str) -> Result<()> {
         caller.may_let_in()?;
         let mut tx = self.db.begin().await?;
-        let (request, state) = tx.request(id).await?.ok_or_else(Error::not_found)?;
+        let (request, state, _) = tx.request(id).await?.ok_or_else(Error::not_found)?;
         if state.at(&tx.now(), &request.expires_at) != RequestState::Pending {
             let detail = "Pairing request is no longer pending";
             return Err(Error::new(Kind::InvalidTransition, detail));

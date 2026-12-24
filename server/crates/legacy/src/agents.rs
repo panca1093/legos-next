@@ -4,7 +4,6 @@ use std::path::Path;
 
 use application::agents::ports::{Adapters, Files, Identities};
 use application::agents::{self, Agents, Refusal};
-use application::ports::Changes;
 use domain::agents::Name;
 use domain::{Error, Result};
 use infrastructure::agents::{AgentFolders, Host, read, write};
@@ -12,13 +11,12 @@ use infrastructure::db::{Session, SqliteDatabase};
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::prelude::Router;
 use serde_json::{Value, json};
-use tokio::sync::watch;
 
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     http, hub,
-    hub::ActivityLog,
+    hub::{ActivityLog, Stream},
     mcp, store,
     store::field,
 };
@@ -29,14 +27,6 @@ impl Adapters for Legacy {
     type Db = SqliteDatabase<ActivityLog>;
     type Files = AgentFolders;
     type Changes = Stream;
-}
-
-pub struct Stream(watch::Sender<()>);
-
-impl Changes for Stream {
-    fn notify(&self) {
-        self.0.send_replace(());
-    }
 }
 
 pub fn of(daemon: &Daemon) -> Agents<Legacy> {

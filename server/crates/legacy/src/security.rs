@@ -13,7 +13,12 @@ use infrastructure::security::{OsRandom, SqliteDevices};
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 
-use crate::{Daemon, http, hub, hub::ActivityLog, node::Config, term};
+use crate::{
+    Daemon, http,
+    hub::{ActivityLog, Running},
+    node::Config,
+    term,
+};
 
 pub use api::security::{bearer, is_desktop_origin, is_local_peer, origin_allowed, same_machine};
 pub use infrastructure::security::token_hash as hash;
@@ -25,14 +30,6 @@ impl Adapters for Legacy {
     type Devices = SqliteDevices;
     type Random = OsRandom;
     type Node = Running;
-}
-
-pub struct Running(Arc<Daemon>);
-
-impl Changes for Running {
-    fn notify(&self) {
-        hub::notify(&self.0);
-    }
 }
 
 fn failed(error: http::Error) -> Error {

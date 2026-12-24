@@ -65,6 +65,7 @@ pub struct Issue {
 pub trait Neighbours: Send {
     /// The limit of a space or agent that is there, not archived, and has one.
     fn cap(&mut self, scope: Scope, id: &str) -> impl Future<Output = Result<Option<Cap>>> + Send;
+    fn agent(&mut self, id: &str) -> impl Future<Output = Result<Option<Agent>>> + Send;
     fn agents(&mut self) -> impl Future<Output = Result<Vec<Agent>>> + Send;
     /// Issues that changed since then.
     fn issues(&mut self, from: &str) -> impl Future<Output = Result<Vec<Issue>>> + Send;

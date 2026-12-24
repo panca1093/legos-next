@@ -303,7 +303,7 @@ impl<A: Adapters> Ops<A> {
     pub async fn agent_stats(&self, id: &str) -> Result<(AgentStats, i64)> {
         let from = self.calendar.hours_ago(STATS_DAYS * 24);
         let mut tx = self.db.read().await?;
-        if !tx.agents().await?.iter().any(|agent| agent.id == id) {
+        if tx.agent(id).await?.is_none() {
             return Err(Error::not_found());
         }
         let whose = Whose {
@@ -419,10 +419,8 @@ impl<A: Adapters> Ops<A> {
             return tx.commit().await;
         }
         let engine = tx
-            .agents()
+            .agent(&waiting.agent_id)
             .await?
-            .into_iter()
-            .find(|agent| agent.id == waiting.agent_id)
             .map(|agent| agent.engine_id)
             .filter(|engine| self.node.has_engine(engine));
         if let Some(engine) = engine {

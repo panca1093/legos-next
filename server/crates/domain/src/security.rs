@@ -48,6 +48,9 @@ pub struct PairRequest {
     pub expires_at: String,
 }
 
+/// What is stored of a secret.
+pub struct SecretHash(pub String);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestState {
     Pending,

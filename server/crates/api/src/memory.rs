@@ -286,6 +286,7 @@ mod tests {
     use domain::memory::{Promotion, Review, State};
 
     use super::*;
+    use crate::contract::listed;
 
     /// The required and the listed properties of a schema, read by indentation.
     fn schema(name: &str) -> (BTreeSet<String>, BTreeSet<String>) {
@@ -306,11 +307,7 @@ mod tests {
             .split(", ")
             .map(str::to_owned)
             .collect();
-        let properties = block
-            .iter()
-            .filter(|line| line.starts_with("        ") && !line.starts_with("         "))
-            .map(|line| line.trim().split(':').next().unwrap().to_owned())
-            .collect();
+        let properties = listed(&[&format!("\n    {name}:\n")]);
         (required, properties)
     }
 

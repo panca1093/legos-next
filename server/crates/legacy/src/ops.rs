@@ -14,7 +14,12 @@ use laravel::db::sqlx::{self, SqliteConnection};
 use laravel::prelude::Router;
 use serde_json::{Value, json};
 
-use crate::{Daemon, goal, http, hub, hub::ActivityLog, store, store::field};
+use crate::{
+    Daemon, goal, http,
+    hub::{ActivityLog, Running},
+    store,
+    store::field,
+};
 
 pub use infrastructure::ops::metrics_changed;
 
@@ -24,14 +29,6 @@ impl Adapters for Legacy {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
     type Calendar = LocalCalendar;
-}
-
-pub struct Running(Arc<Daemon>);
-
-impl Changes for Running {
-    fn notify(&self) {
-        hub::notify(&self.0);
-    }
 }
 
 impl Node for Running {
@@ -70,6 +67,20 @@ fn text(data: &Value, key: &str) -> String {
     field(data, key).into()
 }
 
+fn measured(agent: &Value) -> Agent {
+    Agent {
+        id: text(agent, "id"),
+        name: text(agent, "name"),
+        space_ids: agent["space_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(Into::into))
+            .collect(),
+        engine_id: text(agent, "engine_id"),
+    }
+}
+
 impl Host for ActivityLog {
     async fn cap(&self, db: &mut SqliteConnection, scope: Scope, id: &str) -> Result<Option<Cap>> {
         let owner = match store::get(db, scope.name(), id).await {
@@ -91,22 +102,17 @@ impl Host for ActivityLog {
             }))
     }
 
+    async fn agent(&self, db: &mut SqliteConnection, id: &str) -> Result<Option<Agent>> {
+        match store::get(db, "agent", id).await {
+            Ok((agent, _)) => Ok(Some(measured(&agent))),
+            Err(error) if error.1 == "not_found" => Ok(None),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
     async fn agents(&self, db: &mut SqliteConnection) -> Result<Vec<Agent>> {
         let agents = store::list(db, "agent", None).await.map_err(failed)?;
-        Ok(agents
-            .iter()
-            .map(|agent| Agent {
-                id: text(agent, "id"),
-                name: text(agent, "name"),
-                space_ids: agent["space_ids"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(Into::into))
-                    .collect(),
-                engine_id: text(agent, "engine_id"),
-            })
-            .collect())
+        Ok(agents.iter().map(measured).collect())
     }
 
     async fn issues(&self, db: &mut SqliteConnection, from: &str) -> Result<Vec<Issue>> {
