@@ -195,6 +195,7 @@ try {
       window.isTauri = true;
       let pairing = null;
       window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
         transformCallback: () => 1,
         invoke: async (cmd, args) => {
           if (cmd === 'save_pairing') pairing = args.value;
@@ -432,19 +433,19 @@ try {
 
   assert.equal(await page.getByRole('button', { name: 'Agent', exact: true }).count(), 0);
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'View organization' }).click();
+  await page.getByRole('button', { name: 'Open organization' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
-  const drawer = page.getByLabel('Edit Mira');
-  await drawer.waitFor();
-  assert.equal(await drawer.getByRole('button', { name: 'Remove' }).count(), 0);
-  await drawer.getByRole('button', { name: /Harness and model/ }).click();
-  await drawer.getByRole('button', { name: /^Choose harness and model/ }).click();
-  assert.ok(await drawer.getByRole('button', { name: /^Codex/ }).isEnabled());
-  await drawer.getByRole('button', { name: 'Back to settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Mira settings' });
+  await settings.getByText('This agent is protected from archiving and deletion.').waitFor();
+  assert.equal(await settings.getByRole('button', { name: /^(Archive|Delete|Remove)$/ }).count(), 0);
+  await settings.getByRole('button', { name: /^Model/ }).click();
+  await settings.getByRole('button', { name: /^Choose harness and model/ }).click();
+  assert.ok(await settings.getByRole('button', { name: /^Codex/ }).isEnabled());
+  await page.keyboard.press('Escape');
   pass('personalized agent can be edited and can change engine (D39) but not be deleted');
   pass(`Start lands in the standing chat with Mira, maker, Claude Code, ${chosen} and no space`);
-  await drawer.getByRole('button', { name: 'Close drawer' }).click();
+  await settings.getByRole('button', { name: 'Close agent settings' }).click();
   await page.getByRole('button', { name: 'Hire agent', exact: true }).click();
   const hiring = page.getByRole('dialog', { name: 'Hire agent' });
   const hire = hiring.getByRole('button', { name: 'Hire agent', exact: true });
@@ -508,6 +509,7 @@ try {
     Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
     const pairing = JSON.stringify({ activeId: 'local', nodes: [{ id: 'local', name: 'Local', kind: 'local', origin, token: tok, deviceId: devId }] });
     window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
       transformCallback: () => 1,
       invoke: async (cmd, args) => {
         if (cmd === 'load_pairing') return pairing;
@@ -518,7 +520,7 @@ try {
   }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
   await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
   await desktopApi.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await desktopApi.getByRole('button', { name: 'View organization' }).click();
+  await desktopApi.getByRole('button', { name: 'Open organization' }).click();
   await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
   const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });
   const deskSetup = (name) => deskHire.getByLabel(`${name} setup`);

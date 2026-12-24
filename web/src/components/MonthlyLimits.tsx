@@ -1,22 +1,26 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
+import { Coins, Zap } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { limitChanges, limitDraft, type LimitDraft } from '../lib/budgetLimits';
 import { ApiError, errorText, type Client, type Schema, type Snapshot } from '../lib/client';
 import { usd } from './BudgetEditor';
+import { Reveal, SettingsGroup, SettingsRow } from './SettingsControls';
 
 type Settings = Schema['WorkspaceSettings'];
 type VersionedSettings = Snapshot<Settings> & { etag: string };
 
 const path = '/workspace/settings';
-const muted = 'text-body-sm text-[var(--ink-muted)]';
-const warning = 'space-y-2 rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 text-body-sm';
-
 function versioned(snapshot: Snapshot<Settings>): VersionedSettings {
   if (!snapshot.etag) throw new Error('The daemon did not provide a settings version.');
   return { ...snapshot, etag: snapshot.etag };
 }
 
-const describe = (draft: LimitDraft) => `USD ${draft.usd.trim() || 'No limit'} · Unpriced tokens ${draft.tokens.trim() || 'No limit'}`;
+const describe = (draft: LimitDraft) => `${draft.usd.trim() ? `$${draft.usd.trim()}` : 'No spending limit'} · ${draft.tokens.trim() ? `${draft.tokens.trim()} tokens` : 'No token limit'}`;
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+const fields = [
+  { key: 'usd', label: 'Spending', aria: 'Monthly USD limit', icon: Coins, unit: '$', inputMode: 'decimal' },
+  { key: 'tokens', label: 'Tokens without a price', aria: 'Unpriced token limit', icon: Zap, unit: '', inputMode: 'numeric' },
+] as const;
 
 export function MonthlyLimits({ api, onSaved }: { api: Client; onSaved?: () => void }) {
   const id = useId();
@@ -109,59 +113,61 @@ export function MonthlyLimits({ api, onSaved }: { api: Client; onSaved?: () => v
     setError('');
   }
 
+  const detail = {
+    usd: month?.cost == null ? 'Spend unknown' : `${usd(month.cost)} used`,
+    tokens: `${month?.unpriced_tokens == null ? 'Usage unknown' : `${compact.format(month.unpriced_tokens)} used`}, on engines that report no cost`,
+  };
+  const resets = month?.resets_at
+    ? `Resets ${new Date(month.resets_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`
+    : 'Reset date unknown';
+
   return (
-    <section aria-labelledby={id} className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-      <h3 id={id} className="text-heading font-semibold">Monthly limits</h3>
-      {error && <p className={warning} role="alert">{error}</p>}
+    <SettingsGroup title="Monthly limits" note={saved ? <span role="status">Limits saved</span> : baseline && resets}>
       {!baseline ? error ? (
-        <Button variant="quiet" onClick={() => { setError(''); setAttempt((n) => n + 1); }}>Retry loading limits</Button>
-      ) : <p role="status" className={muted}>Loading limits…</p> : (
-        <form className="space-y-3" onSubmit={save}>
-          <p className={muted}>
-            This month · USD spent: {month?.cost == null ? 'Unknown' : usd(month.cost)}
-            {' · '}Unpriced tokens used: {month?.unpriced_tokens?.toLocaleString() ?? 'Unknown'}
-            {' · '}Resets: {month?.resets_at
-              ? new Date(month.resets_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-              : 'Unknown'}
-          </p>
-          <p className={muted}>Leave a field blank for no limit. Zero blocks new work in that category.</p>
-          <fieldset className="grid gap-3 sm:grid-cols-2" disabled={pending || stale}>
-            <Field id={`${id}-usd`} label="Monthly USD limit" value={draft.usd} placeholder="No limit" inputMode="decimal"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => change('usd', event.target.value)} />
-            <Field id={`${id}-tokens`} label="Unpriced token limit" value={draft.tokens} placeholder="No limit" inputMode="numeric"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => change('tokens', event.target.value)} />
+        <div className="space-y-2 px-1 py-3 text-body-sm">
+          <p role="alert" className="text-[var(--danger)]">{error}</p>
+          <Button variant="quiet" size="sm" onClick={() => { setError(''); setAttempt((n) => n + 1); }}>Retry loading limits</Button>
+        </div>
+      ) : <p role="status" className="px-1 py-3 text-body-sm text-[var(--ink-muted)]">Loading limits…</p> : (
+        <form noValidate onSubmit={save}>
+          <fieldset className="divide-y divide-[var(--border-subtle)]" disabled={pending || stale}>
+            {fields.map(({ key, label, aria, icon, unit, inputMode }) => (
+              <SettingsRow key={key} icon={icon} label={label} detail={detail[key]}>
+                <Field id={`${id}-${key}`} label={aria} value={draft[key]} placeholder="No limit" inputMode={inputMode}
+                  className="w-36 [&_.lx-field-label]:sr-only [&_.lx-input:not(:focus-within)]:border-[var(--border-subtle)]! [&_input]:min-h-0! [&_input]:px-0!"
+                  trailing={unit && draft[key] ? <span className="order-first" aria-hidden>{unit}</span> : undefined}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => change(key, event.target.value)} />
+              </SettingsRow>
+            ))}
           </fieldset>
-          {invalid && <p role="alert" className={warning}>{invalid}</p>}
-          {(reachedUsd || reachedTokens) && (
-            <p role="status" className={warning}>
-              {reachedUsd && (usdLimit === 0 ? 'A zero USD limit is already reached. ' : 'This month’s spend has already reached the draft USD limit. ')}
-              {reachedTokens && (tokenLimit === 0 ? 'A zero token limit is already reached. ' : 'This month’s usage has already reached the draft token limit. ')}
-              Saving pauses new work in {reachedUsd && reachedTokens ? 'both categories' : 'that category'}.
-            </p>
-          )}
-          {stale && (
-            <div className={warning}>
-              <p role="alert">Limits changed while you were editing. Review the current values before saving.</p>
-              {latest ? <>
-                <p>Current · {describe(limitDraft(latest.data))}</p>
-                <p>Your draft · {describe(draft)}</p>
-                <Button variant="quiet" onClick={() => apply(latest, {
-                  ...(usdLimit !== undefined && { usd: draft.usd }),
-                  ...(tokenLimit !== undefined && { tokens: draft.tokens }),
-                })}>Keep my edits</Button>
-              </> : pending ? <p role="status">Loading current limits…</p>
-                : <Button variant="quiet" onClick={() => void compare()}>Retry loading current limits</Button>}
+          <Reveal open={dirty || Boolean(invalid) || pending || stale}>
+            <div className="space-y-3 border-t border-[var(--border-subtle)] px-1 py-3 text-body-sm">
+              {error && <p role="alert" className="text-[var(--danger)]">{error}</p>}
+              {invalid && <p role="alert" className="text-[var(--danger)]">Use a number of zero or more. Tokens must be whole.</p>}
+              {(reachedUsd || reachedTokens) && <p role="status" className="text-[var(--warn)]">Already reached. Saving pauses new work until the limit resets.</p>}
+              {stale && <>
+                <p role="alert">Someone changed the limits while you were editing.</p>
+                {latest ? <p className="text-[var(--ink-muted)]">Now: {describe(limitDraft(latest.data))}<br />Yours: {describe(draft)}</p>
+                  : pending && <p role="status">Loading current limits…</p>}
+              </>}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="quiet" size="sm" disabled={pending} onClick={cancel}>Cancel<span className="sr-only"> limit edits</span></Button>
+                {/* Keys stop React reusing Keep's node as Save mid-click, which would submit the form. */}
+                {!stale ? (
+                  <Button key="save" type="submit" variant="accent" size="sm" disabled={!dirty || Boolean(invalid) || pending}>
+                    {pending ? 'Saving…' : 'Save limits'}
+                  </Button>
+                ) : latest ? (
+                  <Button key="keep" variant="accent" size="sm" onClick={() => apply(latest, {
+                    ...(usdLimit !== undefined && { usd: draft.usd }),
+                    ...(tokenLimit !== undefined && { tokens: draft.tokens }),
+                  })}>Keep my edits</Button>
+                ) : !pending && <Button variant="quiet" size="sm" onClick={() => void compare()}>Retry loading current limits</Button>}
+              </div>
             </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" variant="primary" disabled={!dirty || Boolean(invalid) || pending || stale}>
-              {pending && !stale ? 'Saving…' : 'Save limits'}
-            </Button>
-            <Button variant="quiet" disabled={pending} onClick={cancel}>Cancel limit edits</Button>
-            {saved && <span role="status" className={muted}>Limits saved.</span>}
-          </div>
+          </Reveal>
         </form>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

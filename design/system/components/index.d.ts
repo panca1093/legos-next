@@ -4,7 +4,9 @@ type RunState = "working"|"needs"|"done"|"failed"|"queued";
 type Role = "planner"|"builder"|"reviewer"|"writer"|"researcher";
 export interface IconProps { name: IconName; size?: number; stroke?: number; label?: string; className?: string }
 export interface ButtonProps { variant?: "primary"|"accent"|"quiet"|"ghost"|"danger"; size?: "sm"|"md"|"lg"; icon?: IconName; trailing?: IconName; disabled?: boolean; busy?: boolean; onClick?: () => void; children?: React.ReactNode }
-export interface IconButtonProps { icon: IconName; label: string; pressed?: boolean; dot?: boolean; size?: "sm"|"md"; onClick?: () => void }
+export interface IconButtonProps { icon: IconName; label: string; pressed?: boolean; dot?: boolean; size?: "sm"|"md"; reveal?: boolean | string; expanded?: boolean; disabled?: boolean; onClick?: () => void }
+export interface SwitchProps { checked: boolean; label: string; disabled?: boolean; onChange?: (next: boolean) => void }
+export interface SelectProps { label: string; value: string; options: readonly { id: string; label: string; note?: string; disabled?: boolean }[]; onChange: (id: string) => void; placeholder?: string; align?: "left"|"right"; disabled?: boolean }
 export interface StatusProps { state: RunState; compact?: boolean; children?: React.ReactNode }
 export interface Character { src: string; anim?: string }
 export interface AgentCharacterProps { src: string; anim?: string; size?: "sm"|"md"|"lg"; still?: boolean; alt?: string }

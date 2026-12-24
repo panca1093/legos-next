@@ -176,11 +176,11 @@ export function ConnectorCatalog({ api, agents, agent, onChanged, onClose, onMan
           : loadError ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-body-sm text-[var(--danger)]">{loadError}</p><Button variant="quiet" onClick={reload}>Retry</Button></div>
           : rows.length ? <p className="text-label text-[var(--ink-muted)]">Apps {rows.length}</p>
           : <p className="text-body-sm text-[var(--ink-muted)]">No apps match your search.</p>}
-        <ul className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+        <ul className="grid max-h-[50vh] grid-cols-1 gap-x-6 overflow-y-auto sm:grid-cols-2">
           {rows.map((a) => {
             const s = stateOf(a);
             return (
-              <li key={a.id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+              <li key={a.id} className="flex items-center gap-3 border-b border-[var(--border-subtle)] px-1 py-3">
                 <AppTile name={a.name} />
                 <div className="min-w-0 flex-1">
                   <div className="break-words text-body font-medium text-[var(--ink)]">{a.name}{a.route === 'composio' ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>

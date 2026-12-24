@@ -179,7 +179,7 @@ async function openManagedApps(page) {
   await selectSection(page, 'Apps & MCP');
   const back = namedButton(page, 'Back to Apps & MCP');
   if (await back.isVisible()) await back.click();
-  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'Studio managed', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'In Studio', exact: true }).click();
 }
 const namedButton = (within, name) => within.getByRole('button', { name, exact: true });
 const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
@@ -188,7 +188,7 @@ async function waitStatus(group, status, harness = 'Claude') {
   await harnessRow(group, harness).getByRole('status').getByText(status, { exact: true }).waitFor();
 }
 async function openAppDetail(page, name, section = 'Connection') {
-  await namedButton(page, `Review ${name}`).click();
+  await page.getByRole('button', { name: new RegExp(`^Review ${name}(,|$)`) }).click();
   if (section !== 'Connection') await namedButton(page, section).click();
 }
 async function changeHarness(group, action, cancel = false) {
@@ -351,6 +351,79 @@ try {
     sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
   }, { origin, token, deviceId: device.id });
   await openSettings(page, webOrigin);
+
+  let scans = 0;
+  let polls = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/v1/harness/found')) scans++;
+    if (req.url().endsWith('/api/v1/gateway')) polls++;
+  });
+  const found = page.getByRole('region', { name: /^On this (computer|server)$/ });
+  const failure = found.getByRole('alert').filter({ hasText: 'Could not scan harnesses.' });
+  const recovered = async () => {
+    await failure.waitFor({ state: 'hidden' });
+    await found.getByRole('button', { name: 'Retry scan', exact: true }).waitFor({ state: 'detached' });
+    await found.getByRole('status').getByText('Scanning harnesses…').waitFor({ state: 'hidden' });
+  };
+  const fail = async () => {
+    const intact = readFileSync(claudeConfig, 'utf8');
+    writeFileSync(claudeConfig, '{');
+    await namedButton(found, 'Scan again').click();
+    await failure.waitFor();
+    await found.getByText('Last successful scan:', { exact: false }).waitFor();
+    return () => writeFileSync(claudeConfig, intact);
+  };
+  for (const [view, open] of [
+    ['Apps & MCP', async () => {
+      await selectSection(page, 'Apps & MCP');
+      await page.getByRole('button', { name: /^On this (computer|server)$/ }).click();
+    }],
+    ['Skills', async () => {
+      await selectSection(page, 'Skills');
+      await namedButton(page, 'Add skill').click();
+      await page.getByRole('button', { name: /^Find on this/ }).click();
+    }],
+  ]) {
+    await open();
+    await found.getByText('personal', { exact: true }).first().waitFor();
+    await recovered();
+    await delay(1000);
+    const [scansBefore, pollsBefore] = [scans, polls];
+    const idleMs = 10_000;
+    await delay(idleMs);
+    assert.equal(scans - scansBefore, 0, `${view} must not scan while idle`);
+    assert(polls - pollsBefore >= 3, `${view} idle window must cover the gateway polls`);
+    pass(`${view} idle ${idleMs / 1000}s: ${scans - scansBefore} discovery requests, ${polls - pollsBefore} gateway polls`);
+
+    let restore = await fail();
+    restore();
+    let before = scans;
+    let started = performance.now();
+    await namedButton(found, 'Retry scan').click();
+    await recovered();
+    let elapsed = Math.round(performance.now() - started);
+    assert.equal(scans - before, 1);
+    pass(`${view} manual retry recovered in ${elapsed}ms with ${scans - before} discovery request`);
+
+    restore = await fail();
+    const stopped = once(daemon, 'exit');
+    daemon.kill();
+    await stopped;
+    restore();
+    before = scans;
+    await delay(1000);
+    assert.equal(scans, before, `${view} must not scan while disconnected`);
+    await failure.waitFor();
+    daemon = startDaemon();
+    await ready(`${origin}/api/v1/health`);
+    started = performance.now();
+    await recovered();
+    elapsed = Math.round(performance.now() - started);
+    assert(scans > before);
+    pass(`${view} reconnect recovered ${elapsed}ms after the node was healthy with ${scans - before} discovery request(s)`);
+  }
+  await openSettings(page, webOrigin);
+
   await openManagedApps(page);
   await openAppDetail(page, stdio.name, 'Harness sync');
   const stdioAssignment = namedButton(harnessGroup(page, stdio.name), 'Install in Claude');
@@ -490,7 +563,7 @@ try {
   await namedButton(page, 'View Rhea’s tools').click();
   const agentTools = page.getByRole('dialog', { name: 'Rhea settings' });
   const selectedApp = agentTools.getByRole('region', { name: grafana.name, exact: true });
-  await selectedApp.getByText(/1 selected tool via Studio/).waitFor();
+  await selectedApp.getByText('1 selected tool', { exact: true }).waitFor();
   await selectedApp.getByText('query_metrics', { exact: true }).waitFor();
   await namedButton(agentTools, 'Manage Grafana Telemetry in Studio').click();
   await agentTools.waitFor({ state: 'hidden' });
@@ -512,7 +585,8 @@ try {
   await selectSection(page, 'Skills');
   await selectSection(proto, 'Skills');
   await exerciseSkillLibrary({ page, api, temp, pass });
-  await namedButton(page, skill.name).click();
+  const skillRow = page.getByRole('button', { name: new RegExp(`^${skill.name},`) });
+  await skillRow.click();
   const skillGroup = harnessGroup(page, skill.name);
   await changeHarness(skillGroup, 'Install in Claude');
   await waitStatus(skillGroup, 'Synced');
@@ -529,11 +603,11 @@ try {
 
   for (const target of [page, proto]) {
     await selectSection(target, 'General');
-    await target.getByRole('button', { name: /^Switch to dark$/i }).click();
+    await target.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: 'Dark', exact: true }).click();
     await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
-  await namedButton(page, skill.name).click();
+  await skillRow.click();
   await waitStatus(skillGroup, 'Synced');
   await checkChipContrast(page);
   await changeHarness(skillGroup, 'Remove from Claude');

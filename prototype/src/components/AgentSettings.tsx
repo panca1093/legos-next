@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { X, Pin, BookOpen, Brain, Plug, UserRound } from 'lucide-react';
+import { Archive, ArrowLeft, BookOpen, Brain, Clock, Coins, Fingerprint, Info, ListChecks, Network, Pin, Plug, Plus, ShieldCheck, UserRound, X } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { agentAppAccess, AGENT_FILES, AGENT_NOTES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
+import { agentAppAccess, AGENT_FILES, AGENT_NOTES, HARNESS_LIMITS, HARNESS_MODELS, nativeEvidence } from '../data/agentHome';
 import { HarnessModelPicker, type HarnessChoice } from './HarnessModelPicker';
 import { AgentIcon } from './AgentIcon';
 import { CharacterCarousel } from './AgentFigure';
-import { BTN, FIELD, SELECT } from './OnboardingV3';
+import { AGENT_DOCUMENTS, AgentDocument, type AgentDocumentName } from './AgentDocument';
+import { AppTile } from './ConnectorCatalog';
+import { HarnessIcon } from './HarnessIcon';
+import { BTN, FOCUS } from './OnboardingV3';
+import { HoverButton, Reveal, SelectMenu, SettingsGroup, SettingsLink, SettingsRow, Switch } from './SettingsControls';
 import type { AgentProfile, McpServer, SettingsTab } from '../types/studio';
 
 export type AgentSettingsTarget = 'overview' | 'skillFile' | 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
@@ -20,23 +24,14 @@ const SECTIONS = [
 ] as const;
 type Section = (typeof SECTIONS)[number]['id'];
 
-const BUTTON_FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
-const ACCESS = ['Plan', 'Accept edits', 'Full access'] as const;
-const INSTRUCTION_FILES = ['SOUL.md', 'AGENTS.md', 'skills/review-checklist/SKILL.md'] as const;
-type InstructionFile = (typeof INSTRUCTION_FILES)[number];
+const INPUT = `h-control-md w-full rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 text-body-sm font-normal text-[var(--ink)] outline-none transition-shadow placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:ring-4 focus:ring-[var(--accent-tint)]`;
+const ACCESS = [
+  { id: 'plan', label: 'Plan', note: 'Reads and plans, edits nothing' },
+  { id: 'accept-edits', label: 'Accept edits', note: 'Edits files, asks before commands' },
+  { id: 'full-access', label: 'Full access', note: 'Runs everything without asking' },
+] as const;
+const DOCUMENT_ICONS = { 'SOUL.md': Fingerprint, 'AGENTS.md': ListChecks, 'skills/review-checklist/SKILL.md': BookOpen } as const;
 type SettingsDestination = (tab: SettingsTab, target?: AgentStudioTarget) => void;
-
-function Row({ label, detail, children }: { label: string; detail: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line)] py-2">
-      <div className="min-w-0">
-        <div className="text-body font-semibold text-[var(--ink)]">{label}</div>
-        <div className="text-body-sm break-words text-[var(--ink-secondary)]">{detail}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 export function AgentSettings({
   agent, agents, open, initialTarget = 'overview', mcpServers, files, onSaveFile, onBack, onOpenSettings, onSave,
@@ -59,23 +54,13 @@ export function AgentSettings({
   const content = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [section, setSection] = useState<Section>('overview');
-  const [file, setFile] = useState<InstructionFile>('SOUL.md');
-  const [drafts, setDrafts] = useState<Partial<Record<InstructionFile, string>>>({});
-  const [review, setReview] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [notes, setNotes] = useState(AGENT_NOTES);
-  const [space, setSpace] = useState('');
-  const [unavailable, setUnavailable] = useState(false);
+  const [file, setFile] = useState<AgentDocumentName>('SOUL.md');
   const [choice, setChoice] = useState<HarnessChoice>({ engine: agent.engine, model: HARNESS_MODELS[agent.engine][0], effort: 'Med' });
   const [picking, setPicking] = useState(false);
   const [profile, setProfile] = useState<AgentProfile | null>(null);
-  const [access, setAccess] = useState<(typeof ACCESS)[number]>('Accept edits');
+  const [access, setAccess] = useState<(typeof ACCESS)[number]['id']>('accept-edits');
   const [lifecycle, setLifecycle] = useState<AgentLifecycleAction>();
-  const [saveFailed, setSaveFailed] = useState(false);
   const routines = agent.routines ?? [];
-  const [chatKind, setChatKind] = useState('Home chat');
-  const saved = files[file];
-  const draft = drafts[file] ?? saved;
   const activeSection = SECTIONS.find((item) => item.id === section)!;
 
   useEffect(() => {
@@ -85,209 +70,232 @@ export function AgentSettings({
       if (current.open) current.close();
       return;
     }
-    const next = initialTarget === 'soul' || initialTarget === 'skillFile' ? 'instructions' : initialTarget === 'skills' ? 'tools' : initialTarget;
-    setSection(next);
-    if (initialTarget === 'skillFile') setFile(INSTRUCTION_FILES[2]);
-    setReview(false);
-    setStale(false);
-    setSaveFailed(false);
-    if (content.current) content.current.scrollTop = 0;
+    setSection(initialTarget === 'soul' || initialTarget === 'skillFile' ? 'instructions' : initialTarget === 'skills' ? 'tools' : initialTarget);
+    if (initialTarget === 'skillFile') setFile('skills/review-checklist/SKILL.md');
     if (initialTarget === 'soul') setFile('SOUL.md');
     if (initialTarget === 'instructions') setFile('AGENTS.md');
+    if (content.current) content.current.scrollTop = 0;
     if (!current.open) current.showModal();
   }, [open, initialTarget]);
 
   function navigate(next: Section) {
     setSection(next);
     setProfile(null);
-    setReview(false);
-    setSaveFailed(false);
     setLifecycle(undefined);
     if (content.current) content.current.scrollTop = 0;
   }
 
-  function saveFile() {
-    onSaveFile(file, draft);
-    setDrafts((previous) => ({ ...previous, [file]: undefined }));
-    setReview(false);
-    setSaveFailed(false);
-    setStale(false);
-  }
-
   const close = () => { dialog.current?.close(); setLifecycle(undefined); onBack(); };
   const studio = (tab: SettingsTab, capabilityId?: string) => onOpenSettings(tab, { agentId: agent.id, capabilityId });
+  const manager = agents.find((other) => other.id === agent.reportsTo)?.name ?? 'Panca';
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
-      className="fixed inset-0 m-auto max-h-[92dvh] w-[min(940px,calc(100%-var(--space-8)))] max-w-full overflow-hidden rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--scrim)]">
-      <div className="flex max-h-[91dvh] min-h-0 flex-col">
-        <h2 id={titleId} className="sr-only">{agent.name} settings</h2>
-        <div className="flex min-h-0 flex-col md:flex-row">
-          <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--surface-2)] p-2 md:w-[204px] md:flex-col md:border-b-0 md:border-r md:px-4 md:py-3">
-            <div className="mb-2 hidden items-center gap-2 md:flex">
-              <AgentIcon agent={agent} size="md" />
-              <div className="min-w-0"><div className="text-title font-semibold">{agent.name}</div><div className="text-body-sm text-[var(--ink-secondary)]">{agent.role}</div></div>
-            </div>
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}
-                className={`flex items-center gap-2 rounded-ds-sm px-2 py-2 text-left text-body-sm font-medium md:px-3 ${BUTTON_FOCUS} ${section === id ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}>
-                <Icon size={16} aria-hidden /> {label}
-              </button>
-            ))}
-          </nav>
-          <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-4 md:h-[510px] md:px-6">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-[var(--surface)] py-2">
-              <h3 className="text-title font-semibold">{activeSection.label}</h3>
-              <button type="button" aria-label="Close agent settings" title="Close (Esc)" onClick={close}
-                className={`flex h-8 w-8 items-center justify-center rounded-ds-sm text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] ${BUTTON_FOCUS}`}>
-                <X size={17} aria-hidden />
-              </button>
-            </div>
-
-            {section === 'overview' && (
-              <>
-                <p className="mt-1 text-body-sm text-[var(--ink-secondary)]">{agent.soul}</p>
-                {profile && !archived ? (
-                  <form className="space-y-3" onSubmit={(event) => {
-                    event.preventDefault();
-                    onSave({ name: profile.name.trim(), role: profile.role.trim(), character: profile.character, title: profile.title.trim(), reportsTo: profile.reportsTo, budgetMonthlyUsd: profile.budgetMonthlyUsd, heartbeat: profile.heartbeat });
-                    setProfile(null);
-                  }}>
-                    <CharacterCarousel size="sm" value={profile.character} onChange={(character) => setProfile({ ...profile, character })} />
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {([['name', 'Agent name'], ['role', 'Role'], ['title', 'Title'], ['heartbeat', 'Heartbeat cadence']] as const).map(([field, label]) => (
-                        <label key={field} className="space-y-1 text-body-sm"><span>{label}</span><input required value={profile[field]} onChange={(event) => setProfile({ ...profile, [field]: event.target.value })} className={FIELD} /></label>
-                      ))}
-                      <label className="space-y-1 text-body-sm"><span>Reports to</span><select value={profile.reportsTo ?? 'human'} onChange={(event) => setProfile({ ...profile, reportsTo: event.target.value })} className={SELECT}>
-                        <option value="human">Panca (Board)</option>
-                        {agents.filter((other) => other.id !== agent.id).map((other) => <option key={other.id} value={other.id}>{other.name}</option>)}
-                      </select></label>
-                      <label className="space-y-1 text-body-sm"><span>Monthly cap (USD)</span><input required type="number" min="0" value={profile.budgetMonthlyUsd} onChange={(event) => setProfile({ ...profile, budgetMonthlyUsd: event.target.valueAsNumber })} className={FIELD} /></label>
-                    </div>
-                    <div className="flex flex-wrap gap-2"><button type="submit" disabled={!profile.name.trim() || !profile.role.trim()} className={BTN.accent}>Save profile</button><button type="button" onClick={() => setProfile(null)} className={BTN.quiet}>Cancel</button></div>
-                  </form>
-                ) : (
-                  <>
-                    <div className="mt-3 border-t border-[var(--line)]" />
-                    <Row label="Profile" detail={`${agent.name} · ${agent.role}`}>{!archived && <button type="button" className={BTN.quiet} onClick={() => setProfile(agent)}>Edit profile</button>}</Row>
-                    <Row label="Harness and model" detail={`${ENGINES[choice.engine].name} · ${choice.model} · ${choice.effort} effort`}>{!archived && <button type="button" className={BTN.quiet} aria-expanded={picking} onClick={() => setPicking(!picking)}>Change</button>}</Row>
-                    {!archived && picking && <HarnessModelPicker value={choice} onChange={(next) => { setChoice(next); if (next.engine !== agent.engine) onSave({ engine: next.engine }); }} />}
-                    <Row label="Home chat access" detail={access}>
-                      <select disabled={archived} aria-label="Home chat access" value={access} onChange={(event) => setAccess(event.target.value as typeof access)} className={`${SELECT} sm:max-w-[180px]`}>
-                        {ACCESS.map((level) => <option key={level}>{level}</option>)}
-                      </select>
-                    </Row>
-                    {routines.length ? routines.map((routine) => (
-                      <Row key={routine.id} label={routine.title} detail={`${routine.schedule} · Asia/Jakarta`}>
-                        <details className="space-y-1 text-body-sm"><summary className={BUTTON_FOCUS}>{routine.on ? 'On' : 'Off'}</summary>
-                          <div className="font-mono text-mono-sm">{routine.id === 'r1' ? '0 8 * * 1-5' : '0 9 * * 1'}</div>
-                          <label className="flex items-center gap-2"><input disabled={archived} type="checkbox" checked={routine.on} onChange={(event) => onSave({ routines: routines.map((item) => item.id === routine.id ? { ...item, on: event.target.checked } : item) })} /> Enable routine</label>
-                        </details>
-                      </Row>
-                    )) : <Row label="Schedule" detail="No routines yet" />}
-                    <Row label="Organization and budget" detail={`Reports to ${agents.find((other) => other.id === agent.reportsTo)?.name ?? 'Panca (Board)'} · ${agent.budgetMonthlyUsd} USD per month`}>
-                      {!archived && <button type="button" className={BTN.quiet} onClick={() => setProfile(agent)}>Manage profile limits</button>}
-                    </Row>
-                    <Row label="Agent status" detail={archived ? 'Archived · files and memory are read-only' : agent.id === 'rhea' ? 'Active · Protected from archive and deletion' : 'Active'}>
-                      {onLifecycle && (
-                        <div className="flex flex-wrap gap-2">
-                          <button type="button" className={BTN.quiet} onClick={() => setLifecycle(archived ? 'restore' : 'archive')}>{archived ? 'Restore agent' : 'Archive agent'}</button>
-                          {archived && <button type="button" className={BTN.quiet} onClick={() => setLifecycle('delete')}>Delete agent</button>}
+      className="fixed inset-0 m-auto h-dvh max-h-none w-screen max-w-none overflow-hidden bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--scrim)] animate-msg-rise md:h-[min(680px,88dvh)] md:w-[min(900px,calc(100%-var(--space-8)))] md:rounded-ds-lg">
+      <h2 id={titleId} className="sr-only">{agent.name} settings</h2>
+      <div className="flex h-full flex-col md:flex-row">
+        <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 bg-[var(--surface-subtle)] p-2 md:w-52 md:flex-col md:p-4">
+          <div className="mb-4 hidden items-center gap-3 px-1 md:flex">
+            <AgentIcon agent={agent} size="md" />
+            <div className="min-w-0"><div className="truncate text-heading font-semibold">{agent.name}</div><div className="truncate text-body-sm text-[var(--ink-muted)]">{agent.role}</div></div>
+          </div>
+          {SECTIONS.map(({ id, label, icon: Icon }) => (
+            <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}
+              className={`flex items-center gap-3 rounded-ds-sm px-3 py-2 text-left text-body-sm font-medium transition-colors ${FOCUS} ${section === id ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}>
+              <Icon size={16} aria-hidden className="hidden sm:block" /> {label}
+            </button>
+          ))}
+        </nav>
+        <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 pb-2 pt-4 md:px-6">
+            <h3 className="flex items-center gap-2 text-title font-semibold">
+              {profile && <button type="button" aria-label="Back to Overview" onClick={() => setProfile(null)} className={`rounded-ds-sm p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] ${FOCUS}`}><ArrowLeft size={16} aria-hidden /></button>}
+              {profile ? 'Edit profile' : activeSection.label}
+              {archived && <span className="text-body-sm font-normal text-[var(--ink-muted)]">Archived</span>}
+            </h3>
+            <button type="button" aria-label="Close agent settings" title="Close (Esc)" onClick={close}
+              className={`grid h-8 w-8 place-items-center rounded-ds-sm text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}><X size={16} aria-hidden /></button>
+          </div>
+          <div key={`${section}${profile ? '-profile' : ''}`} className="animate-msg-rise px-4 pb-6 md:px-6">
+            {section === 'overview' && (profile && !archived ? (
+              <form className="space-y-4" onSubmit={(event) => {
+                event.preventDefault();
+                onSave({ name: profile.name.trim(), role: profile.role.trim(), character: profile.character, title: profile.title.trim(), reportsTo: profile.reportsTo, budgetMonthlyUsd: profile.budgetMonthlyUsd, heartbeat: profile.heartbeat });
+                setProfile(null);
+              }}>
+                <CharacterCarousel size="sm" value={profile.character} onChange={(character) => setProfile({ ...profile, character })} />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {([['name', 'Name'], ['role', 'Role'], ['title', 'Title'], ['heartbeat', 'Checks in']] as const).map(([field, label]) => (
+                    <label key={field} className="space-y-1 text-label font-medium text-[var(--ink-secondary)]"><span>{label}</span><input required value={profile[field]} onChange={(event) => setProfile({ ...profile, [field]: event.target.value })} className={INPUT} /></label>
+                  ))}
+                  <label className="space-y-1 text-label font-medium text-[var(--ink-secondary)]"><span>Monthly spending limit ($)</span><input required inputMode="decimal" value={profile.budgetMonthlyUsd} onChange={(event) => setProfile({ ...profile, budgetMonthlyUsd: Number(event.target.value) || 0 })} className={INPUT} /></label>
+                  <div className="space-y-1 text-label font-medium text-[var(--ink-secondary)]"><span className="block">Reports to</span>
+                    <SelectMenu align="left" label="Reports to" value={profile.reportsTo ?? 'human'} onChange={(reportsTo) => setProfile({ ...profile, reportsTo })}
+                      options={[{ id: 'human', label: 'Panca', note: 'You' }, ...agents.filter((other) => other.id !== agent.id).map((other) => ({ id: other.id, label: other.name, note: other.role }))]} />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2"><button type="button" onClick={() => setProfile(null)} className={BTN.quietSm}>Cancel</button><button type="submit" disabled={!profile.name.trim() || !profile.role.trim()} className={BTN.accentSm}>Save</button></div>
+              </form>
+            ) : (
+              <div className="space-y-5">
+                <p className="px-1 text-body-sm text-[var(--ink-secondary)]">{agent.soul}</p>
+                <SettingsGroup label="Agent">
+                  {!archived && <SettingsLink icon={UserRound} label="Profile" detail={`${agent.name} · ${agent.role}`} onClick={() => setProfile(agent)} />}
+                  <div>
+                    <SettingsLink media={<span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm bg-[var(--surface-subtle)]"><HarnessIcon id={choice.engine} /></span>}
+                      label="Model" detail={`${ENGINES[choice.engine].name} · ${choice.model} · ${choice.effort} effort`} expanded={picking} onClick={() => !archived && setPicking(!picking)} />
+                    <Reveal open={picking}><div className="px-1 pb-3 pt-1"><HarnessModelPicker value={choice} onChange={(next) => { setChoice(next); if (next.engine !== agent.engine) onSave({ engine: next.engine }); }} /></div></Reveal>
+                  </div>
+                  <SettingsRow icon={ShieldCheck} label="Home chat access" detail={ACCESS.find(({ id }) => id === access)!.note}>
+                    <SelectMenu disabled={archived} label="Home chat access" value={access} options={ACCESS} onChange={setAccess} />
+                  </SettingsRow>
+                </SettingsGroup>
+                <SettingsGroup title="Schedule">
+                  {routines.map((routine) => (
+                    <SettingsRow key={routine.id} icon={Clock} label={routine.title} detail={`${routine.schedule}, Jakarta time`}>
+                      <Switch label={routine.title} disabled={archived} checked={routine.on} onChange={(on) => onSave({ routines: routines.map((item) => item.id === routine.id ? { ...item, on } : item) })} />
+                    </SettingsRow>
+                  ))}
+                  {!routines.length && <p className="px-1 py-2 text-body-sm text-[var(--ink-muted)]">Nothing scheduled.</p>}
+                </SettingsGroup>
+                <SettingsGroup title="Team and budget">
+                  {!archived && <>
+                    <SettingsLink icon={Network} label="Reports to" value={manager} onClick={() => setProfile(agent)} />
+                    <SettingsLink icon={Coins} label="Monthly limit" value={agent.budgetMonthlyUsd ? `$${agent.budgetMonthlyUsd}` : 'No limit'} onClick={() => setProfile(agent)} />
+                  </>}
+                  {onLifecycle && <div>
+                    <SettingsRow icon={Archive} label={archived ? 'Archived' : 'Archive agent'} detail={archived ? 'Its files and memory are kept, read-only' : 'Stops it and keeps its files and memory'}>
+                      <button type="button" className={BTN.quietSm} onClick={() => setLifecycle(archived ? 'restore' : 'archive')}>{archived ? 'Restore' : 'Archive'}</button>
+                      {archived && <button type="button" className={`${BTN.quietSm} text-[var(--danger)]!`} onClick={() => setLifecycle('delete')}>Delete</button>}
+                    </SettingsRow>
+                    <Reveal open={Boolean(lifecycle)}>
+                      <div role="group" aria-label="Confirm" className="mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm">
+                        <p>{lifecycle === 'delete' ? 'Delete this agent and its files? This cannot be undone.' : lifecycle === 'archive' ? 'Archive this agent? You can restore it later.' : 'Restore this agent?'}</p>
+                        <div className="flex justify-end gap-2">
+                          <button type="button" className={BTN.quietSm} onClick={() => setLifecycle(undefined)}>Cancel</button>
+                          <button type="button" className={BTN.accentSm} onClick={() => { if (!lifecycle) return; if (lifecycle === 'delete') close(); onLifecycle(lifecycle); setLifecycle(undefined); }}>Yes, {lifecycle}</button>
                         </div>
-                      )}
-                    </Row>
-                    {lifecycle && onLifecycle && <div className="my-2 space-y-2 rounded-ds-md border border-[var(--line)] p-3" role="group" aria-label="Confirm lifecycle change">
-                      <p className="text-body-sm">{lifecycle === 'delete' ? 'Permanently delete this mock agent and its files?' : lifecycle === 'archive' ? 'Archive this agent and retain its files and memory?' : 'Restore access to this agent?'}</p>
-                      <button type="button" className={BTN.accent} onClick={() => {
-                        if (lifecycle === 'delete') close();
-                        onLifecycle(lifecycle);
-                        setLifecycle(undefined);
-                      }}>Confirm {lifecycle}</button>
-                      <button type="button" className={BTN.quiet} onClick={() => setLifecycle(undefined)}>Cancel</button>
-                    </div>}
-                  </>
-                )}
-              </>
-            )}
+                      </div>
+                    </Reveal>
+                  </div>}
+                </SettingsGroup>
+              </div>
+            ))}
 
             {section === 'instructions' && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap gap-2" aria-label="Instruction files">
-                  {INSTRUCTION_FILES.map((name) => <button type="button" key={name} className={BTN.quiet} aria-pressed={file === name} onClick={() => { setFile(name); setReview(false); setStale(false); setSaveFailed(false); }}>{name === INSTRUCTION_FILES[2] ? 'review-checklist' : name}</button>)}
+              <div className="space-y-4">
+                <div role="group" aria-label="Instruction files" className="flex flex-wrap gap-1">
+                  {(Object.keys(AGENT_DOCUMENTS) as AgentDocumentName[]).map((name) => {
+                    const Icon = DOCUMENT_ICONS[name];
+                    return <button type="button" key={name} aria-pressed={file === name} title={name} onClick={() => setFile(name)}
+                      className={`flex items-center gap-2 rounded-ds-pill px-3 py-2 text-body-sm font-medium transition-colors ${FOCUS} ${file === name ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}><Icon size={14} aria-hidden />{AGENT_DOCUMENTS[name].label}</button>;
+                  })}
                 </div>
-                <label className="block space-y-1">
-                  <span className="text-body-sm text-[var(--ink-secondary)]">{file}</span>
-                  <textarea readOnly={archived} value={archived ? saved : draft} rows={7} onChange={(event) => setDrafts({ ...drafts, [file]: event.target.value })}
-                    className={`w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] p-3 font-mono text-mono ${BUTTON_FOCUS}`} />
-                </label>
-                {!archived && review && (
-                  <div role="region" aria-label="Review instruction changes" className="space-y-2 rounded-ds-md border border-[var(--line)] p-3">
-                    <h4 className="text-body font-semibold">Review {file}</h4>
-                    {stale && <p role="alert" className="text-body-sm text-[var(--err)]">Newer on-disk version detected. Compare the current file with your draft before applying.</p>}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div><h5 className="text-body-sm font-semibold">Current file</h5><pre className="whitespace-pre-wrap break-words font-mono text-mono-sm">{saved}{stale ? '\n# Updated outside Studio' : ''}</pre></div>
-                      <div><h5 className="text-body-sm font-semibold">Proposed changes</h5><pre className="whitespace-pre-wrap break-words font-mono text-mono-sm">{draft}</pre></div>
-                    </div>
-                    {saveFailed && <p role="alert" className="text-body-sm text-[var(--err)]">The file could not be saved. Your draft is still available.</p>}
-                    <button type="button" onClick={saveFile} className={BTN.accent}>{saveFailed ? 'Retry save' : stale ? 'Apply after comparison' : 'Apply to file'}</button>
-                    {!saveFailed && <button type="button" onClick={() => setSaveFailed(true)} className={BTN.quiet}>Simulate failed save</button>}
-                    <button type="button" onClick={() => { setReview(false); setSaveFailed(false); }} className={BTN.quiet}>Cancel review</button>
-                  </div>
-                )}
-                {!archived && !review && <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={draft === saved} onClick={() => setReview(true)} className={BTN.accent}>Review changes</button>
-                  <button type="button" onClick={() => { setDrafts({ ...drafts, [file]: file === 'SOUL.md' ? `# ${agent.role}\n\n${agent.soul}\n` : AGENT_FILES[file] }); setReview(true); }} className={BTN.quiet}>Preview role defaults</button>
-                  <button type="button" disabled={draft === saved} onClick={() => setDrafts({ ...drafts, [file]: undefined })} className={BTN.quiet}>Discard draft</button>
-                  {draft !== saved && <button type="button" onClick={() => { setStale(true); setReview(true); }} className={BTN.quiet}>Simulate newer file</button>}
-                </div>}
+                <AgentDocument key={file} name={file} content={files[file]} readOnly={archived} defaults={file === 'SOUL.md' ? `# ${agent.role}\n\n${agent.soul}\n` : AGENT_FILES[file]} onSave={(next) => onSaveFile(file, next)} />
               </div>
             )}
 
-            {section === 'memory' && (
-              <div className="space-y-3">
-                <label className="block max-w-xs space-y-1 text-body-sm"><span>Memory scope</span>
-                  <select value={space} onChange={(event) => setSpace(event.target.value)} className={SELECT}>
-                    <option value="">Personal memory</option>
-                    {agent.spaces.map((name) => <option key={name} value={name}>{name}</option>)}
-                  </select>
-                </label>
-                {unavailable ? <p role="alert" className="text-body-sm text-[var(--err)]">Memory unavailable. Last successful check: today at 08:00.</p> :
-                  agent.id !== 'rhea' || (space && space !== 'Payments platform') ? <p className="text-body text-[var(--ink-secondary)]">No memories saved</p> :
-                    space ? <Row label="Review database migrations" detail="Pending · Proposed in Payments platform · Awaiting approval before saving" /> :
-                      notes.map((note, index) => <Row key={note.id} label={note.title} detail={note.body}>
-                        <button type="button" aria-pressed={note.pinned} disabled={archived} aria-label={`${note.pinned ? 'Unpin' : 'Pin'} ${note.title}`}
-                          className={`rounded-ds-sm p-1 hover:bg-[var(--surface-hover)] ${note.pinned ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
-                          onClick={() => setNotes(notes.map((n) => n.id === note.id ? { ...n, pinned: !n.pinned } : n))}>
-                          <Pin size={15} aria-hidden />
-                        </button>
-                        <span className="text-body-sm text-[var(--ink-secondary)]">{index ? 'Saved · Agent memory' : 'Saved · Recalled for Home chat · Prompt inclusion unknown'}</span></Row>)}
-                <button type="button" className={BTN.quiet} onClick={() => setUnavailable(!unavailable)}>{unavailable ? 'Retry memory' : 'Simulate memory unavailable'}</button>
-              </div>
-            )}
-
-            {section === 'tools' && (
-              <div className="space-y-3">
-                <label className="block max-w-xs space-y-1 text-body-sm"><span>Chat kind</span><select value={chatKind} onChange={(event) => setChatKind(event.target.value)} className={SELECT}><option>Home chat</option><option>Workspace session</option><option>Goal job</option></select></label>
-                <p className="text-body-sm text-[var(--ink-secondary)]">{chatKind} · Agent {agent.name} · Native access unknown</p>
-                <p className="text-body-sm text-[var(--ink-secondary)]">Studio gateway policies restrict tool calls through Studio. Shared proxy and native harness access are independent. Runtime delivery is unverified.</p>
-                {HARNESS_LIMITS[agent.engine] && <p className="text-body-sm text-[var(--ink-secondary)]">{HARNESS_LIMITS[agent.engine]}</p>}
-                <h4 className="text-body font-semibold">Apps &amp; MCP</h4>
-                {!mcpServers.length && <p className="text-body-sm text-[var(--ink-secondary)]">No Studio connections</p>}
-                {mcpServers.map((server) => {
-                  const { scope, result } = agentAppAccess(server, agent);
-                  return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.source ? ` · ${server.source}` : ''}${server.status === 'error' ? ' · Connection failed' : ''}`}>
-                    {!archived && <button type="button" className={BTN.quiet} aria-label={`Manage ${server.name} in Studio`} onClick={() => studio('mcp', server.id)}>Manage in Studio</button>}
-                  </Row>;
-                })}
-                <h4 className="text-body font-semibold">Skills</h4>
-                <Row label="review-checklist" detail="Agent folder · Next-session delivery unverified" />
-                {agent.skills.map((skill) => <Row key={skill} label={skill} detail="Shared assignment · Next-session delivery unverified" />)}
-                {!archived && <button type="button" className={BTN.quiet} onClick={() => studio('skills')}>Manage skills in Studio</button>}
-              </div>
-            )}
+            {section === 'memory' && <AgentMemory agent={agent} archived={archived} />}
+            {section === 'tools' && <AgentAccess agent={agent} archived={archived} mcpServers={mcpServers} onStudio={studio} />}
           </div>
         </div>
       </div>
     </dialog>
+  );
+}
+
+function AgentMemory({ agent, archived }: { agent: AgentProfile; archived: boolean }) {
+  const [notes, setNotes] = useState(agent.id === 'rhea' ? AGENT_NOTES : []);
+  const [scope, setScope] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState('');
+  const shown = scope ? [] : notes;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SelectMenu align="left" label="Memory of" value={scope} onChange={(next) => { setScope(next); setAdding(false); }}
+          options={[{ id: '', label: `${agent.name} only`, note: 'What this agent learned by itself' }, ...agent.spaces.map((name) => ({ id: name, label: name, note: 'Shared by everyone in this space' }))]} />
+        {!archived && <HoverButton icon={Plus} label="Add memory" onClick={() => setAdding(true)} />}
+      </div>
+      <Reveal open={adding}>
+        <form className="space-y-2 rounded-ds-md bg-[var(--surface-subtle)] p-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!text.trim()) return;
+          setNotes([{ id: `m${Date.now()}`, title: text.trim(), body: 'Added by you', pinned: false }, ...notes]);
+          setText(''); setAdding(false);
+        }}>
+          <input aria-label="What should it remember?" placeholder={`What should ${agent.name} remember?`} value={text} onChange={(event) => setText(event.target.value)} className={INPUT} />
+          <div className="flex justify-end gap-2"><button type="button" className={BTN.quietSm} onClick={() => setAdding(false)}>Cancel</button><button className={BTN.accentSm} disabled={!text.trim()}>Save</button></div>
+        </form>
+      </Reveal>
+      {shown.length ? (
+        <ul className="divide-y divide-[var(--border-subtle)]">
+          {shown.map((note) => (
+            <li key={note.id}>
+              <SettingsRow icon={Brain} label={note.title} detail={note.body}>
+                <button type="button" aria-pressed={note.pinned} disabled={archived} aria-label={`${note.pinned ? 'Unpin' : 'Pin'} ${note.title}`} title={note.pinned ? 'Always included' : 'Always include this'}
+                  className={`rounded-ds-sm p-2 transition-colors hover:bg-[var(--surface-hover)] ${FOCUS} ${note.pinned ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
+                  onClick={() => setNotes(notes.map((entry) => entry.id === note.id ? { ...entry, pinned: !entry.pinned } : entry))}><Pin size={16} aria-hidden className={note.pinned ? 'fill-current' : ''} /></button>
+              </SettingsRow>
+            </li>
+          ))}
+        </ul>
+      ) : <Empty icon={Brain} title="Nothing remembered yet" detail={scope ? `Notes shared in ${scope} show up here.` : `${agent.name} saves useful lessons here while it works.`} />}
+    </div>
+  );
+}
+
+function Empty({ icon: Icon, title, detail }: { icon: typeof Brain; title: string; detail: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+      <span className="grid h-10 w-10 place-items-center rounded-ds-md bg-[var(--accent-soft)] text-[var(--accent)]"><Icon size={20} aria-hidden /></span>
+      <p className="text-heading font-semibold">{title}</p>
+      <p className="text-body-sm text-[var(--ink-muted)]">{detail}</p>
+    </div>
+  );
+}
+
+type Grant = 'default' | 'allow' | 'block';
+const grants = [
+  { id: 'default', label: 'Default', note: 'Follows the app’s own setting' },
+  { id: 'allow', label: 'Allowed', note: 'Can use it in Studio' },
+  { id: 'block', label: 'Blocked', note: 'Cannot use it in Studio' },
+] as const;
+
+function AgentAccess({ agent, archived, mcpServers, onStudio }: { agent: AgentProfile; archived: boolean; mcpServers: McpServer[]; onStudio: (tab: SettingsTab, capabilityId?: string) => void }) {
+  const [chatKind, setChatKind] = useState<'home' | 'session' | 'goal'>('home');
+  const [grant, setGrant] = useState<Record<string, Grant>>(() => Object.fromEntries(mcpServers.map((server) => [server.id, server.agentsOff?.includes(agent.id) ? 'block' : server.agentsOn?.includes(agent.id) ? 'allow' : 'default'])));
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SelectMenu align="left" label="Chat" value={chatKind} onChange={setChatKind} options={[{ id: 'home', label: 'Home chat' }, { id: 'session', label: 'Workspace session' }, { id: 'goal', label: 'Goal job' }]} />
+        {!archived && <HoverButton icon={Plus} label="Add apps" onClick={() => onStudio('mcp')} />}
+      </div>
+      {HARNESS_LIMITS[agent.engine] && <p className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]"><Info size={14} aria-hidden className="shrink-0" />{HARNESS_LIMITS[agent.engine]}</p>}
+      <div className="space-y-5">
+        <SettingsGroup title="Apps">
+          {mcpServers.map((server) => {
+            const { result } = agentAppAccess(server, agent);
+            const native = nativeEvidence(server, agent);
+            const blocked = grant[server.id] === 'block';
+            return (
+              <div key={server.id} className="group flex flex-wrap items-center gap-3 rounded-ds-sm px-1 py-3 transition-colors hover:bg-[var(--surface-hover)]">
+                <AppTile name={server.name} />
+                <div className="min-w-0 flex-1 basis-32">
+                  <button type="button" onClick={() => onStudio('mcp', server.id)} aria-label={`Open ${server.name} in Settings`} className={`rounded-ds-xs text-left text-body font-medium hover:underline ${FOCUS}`}>{server.name}</button>
+                  <p className="text-body-sm text-[var(--ink-muted)]">{blocked ? 'Not in Studio' : result.replace(' via Studio', '')}{!native.startsWith('No ') && ` · Also in ${ENGINES[agent.engine].name}, outside Studio`}</p>
+                </div>
+                <SelectMenu disabled={archived} label={`Access to ${server.name}`} value={grant[server.id] ?? 'default'} options={grants} onChange={(next) => setGrant({ ...grant, [server.id]: next })} />
+              </div>
+            );
+          })}
+          {!mcpServers.length && <Empty icon={Plug} title="No apps yet" detail={`Add one and ${agent.name} can use it.`} />}
+        </SettingsGroup>
+        <SettingsGroup title="Skills">
+          <SettingsRow icon={BookOpen} label="review-checklist" detail={`Only ${agent.name} has this`} />
+          {agent.skills.map((skill) => <SettingsLink key={skill} icon={BookOpen} label={skill} detail="Shared" onClick={() => onStudio('skills')} />)}
+        </SettingsGroup>
+      </div>
+    </div>
   );
 }

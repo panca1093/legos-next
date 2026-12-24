@@ -702,7 +702,18 @@ paths:
       parameters:
         - {name: chat_kind, in: query, schema: {$ref: "#/components/schemas/CapabilityChatKind"}, description: "Defaults to agent_chat. Selects the built-in legos capabilities appropriate to the chat kind."}
       responses:
-        "200": {description: Redacted next-session capabilities, content: {application/json: {schema: {$ref: "#/components/schemas/AgentCapabilities"}}}}
+        "200":
+          description: Redacted next-session capabilities
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCapabilities"}
+              examples:
+                legacy:
+                  summary: Older daemon without observation evidence
+                  value: {agent_id: rhea, engine_id: codex, harness: codex, chat_kind: agent_chat, items: []}
+                empty:
+                  summary: Completed native scan with zero sources for the selected harness
+                  value: {agent_id: rhea, engine_id: codex, harness: codex, chat_kind: agent_chat, items: [], native_observation: {status: complete, observed_at: "2026-12-22T10:00:00Z"}}
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/stats:
@@ -1943,7 +1954,21 @@ paths:
       operationId: discoverHarnessCapabilities
       description: Read-only scan of local harness definitions, connectors, skills and plugins. Matching servers are grouped by name and URL or command. Each exact source and its Studio matches remain selectable separately. This response contains redacted metadata only.
       responses:
-        "200": {description: Discovered capabilities, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessDiscovery"}}}}
+        "200":
+          description: Discovered capabilities
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HarnessDiscovery"}
+              examples:
+                legacy:
+                  summary: Older daemon response accepted by existing clients
+                  value: {items: []}
+                complete:
+                  summary: Successful empty scan
+                  value: {items: [], observation: {status: complete, observed_at: "2026-12-22T10:00:00Z"}}
+                unavailable:
+                  summary: Failed scan with no conclusive evidence
+                  value: {items: [], observation: {status: unavailable, observed_at: "2026-12-22T10:00:00Z"}}
   /harness/found/copy:
     post:
       tags: [harness]
@@ -3275,6 +3300,43 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/HarnessFoundItem"}}
+        observation: {$ref: "#/components/schemas/DiscoveryObservation"}
+        comparisons: {type: array, items: {$ref: "#/components/schemas/HarnessComparison"}}
+    DiscoveryObservation:
+      type: object
+      required: [status, observed_at]
+      properties:
+        status:
+          type: string
+          enum: [complete, partial, unavailable]
+          description: Partial scans retain observed sources. An unavailable scan cannot establish absence.
+        observed_at: {type: string, format: date-time, description: Timestamp of this scan attempt}
+    HarnessComparison:
+      type: object
+      required: [managed, original, studio]
+      properties:
+        managed: {$ref: "#/components/schemas/ManagedCapabilityRef"}
+        original:
+          type: string
+          enum: [unchanged, changed, missing, unavailable, unknown]
+        studio:
+          type: string
+          enum: [unchanged, changed, unavailable, unknown]
+        source: {$ref: "#/components/schemas/SourceObservation"}
+    SourceObservation:
+      type: object
+      description: Safe evidence of an exact native source. Discovery cannot establish native runtime use.
+      required: [source_id, harness, kind, status, observed_at]
+      properties:
+        source_id: {type: string, description: Opaque identity of the exact source}
+        harness: {$ref: "#/components/schemas/CapabilityHarness"}
+        kind: {type: string, enum: [server, connector, skill, plugin]}
+        status: {type: string, enum: [observed, missing, unavailable]}
+        observed_at: {type: string, format: date-time}
+        confidence:
+          type: string
+          enum: [verified, possible, unmatched]
+          description: Confidence of association with a Studio resource. Only verified provenance establishes an original.
     HarnessFoundItem:
       type: object
       required: [kind, name, sources, studio_matches]
@@ -3298,6 +3360,7 @@ components:
         has_env: {type: boolean}
         has_headers: {type: boolean}
         confirmation: {type: string, description: Opaque snapshot binding to this exact source and content. Present only for an individually movable source.}
+        observation: {$ref: "#/components/schemas/SourceObservation"}
     ManagedCapabilityRef:
       type: object
       required: [kind, id]
@@ -3333,6 +3396,7 @@ components:
         harness: {$ref: "#/components/schemas/CapabilityHarness"}
         chat_kind: {$ref: "#/components/schemas/CapabilityChatKind"}
         items: {type: array, items: {$ref: "#/components/schemas/AgentCapability"}}
+        native_observation: {$ref: "#/components/schemas/DiscoveryObservation"}
     AgentCapability:
       type: object
       description: A capability may have separate rows for Studio delivery and independent native access.
@@ -3347,6 +3411,22 @@ components:
         skill_directory: {type: string, description: Additional directory for a session-delivered skill}
         reason: {type: string, description: Redacted delivery explanation including omitted or uncertain delivery and independent native access}
         tools: {type: array, items: {type: string}, description: Tool names when known for the next session}
+        tool_policy:
+          description: Next-session Studio gateway tool policy when known. An empty list allows zero tools.
+          oneOf:
+            - {type: string, const: all}
+            - {type: array, uniqueItems: true, items: {type: string}}
+        source_observation: {$ref: "#/components/schemas/SourceObservation"}
+        installation: {$ref: "#/components/schemas/CapabilityInstallation"}
+    CapabilityInstallation:
+      type: object
+      description: Managed installation health independently of the agent's Studio grant.
+      required: [harness, enabled, status]
+      properties:
+        harness: {$ref: "#/components/schemas/Harness"}
+        enabled: {type: boolean}
+        status: {type: string, enum: [off, synced, drift, missing, unavailable, unsupported]}
+        reason: {type: string, description: Safe display explanation of the installation status}
     CapabilityHarness:
       type: string
       enum: [claude, codex, gemini, antigravity, pi, opencode, kimi, copilot]

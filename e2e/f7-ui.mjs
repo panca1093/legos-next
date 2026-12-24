@@ -348,7 +348,7 @@ try {
   const page = await context.newPage();
   await page.goto(web, { waitUntil: 'networkidle' });
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'View organization' }).click();
+  await page.getByRole('button', { name: 'Open organization' }).click();
   await page.getByRole('heading', { name: 'Org chart & structured A2A' }).waitFor();
 
   // Verify org chart shows all 4 agents and A2A bus shows packets with status
@@ -364,13 +364,15 @@ try {
   step('captured f7-agents-light.png');
 
   // Toggle dark mode and capture dark screenshot
-  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Dark theme' }).click();
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.locator('.account-menu').getByRole('button', { name: 'Dark theme', exact: true }).click();
   await sleep(200);
   await page.screenshot({ path: join(shots, 'f7-agents-dark.png') });
   step('captured f7-agents-dark.png');
 
   // Switch back to light mode and verify Agent roster tab
-  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Light theme' }).click();
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.locator('.account-menu').getByRole('button', { name: 'Light theme', exact: true }).click();
   await page.getByRole('tab', { name: /Agent roster/ }).click();
   await page.getByText('Issues 7d').first().waitFor();
   await sleep(300);
@@ -404,7 +406,7 @@ try {
     await pPage.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
     await pPage.goto(prototype, { waitUntil: 'networkidle' });
     await pPage.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-    await pPage.getByRole('button', { name: 'View organization' }).click();
+    await pPage.getByRole('button', { name: 'Open organization' }).click();
     await pPage.getByRole('heading', { name: 'Org chart & structured A2A' }).waitFor();
     await sleep(300);
     await pPage.screenshot({ path: join(shots, 'f7-prototype-light.png') });

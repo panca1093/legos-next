@@ -20,6 +20,10 @@ declare module 'virtual:legos-design-system' {
   export const Meter: Component<import('../../design/system/components').MeterProps>;
   export const TourHint: Component<import('../../design/system/components').TourHintProps>;
   export const QuickReplies: Component<import('../../design/system/components').QuickRepliesProps>;
+  export const Switch: Component<import('../../design/system/components').SwitchProps>;
+  export function Select<T extends string>(props: Omit<import('../../design/system/components').SelectProps, 'value' | 'options' | 'onChange'> & {
+    value: T; options: readonly { id: T; label: string; note?: string; disabled?: boolean }[]; onChange: (id: T) => void; className?: string;
+  }): import('react').ReactElement;
   export const Segmented: Component<import('../../design/system/components').SegmentedProps>;
   export const Status: Component<import('../../design/system/components').StatusProps>;
   export const AgentCharacter: Component<import('../../design/system/components').AgentCharacterProps>;

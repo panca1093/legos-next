@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AlertCircle, ArrowDownToLine, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Blocks, CheckCircle2, Loader2 } from 'lucide-react';
 import { Button, UpdateCard } from 'virtual:legos-design-system';
+import { SettingsRow } from './SettingsControls';
 
 export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'restarting' | 'failed';
 export type UpdateFailureKind = 'check' | 'install';
@@ -258,15 +259,8 @@ function UpdateDetail({ u }: { u: AppUpdate }) {
 export function UpdateRow({ u }: { u: AppUpdate }) {
   if (!u.supported) {
     return (
-      <section aria-label="Legos Studio version" className="space-y-3 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-body font-semibold text-[var(--ink)]">Legos Studio</h2>
-            <p className="text-label text-[var(--muted)]">
-              Running in the browser. App updates are managed in the Legos Studio desktop app.
-            </p>
-          </div>
-        </div>
+      <section aria-label="Legos Studio version">
+        <SettingsRow icon={Blocks} label="Legos Studio" detail="Running in the browser. App updates are managed in the Legos Studio desktop app." />
       </section>
     );
   }
@@ -278,37 +272,33 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
   const busyTitle = u.latest ? `Updating to ${u.latest}` : 'Updating…';
 
   return (
-    <section aria-label="Legos Studio version" className="space-y-3 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-body font-semibold text-[var(--ink)]">
-            {u.installed ? `Legos Studio ${u.installed}` : 'Legos Studio'}
-          </h2>
-          <p className="flex items-center gap-2 text-label text-[var(--muted)]">
-            {u.phase === 'current' ? (
-              <><CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden /> You're up to date</>
-            ) : u.phase === 'checking' ? (
-              <><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" aria-hidden /> Checking for updates…</>
-            ) : u.phase === 'failed' ? (
-              <><AlertCircle className="h-3.5 w-3.5 text-[var(--danger)]" aria-hidden /> {failedTitle}</>
-            ) : busy ? (
-              busyTitle
-            ) : (
-              <><ArrowDownToLine className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /> {u.latest} is available</>
-            )}
-          </p>
-        </div>
+    <section aria-label="Legos Studio version">
+      <SettingsRow icon={Blocks} label={u.installed ? `Legos Studio ${u.installed}` : 'Legos Studio'} detail={
+        <span className="flex items-center gap-2 text-label">
+          {u.phase === 'current' ? (
+            <><CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden /> You're up to date</>
+          ) : u.phase === 'checking' ? (
+            <><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" aria-hidden /> Checking for updates…</>
+          ) : u.phase === 'failed' ? (
+            <><AlertCircle className="h-3.5 w-3.5 text-[var(--danger)]" aria-hidden /> {failedTitle}</>
+          ) : busy ? (
+            busyTitle
+          ) : (
+            <><ArrowDownToLine className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /> {u.latest} is available</>
+          )}
+        </span>
+      }>
         {busy ? null : u.phase === 'current' || u.phase === 'checking' || checkFailed ? (
-          <Button variant="quiet" disabled={u.phase === 'checking'} onClick={u.check}>
+          <Button variant="quiet" size="sm" disabled={u.phase === 'checking'} onClick={u.check}>
             Check for updates
           </Button>
         ) : (
-          <Button variant="accent" icon={installFailed ? 'refresh' : undefined} onClick={u.install}>
+          <Button variant="accent" size="sm" icon={installFailed ? 'refresh' : undefined} onClick={u.install}>
             {installFailed ? 'Retry' : 'Update and restart'}
           </Button>
         )}
-      </div>
-      {busy || u.phase === 'failed' ? <UpdateDetail u={u} /> : null}
+      </SettingsRow>
+      {busy || u.phase === 'failed' ? <div className="px-1 pb-3"><UpdateDetail u={u} /></div> : null}
     </section>
   );
 }

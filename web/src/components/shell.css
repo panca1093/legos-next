@@ -14,7 +14,7 @@
   align-items: center;
   gap: var(--space-1);
   padding-block: var(--space-3);
-  background: var(--surface);
+  background: var(--surface-2);
 }
 
 .workbench-body .studio-rail::after {

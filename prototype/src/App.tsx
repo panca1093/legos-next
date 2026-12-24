@@ -30,6 +30,7 @@ import { AgentPage, AGENT_TABS, type PanelTab } from './components/AgentPage';
 import { AGENT_FILES } from './data/agentHome';
 import { AgentsView } from './components/AgentsView';
 import { ChatThread } from './components/ChatThread';
+import { AGENT_DOCUMENTS, AgentDocument, type AgentDocumentName } from './components/AgentDocument';
 import { CodeViewer } from './components/CodeViewer';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeDashboard } from './components/HomeDashboard';
@@ -342,6 +343,7 @@ export default function App() {
     (tabId: string): string | null => {
       if (tabId.startsWith('deliv:')) return tabId.split(':')[1];
       if (tabId.startsWith('file:')) return 'payments';
+      if (tabId.startsWith('agentfile:')) return 'direct';
       return sessions.find((x) => x.id === tabId)?.spaceId ?? null;
     },
     [sessions]
@@ -1157,12 +1159,17 @@ export default function App() {
 
   const agentById = (id: string) => agents.find((a) => a.id === id) || agents[0];
 
-  const agentTab = agentPanel?.id === activeTab ? agentPanel.tab : 'home';
-  const setAgentTab = (tab: PanelTab) => setAgentPanel({ id: activeTab, tab });
   const activeSession = sessions.find((s) => s.id === activeTab);
-  const chatAgent = activeSession?.spaceId === 'direct'
+  const parseAgentFile = (tabId: string) => {
+    const [kind, agentId, name] = tabId.split(':');
+    const agent = kind === 'agentfile' ? agents.find((entry) => entry.id === agentId) : undefined;
+    return agent ? { agent, name: name as AgentDocumentName } : null;
+  };
+  const chatAgent = parseAgentFile(activeTab)?.agent ?? (activeSession?.spaceId === 'direct'
     ? agents.find((agent) => agent.id === activeSession.leadAgentId)
-    : undefined;
+    : undefined);
+  const agentTab = agentPanel && agentPanel.id === chatAgent?.id ? agentPanel.tab : 'home';
+  const setAgentTab = (tab: PanelTab) => { if (chatAgent) setAgentPanel({ id: chatAgent.id, tab }); };
   const activeFilePath = activeTab.startsWith('file:') ? activeTab.slice(5) : null;
   const activeFile = activeFilePath
     ? files.find((f) => f.path === activeFilePath) || files[0]
@@ -1182,6 +1189,8 @@ export default function App() {
       return `${label.charAt(0).toUpperCase()}${label.slice(1)} · ${deliv.goal.title}`;
     }
     if (tabId.startsWith('file:')) return tabId.replace('file:', '').split('/').pop() || tabId;
+    const agentFile = parseAgentFile(tabId);
+    if (agentFile) return `${agentFile.agent.name} · ${AGENT_DOCUMENTS[agentFile.name].label}`;
     if (tabId === 'new') return 'New session';
     if (tabId === 'terminal') return 'Terminal';
     const ses = sessions.find((s) => s.id === tabId);
@@ -1338,6 +1347,19 @@ export default function App() {
         onChange={(v) => setSessionViews((prev) => ({ ...prev, [tabId]: v }))}
       />
     ) : null;
+    const agentFile = parseAgentFile(tabId);
+    if (agentFile) {
+      const { agent, name } = agentFile;
+      return (
+        <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--surface)]">
+          <div key={tabId} className="animate-msg-rise mx-auto max-w-[760px] px-5 py-6">
+            <h2 className="mb-1 text-title font-semibold">{AGENT_DOCUMENTS[name].label}</h2>
+            <AgentDocument name={name} content={filesFor(agent)[name]} onSave={(next) => saveAgentFile(agent, name, next)}
+              defaults={name === 'SOUL.md' ? `# ${agent.role}\n\n${agent.soul}\n` : AGENT_FILES[name]} />
+          </div>
+        </div>
+      );
+    }
     const deliverable = parseDeliverable(tabId);
     const deliverableSpace = deliverable ? spaces.find((sp) => sp.id === deliverable.spaceId) : undefined;
     if (deliverable && deliverableSpace) {
@@ -1744,7 +1766,7 @@ export default function App() {
                 className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
               >
                 {visibleTabs.map((tabId) => {
-                  const isFile = tabId.startsWith('file:');
+                  const isFile = tabId.startsWith('file:') || tabId.startsWith('agentfile:');
                   const isNew = tabId === 'new';
                   const isTerm = tabId === 'terminal';
                   const deliv = parseDeliverable(tabId);
@@ -2173,6 +2195,7 @@ export default function App() {
                 sessions={sessions}
                 spaces={spaces}
                 onChat={openTab}
+                onOpenFile={(name) => openTab(`agentfile:${chatAgent.id}:${name}`)}
                 agent={chatAgent}
                 agents={agents}
                 archived={false}

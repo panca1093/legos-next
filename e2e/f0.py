@@ -285,6 +285,8 @@ async def acceptance(studio):
     ws = await studio.subscribe(studio.ticket(), [f"session:{second_session['id']}"], goal_seq)
     try:
         if not any(msg.get("state") == "completed" and msg["author"]["kind"] == "agent" for msg in studio.call(goals)[1]["items"]):
+            asked = (await events_until(ws, lambda event: event["type"] == "permission.requested"))[-1]["data"]
+            await asyncio.to_thread(studio.call, f"/permissions/{asked['id']}/answer", "POST", {"option_id": "yes"})
             await events_until(ws, lambda event: event["type"] == "message.completed")
     finally:
         await ws.close()

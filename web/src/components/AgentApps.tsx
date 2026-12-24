@@ -1,23 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button } from 'virtual:legos-design-system';
+import { BookOpen, Plug } from 'lucide-react';
+import { Button, IconButton, Select } from 'virtual:legos-design-system';
 import { errorText, patchMcpServer, scopeGrantsAgent, setAgentAccess, type Client, type Page, type Schema } from '../lib/client';
-import { DELIVERY, HARNESS_NAMES } from './CapabilitiesSettings';
+import { DELIVERY, installLine, nativeEvidence, NativeSources } from './CapabilitiesSettings';
+import { AppTile } from './ConnectorSteps';
+import { EmptyState, SettingsGroup, SettingsRow, SettingsTile } from './SettingsControls';
 
 type Resource = Schema['ManagedCapabilityRef'];
 type Server = Schema['McpServer'];
 type Skill = Schema['SkillVersion'] & { private_agent_id?: string | null };
 type Agent = Schema['Agent'];
 type Capabilities = Schema['AgentCapabilities'];
-type Discovery = Schema['HarnessDiscovery'];
-type NativeSource = Pick<Schema['HarnessFoundSource'], 'source_id' | 'harness' | 'access'>;
-type NativeItem = { name: string; sources: NativeSource[] };
 type Evidence = {
   servers?: Server[];
   skills?: Skill[];
   resolvedSkills?: Schema['AgentSkill'][];
   report?: Capabilities;
   gateway?: Schema['GatewayState'];
-  native?: NativeItem[];
 };
 
 const muted = 'text-body-sm text-[var(--ink-muted)]';
@@ -29,25 +28,17 @@ function evidenceValue<T>(result: PromiseSettledResult<{ data: T }>) {
 }
 
 function NextSession({ item, installed }: { item?: Schema['AgentCapability']; installed?: Schema['AgentCapability'] }) {
-  return <p className={muted}>Next session · {item ? DELIVERY[item.delivery] : installed ? 'Harness installation reported · loading depends on the harness' : 'Unknown'}
+  return <p>Next session · {item ? DELIVERY[item.delivery] : installed ? 'Harness installation reported · loading depends on the harness' : 'Unknown'}
     {(item?.reason || installed?.reason) && ` · ${item?.reason || installed?.reason}`}</p>;
 }
 
-function Paths({ install, native, skill = false }: {
-  install?: Schema['HarnessState']; native?: NativeSource; skill?: boolean;
-}) {
-  return <>
-    {install && (install.enabled || install.status === 'drift') &&
-      <p className={muted}>{HARNESS_NAMES[install.harness]} {skill ? 'shared skill directory' : 'shared proxy'} · {
-        !install.enabled ? 'Cleanup pending' : install.status === 'synced' ? 'Installation synced' : install.status === 'drift' ? 'Installation drift'
-          : install.status === 'unsupported' ? 'Installation unsupported' : 'Installation status unavailable'
-      }</p>}
-    <p className={muted}>{native ? `${HARNESS_NAMES[native.harness]} ${native.access === 'inherited' ? 'inherited source' : 'original'} detected · access may be broader`
-      : 'Native access unknown'}</p>
-  </>;
-}
+const GRANTS = [
+  { id: 'default', label: 'Default', note: 'Follows the app’s own setting' },
+  { id: 'include', label: 'Allowed', note: 'Can use it in Studio' },
+  { id: 'exclude', label: 'Blocked', note: 'Cannot use it in Studio' },
+];
 
-export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, onAdd }: {
+export function AgentApps({ api, agent, chatKind: initialKind, refresh, resource, onManage, onAdd }: {
   api: Client;
   agent: Agent;
   chatKind: Schema['CapabilityChatKind'];
@@ -57,6 +48,7 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
   onAdd: () => void;
 }) {
   const id = agent.id;
+  const [chatKind, onChatKind] = useState(initialKind);
   const [loaded, setLoaded] = useState<{ owner: string; engine: Agent['engine_id']; chat: typeof chatKind; evidence: Evidence }>();
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState<string>();
@@ -78,8 +70,7 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
         return snapshot;
       }),
       api.request<Schema['GatewayState']>('/gateway'),
-      api.request<Discovery>('/harness/found'),
-    ]).then(([servers, skills, resolvedSkills, report, gateway, native]) => {
+    ]).then(([servers, skills, resolvedSkills, report, gateway]) => {
       if (!active) return;
       setLoaded({ owner: id, engine: agent.engine_id, chat: chatKind, evidence: {
         servers: evidenceValue(servers)?.items,
@@ -87,15 +78,13 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
         resolvedSkills: evidenceValue(resolvedSkills)?.items,
         report: evidenceValue(report),
         gateway: evidenceValue(gateway),
-        native: evidenceValue(native)?.items.map(({ name, sources }) => ({
-          name, sources: sources.map(({ source_id, harness, access }) => ({ source_id, harness, access })),
-        })),
       } });
     });
     return () => { active = false; };
-  }, [api, id, chatKind, agent.engine_id, refresh, retry]);
+  }, [api, id, chatKind, agent.engine_id, agent.skills?.join(), refresh, retry]);
 
-  const { report, gateway, native } = evidence ?? {};
+  const { report, gateway } = evidence ?? {};
+  const scan = report?.native_observation?.status;
   const items = report?.items ?? [];
   const harness = report?.harness;
   const servers = (evidence?.servers ?? []).filter((server) => server.id);
@@ -121,12 +110,16 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
   const builtIn = items.filter((item) => item.origin === 'builtin');
   const reportedPrivate = items.filter((item) => item.origin === 'private');
   const reportedNative = items.filter((item) => item.origin === 'native');
-  const original = (provenance?: Schema['CapabilityProvenance']) => native?.flatMap((item) => item.sources)
-    .find((source) => source.source_id === provenance?.source_id);
-  const matches = new Set([...servers, ...skills].map(({ provenance }) => provenance?.source_id));
-  const independent = native?.flatMap(({ name, sources }) => sources
-    .filter((source) => source.harness === harness && !matches.has(source.source_id))
-    .map((source) => ({ ...source, name }))) ?? [];
+  const paths = (ref: Resource, name: string, provenance?: Schema['CapabilityProvenance']) => {
+    const item = byResource(ref)[0];
+    const install = item?.installation
+      ?? gateway?.[ref.kind === 'server' ? 'servers' : 'skills'][ref.id]?.find((state) => state.harness === harness);
+    const original = item?.source_observation
+      ?? reportedNative.find((found) => provenance && found.source_id === provenance.source_id)?.source_observation;
+    // A completed scan that found nothing says nothing; missing evidence still reads as unknown.
+    return [installLine(install, ref.kind), ...nativeEvidence(report ?? {}, ref, name, original).filter((line) => !/^No .* native source found$/.test(line))]
+      .map((line) => line && <p key={line}>{line}</p>);
+  };
 
   async function saveGrant(server: Server, grant: 'include' | 'exclude' | 'default') {
     if (!id || !server.id || saving) return;
@@ -149,78 +142,70 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
     }
   }
 
-  function card(ref: Resource, name: string, children: ReactNode, privateSkill = false) {
+  function row(ref: Resource, name: string, media: ReactNode, detail: ReactNode, control?: ReactNode, privateSkill = false) {
     const selected = !privateSkill && ref.kind === resource?.kind && ref.id === resource.id;
     return <section key={`${ref.kind}:${ref.id}`} aria-label={name} ref={selected ? selectedRow : undefined}
-      className={`space-y-2 rounded-ds-sm border p-3 ${selected ? 'border-[var(--accent)] bg-[var(--accent-tint)]' : 'border-[var(--border-subtle)]'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="break-words text-body font-semibold">{name}</h4>
-        {!privateSkill && <Button variant="quiet" size="sm"
-          onClick={() => onManage(ref)}>Manage {name} in Studio</Button>}
-      </div>
-      {children}
+      className={`rounded-ds-sm transition-colors ${selected ? 'bg-[var(--accent-tint)]' : 'hover:bg-[var(--surface-hover)]'}`}>
+      <SettingsRow media={media} detail={detail} label={privateSkill ? name
+        : <button type="button" data-ds-raw="name that opens Studio settings" aria-label={`Manage ${name} in Studio`} title={`Manage ${name} in Studio`} onClick={() => onManage(ref)}
+          className="break-words rounded-ds-xs text-left font-medium hover:underline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">{name}</button>}>
+        {control}
+      </SettingsRow>
     </section>;
   }
 
   if (!id) return <p role="status" className={muted}>Agent capabilities unavailable.</p>;
   return <section className="space-y-4" aria-label="Apps &amp; skills">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className={muted}>{chatNames[chatKind]} · Next session for {agent.name}</p>
-      {!agent.archived && <Button variant="quiet" size="sm" icon="plus" onClick={onAdd}>Add apps</Button>}
+      <Select label="Chat" align="left" value={chatKind} onChange={(next: string) => onChatKind(next as typeof chatKind)}
+        options={[initialKind, 'session' as const, 'issue' as const].map((kind) => ({ id: kind, label: chatNames[kind] }))} />
+      {!agent.archived && <IconButton icon="plus" label="Add apps" reveal onClick={onAdd} />}
     </div>
-    <p className={muted}>Studio grants apply through the session gateway. Shared proxy and native access follow the harness configuration.</p>
+    <p className={muted}>Applies to {agent.name}’s next session. Studio grants don’t change the harness’s own access.</p>
     {error && <p role="alert" className={muted}>{error}</p>}
     {!evidence ? <p role="status" className={muted}>Loading apps and skills…</p> : <>
-      {(!evidence.servers || !evidence.skills || !report || !gateway || !native) &&
+      {(!evidence.servers || !evidence.skills || !report || !gateway || scan === 'partial' || scan === 'unavailable') &&
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className={muted}>{[
             !evidence.servers && 'Connections unavailable',
             !evidence.skills && 'Skills unavailable',
             !report && 'Next-session delivery unavailable',
             !gateway && 'Shared installation status unavailable',
-            !native && 'Native discovery unavailable',
+            scan === 'unavailable' && 'Native discovery unavailable',
+            scan === 'partial' && 'Native discovery incomplete',
           ].filter(Boolean).join(' · ')}</p>
           <Button variant="quiet" size="sm" onClick={() => setRetry((count) => count + 1)}>Retry apps and skills</Button>
         </div>}
       {resource && !selectedAvailable && <p className={muted}>The selected resource is unavailable.</p>}
-      <h3 className="text-heading font-semibold">Apps &amp; MCP</h3>
-      {evidence.servers && !servers.length && <p className={muted}>No Studio connections.</p>}
+      <div className="space-y-5">
+      <SettingsGroup title="Apps">
+      {evidence.servers && !servers.length && <EmptyState icon={Plug} title="No apps yet" detail={`Add one and ${agent.name} can use it.`} />}
       {servers.map((server) => {
         const serverId = server.id!;
         const name = server.name || 'Unnamed connection';
         const ref = { kind: 'server', id: serverId } as const;
         const allowed = scopeGrantsAgent(server.scope, scopedAgent);
-        const tools = server.tools_allowed?.[id];
-        const override = server.scope?.agents?.[id];
-        const install = gateway?.servers[serverId]?.find((state) => state.harness === harness);
         const routes = byResource(ref);
-        return card(ref, name, <>
-          <p className={muted}>{!allowed ? 'Excluded from Studio sessions' : !Array.isArray(tools) ? 'All tools via Studio'
-            : !tools.length ? 'No tools via Studio' : `${tools.length} selected ${tools.length === 1 ? 'tool' : 'tools'} via Studio`}
-            {' · '}{override ? 'Agent override' : 'Default harness scope'}
+        const policy = routes[0]?.tool_policy;
+        const tools = policy === 'all' ? undefined : policy ?? server.tools_allowed?.[id];
+        const override = server.scope?.agents?.[id];
+        return row(ref, name, <AppTile name={name} />, <>
+          <p>{!allowed ? 'Not in Studio' : !Array.isArray(tools) ? 'All tools'
+            : !tools.length ? 'No tools' : `${tools.length} selected ${tools.length === 1 ? 'tool' : 'tools'}`}
             {server.enabled === false ? ' · Paused' : ''}</p>
           {allowed && Array.isArray(tools) && tools.length > 0 && <p className="break-words text-mono-sm">{tools.join(', ')}</p>}
           <NextSession item={routes.find((item) => item.delivery !== 'harness_install')} installed={routes.find((item) => item.delivery === 'harness_install')} />
-          <Paths install={install} native={original(server.provenance)} />
-          {!agent.archived && <label className="flex flex-wrap items-center gap-2 text-body-sm">
-            Studio grant
-            <select aria-label={`Studio grant for ${name}`} value={override ?? 'default'} disabled={Boolean(saving)}
-              className="rounded-ds-sm border border-[var(--line)] bg-[var(--surface)] px-2 py-1"
-              onChange={(event) => void saveGrant(server, event.currentTarget.value as 'include' | 'exclude' | 'default')}>
-              <option value="default">Restore default</option>
-              <option value="include">Allow</option>
-              <option value="exclude">Exclude</option>
-            </select>
-          </label>}
-        </>);
+          {paths(ref, name, server.provenance)}
+        </>, <Select label={`Studio grant for ${name}`} value={override ?? 'default'} options={GRANTS} disabled={Boolean(saving) || agent.archived}
+          onChange={(next: string) => void saveGrant(server, next as 'include' | 'exclude' | 'default')} />);
       })}
-      <h3 className="text-heading font-semibold">Skills</h3>
-      {evidence.skills && !skills.length && <p className={muted}>No skills assigned.</p>}
+      </SettingsGroup>
+      <SettingsGroup title="Skills">
+      {evidence.skills && !skills.length && <p className={`px-1 py-2 ${muted}`}>No skills assigned.</p>}
       {namedSkills.map(({ skill, resolved, name, owned }) => {
         const slug = skill.slug!;
         const ref = { kind: 'skill', id: slug } as const;
         const assigned = skill.assigned_agent_ids?.includes(id);
-        const install = !owned ? gateway?.skills[slug]?.find((state) => state.harness === harness) : undefined;
         let routes = byResource(ref);
         if (owned) {
           const matching = reportedPrivate.filter((candidate) => candidate.kind === 'skill' && candidate.name === name);
@@ -232,33 +217,22 @@ export function AgentApps({ api, agent, chatKind, refresh, resource, onManage, o
         const assignedHash = agent.skills?.find((entry) => entry.startsWith(`${slug}@`))?.split('@')[1];
         const reviewedHash = resolved?.hash ?? assignedHash;
         const trust = resolved?.trust ?? (assignedHash && assignedHash !== skill.hash ? undefined : skill.trust);
-        return card(ref, item?.name ?? installed?.name ?? name, <>
-          <p className={muted}>{owned ? 'Private · Agent folder' : assigned ? 'Shared assignment' : 'Not assigned'}
+        return row(ref, item?.name ?? installed?.name ?? name, <SettingsTile icon={BookOpen} />, <>
+          <p>{owned ? `Only ${agent.name} has this` : assigned ? 'Shared' : 'Not assigned'}
             {' · '}{trust === 'exec' ? 'Executable' : trust === 'text' ? 'Text only' : 'Trust unknown'}
-            {reviewedHash && <> · Version <span className="break-all text-mono-sm">{reviewedHash}</span></>}
             {resolved?.trust === 'exec' ? resolved.confirmed ? ' · Version approved' : ' · Version approval required' : ''}
-            {skill.enabled === false ? ' · Paused' : ''}</p>
-          {!owned && <p className={muted}>{scopeGrantsAgent(skill.scope, scopedAgent) ? 'Allowed in Studio scope' : 'Excluded from Studio scope'}
-            {' · '}{skill.scope?.agents?.[id] ? 'Agent override' : 'Default harness scope'}</p>}
+            {skill.enabled === false ? ' · Paused' : ''}
+            {!owned && !scopeGrantsAgent(skill.scope, scopedAgent) ? ' · Not in Studio' : ''}</p>
+          {reviewedHash && <p className="break-all">Version <span className="text-mono-sm">{reviewedHash}</span></p>}
           <NextSession item={item} installed={installed} />
-          {!owned && <Paths skill install={install} native={original(skill.provenance)} />}
-        </>, owned);
+          {!owned && paths(ref, name, skill.provenance)}
+        </>, undefined, owned);
       })}
-      {independent.length > 0 && <details>
-        <summary className="cursor-pointer text-body font-semibold">Other sources in {harness && HARNESS_NAMES[harness]}</summary>
-        <ul className="space-y-1 pt-2">
-          {independent.map((source) => <li key={source.source_id} className={muted}>{source.name} · {source.access === 'inherited' ? 'Inherited' : 'Detected'} · Native access unknown</li>)}
-        </ul>
-      </details>}
-      {reportedNative.length > 0 && <details>
-        <summary className="cursor-pointer text-body font-semibold">Reported native sources</summary>
-        <ul className="space-y-1 pt-2">
-          {reportedNative.map((item, index) => <li key={item.source_id ?? index} className={muted}>{item.name} · {DELIVERY[item.delivery]}
-            {item.reason && ` · ${item.reason}`}</li>)}
-        </ul>
-      </details>}
+      </SettingsGroup>
+      </div>
+      <NativeSources items={reportedNative} />
       {builtIn.length > 0 && <details>
-        <summary className="cursor-pointer text-body font-semibold">Built-in tools</summary>
+        <summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Built-in tools ({builtIn.length})</summary>
         <ul className="space-y-1 pt-2">
           {builtIn.map((item) => <li key={item.name}>
             <span className="text-body-sm font-medium">{item.name}</span>

@@ -314,7 +314,11 @@ try {
   const tokenLimit = limits.getByLabel('Unpriced token limit');
   const saveLimits = limits.getByRole('button', { name: 'Save limits' });
   const cancelLimits = limits.getByRole('button', { name: 'Cancel limit edits' });
-  const saved = limits.getByText('Limits saved.', { exact: true });
+  const cancelEdits = async () => {
+    await cancelLimits.click();
+    await waitFor(() => usdLimit.evaluate((field) => document.activeElement === field), Boolean, 'Cancel did not return focus to the USD limit');
+  };
+  const saved = limits.getByText('Limits saved', { exact: true });
   await limits.getByText('Loading limits…', { exact: true }).waitFor();
   assert.equal(await usdLimit.count(), 0);
   assert.deepEqual(writes, []);
@@ -323,29 +327,32 @@ try {
   assert.equal(await usdLimit.inputValue(), '');
   assert.equal(await tokenLimit.inputValue(), '');
   assert.equal(await limits.getByPlaceholder('No limit').count(), 2);
-  await limits.getByText(/USD spent: \$100\.00/).waitFor();
-  assert.equal(await saveLimits.isDisabled(), true);
+  await limits.getByText('$100.00 used', { exact: true }).waitFor();
+  await limits.getByText(/used, on engines that report no cost$/).waitFor();
+  await limits.getByText(/^Resets \d{1,2} \w+$/).waitFor();
+  assert.equal(await saveLimits.count(), 0, 'the save bar is hidden with nothing to save');
+  assert.equal(await cancelLimits.count(), 0);
   await usdLimit.press('Tab');
   await tokenLimit.press('Tab');
   await usdLimit.fill('-1');
   await tokenLimit.press('Tab');
   assert.equal(await saveLimits.isDisabled(), true);
-  await limits.getByText(/non-negative USD amount/).waitFor();
+  await limits.getByText('Use a number of zero or more. Tokens must be whole.', { exact: true }).waitFor();
   await usdLimit.fill('150');
   await tokenLimit.fill('1.5');
   assert.equal(await saveLimits.isDisabled(), true);
-  await limits.getByText(/whole number of tokens/).waitFor();
-  await cancelLimits.click();
+  await limits.getByText('Use a number of zero or more. Tokens must be whole.', { exact: true }).waitFor();
+  await cancelEdits();
   assert.equal(await usdLimit.inputValue(), '');
   assert.equal(await tokenLimit.inputValue(), '');
-  assert.equal(await saveLimits.isDisabled(), true);
+  assert.equal(await saveLimits.count(), 0);
   assert.deepEqual(writes, []);
   step('Monthly limits issue zero PATCH requests while loading, inspecting nulls, tabbing, validating or cancelling');
 
   saveGate = Promise.withResolvers();
   await usdLimit.fill('0');
   await tokenLimit.fill('0');
-  await limits.getByText(/A zero USD limit is already reached.*A zero token limit is already reached/).waitFor();
+  await limits.getByText('Already reached. Saving pauses new work until the limit resets.', { exact: true }).waitFor();
   await saveLimits.click();
   await waitFor(async () => writes.length, (count) => count === 1, 'zero limit write was not sent');
   assert.deepEqual(writes[0], { body: { monthly_spend_limit_usd: 0, token_budget: 0 }, version: nullVersion });
@@ -370,7 +377,7 @@ try {
   step('Monthly limits wait for acknowledgment, send explicit zeros, and clear one limit with a null-only PATCH');
 
   await usdLimit.fill('50');
-  await limits.getByText(/spend has already reached the draft USD limit/).waitFor();
+  await limits.getByText('Already reached. Saving pauses new work until the limit resets.', { exact: true }).waitFor();
   failSave = true;
   await saveLimits.click();
   await limits.getByText('Fixture write unavailable.', { exact: true }).waitFor();
@@ -385,11 +392,10 @@ try {
     res.url().endsWith(workspaceSettings) && res.request().method() === 'PATCH' && res.status() === 412);
   await saveLimits.click();
   await staleResponse;
-  await limits.getByText('Current · USD No limit · Unpriced tokens 1200', { exact: true }).waitFor();
-  await limits.getByText('Your draft · USD 50 · Unpriced tokens 0', { exact: true }).waitFor();
+  await limits.getByText(/Now: No spending limit · 1200 tokens\s*Yours: \$50 · 0 tokens/).waitFor();
   assert.equal(await usdLimit.inputValue(), '50');
   assert.equal(await tokenLimit.inputValue(), '0');
-  assert.equal(await saveLimits.isDisabled(), true);
+  assert.equal(await saveLimits.count(), 0, 'a stale draft cannot be saved');
   assert.deepEqual(writes[3], { body: { monthly_spend_limit_usd: 50 }, version: cleared.etag });
   await limits.scrollIntoViewIfNeeded();
   await screenshots(page, 'ui', 'monthly-limits-conflict');

@@ -27,7 +27,7 @@ export function NavRail({
         <Grip size={14} aria-hidden />
       </button>
       <nav data-tour="rail" aria-label="Primary navigation"
-        className="prototype-rail flex h-full w-full shrink-0 select-none flex-col items-center gap-1 bg-[var(--surface)] py-3">
+        className="prototype-rail flex h-full w-full shrink-0 select-none flex-col items-center gap-1 bg-[var(--surface-2)] py-3">
         <span className="flex h-8 w-8 items-center justify-center text-[var(--accent)]" title="Legos Studio">
           <Blocks size={15} aria-hidden />
         </span>

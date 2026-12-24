@@ -9,14 +9,14 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 - MC-3 Capabilities lists the allowed item for the agent's next session.
 - G13 Task 13 — From Tools → Manage apps & skills, open a specific app or assigned skill in Studio. Check the highlighted agent and grant, then return to the same resource. From Studio use View Rhea’s tools and verify the matching resource, grant, tool names and delivery reason. Excluding a copied app must retain its independent native warning. A failed scan shows unknown until Retry succeeds. Keep only one dialog open.
 - Run the G12 journey below with Home intro for the connection and catalog checks. Run G11 UI for direct chat, roster position and keyboard focus. Run F12 UI with the local Grafana fixture and no provider CLI for the selected tool and both assigned-skill journeys.
-- MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only, with Copy and per-source Move.
+- MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only. One Add button opens a panel with a source choice and a "Keep it in <harness> too" switch: on copies, off moves.
 - MC-5 Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
 - MC-6 Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).
 - MC-7 Re-sync restores edits only at the recorded destination. Startup repairs preserve edits made since the initial read.
 
 ## How to get to it (user POV)
 
-Settings rail → Apps & MCP → Found in harnesses, Studio managed or Add app (Add apps, Add MCP server). Choose Studio managed → Review to see Connection, Agent access and Harness sync. For skills, open Settings → Skills → Add skill to author, import a folder or discover in harnesses. For an agent, open Settings → General → View organization → Agent roster → Edit → Apps & skills, or use Tools from the compact chat inspector. Open Add apps from either agent view or select Manage in Studio for a specific resource.
+Settings rail → Apps & MCP → On this computer, In Studio or Add app (Add apps, Add MCP server). Choose In Studio → an app to see Connection, Agent access and Harness sync. For skills, open Settings → Skills → Add skill to author, import a folder or discover in harnesses. For an agent, open Settings → General → Organization → Open → Agent roster → Edit → Apps & skills, or use Tools from the compact chat inspector. Open Add apps from either agent view or select Manage in Studio for a specific resource.
 
 ## Driving it with verify-legos
 
@@ -28,7 +28,7 @@ node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id "$RUN_ID
 node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id "$RUN_ID"
 ```
 
-- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID" --home-intro`. Verify Home → Add apps → Close, both inspector links and rail Back preserve focus and the unsent chat draft. Then check that the fake-HOME server and skill are listed with their source path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
+- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID" --home-intro`. Verify Home → Add apps → Close, both inspector links and rail Back preserve focus and the unsent chat draft. Then check that the fake-HOME server and skill are listed with their harness and no local path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
 - **MC-4 and MC-5 in Chrome** — the same run simulates a failed discovery request and retries. Check the read-only connector and the Claude/Codex source chooser. Cancel Move and copy only Claude. Both files must stay byte-identical. Change the skill after review and expect HTTP 409. Deny removal in fake HOME, switch Settings tabs and retry with fresh confirmation. The retry must reuse the same Studio destination and remove the original. The removal check requires an unprivileged user.
 - **MC-5** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::move`. Expect `move_retry_reuses_copy_and_stale_credentials_fail_verification`, `move_server_json_keeps_siblings_and_rejects_drift_foreign_and_conflicts`, `move_server_removes_only_the_selected_entry_and_survives_reopen`, `move_skill_rejects_conflicting_studio_skill_and_drift` and `move_skill_removes_only_that_directory_and_retries_after_failed_removal` to pass.
 - **MC-6** — run `cargo test --locked --manifest-path daemon/Cargo.toml -- mcp_oauth mcp_gateway composio g12`. Expect PKCE sign-in, refresh and revoke, allow-list filtering and audit, Composio, and sealed-secret checks to pass.
@@ -53,9 +53,33 @@ The expected outcomes below are checks to run and record. See [Agent manager](ag
 | A10, UI of check 7 | Confirm target and effect, preserve a foreign entry on collision, install, restart and compare drifted config bytes. Confirm enabled Re-sync and direct removal during drift. Pause a connection and verify removal still works with Re-sync disabled. Simulate cleanup failure and assert the retry sends `{enabled:false}`. Check unsupported/unavailable targets, shared directories and unconfirmed command gates. | `f12-ui.mjs`, daemon harness tests; compare fixture files and gateway status. |
 | A11–A12, check 5 and UI of 7 | Author, import and discover skills. Compare, restore and test a version. Confirm an executable hash, change content and verify approval is required for the new hash. Reject disabled and executable installs. Check disable/re-enable, stale Assign and Unassign, and preservation of a concurrent exclusion. Run `cargo test --locked --manifest-path daemon/Cargo.toml g13_skill_scope` to verify conflicting edits return 409 without writing. Validate private visibility using an owner and second agent. | `f12-ui.mjs` exercises `skills-settings.mjs`, including retained assignment through text skill disable/re-enable and shared-library filtering. The private library fixture is UI evidence. Use the daemon private scope test for session selection. |
 
+## G13 B+C Wave 1 · Discovery and runtime evidence
+
+- Run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::discovery_ -- --test-threads=1`. Check that an empty scan is conclusive, broken inputs retain unaffected sources, and discovery leaves original files unchanged. Missing evidence from an older daemon is unknown.
+- Run `cargo test --locked --manifest-path daemon/Cargo.toml g13_ -- --test-threads=1` with fakeengine built. Compare two agents and upstream call counts for all, selected and zero tools. Revoke an active grant, check the independent proxy and verify sign-out removes credentials and prevents new leases. An existing lease can still try an unauthenticated request. Inspect fake ACP delivery for private skills, changed executable versions, disabled skills and engines without directory support.
+- Run the isolated G12 browser journey above. Verify Apps & MCP and Skills discovery refresh on entry and on demand. Break the disposable Codex config, keep the selected filter and last successful timestamp, and block transfers from stale rows. Retry after recovery. Verify the newest response wins, reconnect refreshes the active view, and gateway polling does not trigger discovery. Compare `web-g13-partial-discovery-{light,dark}.png` after cleanup.
+
+These fixtures establish Studio behavior. They cannot establish that a real engine loaded a native source.
+
+## G13 B+C · Access evidence and source comparison
+
+- **Access report, checks 4–7** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::capability_report -- --test-threads=1`. An excluded agent with zero tools keeps its verified original. A same-name source stays possible, an edited or absent install reports drift or missing, and a broken config reads unavailable while a readable empty one is a complete scan. No credential appears in the report.
+- **Comparison, checks 3 and 9** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::comparison -- --test-threads=1`. Both sides are classified for a server and a skill, across restart. Repeated copies and failed moves keep the first baseline. A skill import that stopped before its baseline recovers on the next copy. Legacy imports stay unknown. A symlinked skill folder is a read-only source and is never reported missing (`harness::tests::symlinked_skill`).
+- **Scan cost** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::discovery_scan_cost -- --test-threads=1 --nocapture`. It prints first and repeated scan times for 0, 15 and 500 sources.
+- **Browser** — the G12 journey compares the agent view, inspector and Studio, then edits the original, the Studio copy and both, deletes the source, breaks the config and recovers. It also moves a skill while another harness is unreadable and checks that the moved row leaves the list. The F12 journey checks a 10 second idle window, manual retry and reconnect in both views.
+- Run journeys one at a time per checkout. Vite refuses a second server for the same project. Separate worktrees can run side by side.
+
+### Combined run · 2026-12-23
+
+- One candidate, `29ac306`, plus a test-only wait added to `f6-ui.mjs`. Browser: G12 35, F12 26, F2 12, G11 UI 10, F6 10, F8 8, G11 memory 4. Python: identity 8, promotion 2. Rust: 327 daemon and 2 doctor tests. Web: 22 unit tests. Lint, typecheck, builds, API lint, clippy and format passed.
+- F2 first failed at pairing approval on this branch and on the Phase A head. The journey read the request before Approve finished. It now waits for that response. F6 failed in about one run in five because it typed before Cancel returned focus to the USD field. It now waits for that focus and passed 21 runs.
+- Debug build, warm file cache, one run: 15 sources scanned in 3.6 ms at first and 3.8 ms repeated with 4 comparisons. 500 sources took 88 ms at first and 211 ms repeated with 40 comparisons.
+- Idle for 10 seconds: zero discovery requests in both views. Manual retry took 49–63 ms. Reconnect took about 1.3 s after the node was healthy.
+- Skipped: live providers, real engine loading of native sources, real Keychain access and cold disk timing. Watchers stay deferred.
+
 ## Phase B access evidence handoff
 
-Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
+This is the Phase A handoff. The B+C run above records what was closed. Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
 
 | Agent, harness and chat kind | Available evidence and Phase A display | Missing evidence and fixture for B |
 | --- | --- | --- |

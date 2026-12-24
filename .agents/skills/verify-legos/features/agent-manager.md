@@ -10,9 +10,9 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## How to get to it (user POV)
 
-Open Settings → General → View organization → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
+Open Settings → General → Organization → Open → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
 
-In Files, open SOUL.md, AGENTS.md and skills/ in the wide panel. Expand memory/ to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
+In Files, open Identity or Ways of working: each opens as a tab in the main area, not in agent settings, and no local path is shown. Expand Memory to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
 
 ## Driving it with verify-legos
 
@@ -26,6 +26,7 @@ export LEGOS_FAKE_PROMPT_LOG="$(node -p 'require("os").tmpdir()')/legos-verify-$
 
 - **Identity and permission changes** — run `python3 e2e/g11-identity.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
 - **Review and move** — launch and doctor per index. Run `node e2e/g11-ui.mjs "$RUN_ID"`. Check both themes, draft preservation, schedule, access, promotion, archive protection, restore and deletion.
+- **Files and recovery** — with a fresh launch, run `node e2e/g13-files-ui.mjs "$RUN_ID"`. It checks file tabs (clearing a private skill, returning to an earlier version, closing after the terminal, an archived agent), keyboard focus when a note moves, retrying a failed access read, telling two copies in one harness apart, and adding from another source after a refused move.
 - **Learn and recall** — run `node e2e/g11-memory.mjs "$RUN_ID"`. Expect live refresh, retry, delayed-read and later prompt checks. Clean up per index and confirm screenshots survived.
 - **Restart** — run `python3 e2e/g11-promotion.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Confirm both agents recall the moved lesson only in the destination.
 - **Failure paths** — run `cargo test --locked --manifest-path daemon/Cargo.toml` for filesystem failures, prompt budgets, settlement, review gates and rollback.
@@ -58,6 +59,10 @@ Run the standalone `f2-ui.mjs` and `f6-ui.mjs` with `--shots "$EVIDENCE_DIR"` so
 - Compared 16 prototype/web pairs per theme. Keyboard and return-focus checks passed on the exercised paths. Across 20 sampled settings views including narrow Studio layouts, minimum measured text contrast was 5.42:1 with no horizontal overflow or unnamed controls detected. This was a sample, not a full accessibility audit.
 - Inventory reported hand-built ApprovalCard, GoalCard and StatusBar. Render diff completed with differences in the onboarding switch, selected Home chat and agent org chart. Home and Board had no matched style differences. Visual review remains open.
 - Skipped live providers, real model turns and the full Rust suite. Phase B must verify effective access using the [handoff matrix](mcp-connectors.md) before A+B release checks.
+
+### Phase B+C run · 2026-12-23
+
+- Checks 1, 2 and 8 were repeated on the B+C candidate: G11 UI 10, G11 memory 4, F2 12 and F6 10 checkpoints, identity 8 and promotion 2. The agent view and the inspector now read one access report. See the [combined run](mcp-connectors.md) for checks 3–7 and 9 and the skipped live checks.
 
 ### Automation flags
 

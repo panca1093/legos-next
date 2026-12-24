@@ -21,6 +21,10 @@ import stripe from 'simple-icons/icons/stripe.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
 import hubspot from 'simple-icons/icons/hubspot.svg';
 import linear from 'simple-icons/icons/linear.svg';
+import bitbucket from 'simple-icons/icons/bitbucket.svg';
+import confluence from 'simple-icons/icons/confluence.svg';
+import jira from 'simple-icons/icons/jira.svg';
+import newrelic from 'simple-icons/icons/newrelic.svg';
 import { GranolaDark, GranolaLight, Grafana, Playwright, PostgreSQL, Slack } from '@ridemountainpig/svgl-react';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
@@ -33,14 +37,14 @@ import { BTN, FOCUS } from './OnboardingV3';
 const ICONS: Record<string, string> = {
   'github mcp': github, 'linear issues': linear,
   vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
-  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear,
+  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic,
 };
 
 // simple-icons and the lobehub mono marks are black; dark mode inverts them.
-const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear]);
+const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic]);
 
 export function AppTile({ name }: { name: string }) {
-  const icon = ICONS[name.toLowerCase()];
+  const icon = ICONS[name.toLowerCase()] ?? name.toLowerCase().split(/[^a-z0-9]+/).reverse().map((word) => ICONS[word]).find(Boolean);
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
       {name.toLowerCase() === 'slack' ? <Slack className="h-5 w-5" />
@@ -107,7 +111,7 @@ export function ConnectorCatalog({ agents, agent, onClose, inline, onSaved }: {
       ref={inline ? undefined : dialog}
       aria-label={agent ? `Add apps to ${agent.name}` : 'Add apps'}
       onClose={onClose}
-      className={inline ? 'rounded-ds-md border border-[var(--border-subtle)] p-4' : "m-auto w-full max-w-3xl rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"}
+      className={inline ? undefined : "m-auto w-full max-w-3xl rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"}
     >
       {picked ? (
         <ConnectorSteps app={picked} agents={agents} agent={agent} onBack={() => setPicked(undefined)} onDone={(agents, tools) => { if (onSaved) onSaved(picked, agents, tools); else close(); }} />
@@ -146,11 +150,11 @@ export function ConnectorCatalog({ agents, agent, onClose, inline, onSaved }: {
             {chip('custom', 'Custom')}
           </div>
           <p className="text-label text-[var(--ink-muted)]">Apps {rows.length}</p>
-          <ul className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto lg:grid-cols-2">
+          <ul className="grid max-h-[50vh] grid-cols-1 gap-x-6 overflow-y-auto lg:grid-cols-2">
             {rows.map((a) => {
               const s = stateOf(a);
               return (
-                <li key={a.id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                <li key={a.id} className="flex items-center gap-3 border-b border-[var(--border-subtle)] px-1 py-3">
                   <AppTile name={a.name} />
                   <div className="min-w-0 flex-1">
                     <div className="break-words text-body font-medium text-[var(--ink)]">{a.name}{a.composio ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>

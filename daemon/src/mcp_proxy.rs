@@ -390,3 +390,44 @@ async fn proxy_socket(
         connection.close().await;
     }
 }
+
+#[cfg(test)]
+pub(crate) struct FixtureProxy(
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+);
+
+#[cfg(test)]
+pub(crate) async fn fixture_connect(
+    daemon: &Daemon,
+    harness: &str,
+    server: &str,
+) -> anyhow::Result<FixtureProxy> {
+    crate::node::ensure_proxy_token(&daemon.config.data)?;
+    let target = ProxyTarget {
+        data: daemon.config.data.clone(),
+        port: daemon.config.port,
+        harness: harness.to_owned(),
+        server: server.to_owned(),
+    };
+    Ok(FixtureProxy(target.connect().await?))
+}
+
+#[cfg(test)]
+impl FixtureProxy {
+    pub(crate) async fn rpc(&mut self, request: Value) -> Value {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        self.0
+            .send(Message::Text(request.to_string().into()))
+            .await
+            .expect("send proxy request");
+        let Some(Ok(Message::Text(reply))) =
+            tokio::time::timeout(Duration::from_secs(5), self.0.next())
+                .await
+                .expect("proxy reply timeout")
+        else {
+            panic!("expected proxy text reply");
+        };
+        serde_json::from_str(&reply).expect("proxy JSON-RPC reply")
+    }
+}

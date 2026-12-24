@@ -1,16 +1,16 @@
-import { BookOpen, Brain, CircleCheck, Clock, FileClock, ListChecks, MessageSquare, Plug, UserRound } from 'lucide-react';
+import { BookOpen, Brain, ChevronRight, CircleCheck, Clock, FileClock, ListChecks, MessageSquare, Plug, UserRound } from 'lucide-react';
 import { shortTime } from '../lib/conversations';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useId, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react';
-import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
+import { Button, Field, Icon, IconButton, Select } from 'virtual:legos-design-system';
 import { ApiError, errorText, setAgentAccess, type Client, type Page, type Schema } from '../lib/client';
 import { AgentCapabilityList, HARNESS_NAMES } from './CapabilitiesSettings';
 import { ConnectorCatalog } from './ConnectorCatalog';
 import { AgentIcon } from './AgentIcon';
-import { AGENT_FILES, AgentFileEditor, AgentSkillFiles, InstructionReview, useInstructionProposals, type AgentFileName } from './AgentFiles';
+import { AGENT_FILES, AgentDocument, documentInfo, InstructionReview, skillFileName, useAgentSkills, useInstructionProposals, type AgentDocumentName } from './AgentFiles';
+import { Reveal } from './SettingsControls';
 import { AgentProfileEditor, AgentSettings, describeSchedule, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
-import { ExplorerFileRow } from './Explorer';
 import { MemoryPanel } from './MemoryPanel';
 
 type Agent = Schema['Agent'];
@@ -28,6 +28,7 @@ const TABS = [
 const ACTIVE = ['queued', 'starting', 'running', 'awaiting_permission', 'cancelling'];
 const rowClass = 'flex w-full items-center justify-between gap-2 rounded-ds-sm px-2 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]';
 const muted = 'text-body-sm text-[var(--ink-muted)]';
+const fileRow = 'flex w-full items-center gap-3 rounded-ds-sm px-2 py-2 text-left text-body-sm text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]';
 
 function Heading({ children }: { children: ReactNode }) {
   return <h3 className="mb-2 text-heading text-[var(--ink)]">{children}</h3>;
@@ -58,7 +59,7 @@ type AgentMemoryContext = {
 
 export function AgentInspector({ chatKind = 'session', header = null, lastRequest, api, agent, agents, spaces, sessions = [], needs = [], refresh, memoryRefresh, local = false,
   archived = false, selectedMemoryNote, onReload, onSettings, onOpenAgentSettings,
-  onHomeChat, onSession, onRun, onMemorySource, onError }: AgentContext & AgentMemoryContext & {
+  onHomeChat, onSession, onRun, onMemorySource, onError, activeFile, onOpenFile }: AgentContext & AgentMemoryContext & {
   lastRequest?: string;
   header?: HTMLDivElement | null;
   sessions?: Session[];
@@ -69,11 +70,15 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
   onHomeChat?: () => void;
   onSession?: (session: Session) => void;
   onRun?: (run: Run) => void;
+  activeFile?: string;
+  onOpenFile: (name: AgentDocumentName, label: string) => void;
 }) {
   const id = agent.id!;
   const harness = agent.engine_id?.replace(/^eng_/, '') as Schema['CapabilityHarness'];
   const [tab, setTab] = useState<PanelTab>('home');
   const [memoryOpen, setMemoryOpen] = useState(Boolean(selectedMemoryNote));
+  const [memoryCount, setMemoryCount] = useState<number>();
+  const skillList = useAgentSkills(api, agent.id!, refresh);
   const [runs, setRuns] = useState<Run[]>();
   const [runsError, setRunsError] = useState('');
   const [runsRetry, setRunsRetry] = useState(0);
@@ -116,8 +121,8 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
   const activeRuns = runs?.filter((run) => ACTIVE.includes(run.state ?? '')) ?? [];
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
-  const memory = <MemoryPanel readOnly={archived} key={`agent:${id}`} api={api} target={{ scope: 'agent', id, label: 'Agent memory' }} agents={agents}
-    refresh={memoryRefresh} onError={onError} spaces={spaces} onSource={onMemorySource} selectedNoteId={selectedMemoryNote} />;
+  const memory = tab === 'files' && <MemoryPanel readOnly={archived} key={`agent:${id}`} api={api} target={{ scope: 'agent', id, label: 'Agent memory' }} agents={agents}
+    refresh={memoryRefresh} onError={onError} spaces={spaces} onSource={onMemorySource} selectedNoteId={selectedMemoryNote} ownerName={agent.name} onCount={setMemoryCount} />;
   const match = (text?: string) => !q || (text ?? '').toLowerCase().includes(q);
   const led = sessions.filter((item) => item.lead_agent_id === id && match(item.title));
   const background = (runs ?? []).filter((run) => (run.goal_id || run.wake_reason === 'routine') && match(sessionTitle(run)));
@@ -187,25 +192,36 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
         {q && !match('Home chat') && !led.length && !background.length && <p className={muted}>No matching chats</p>}
         {!q && !led.length && !background.length && <p className={muted}>Side chats, goal work and routine runs show up here.</p>}
       </section>}
-      {tab === 'files' && <section className="space-y-2" aria-label="Agent files">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-mono-sm text-[var(--ink-secondary)]" title={agent.identity_folder}>{agent.identity_folder || "Agent folder"}</span>
-          {(local || agent.identity_folder) && <IconButton icon={local ? 'folder' : 'copy'} size="sm"
-            label={local ? 'Show agent folder in Finder' : 'Copy agent folder path'} onClick={() => void folderAction()} />}
-        </div>
-        {folderStatus && <p role="status" className={muted}>{folderStatus}</p>}
-        <ul className="explorer-list" aria-label="Agent folder">
-          <li><button type="button" className="explorer-row" aria-expanded={memoryOpen} onClick={() => setMemoryOpen((open) => !open)}>
-            <Icon name={memoryOpen ? 'chevronDown' : 'chevronRight'} size={14} /><Icon name="folder" size={14} /><span>memory/</span>
-          </button></li>
-          <li><button type="button" className="explorer-row" onClick={() => onOpenAgentSettings('skillFile')}>
-            <Icon name="chevronRight" size={14} /><Icon name="folder" size={14} /><span>skills/</span>
-          </button></li>
-          {AGENT_FILES.map((name) => <ExplorerFileRow key={name} name={name} path={name} onOpen={() => onOpenAgentSettings(name === 'SOUL.md' ? 'soul' : 'instructions')} />)}
+      {tab === 'files' && <section className="space-y-1" aria-label="Agent files">
+        <ul className="space-y-1" aria-label="Agent folder">
+          {[...AGENT_FILES, ...(skillList.skills ?? []).map(skillFileName)].map((name) => {
+            const info = documentInfo(name, skillList.skills?.find((skill) => skillFileName(skill) === name));
+            return <li key={name}>
+              <button type="button" data-ds-raw="file row" title={name} aria-current={activeFile === name ? 'page' : undefined}
+                className={fileRow} onClick={() => onOpenFile(name, info.label)}>
+                <info.icon size={16} aria-hidden className="shrink-0" />
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{info.label}</span><span className={`block truncate ${muted}`}>{info.detail}</span></span>
+              </button>
+            </li>;
+          })}
+          <li>
+            <button type="button" data-ds-raw="file row" aria-expanded={memoryOpen} className={fileRow} onClick={() => setMemoryOpen((open) => !open)}>
+              <Brain size={16} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1"><span className="block font-medium">Memory</span>
+                <span className={`block truncate ${muted}`}>{memoryCount === undefined ? 'What it learned' : memoryCount ? `${memoryCount} ${memoryCount === 1 ? 'thing' : 'things'} it learned` : 'Nothing remembered yet'}</span>
+              </span>
+              <ChevronRight size={14} aria-hidden className={`shrink-0 transition-transform duration-200 ${memoryOpen ? 'rotate-90' : ''}`} />
+            </button>
+            <Reveal open={memoryOpen}><div className="p-2">{memory}</div></Reveal>
+          </li>
         </ul>
-        {memoryOpen && <div id={`agent-memory-${id}`}>
-          {memory}
+        {skillList.error ? <Retry message={skillList.error} onRetry={skillList.reload} label="Retry skills" />
+          : <p role={skillList.skills ? undefined : 'status'} className={`px-2 ${muted}`}>{!skillList.skills ? 'Loading skills…' : !skillList.skills.length ? 'No skills assigned.' : null}</p>}
+        {(local || agent.identity_folder) && <div className="flex justify-end">
+          <IconButton icon={local ? 'folder' : 'copy'} size="sm" reveal={local ? 'Show in Finder' : 'Copy folder path'}
+            label={local ? 'Show agent folder in Finder' : 'Copy agent folder path'} onClick={() => void folderAction()} />
         </div>}
+        {folderStatus && <p role="status" className={muted}>{folderStatus}</p>}
       </section>}
     </div>
   </div>;
@@ -213,7 +229,8 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
 
 function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onSettings, archived }: AgentContext) {
   const id = agent.id!;
-  const [capabilities, setCapabilities] = useState<Schema['AgentCapability'][]>();
+  const [report, setReport] = useState<Schema['AgentCapabilities']>();
+  const capabilities = report?.items;
   const [available, setAvailable] = useState<Schema['ConnectorCatalogEntry'][]>([]);
   const [adding, setAdding] = useState(false);
   const [loadingTools, setLoadingTools] = useState(false);
@@ -227,22 +244,22 @@ function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onS
   useEffect(() => {
     let active = true;
     setLoadingTools(true);
-    setCapabilities(undefined);
+    setReport(undefined);
     setAvailable([]);
     setToolsError('');
     api.request<Schema['AgentCapabilities']>(`/agents/${id}/capabilities?chat_kind=${chatKind}`).then(({ data }) => {
       if (data.agent_id !== id || data.chat_kind !== chatKind) throw new Error('The reported access belongs to a different agent or chat.');
-      if (active) setCapabilities(data.items);
+      if (active) setReport(data);
     }).catch((err) => {
       if (!active) return;
-      setCapabilities(undefined);
+      setReport(undefined);
       setToolsError(err instanceof ApiError && err.status === 404 ? '' : errorText(err));
     }).finally(() => { if (active) setLoadingTools(false); });
     api.request<{ items: Schema['ConnectorCatalogEntry'][] }>(`/connectors/catalog?agent_id=${id}`).then(({ data }) => {
       if (active) setAvailable(data.items.filter((entry) => entry.server_id && entry.state === 'connected' && !entry.allowed));
     }).catch(() => { if (active) setAvailable([]); });
     return () => { active = false; };
-  }, [api, id, chatKind, refresh, toolsRetry]);
+  }, [api, id, chatKind, agent.engine_id, agent.skills?.join(), refresh, toolsRetry]);
 
   return <section className="space-y-1">
     <div className="flex items-center justify-between gap-2 pb-2">
@@ -251,7 +268,7 @@ function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onS
     </div>
     {adding && <ConnectorCatalog api={api} agents={agents} agent={agent} onChanged={() => setToolsRetry((count) => count + 1)} onClose={() => setAdding(false)} />}
     <p className={muted}>{chatKind === 'session' ? 'Workspace session' : chatKind === 'home' ? 'Home chat' : 'Direct chat'} · Predicted access</p>
-    {capabilities || available.length ? <AgentCapabilityList items={capabilities ?? []} agentName={agent.name} available={available} onAccess={archived ? undefined : setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
+    {capabilities || available.length ? <AgentCapabilityList report={report} onRetry={() => setToolsRetry((count) => count + 1)} agentName={agent.name} available={available} onAccess={archived ? undefined : setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
       <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
       <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
       {!loadingTools && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
@@ -279,6 +296,10 @@ function sectionFor(target: AgentSettingsTarget): Section {
   return target;
 }
 
+function fileFor(target: AgentSettingsTarget): AgentDocumentName | 'skillFile' {
+  return target === 'instructions' ? 'AGENTS.md' : target === 'skillFile' ? 'skillFile' : 'SOUL.md';
+}
+
 export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refresh, memoryRefresh, protectedAgent, archived = false,
   initialTarget = 'overview', selectedMemoryNote, onMemorySource, onOpenOrganization, onOpenBudget,
   appsAndSkills, spaceId, onReload, onTransition, onCloseSettings, onError }: AgentContext & AgentMemoryContext & {
@@ -295,16 +316,20 @@ export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refres
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const scopeSelect = useRef<HTMLSpanElement>(null);
   const title = useId();
   const [section, setSection] = useState<Section>(() => sectionFor(initialTarget));
-  const [file, setFile] = useState<AgentFileName | 'skills'>(() => initialTarget === 'instructions' ? 'AGENTS.md' : initialTarget === 'skillFile' ? 'skills' : 'SOUL.md');
-  const [overview, setOverview] = useState<'main' | 'profile' | 'model'>('main');
-  const [instructionsVisited, setInstructionsVisited] = useState(section === 'instructions');
+  const [file, setFile] = useState(() => fileFor(initialTarget));
+  const [profile, setProfile] = useState(false);
   const [selectedSpace, setSelectedSpace] = useState('');
   const id = agent.id!;
   const memberships = spaces.filter((space) => space.id && (space.id === spaceId || agent.space_ids?.includes(space.id) || space.agent_ids?.includes(id)));
   const memorySpace = memberships.find((space) => space.id === selectedSpace);
   const routineList = useAgentRoutines(api, id, spaces, refresh);
+  const skillList = useAgentSkills(api, id, refresh);
+  const skills = skillList.skills ?? [];
+  const documents: AgentDocumentName[] = [...AGENT_FILES, ...skills.map(skillFileName)];
+  const shownFile = file === 'skillFile' ? documents[AGENT_FILES.length] ?? 'SOUL.md' : file;
 
   useEffect(() => {
     const current = dialog.current;
@@ -315,19 +340,23 @@ export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refres
   useEffect(() => {
     const next = sectionFor(initialTarget);
     setSection(next);
-    setOverview('main');
-    if (next === 'instructions') {
-      setFile(initialTarget === 'soul' ? 'SOUL.md' : initialTarget === 'skillFile' ? 'skills' : 'AGENTS.md');
-      setInstructionsVisited(true);
-    }
+    setProfile(false);
+    if (next === 'instructions') setFile(fileFor(initialTarget));
   }, [initialTarget]);
 
-  useEffect(() => { if (content.current) content.current.scrollTop = 0; }, [section, overview]);
+  useEffect(() => { if (content.current) content.current.scrollTop = 0; }, [section, profile]);
+
+  // The memory list remounts for each scope, so hand focus back to the scope menu.
+  const scopeChanged = useRef(false);
+  useEffect(() => {
+    if (!scopeChanged.current) return;
+    scopeChanged.current = false;
+    scopeSelect.current?.querySelector('button')?.focus();
+  }, [selectedSpace]);
 
   function changeSection(next: Section) {
     setSection(next);
-    setOverview('main');
-    if (next === 'instructions') setInstructionsVisited(true);
+    setProfile(false);
   }
 
   function close() {
@@ -337,62 +366,60 @@ export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refres
 
   const sectionLabel = SECTIONS.find(item => item.id === section)?.label;
   return <dialog ref={dialog} aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}
-    className="fixed inset-0 m-auto max-h-[92dvh] w-[min(940px,calc(100%_-_var(--space-8)))]! max-w-full overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)]">
-    <div className="flex max-h-[91dvh] min-h-0 flex-col md:flex-row">
+    className="fixed inset-0 m-auto h-dvh max-h-none w-screen! max-w-none overflow-hidden rounded-none! border-0! bg-[var(--surface)] p-0 text-[var(--ink)] shadow-[var(--shadow-pop)] md:h-[min(680px,88dvh)] md:w-[min(900px,calc(100%_-_var(--space-8)))]! md:rounded-ds-lg!">
+    <div className="flex h-full min-h-0 flex-col md:flex-row">
       <h2 id={title} className="sr-only">{agent.name} settings</h2>
-      <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2 md:w-[204px] md:flex-col md:border-b-0 md:border-r md:px-4 md:py-3">
-        <div className="mb-2 hidden items-center gap-2 md:flex">
+      <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 bg-[var(--surface-subtle)] p-2 md:w-52 md:flex-col md:flex-nowrap md:p-4">
+        <div className="mb-4 hidden items-center gap-3 px-1 md:flex">
           <AgentIcon agent={agent} size="lg" />
-          <div className="min-w-0"><div className="break-words text-title font-semibold">{agent.name}</div><div className={muted}>{agent.role}</div></div>
+          <div className="min-w-0"><div className="truncate text-heading font-semibold">{agent.name}</div><div className={`truncate ${muted}`}>{agent.role}</div></div>
         </div>
         {SECTIONS.map(({ id: key, label, icon: SectionIcon }) => <button key={key} type="button" data-ds-raw="section navigation"
           aria-current={section === key ? 'page' : undefined} onClick={() => changeSection(key)}
-          className={`flex items-center gap-2 rounded-ds-sm px-2 py-2 text-left text-body-sm font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)] md:px-3 ${section === key ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}>
-          <SectionIcon size={16} aria-hidden />{label}
+          className={`flex items-center gap-3 rounded-ds-sm px-3 py-2 text-left text-body-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${section === key ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}>
+          <SectionIcon size={16} aria-hidden className="hidden sm:block" />{label}
         </button>)}
       </nav>
-      <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-4 md:h-[510px] md:px-6">
-        <header className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-[var(--surface)] py-2">
+      <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 pb-2 pt-4 md:px-6">
           <div className="flex min-w-0 items-center gap-2">
-            {section === 'overview' && overview !== 'main' && <IconButton icon="arrowLeft" label="Back to Overview" onClick={() => setOverview('main')} />}
-            <h3 className="text-title font-semibold">{section === 'overview' && overview !== 'main' ? overview === 'profile' ? 'Edit profile' : 'Harness and model' : sectionLabel}</h3>
+            {profile && <IconButton icon="arrowLeft" label="Back to Overview" onClick={() => setProfile(false)} />}
+            <h3 className="text-title font-semibold">{profile ? 'Edit profile' : sectionLabel}</h3>
             {archived && <span className={muted}>Archived</span>}
           </div>
           <IconButton icon="x" label="Close agent settings" onClick={close} />
         </header>
-        {section === 'overview' && (overview === 'profile' ? <AgentProfileEditor api={api} agent={agent} onReload={onReload} />
-          : <AgentSettings api={api} agent={agent} agents={agents} engines={engines} routineList={routineList}
-              archived={archived} protectedAgent={protectedAgent} modelPage={overview === 'model'}
-              onOpenModel={() => setOverview('model')} onEditProfile={() => setOverview('profile')}
-              onOpenOrganization={onOpenOrganization} onOpenBudget={onOpenBudget}
-              onReload={onReload} onTransition={onTransition} />)}
-        {instructionsVisited && <div hidden={section !== 'instructions'} className="space-y-3">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Instruction files">
-            {AGENT_FILES.map(name => <Button key={name} variant={file === name ? 'primary' : 'quiet'} size="sm"
-              aria-pressed={file === name} onClick={() => setFile(name)}>{name}</Button>)}
-            <Button variant={file === 'skills' ? 'primary' : 'quiet'} size="sm" aria-pressed={file === 'skills'}
-              onClick={() => setFile('skills')}>Skill files</Button>
-          </div>
-          {AGENT_FILES.map(name => <div key={name} hidden={file !== name} className={file === name ? 'flex flex-col overflow-hidden rounded-ds-md border border-[var(--border-subtle)]' : ''}>
-            <AgentFileEditor api={api} id={id} file={name} archived={archived} refresh={String(refresh)} onSaved={onReload} reviewChanges roleDefaults />
-          </div>)}
-          {file === 'skills' && <AgentSkillFiles api={api} id={id} refresh={refresh} readOnly={archived} />}
-        </div>}
-        {section === 'memory' && <section className="space-y-3">
-          <label className="block max-w-xs space-y-1 text-body-sm"><span>Memory scope</span>
-            <select value={memorySpace?.id ?? ''} onChange={event => setSelectedSpace(event.target.value)}
-              className="block w-full rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] p-2">
-              <option value="">Personal memory</option>
-              {memberships.map(space => <option key={space.id} value={space.id}>{space.name}</option>)}
-            </select>
-          </label>
-          <MemoryPanel api={api} target={memorySpace?.id
-            ? { scope: 'space', id: memorySpace.id, label: memorySpace.name }
-            : { scope: 'agent', id, label: 'Agent memory' }}
-            agents={agents} spaces={spaces} refresh={memoryRefresh} onError={onError} onSource={onMemorySource}
-            selectedNoteId={memorySpace ? undefined : selectedMemoryNote} readOnly={archived} includeOutgoingReviews={false} />
-        </section>}
-        {section === 'tools' && appsAndSkills}
+        <div key={`${section}:${profile}`} className="animate-msg-rise px-4 pb-6 pt-2 md:px-6">
+          {section === 'overview' && (profile && !archived ? <AgentProfileEditor api={api} agent={agent} onReload={onReload} onCancel={() => setProfile(false)} />
+            : <AgentSettings api={api} agent={agent} agents={agents} engines={engines} routineList={routineList}
+                archived={archived} protectedAgent={protectedAgent} onEditProfile={() => setProfile(true)}
+                onOpenOrganization={onOpenOrganization} onOpenBudget={onOpenBudget}
+                onReload={onReload} onTransition={onTransition} />)}
+          {section === 'instructions' && <div className="space-y-4">
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Instruction files">
+              {documents.map(name => {
+                const { label, icon: FileIcon } = documentInfo(name, skills.find(skill => skillFileName(skill) === name));
+                return <button type="button" key={name} data-ds-raw="document pill" aria-pressed={shownFile === name} title={name} onClick={() => setFile(name)}
+                  className={`flex items-center gap-2 rounded-ds-pill px-3 py-2 text-body-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${shownFile === name ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}>
+                  <FileIcon size={14} aria-hidden />{label}
+                </button>;
+              })}
+            </div>
+            {skillList.error ? <Retry message={skillList.error} onRetry={skillList.reload} label="Retry skills" />
+              : !skillList.skills && <p role="status" className={muted}>Loading skills…</p>}
+            <AgentDocument api={api} agentId={id} name={shownFile} archived={archived} refresh={refresh} onSaved={onReload} />
+          </div>}
+          {section === 'memory' && <MemoryPanel api={api} target={memorySpace?.id
+              ? { scope: 'space', id: memorySpace.id, label: memorySpace.name }
+              : { scope: 'agent', id, label: 'Agent memory' }}
+              leading={<span ref={scopeSelect}><Select label="Memory of" align="left" value={memorySpace?.id ?? ''}
+                onChange={(next: string) => { scopeChanged.current = true; setSelectedSpace(next); }}
+                options={[{ id: '', label: `${agent.name} only`, note: 'What this agent learned by itself' },
+                  ...memberships.map(space => ({ id: space.id!, label: space.name ?? 'Space', note: 'Shared by everyone in this space' }))]} /></span>}
+              ownerName={agent.name} agents={agents} spaces={spaces} refresh={memoryRefresh} onError={onError} onSource={onMemorySource}
+              selectedNoteId={memorySpace ? undefined : selectedMemoryNote} readOnly={archived} includeOutgoingReviews={false} />}
+          {section === 'tools' && appsAndSkills}
+        </div>
       </div>
     </div>
   </dialog>;

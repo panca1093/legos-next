@@ -93,8 +93,45 @@
   }
 
   function IconButton(p) {
-    return h("button", { type: "button", className: cx("lx-ibtn", p.size === "md" && "lx-ibtn-md", p.dot && "lx-ibtn-dot", p.className), "aria-label": p.label, title: p.label, "aria-pressed": p.pressed == null ? undefined : !!p.pressed, onClick: p.onClick, style: p.style },
-      h(Icon, { name: p.icon, size: p.size === "md" ? 17 : 15 }));
+    return h("button", { type: "button", className: cx("lx-ibtn", p.size === "md" && "lx-ibtn-md", p.dot && "lx-ibtn-dot", p.className), "aria-label": p.label, title: p.label, "aria-pressed": p.pressed == null ? undefined : !!p.pressed, "aria-expanded": p.expanded, disabled: p.disabled, onClick: p.onClick, style: p.style },
+      h(Icon, { name: p.icon, size: p.size === "md" ? 17 : 15 }),
+      p.reveal && h("span", { className: "lx-ibtn-words", "aria-hidden": true }, h("span", null, h("span", null, p.reveal === true ? p.label : p.reveal))));
+  }
+
+  function Switch(p) {
+    return h("button", { type: "button", role: "switch", className: cx("lx-switch", p.className), "aria-checked": !!p.checked, "aria-label": p.label, disabled: p.disabled, onClick: function () { p.onChange && p.onChange(!p.checked); } }, h("span", null));
+  }
+
+  function Select(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], root = R.useRef(null), trigger = R.useRef(null);
+    function items() { return Array.prototype.slice.call(root.current ? root.current.querySelectorAll('[role="menuitemradio"]:not(:disabled)') : []); }
+    function close() { setOpen(false); if (trigger.current) trigger.current.focus(); }
+    R.useEffect(function () {
+      if (!open) return;
+      var list = items(), on = list.filter(function (i) { return i.getAttribute("aria-checked") === "true"; })[0] || list[0];
+      if (on) on.focus();
+      function away(e) { if (root.current && !root.current.contains(e.target)) setOpen(false); }
+      document.addEventListener("mousedown", away);
+      return function () { document.removeEventListener("mousedown", away); };
+    }, [open]);
+    var current = p.options.filter(function (o) { return o.id === p.value; })[0];
+    return h("div", { ref: root, className: cx("lx-select", p.className),
+      onBlur: function (e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); },
+      onKeyDown: function (e) {
+        if (!open) return;
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+        var list = items(), at = list.indexOf(document.activeElement);
+        var next = e.key === "ArrowDown" ? (at + 1) % list.length : e.key === "ArrowUp" ? (at - 1 + list.length) % list.length : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : -1;
+        if (next < 0) return;
+        e.preventDefault(); list[next].focus();
+      } },
+      h("button", { ref: trigger, type: "button", className: "lx-select-trigger", disabled: p.disabled, "aria-label": p.label + " · " + (current ? current.label : p.placeholder || "None"), "aria-haspopup": "menu", "aria-expanded": open, onClick: function () { setOpen(!open); } },
+        h("span", null, current ? current.label : p.placeholder), h(Icon, { name: "chevronDown", size: 14 })),
+      open && h("div", { role: "menu", "aria-label": p.label, className: cx("lx-menu", "lx-menu-down", "lx-select-menu", p.align !== "left" && "lx-menu-right") }, p.options.map(function (o) {
+        return h("button", { key: o.id, type: "button", role: "menuitemradio", tabIndex: -1, "aria-checked": o.id === p.value, disabled: o.disabled, className: "lx-menu-item", onClick: function () { close(); if (o.id !== p.value) p.onChange(o.id); } },
+          h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
+          o.id === p.value && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
+      })));
   }
 
   var STATUS = {
@@ -542,5 +579,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
 })();
