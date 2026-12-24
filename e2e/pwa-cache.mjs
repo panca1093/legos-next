@@ -11,13 +11,14 @@ let version = 'old';
 const server = createServer((req, res) => {
   const js = req.url === '/sw.js';
   res.setHeader('content-type', js ? 'text/javascript' : 'text/html');
-  res.end(js ? readFileSync(new URL('web/public/sw.js', root)) : `<!doctype html><p>${version}</p>`);
+  res.end(js ? readFileSync(new URL('web/public/sw.js', root)) : `<!doctype html><p>${req.url === '/oauth/callback' ? 'Signed in' : version}</p>`);
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   const shown = () => page.locator('p').innerText();
   const cached = () => page.evaluate(async () => (await caches.match('/'))?.text());
   await page.goto(url);
@@ -31,11 +32,16 @@ try {
   await page.reload();
   assert.equal(await shown(), 'new');
   for (let i = 0; i < 40 && !/new/.test(await cached()); i++) await page.waitForTimeout(50);
+  const signIn = await context.newPage();
+  await signIn.goto(url + 'oauth/callback');
+  assert.equal(await signIn.locator('p').innerText(), 'Signed in');
+  await signIn.waitForTimeout(300);
+  await signIn.close();
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
   await page.reload();
   assert.equal(await shown(), 'new', 'a stopped node must not bring back the old app');
-  console.log('PASS the offline copy is the last version served');
+  console.log('PASS the offline copy is the last app version served, not another page of the node');
 } finally {
   await browser.close();
   server.close();

@@ -19,7 +19,7 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then((response) => {
       // Keep the offline copy on the version last served, or a stopped node brings back an old app.
-      if (response.ok) {
+      if (response.ok && url.pathname === '/') {
         const copy = response.clone();
         event.waitUntil(caches.open(CACHE).then((cache) => cache.put('/', copy)));
       }

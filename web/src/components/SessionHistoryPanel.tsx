@@ -49,6 +49,9 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
   const [moreError, setMoreError] = useState('');
   const imports = usePreview<Schema['ExternalSessionPage']>(api, url, tick);
   const first = imports?.data;
+  // Holds while the next request loads: access belongs to the device, not to the search or scope.
+  const [denied, setDenied] = useState(false);
+  useEffect(() => { if (imports) setDenied(imports.error === 'terminal_forbidden'); }, [imports]);
   const extra = more?.url === url ? more : undefined;
   const next = extra ? extra.next : first?.next_cursor;
   const imported = [...new Map([...(first?.items ?? []), ...(extra?.items ?? [])].map((item) => [item.id, item])).values()];
@@ -110,12 +113,12 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
     <p className="flex justify-between text-label tabular-nums text-[var(--muted)]">
       <span>{entries.length} {entries.length === 1 ? 'session' : 'sessions'}</span><span>Latest first</span>
     </p>
-    {imports?.error && <div role="status" className="space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm text-[var(--ink-secondary)]">
-      {imports.error === 'terminal_forbidden' ? <>
+    {(denied || imports?.error) && <div role="status" className="space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm text-[var(--ink-secondary)]">
+      {denied ? <>
         <p>Claude and Codex sessions are hidden because this device has no terminal access. Turn it on for this device from one that has access.</p>
         <Button variant="quiet" size="sm" onClick={onSettings}>Open General</Button>
       </> : <>
-        <p>Claude and Codex sessions could not load. {imports.error}</p>
+        <p>Claude and Codex sessions could not load. {imports?.error}</p>
         <Button variant="quiet" size="sm" onClick={() => setTick((n) => n + 1)}>Retry</Button>
       </>}
     </div>}

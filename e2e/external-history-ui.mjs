@@ -139,7 +139,11 @@ try {
   await guest.getByRole('button', { name: 'Verify host', exact: true }).first().click();
   await guest.getByRole('button', { name: 'Toggle inspector' }).click();
   await guest.getByRole('button', { name: 'Session history' }).click();
-  await guest.getByText(/hidden because this device has no terminal access/).waitFor();
+  const hidden = guest.getByText(/hidden because this device has no terminal access/);
+  await hidden.evaluate((el) => { el.dataset.kept = 'yes'; });
+  await guest.getByLabel('Search past sessions').pressSequentially('invoice', { delay: 60 });
+  await guest.waitForTimeout(300);
+  assert.equal(await hidden.getAttribute('data-kept'), 'yes', 'the note stays put while searching');
   await guest.screenshot({ path: join(evidence, 'external-history-no-access-light.png'), animations: 'disabled' });
   await guest.getByRole('button', { name: 'Open General' }).click();
   await guest.getByRole('heading', { name: 'General', exact: true }).waitFor();
