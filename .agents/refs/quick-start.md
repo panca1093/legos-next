@@ -51,7 +51,11 @@ scripts/check.sh app
 
 Which check runs where: [checks](../../docs/wiki/standards/checks.md).
 
-After a UI change, also the matching journey in `e2e/`. Run journeys one at a time.
+After a UI change, also the matching journey in `e2e/`:
+
+```bash
+scripts/check.sh journeys g4-ui   # by name; without a name, all of them
+```
 
 ## Before you change something
 
