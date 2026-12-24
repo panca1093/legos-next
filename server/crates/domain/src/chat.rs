@@ -454,6 +454,168 @@ pub fn fork_title(title: &str) -> String {
     format!("{title} (fork)")
 }
 
+/// What to do with a message when a turn is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    Default,
+    Queue,
+    Interrupt,
+}
+
+impl Delivery {
+    /// `None`: the request does not say. `Some(None)`: it says something that is not a text.
+    pub fn named(value: Option<Option<&str>>) -> Result<Self> {
+        match value {
+            None => Ok(Self::Default),
+            Some(Some("queue")) => Ok(Self::Queue),
+            Some(Some("interrupt")) => Ok(Self::Interrupt),
+            Some(_) => Err(Error::new(
+                Kind::Validation,
+                "delivery must be 'queue' or 'interrupt'",
+            )),
+        }
+    }
+}
+
+/// The text an engine gets when the user quotes earlier words.
+pub fn quoted(text: &str, quotes: &[String]) -> String {
+    if quotes.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::from("Quoted context:\n");
+    for quote in quotes {
+        for line in quote.lines() {
+            out.push_str("> ");
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(text);
+    out
+}
+
+/// The title a session without one takes from its first text.
+pub fn title_of(text: &str) -> String {
+    text.chars().take(72).collect()
+}
+
+/// An agent that a message can go to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+}
+
+/// The names after `@` in a text.
+fn mentions(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .filter_map(|word| word.strip_prefix('@'))
+        .map(|word| word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'))
+        .filter(|mention| !mention.is_empty())
+}
+
+/// Who a message of a session or a job goes to, by id: those it names, else the lead. Only a
+/// session is addressed by name. `members` are the agents of the space.
+pub fn addressed(
+    kind: ChatKind,
+    text: &str,
+    roster: &[Member],
+    members: &[String],
+    lead: &str,
+) -> Result<Vec<String>> {
+    let mut targets: Vec<String> = vec![];
+    if kind == ChatKind::Session {
+        for mention in mentions(text) {
+            let Some(agent) = roster
+                .iter()
+                .find(|agent| agent.name.eq_ignore_ascii_case(mention) || agent.id == mention)
+            else {
+                continue;
+            };
+            if !members.contains(&agent.id) {
+                return Err(Error::new(
+                    Kind::OutsideSpace,
+                    "Mentioned agent is outside this space",
+                ));
+            }
+            if !targets.contains(&agent.id) {
+                targets.push(agent.id.clone());
+            }
+        }
+    }
+    if targets.is_empty() {
+        let refused = |detail| Err(Error::new(Kind::InvalidTransition, detail));
+        if lead.is_empty() {
+            return refused("Add a lead agent to this space");
+        }
+        if !members.iter().any(|id| id == lead) {
+            return refused("Assign a lead who belongs to this space");
+        }
+        targets.push(lead.into());
+    }
+    Ok(targets)
+}
+
+/// A turn that runs now.
+#[derive(Debug, Clone, Copy)]
+pub struct Running<'a> {
+    pub chat: &'a str,
+    pub agent: &'a str,
+    pub engine: &'a str,
+}
+
+pub const TURNS_PER_ENGINE: usize = 2;
+
+/// Whether this chat, for this agent, is taken. A read-only chat runs one turn at all.
+pub fn chat_taken<'a>(
+    running: impl IntoIterator<Item = Running<'a>>,
+    chat: &str,
+    agent: &str,
+    read_only: bool,
+) -> bool {
+    running
+        .into_iter()
+        .any(|turn| turn.chat == chat && (read_only || turn.agent == agent))
+}
+
+/// Whether one more turn may start.
+pub fn may_start<'a>(
+    running: impl IntoIterator<Item = Running<'a>> + Clone,
+    chat: &str,
+    agent: &str,
+    read_only: bool,
+    engine: &str,
+) -> Result<()> {
+    if chat_taken(running.clone(), chat, agent, read_only) {
+        return Err(Error::new(
+            Kind::InvalidTransition,
+            "A turn is already running in this chat",
+        ));
+    }
+    let on_engine = running.into_iter().filter(|turn| turn.engine == engine);
+    if on_engine.count() >= TURNS_PER_ENGINE {
+        return Err(Error::new(
+            Kind::RateLimited,
+            "This engine already has two running turns",
+        ));
+    }
+    Ok(())
+}
+
+/// How many queued messages go into the next turn: a message with files ends the turn's batch,
+/// because only the files of its last message are handed over.
+pub fn batch(has_files: impl IntoIterator<Item = bool>) -> usize {
+    let mut count = 0;
+    for files in has_files {
+        count += 1;
+        if files {
+            break;
+        }
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +708,51 @@ mod tests {
         for ((input, output, total), want) in cases {
             assert_eq!(Usage::new(input, output, total).total_tokens, want);
         }
+    }
+
+    #[test]
+    fn a_message_goes_to_those_it_names_else_to_the_lead() {
+        let roster = ["a", "b", "out"].map(|id| Member {
+            id: id.into(),
+            name: id.to_uppercase(),
+        });
+        let members = ["a".to_owned(), "b".to_owned()];
+        let to = |kind, text| addressed(kind, text, &roster, &members, "a");
+        let session = ChatKind::Session;
+        assert_eq!(to(session, "hi"), Ok(vec!["a".into()]));
+        assert_eq!(to(session, "@b, @A @b!"), Ok(vec!["b".into(), "a".into()]));
+        assert_eq!(to(session, "a@b.com @nobody @"), Ok(vec!["a".into()]));
+        assert_eq!(to(ChatKind::Issue, "@b"), Ok(vec!["a".into()]));
+        assert_eq!(to(session, "@out").unwrap_err().kind, Kind::OutsideSpace);
+        for lead in ["", "out"] {
+            assert!(addressed(session, "hi", &roster, &members, lead).is_err());
+        }
+    }
+
+    #[test]
+    fn a_chat_and_an_engine_take_only_so_many_turns() {
+        let turn = |chat, agent, engine| Running {
+            chat,
+            agent,
+            engine,
+        };
+        let running = [turn("c1", "a", "e"), turn("c2", "a", "e")];
+        let start = |chat, agent, read_only, engine| {
+            may_start(running, chat, agent, read_only, engine).map_err(|error| error.kind)
+        };
+        assert_eq!(start("c1", "a", false, "x"), Err(Kind::InvalidTransition));
+        assert_eq!(start("c1", "b", false, "x"), Ok(()));
+        assert_eq!(start("c1", "b", true, "x"), Err(Kind::InvalidTransition));
+        assert_eq!(start("c3", "b", false, "e"), Err(Kind::RateLimited));
+        assert_eq!(start("c3", "b", false, "x"), Ok(()));
+    }
+
+    #[test]
+    fn a_batch_ends_with_the_first_message_that_has_files() {
+        assert_eq!(batch([]), 0);
+        assert_eq!(batch([false, false]), 2);
+        assert_eq!(batch([false, true, false]), 2);
+        assert_eq!(batch([true, false]), 1);
     }
 
     #[test]

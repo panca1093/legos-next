@@ -7,6 +7,7 @@ pub mod permissions;
 mod record;
 pub mod runs;
 mod sqlite;
+pub mod turns;
 pub mod worktrees;
 
 pub use sqlite::{Host, repository_of};

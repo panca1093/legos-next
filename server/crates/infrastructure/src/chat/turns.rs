@@ -1,0 +1,207 @@
+//! The turns that run now, and the messages that wait for one. Kept in memory only.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use domain::chat::{Running, chat_taken, may_start};
+use domain::{Error, Result};
+use tokio::sync::watch;
+
+/// A chat and an agent.
+pub type Key = (String, String);
+
+/// A message that waits.
+pub trait Queued {
+    fn chat_id(&self) -> &str;
+    fn agent_id(&self) -> &str;
+    fn message_id(&self) -> &str;
+}
+
+struct Active {
+    engine: String,
+    stop: watch::Sender<bool>,
+    waiting: bool,
+    memory: Option<Arc<application::memory::Turn>>,
+}
+
+type Actives = Arc<Mutex<HashMap<Key, Active>>>;
+
+fn running(active: &HashMap<Key, Active>) -> impl Iterator<Item = Running<'_>> + Clone {
+    active.iter().map(|((chat, agent), turn)| Running {
+        chat,
+        agent,
+        engine: &turn.engine,
+    })
+}
+
+pub struct Turns<Q> {
+    active: Actives,
+    queued: Mutex<HashMap<Key, VecDeque<Q>>>,
+}
+
+impl<Q> Default for Turns<Q> {
+    fn default() -> Self {
+        Self {
+            active: Default::default(),
+            queued: Default::default(),
+        }
+    }
+}
+
+/// The place a turn holds. It is free again when this is dropped.
+pub struct Slot {
+    active: Actives,
+    key: Key,
+    pub stop: watch::Receiver<bool>,
+}
+
+impl Slot {
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.key);
+        }
+    }
+}
+
+impl<Q: Queued> Turns<Q> {
+    pub fn take_slot(
+        &self,
+        chat: &str,
+        agent: &str,
+        read_only: bool,
+        engine: String,
+    ) -> Result<Slot> {
+        let mut active = self.active.lock().map_err(|_| Error::internal())?;
+        may_start(running(&active), chat, agent, read_only, &engine)?;
+        let key = (chat.to_owned(), agent.to_owned());
+        let (stop, rx) = watch::channel(false);
+        active.insert(
+            key.clone(),
+            Active {
+                engine,
+                stop,
+                waiting: false,
+                memory: None,
+            },
+        );
+        Ok(Slot {
+            active: self.active.clone(),
+            key,
+            stop: rx,
+        })
+    }
+
+    pub fn taken(&self, chat: &str, agent: &str, read_only: bool) -> bool {
+        self.active
+            .lock()
+            .is_ok_and(|active| chat_taken(running(&active), chat, agent, read_only))
+    }
+
+    pub fn agent_running(&self, chat: &str, agent: &str) -> bool {
+        self.taken(chat, agent, false)
+    }
+
+    pub fn busy(&self, chat: &str) -> bool {
+        self.active
+            .lock()
+            .is_ok_and(|active| active.keys().any(|(id, _)| id == chat))
+    }
+
+    pub fn enqueue(&self, turn: Q) -> Result<()> {
+        let key = (turn.chat_id().to_owned(), turn.agent_id().to_owned());
+        let mut queued = self.queued.lock().map_err(|_| Error::internal())?;
+        queued.entry(key).or_default().push_back(turn);
+        Ok(())
+    }
+
+    pub fn take_queued(&self, chat: &str, agent: &str) -> Vec<Q> {
+        let Ok(mut queued) = self.queued.lock() else {
+            return vec![];
+        };
+        queued
+            .remove(&(chat.to_owned(), agent.to_owned()))
+            .map(|items| items.into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn cancel_queued(&self, chat: &str, message: &str) -> bool {
+        let Ok(mut queued) = self.queued.lock() else {
+            return false;
+        };
+        let mut found = false;
+        queued.retain(|(chat_id, _), items| {
+            if chat_id == chat
+                && let Some(pos) = items.iter().position(|item| item.message_id() == message)
+            {
+                items.remove(pos);
+                found = true;
+            }
+            !items.is_empty()
+        });
+        found
+    }
+
+    pub fn status(&self, agent: &str) -> &'static str {
+        let Ok(active) = self.active.lock() else {
+            return "idle";
+        };
+        let turns = active
+            .iter()
+            .filter(|((_, id), _)| id == agent)
+            .map(|(_, value)| value);
+        let mut working = false;
+        for turn in turns {
+            if turn.waiting {
+                return "waiting";
+            }
+            working = true;
+        }
+        if working { "working" } else { "idle" }
+    }
+
+    fn change(&self, chat: &str, agent: &str, change: impl FnOnce(&mut Active)) {
+        if let Ok(mut active) = self.active.lock()
+            && let Some(turn) = active.get_mut(&(chat.to_owned(), agent.to_owned()))
+        {
+            change(turn);
+        }
+    }
+
+    pub fn memory(&self, chat: &str, agent: &str) -> Option<Arc<application::memory::Turn>> {
+        self.active
+            .lock()
+            .ok()?
+            .get(&(chat.to_owned(), agent.to_owned()))?
+            .memory
+            .clone()
+    }
+
+    pub fn set_memory(
+        &self,
+        chat: &str,
+        agent: &str,
+        memory: Option<Arc<application::memory::Turn>>,
+    ) {
+        self.change(chat, agent, |turn| turn.memory = memory);
+    }
+
+    pub fn waiting(&self, chat: &str, agent: &str, waiting: bool) {
+        self.change(chat, agent, |turn| turn.waiting = waiting);
+    }
+
+    pub fn stop(&self, chat: &str) {
+        if let Ok(active) = self.active.lock() {
+            for ((id, _), item) in &*active {
+                if id == chat {
+                    item.stop.send_replace(true);
+                }
+            }
+        }
+    }
+}
