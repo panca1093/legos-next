@@ -19,22 +19,9 @@ pub struct Gateway {
 
 impl<A: Adapters> Connections<A> {
     pub fn server_state(&self, server: &Server, name: &'static str) -> HarnessState {
-        let install = server.installs.as_ref().and_then(|map| map.get(name));
-        if self.harness.supports(name) && install == Some(&Install::Removing) {
-            return HarnessState {
-                harness: name,
-                enabled: false,
-                status: "drift",
-            };
-        }
-        let revision = matches!(install, Some(Install::Revision(_)));
-        HarnessState::of(
-            name,
-            self.harness.supports(name),
-            revision,
-            revision && server.enabled && server.confirmed,
-            || self.harness.server_is_current(name, &server.id),
-        )
+        state_of_server(server, name, self.harness.supports(name), || {
+            self.harness.server_is_current(name, &server.id)
+        })
     }
 
     pub async fn gateway(&self) -> Result<(Gateway, i64)> {
@@ -107,4 +94,24 @@ impl<A: Adapters> Connections<A> {
         tx.forget_old_skill(slug, harness).await?;
         tx.commit().await
     }
+}
+
+/// How Studio's entry for a server stands in one harness.
+pub(super) fn state_of_server(
+    server: &Server,
+    name: &'static str,
+    supported: bool,
+    current: impl FnOnce() -> Option<bool>,
+) -> HarnessState {
+    let install = server.installs.as_ref().and_then(|map| map.get(name));
+    if supported && install == Some(&Install::Removing) {
+        return HarnessState {
+            harness: name,
+            enabled: false,
+            status: "drift",
+        };
+    }
+    let revision = matches!(install, Some(Install::Revision(_)));
+    let available = revision && server.enabled && server.confirmed;
+    HarnessState::of(name, supported, revision, available, current)
 }

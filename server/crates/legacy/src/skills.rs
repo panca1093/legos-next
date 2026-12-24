@@ -1,12 +1,15 @@
 //! The skill library lives in the new crates. What is here: the calls of old code, and what a test of a skill
 //! needs from chats.
 
+#[cfg(test)]
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use application::connections::trial::{Bench, Run, Runs, TrialAdapters, Trials};
+#[cfg(test)]
 use domain::connections::servers::Provenance;
+#[cfg(test)]
 use domain::connections::skills::Source;
 use infrastructure::connections::skill_sqlite;
 use infrastructure::connections::trial::EngineRunner;
@@ -15,21 +18,23 @@ use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+use crate::store::field;
 use crate::{
     Daemon,
     http::{Error, Result},
     hub::{ActivityLog, Running},
     mcp, store,
-    store::field,
 };
 
-pub use domain::connections::skills::{SkillRef, skill_dirs, slug_of};
+pub use domain::connections::skills::{SkillRef, skill_dirs};
 
 pub fn routes(route: &mut Router) {
     api::connections::skill_routes::<mcp::Legacy>(route);
     api::connections::trial_routes::<Trial>(route);
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct SkillPolicy {
     pub scope: Option<Value>,
@@ -37,6 +42,7 @@ pub(crate) struct SkillPolicy {
     pub provenance: Option<Value>,
 }
 
+#[cfg(test)]
 /// Stores a complete skill tree as a version and applies the initial policy; returns the read-back view.
 pub(crate) async fn save_skill(
     daemon: &std::sync::Arc<Daemon>,
@@ -63,10 +69,6 @@ pub(crate) async fn save_skill(
         .save_skill(src, source, policy)
         .await?;
     Ok((json!(version), created))
-}
-
-pub async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
-    Ok(skill_sqlite::is_enabled(db, slug).await?)
 }
 
 /// With a harness, harness-scoped skills are matched against it; without one only all-harness skills and agent inclusions apply.

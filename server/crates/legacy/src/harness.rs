@@ -1,654 +1,133 @@
+//! Finding and taking over live in the new crates; this wires them to the routes and to the start of the server.
+
 pub use infrastructure::connections::harness::*;
-use infrastructure::connections::sqlite;
-use std::collections::BTreeMap;
+use infrastructure::connections::sources::{At, NativeSources};
+
 use std::path::Path;
-#[cfg(test)]
-use std::{collections::BTreeSet, fs, path::PathBuf};
 
-use anyhow::Result;
-use serde_json::{Value, json};
+use laravel::prelude::Router;
 
-use axum::http::StatusCode;
-use laravel::http::Response;
-use laravel::prelude::{Inject, Request, Router};
-
-use crate::{
-    Daemon,
-    http::{self, Error as HttpError, Result as HttpResult, json_response},
-    mcp, skills, store,
-};
+use crate::{Daemon, http, mcp};
 
 pub fn routes(route: &mut Router) {
-    route.get("/harness/found", found);
-    route.post("/harness/found/copy", copy_found);
-    route.post("/harness/found/move", move_found);
+    api::connections::takeover_routes::<mcp::Legacy, NativeSources>(route);
 }
 
-async fn studio_matches(item: &DiscoveredItem) -> HttpResult<Vec<Value>> {
-    let mut db = store::connection().await?;
-    let mut out = Vec::new();
-    match item.source.kind {
-        DiscoveryKind::Server => {
-            let endpoint = item.entry.as_ref().map(entry_endpoint).unwrap_or_default();
-            for server in store::list(&mut db, "mcp_server", None).await? {
-                if server["name"]
-                    .as_str()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&item.name))
-                    || server["endpoint"].as_str() == Some(endpoint.as_str())
-                {
-                    out.push(json!({"kind": "server", "id": server["id"]}));
-                }
-            }
-        }
-        DiscoveryKind::Skill => {
-            let slug = skills::slug_of(&item.name);
-            let found: Option<String> = laravel::db::sqlx::query_scalar(
-                "SELECT slug FROM skill_versions WHERE slug = ? LIMIT 1",
-            )
-            .bind(&slug)
-            .fetch_optional(&mut *db)
-            .await?;
-            if let Some(slug) = found {
-                out.push(json!({"kind": "skill", "id": slug}));
-            }
-        }
-        _ => {}
+pub fn sources_at(daemon: &Daemon, at: At) -> NativeSources {
+    NativeSources {
+        at,
+        data: daemon.config.data.clone(),
+        port: daemon.config.port,
     }
-    Ok(out)
-}
-
-fn stored_credentials(data: &Path, server: &Value) -> Result<Value> {
-    let id = store::field(server, "id");
-    let mut stored = json!({});
-    if let Some(sealed) = server["sealed_authorization"].as_str() {
-        stored["authorization"] = json!(mcp::open_authorization(data, id, sealed)?);
-    }
-    for kind in ["env", "headers"] {
-        if let Some(sealed) = server[format!("sealed_{kind}")].as_str() {
-            stored[kind] = serde_json::from_str(&mcp::open_secret(data, kind, id, sealed)?)?;
-        }
-    }
-    Ok(stored)
-}
-
-fn server_hash(data: &Path, server: &Value) -> Result<String> {
-    Ok(entry_hash(&json!([
-        server["name"],
-        server["transport"],
-        server["endpoint"],
-        stored_credentials(data, server)?,
-    ])))
-}
-
-/// Keeps the first baseline, unless the skill version just verified is the one Studio now holds.
-async fn record_baseline(
-    db: &mut Db,
-    kind: &str,
-    id: &str,
-    source: &DiscoverySource,
-    source_hash: &str,
-    studio_hash: &str,
-) -> HttpResult<()> {
-    laravel::db::sqlx::query(
-        "INSERT INTO import_baselines(kind,id,source_id,harness,path,key,source_hash,studio_hash) VALUES(?,?,?,?,?,?,?,?)
-         ON CONFLICT(kind,id,source_id) DO UPDATE SET source_hash=excluded.source_hash, studio_hash=excluded.studio_hash
-         WHERE excluded.kind='skill' AND excluded.studio_hash=(SELECT hash FROM skill_versions WHERE slug=excluded.id ORDER BY seq DESC LIMIT 1)",
-    )
-    .bind(kind)
-    .bind(id)
-    .bind(source_id(source))
-    .bind(source.harness)
-    .bind(source.path.to_string_lossy())
-    .bind(&source.key)
-    .bind(source_hash)
-    .bind(studio_hash)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Compares every imported resource with the state recorded when its import was verified. Never writes.
-async fn comparisons(data: &Path, scan: &DiscoveryScan) -> HttpResult<Vec<Value>> {
-    let mut db = store::connection().await?;
-    let mut managed = Vec::new();
-    for server in store::list(&mut db, "mcp_server", None).await? {
-        managed.push((
-            "server",
-            store::field(&server, "id").to_owned(),
-            server["provenance"].clone(),
-            server_hash(data, &server).ok(),
-        ));
-    }
-    let skills: Vec<(String, String, Option<String>)> = laravel::db::sqlx::query_as(
-        "SELECT v.slug, v.hash, s.provenance FROM skill_versions v LEFT JOIN skill_settings s ON s.slug = v.slug
-         WHERE v.seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug) ORDER BY v.slug",
-    )
-    .fetch_all(&mut *db)
-    .await?;
-    for (slug, hash, provenance) in skills {
-        let provenance = provenance
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        managed.push(("skill", slug, provenance, Some(hash)));
-    }
-    let mut out = Vec::new();
-    for (kind, id, provenance, current) in managed {
-        let baselines: Vec<(String, String, String, String, String, String)> =
-            laravel::db::sqlx::query_as(
-                "SELECT source_id,harness,path,key,source_hash,studio_hash FROM import_baselines WHERE kind=? AND id=? ORDER BY source_id",
-            )
-            .bind(kind)
-            .bind(&id)
-            .fetch_all(&mut *db)
-            .await?;
-        let mut imports: Vec<(Value, Option<(String, String)>)> = baselines
-            .into_iter()
-            .map(|(source, harness, path, key, original, studio)| {
-                (
-                    json!({"source_id": source, "harness": harness, "path": path, "key": key}),
-                    Some((original, studio)),
-                )
-            })
-            .collect();
-        if provenance["source_id"].is_string()
-            && !imports
-                .iter()
-                .any(|(source, _)| source["source_id"] == provenance["source_id"])
-        {
-            imports.push((provenance, None));
-        }
-        for (record, baseline) in imports {
-            let Some(source) = recorded_source(kind, &record) else {
-                out.push(json!({
-                    "managed": {"kind": kind, "id": id}, "original": "unknown", "studio": "unknown",
-                }));
-                continue;
-            };
-            let mut observation = scan.source_observation(&source);
-            observation["confidence"] = json!("verified");
-            let (original, studio) = match &baseline {
-                None => ("unknown", "unknown"),
-                Some((original, studio)) => (
-                    match observation["status"].as_str() {
-                        Some("missing") => "missing",
-                        Some("observed") => match scan
-                            .items
-                            .iter()
-                            .find(|item| item.source == source)
-                            .and_then(|item| source_hash(item).ok())
-                        {
-                            Some(hash) if hash == *original => "unchanged",
-                            Some(_) => "changed",
-                            None => "unavailable",
-                        },
-                        _ => "unavailable",
-                    },
-                    match &current {
-                        Some(hash) if hash == studio => "unchanged",
-                        Some(_) => "changed",
-                        None => "unavailable",
-                    },
-                ),
-            };
-            out.push(json!({
-                "managed": {"kind": kind, "id": id},
-                "original": original,
-                "studio": studio,
-                "source": observation,
-            }));
-        }
-    }
-    Ok(out)
-}
-
-pub(crate) async fn discovery(data: &Path, home: &Path) -> HttpResult<Value> {
-    let mut groups: BTreeMap<String, Value> = BTreeMap::new();
-    let scan = scan(home);
-    for item in &scan.items {
-        let key = group_key(item);
-        let input = if item.source.kind == DiscoveryKind::Server {
-            server_input(item).ok()
-        } else {
-            None
-        };
-        let (has_env, has_headers) = input.as_ref().map(has_secrets).unwrap_or_default();
-        let access = if !item.inherited
-            && matches!(
-                item.source.kind,
-                DiscoveryKind::Server | DiscoveryKind::Skill
-            ) {
-            "copyable"
-        } else {
-            "inherited"
-        };
-        let reason = match (access, item.source.kind) {
-            ("inherited", DiscoveryKind::Connector) => {
-                "Account connector signed in through the harness"
-            }
-            ("inherited", DiscoveryKind::Plugin) => "Provided by a plugin",
-            ("inherited", _) => "Managed outside the user config or signed in through the harness",
-            _ if !supported(item.source.harness) => "Move is not available for this harness",
-            _ => "",
-        };
-        let observation = scan.source_observation(&item.source);
-        let mut source = json!({
-            "source_id": observation["source_id"],
-            "harness": item.source.harness,
-            "path": item.source.path.to_string_lossy(),
-            "key": item.source.key,
-            "access": access,
-            "has_env": has_env,
-            "has_headers": has_headers,
-            "observation": observation,
-        });
-        if !reason.is_empty() {
-            source["reason"] = json!(reason);
-        }
-        if movable(item)
-            && let Ok(token) = snapshot_token(item)
-        {
-            source["confirmation"] = json!(token);
-        }
-        match groups.get_mut(&key) {
-            Some(group) => group["sources"].as_array_mut().unwrap().push(source),
-            None => {
-                let mut group = json!({
-                    "kind": kind_name(item.source.kind),
-                    "name": item.name,
-                    "description": item.description,
-                    "sources": [source],
-                    "studio_matches": studio_matches(item).await?,
-                });
-                if let Some(entry) = &item.entry {
-                    group["transport"] = json!(entry_transport(entry));
-                }
-                groups.insert(key, group);
-            }
-        }
-    }
-    Ok(json!({
-        "items": groups.into_values().collect::<Vec<_>>(),
-        "observation": scan.observation(None),
-        "comparisons": comparisons(data, &scan).await?,
-    }))
-}
-
-pub(crate) struct Imported {
-    pub kind: &'static str,
-    pub id: String,
-}
-
-fn problem(status: StatusCode, code: &'static str, detail: &str) -> HttpError {
-    HttpError::new(status, code, detail)
-}
-
-/// The one verified import path for Copy and Move: persists, then re-reads the Studio side before reporting success.
-pub(crate) async fn import_verified(
-    daemon: &std::sync::Arc<Daemon>,
-    home: &Path,
-    source_id_in: &str,
-    action: &str,
-) -> HttpResult<Imported> {
-    let item = discover(home)
-        .into_iter()
-        .find(|item| source_id(&item.source) == source_id_in)
-        .ok_or_else(HttpError::not_found)?;
-    if item.inherited
-        || !matches!(
-            item.source.kind,
-            DiscoveryKind::Server | DiscoveryKind::Skill
-        )
-    {
-        return Err(problem(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Inherited sources are read-only",
-        ));
-    }
-    let provenance = json!({
-        "source_id": source_id_in,
-        "harness": item.source.harness,
-        "path": item.source.path.to_string_lossy(),
-        "key": item.source.key,
-        "action": action,
-    });
-    let conflict = |detail: &str| problem(StatusCode::CONFLICT, "conflict", detail);
-    if item.source.kind == DiscoveryKind::Skill {
-        let source =
-            source_tree(&item.source.path).map_err(|e| HttpError::invalid(e.to_string()))?;
-        let (view, _) = skills::save_skill(
-            daemon,
-            &item.source.path,
-            json!({"kind": "folder", "path": item.source.path.to_string_lossy()}),
-            skills::SkillPolicy {
-                scope: Some(mcp::import_scope(item.source.harness)),
-                private_agent_id: None,
-                provenance: Some(provenance),
-            },
-        )
-        .await?;
-        let stored = daemon
-            .config
-            .data
-            .join("skills")
-            .join(view["slug"].as_str().unwrap_or_default())
-            .join(view["hash"].as_str().unwrap_or_default());
-        if skill_tree(&stored).ok().as_ref() != Some(&source) {
-            return Err(conflict("The stored skill does not match the source"));
-        }
-        let slug = store::field(&view, "slug");
-        let mut db = store::connection().await?;
-        let hash = store::field(&view, "hash");
-        let original = owned_tree_hash(&source, None);
-        record_baseline(&mut db, "skill", slug, &item.source, &original, hash).await?;
-        return Ok(Imported {
-            kind: "skill",
-            id: slug.to_owned(),
-        });
-    }
-    let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
-    let want = has_secrets(&input);
-    let existing = {
-        let mut db = store::connection().await?;
-        store::list(&mut db, "mcp_server", None)
-            .await?
-            .into_iter()
-            .find(|s| {
-                s["provenance"]["source_id"] == source_id_in
-                    && s["endpoint"] == input["endpoint"]
-                    && s["name"] == input["name"]
-            })
-    };
-    let id = match existing {
-        Some(server) => server["id"].as_str().unwrap_or_default().to_owned(),
-        None => mcp::save_server(
-            daemon,
-            &input,
-            Some(mcp::import_scope(item.source.harness)),
-            Some(provenance),
-        )
-        .await?["id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-    };
-    let view = mcp::read_server(&id).await?;
-    let got = (
-        view["has_env"] == true,
-        view["has_headers"] == true || view["has_authorization"] == true,
-    );
-    if view["endpoint"] != input["endpoint"]
-        || got != want
-        || !mcp::credentials_usable(&daemon.config.data, &id).await?
-    {
-        return Err(conflict("The Studio copy could not be verified"));
-    }
-    if credentials_match(daemon, &id, &input).await? {
-        let mut db = store::connection().await?;
-        let (server, _) = store::get(&mut db, "mcp_server", &id).await?;
-        let hash = server_hash(&daemon.config.data, &server).map_err(|_| HttpError::internal())?;
-        let original = source_hash(&item).map_err(|_| HttpError::internal())?;
-        record_baseline(&mut db, "server", &id, &item.source, &original, &hash).await?;
-    }
-    Ok(Imported { kind: "server", id })
-}
-
-async fn found(daemon: Inject<Daemon>, _req: Request) -> HttpResult<Response> {
-    let home = default_home().map_err(|_| HttpError::internal())?;
-    Ok(json_response(
-        StatusCode::OK,
-        discovery(&daemon.config.data, &home).await?,
-    ))
-}
-
-async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
-    let daemon: std::sync::Arc<Daemon> = daemon.into();
-    let input = http::body(&req)?;
-    let id = http::required(&input, "source_id", 128)?;
-    let home = default_home().map_err(|_| HttpError::internal())?;
-    let done = import_verified(&daemon, &home, id, "copy").await?;
-    Ok(json_response(
-        StatusCode::OK,
-        json!({"kind": done.kind, "id": done.id}),
-    ))
-}
-
-fn move_problem(code: &'static str, detail: &str) -> HttpError {
-    problem(StatusCode::CONFLICT, code, detail)
-}
-
-fn refused(refusal: Refusal) -> HttpError {
-    match refusal {
-        Refusal::NotFound => HttpError::not_found(),
-        Refusal::Forbidden(detail) => problem(StatusCode::FORBIDDEN, "forbidden", detail),
-        Refusal::Conflict(code, detail) => move_problem(code, detail),
-    }
-}
-
-async fn check_destination(item: &DiscoveredItem, id: &str) -> HttpResult<()> {
-    let mut db = store::connection().await?;
-    let clash = match item.source.kind {
-        DiscoveryKind::Server => store::list(&mut db, "mcp_server", None)
-            .await?
-            .into_iter()
-            .any(|s| {
-                s["name"]
-                    .as_str()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&item.name))
-                    && s["provenance"]["source_id"] != id
-            }),
-        _ => {
-            let slug = skills::slug_of(&item.name);
-            let exists: Option<String> = laravel::db::sqlx::query_scalar(
-                "SELECT slug FROM skill_versions WHERE slug = ? LIMIT 1",
-            )
-            .bind(&slug)
-            .fetch_optional(&mut *db)
-            .await?;
-            let provenance: Option<Option<String>> = laravel::db::sqlx::query_scalar(
-                "SELECT provenance FROM skill_settings WHERE slug = ?",
-            )
-            .bind(&slug)
-            .fetch_optional(&mut *db)
-            .await?;
-            let owner = provenance
-                .flatten()
-                .and_then(|p| serde_json::from_str::<Value>(&p).ok())
-                .and_then(|p| p["source_id"].as_str().map(str::to_owned));
-            exists.is_some() && owner.as_deref() != Some(id)
-        }
-    };
-    if clash {
-        return Err(move_problem(
-            "destination_conflict",
-            "Studio already has a different capability with this name",
-        ));
-    }
-    Ok(())
-}
-
-async fn credentials_match(
-    daemon: &std::sync::Arc<Daemon>,
-    id: &str,
-    input: &Value,
-) -> HttpResult<bool> {
-    let mut db = store::connection().await?;
-    let (server, _) = store::get(&mut db, "mcp_server", id).await?;
-    Ok(
-        stored_credentials(&daemon.config.data, &server).is_ok_and(|stored| {
-            ["authorization", "env", "headers"]
-                .into_iter()
-                .all(|kind| stored.get(kind) == input.get(kind))
-        }),
-    )
-}
-
-pub(crate) async fn move_source(
-    daemon: &std::sync::Arc<Daemon>,
-    home: &Path,
-    id: &str,
-    confirmation: &str,
-) -> HttpResult<Value> {
-    let item = checked_source(home, id, confirmation).map_err(refused)?;
-    check_destination(&item, id).await?;
-    let done = import_verified(daemon, home, id, "move")
-        .await
-        .map_err(|e| match e.0 {
-            StatusCode::CONFLICT => move_problem("copy_verification_failed", &e.2),
-            _ => e,
-        })?;
-    if item.source.kind == DiscoveryKind::Server {
-        let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
-        if !credentials_match(daemon, &done.id, &input).await? {
-            return Err(move_problem(
-                "copy_verification_failed",
-                "The Studio copy does not hold the source credentials",
-            ));
-        }
-    }
-    let mut result = json!({
-        "status": "moved",
-        "destination": {"kind": done.kind, "id": done.id},
-        "source_id": id,
-    });
-    match remove_source(home, id, confirmation) {
-        Ok(()) => {}
-        Err(Removal::Rejected(refusal)) => return Err(refused(refusal)),
-        Err(Removal::Failed(why)) => {
-            result["status"] = json!("partial");
-            result["detail"] = json!(format!(
-                "The verified Studio copy was kept but the original could not be removed ({why}). Refresh discovery and confirm again to retry"
-            ));
-        }
-    }
-    Ok(result)
-}
-
-async fn move_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
-    let daemon: std::sync::Arc<Daemon> = daemon.into();
-    let input = http::body(&req)?;
-    let id = http::required(&input, "source_id", 128)?;
-    let confirmation = http::required(&input, "confirmation", 128)?;
-    let home = default_home().map_err(|_| HttpError::internal())?;
-    Ok(json_response(
-        StatusCode::OK,
-        move_source(&daemon, &home, id, confirmation).await?,
-    ))
-}
-
-type Db = laravel::db::sqlx::SqliteConnection;
-
-pub(crate) async fn ledger_get(
-    db: &mut Db,
-    kind: &str,
-    id: &str,
-    harness: &str,
-) -> Result<Option<Owned>> {
-    Ok(sqlite::owned(db, kind, id, harness).await?)
-}
-
-pub(crate) async fn ledger_put(
-    db: &mut Db,
-    kind: &str,
-    id: &str,
-    harness: &str,
-    owned: &Owned,
-) -> Result<()> {
-    Ok(sqlite::remember(db, kind, id, harness, owned).await?)
-}
-
-pub(crate) async fn ledger_drop(db: &mut Db, kind: &str, id: &str, harness: &str) -> Result<()> {
-    Ok(sqlite::forget(db, kind, id, harness).await?)
-}
-
-async fn settle(
-    db: &mut Db,
-    kind: &str,
-    id: &str,
-    harness: &str,
-    outcome: Result<Outcome>,
-    report: &mut Vec<String>,
-) -> Result<()> {
-    match outcome {
-        Ok(Outcome::Unchanged) => {}
-        Ok(Outcome::Updated(owned)) => {
-            ledger_put(db, kind, id, harness, &owned).await?;
-            if kind == "skill" {
-                laravel::db::sqlx::query(
-                    "DELETE FROM skill_harness_sync WHERE slug=? AND harness=?",
-                )
-                .bind(id)
-                .bind(harness)
-                .execute(&mut *db)
-                .await?;
-            }
-        }
-        Ok(Outcome::Dropped) => {
-            ledger_drop(db, kind, id, harness).await?;
-            report.push(format!(
-                "{kind} {id} in {harness}: entry is gone, install forgotten"
-            ));
-        }
-        Ok(Outcome::Drift) => report.push(format!(
-            "{kind} {id} in {harness}: changed outside Studio, kept"
-        )),
-        Ok(Outcome::Unverified) => report.push(format!(
-            "{kind} {id} in {harness}: not a Studio install, left alone"
-        )),
-        Err(error) => report.push(format!("{kind} {id} in {harness}: {error}")),
-    }
-    Ok(())
 }
 
 /// Adopts verified legacy Studio installs and repairs stale owned ones; never overwrites foreign edits.
-pub(crate) async fn reconcile(daemon: &Daemon, home: &Path) -> Result<Vec<String>> {
-    let mut db = store::connection().await?;
-    let mut report = Vec::new();
-    for server in store::list(&mut db, "mcp_server", None).await? {
-        let id = store::field(&server, "id");
-        for harness in HARNESSES {
-            let owned = ledger_get(&mut db, "server", id, harness).await?;
-            if owned.is_none() && !server["harness_sync"][harness].is_string() {
-                continue;
-            }
-            let outcome = reconcile_server(
-                home,
-                harness,
-                id,
-                daemon.config.port,
-                &daemon.config.data,
-                owned.as_ref(),
-            );
-            settle(&mut db, "server", id, harness, outcome, &mut report).await?;
-        }
-    }
-    let pairs: Vec<(String, String)> = laravel::db::sqlx::query_as(
-        "SELECT slug, harness FROM skill_harness_sync UNION SELECT id, harness FROM harness_ledger WHERE kind='skill'",
-    )
-    .fetch_all(&mut *db)
-    .await?;
-    for (slug, harness) in pairs {
-        let latest: Option<(String, String)> = laravel::db::sqlx::query_as(
-            "SELECT hash,trust FROM skill_versions WHERE slug=? ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&slug)
-        .fetch_optional(&mut *db)
-        .await?;
-        let Some((hash, trust)) = latest else {
-            continue;
+pub(crate) async fn reconcile(
+    daemon: &std::sync::Arc<Daemon>,
+    home: &Path,
+) -> http::Result<Vec<String>> {
+    let sources = sources_at(daemon, At::Folder(home.into()));
+    Ok(mcp::cases(daemon.clone()).reconcile(&sources).await?)
+}
+
+// What the tests of this folder call.
+#[cfg(test)]
+pub(crate) use calls::*;
+
+#[cfg(test)]
+mod calls {
+    use application::connections::takeover::{self, Imported};
+    use infrastructure::connections::sqlite;
+    use infrastructure::db::Session;
+    use serde_json::Value;
+
+    use super::*;
+    use crate::hub::ActivityLog;
+    use crate::store;
+
+    type Db = laravel::db::sqlx::SqliteConnection;
+
+    pub(crate) async fn discovery(data: &Path, home: &Path) -> http::Result<Value> {
+        let sources = NativeSources {
+            at: At::Folder(home.into()),
+            data: data.into(),
+            port: 0,
         };
-        let source = daemon.config.data.join("skills").join(&slug).join(hash);
-        let rewrite = trust == "text" && skills::skill_enabled(&mut db, &slug).await?;
-        let owned = ledger_get(&mut db, "skill", &slug, &harness).await?;
-        let outcome = reconcile_skill(home, &harness, &slug, &source, rewrite, owned.as_ref());
-        settle(&mut db, "skill", &slug, &harness, outcome, &mut report).await?;
+        let mut db = store::connection().await?;
+        let mut tx = Session::within(&mut db, ActivityLog);
+        Ok(takeover::discovery(&mut tx, &sources).await?)
     }
-    Ok(report)
+
+    pub(crate) async fn import_verified(
+        daemon: &std::sync::Arc<Daemon>,
+        home: &Path,
+        source_id: &str,
+        action: &str,
+    ) -> http::Result<Imported> {
+        let sources = sources_at(daemon, At::Folder(home.into()));
+        Ok(mcp::cases(daemon.clone())
+            .import_found(&sources, source_id, action)
+            .await?)
+    }
+
+    pub(crate) async fn move_source(
+        daemon: &std::sync::Arc<Daemon>,
+        home: &Path,
+        id: &str,
+        confirmation: &str,
+    ) -> http::Result<Value> {
+        let sources = sources_at(daemon, At::Folder(home.into()));
+        Ok(mcp::cases(daemon.clone())
+            .move_found(&sources, id, confirmation)
+            .await?)
+    }
+
+    pub(crate) async fn credentials_match(
+        daemon: &std::sync::Arc<Daemon>,
+        id: &str,
+        input: &Value,
+    ) -> http::Result<bool> {
+        let server = {
+            let mut db = store::connection().await?;
+            infrastructure::connections::record::Record::server(
+                &store::get(&mut db, "mcp_server", id).await?.0,
+            )
+        };
+        Ok(mcp::cases(daemon.clone()).credentials_match(&server, &api::connections::change(input)))
+    }
+
+    pub(crate) async fn ledger_get(
+        db: &mut Db,
+        kind: &str,
+        id: &str,
+        harness: &str,
+    ) -> anyhow::Result<Option<Owned>> {
+        Ok(sqlite::owned(db, kind, id, harness).await?)
+    }
+
+    pub(crate) async fn ledger_put(
+        db: &mut Db,
+        kind: &str,
+        id: &str,
+        harness: &str,
+        owned: &Owned,
+    ) -> anyhow::Result<()> {
+        Ok(sqlite::remember(db, kind, id, harness, owned).await?)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::PathBuf;
+
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::http::Error as HttpError;
+    use crate::{skills, store};
 
     fn exe() -> String {
         std::env::current_exe()

@@ -16,7 +16,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
-- [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings) merged as [PR 92](https://github.com/panca1093/legos-next/pull/92) on 2026-12-24. PR 2 (delivery) is built, see [results](#phase-4-connections-delivery). Open: finding what a harness has and taking it over
+- [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, areas 7 and 8
 
@@ -447,6 +447,24 @@ For `chat`: `select`, `remember_negotiated`, `negotiated` in `application/src/co
 **Different inside:** tokens and shared connections belong to one server process's state instead of the whole program.
 
 **Not proven.** No real engine, so no real agent used a gateway, the proxy or a skill test. The use cases have no tests of their own with stores in memory, apart from the audit line.
+
+### Phase 4: connections, taking over
+
+Built on 2026-12-24. Moved into the layers: finding what the harnesses hold, comparing it with what was imported, copy and move, the reconcile at start, the routes `/harness/found*`, and the part of the capability report that uses the same look.
+
+| What | Where |
+|---|---|
+| Finding, copy, move, comparisons, reconcile | `application/src/connections/takeover.rs` |
+| The capability report | `application/src/connections/report.rs` |
+| Reading and writing the harness folders, behind one interface | `infrastructure/src/connections/sources.rs`, over `harness.rs` |
+| Routes | `api/src/connections/takeover.rs` |
+| Thin functions that the old tests call, and the start | `legacy/src/harness.rs` |
+
+**Still in `legacy`:** Studio's own tools and the questions of an agent (`mcp.rs`), which belong to chats and work; the runs of skill tests (`skills.rs`); the wiring; the tests of this area, `harness.rs` among them.
+
+**No behaviour change.** Five tests on the old code, through the routes, were written first.
+
+**Not proven.** The harness configs of a real user were never read or written by a test or a check; every test used a home folder of its own. The use cases have no tests with stores in memory.
 
 ### Clean-up after four areas
 

@@ -5,6 +5,7 @@ use std::ops::DerefMut;
 use application::connections::delivery::StudioCatalog;
 use application::connections::gateway::CallLog;
 use application::connections::ports::{Event, Ledger, Logged, Servers};
+use application::connections::takeover::{Baseline, Baselines};
 use domain::Result;
 use domain::connections::Owned;
 use domain::connections::servers::Server;
@@ -249,5 +250,64 @@ impl CallLog for ActivityCalls {
     ) -> Result<()> {
         let mut db = crate::db::connection().await?;
         crate::ops::append(&mut db, space, actor, action, KIND, server, Some(data)).await
+    }
+}
+
+impl<C, A> Baselines for Session<C, A>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+    A: Send,
+{
+    async fn baselines(&mut self, kind: &str, id: &str) -> Result<Vec<Baseline>> {
+        let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
+            "SELECT source_id,harness,path,key,source_hash,studio_hash FROM import_baselines WHERE kind=? AND id=? ORDER BY source_id",
+        )
+        .bind(kind)
+        .bind(id)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(source_id, harness, path, key, source_hash, studio_hash)| Baseline {
+                    source_id,
+                    harness,
+                    path,
+                    key,
+                    source_hash,
+                    studio_hash,
+                },
+            )
+            .collect())
+    }
+
+    async fn add_baseline(&mut self, kind: &str, id: &str, baseline: &Baseline) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO import_baselines(kind,id,source_id,harness,path,key,source_hash,studio_hash) VALUES(?,?,?,?,?,?,?,?)
+             ON CONFLICT(kind,id,source_id) DO UPDATE SET source_hash=excluded.source_hash, studio_hash=excluded.studio_hash
+             WHERE excluded.kind='skill' AND excluded.studio_hash=(SELECT hash FROM skill_versions WHERE slug=excluded.id ORDER BY seq DESC LIMIT 1)",
+        )
+        .bind(kind)
+        .bind(id)
+        .bind(&baseline.source_id)
+        .bind(&baseline.harness)
+        .bind(&baseline.path)
+        .bind(&baseline.key)
+        .bind(&baseline.source_hash)
+        .bind(&baseline.studio_hash)
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn installed_skills(&mut self) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT slug, harness FROM skill_harness_sync UNION SELECT id, harness FROM harness_ledger WHERE kind='skill'",
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)
     }
 }

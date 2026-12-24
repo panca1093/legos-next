@@ -22,6 +22,11 @@ pub enum Kind {
     UnsupportedPreview,
     ShuttingDown,
     ConfirmationRequired,
+    Conflict,
+    SourceAmbiguous,
+    SourceDrift,
+    DestinationConflict,
+    CopyVerificationFailed,
     Internal,
 }
 
