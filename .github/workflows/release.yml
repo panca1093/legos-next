@@ -3,8 +3,6 @@ name: release
 on:
   push:
     tags: ['v*']
-  pull_request:
-    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh', 'scripts/build-app.sh', 'src-tauri/**']
   workflow_dispatch:
 
 permissions:
@@ -70,8 +68,28 @@ jobs:
             dist/studio-${{ matrix.target }}.tar.gz
             dist/studio-${{ matrix.target }}.tar.gz.sha256
 
+  # The Keychain code is compiled and tested only on macOS.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      NO_PROXY: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/testdata/fakeengine/go.mod
+          cache: false
+      - run: scripts/check.sh server
+
   app:
-    needs: web
+    needs: [web, test-macos]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

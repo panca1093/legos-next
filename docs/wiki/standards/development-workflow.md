@@ -1,0 +1,66 @@
+---
+type: Standard
+title: Development workflow
+description: Why the workflow has four steps, what good work looks like in each, and how we got here.
+tags: [workflow, standard, agents]
+sources:
+  - {id: pr-74, resource: "https://github.com/panca1093/legos-next/pull/74", title: "PR 74: Studio settings"}
+  - {id: pr-75, resource: "https://github.com/panca1093/legos-next/pull/75", title: "PR 75: agent handoff"}
+  - {id: owner, resource: "decisions of the owner in the planning session of 2026-12-23 and 2026-12-24"}
+generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T01:00:00+07:00"}
+---
+
+# Development workflow
+
+The steps and conditions are in the [short version](../../../.agents/refs/development-workflow.md). This page explains them. If the two disagree, the short version is right.
+
+## Step 1: Understand
+
+The agent reads the architecture page, the specs around it and the code. It asks the owner only about:
+
+- what it cannot find out by itself,
+- a **bug** it found on the way,
+- something that **goes against the new architecture**.
+
+A question brings what was found, where, what it means for the user, the options and a recommendation. A bug outside this work is reported and not repaired silently.
+
+*Good:* "Settings has a switch for automatic memory, but no code reads it. Repair it here, or remove it?" *Bad:* "How should memory work?"
+
+## Step 2: Prove
+
+Writing the test before the code shows early that a spec is vague: what cannot be tested was not decided.
+
+| Result | Why |
+|---|---|
+| Spec and plan | What and in which steps |
+| Code outline | Types and signatures that compile. It shows whether the design fits |
+| One or more red tests per acceptance point | The definition of "done" |
+| Prototype, when the UI changes | The owner judges a screen, not a description |
+
+**What red tests do not prove:** that the plan will work. They prove that the spec can be tested and that the feature is missing. So the riskiest assumption gets a small experiment in this step.
+
+- **Refactor:** there is nothing to be red. Tests lock today's behaviour and stay green.
+- **Smaller tests** wait for step 3. Written now, they would guess at code that does not exist yet.
+
+## Step 3: Build
+
+One agent builds, step by step, with a commit for each. Other agents work in parallel only on different files and after the interfaces are fixed.
+
+There is **no review in this step**, only proof: does it do what the spec says? A table lists each acceptance point with its result. Looking for bugs and risks needs fresh eyes and comes next.
+
+## Step 4: Review
+
+A fresh agent that did not build it runs `pr-review`. Whoever wrote the code tends to see what was meant, not what is there. After a fix, the checks run again, because a fix can break something. After three rounds the owner is told: more rounds usually mean that the plan is wrong, not the code.
+
+## History
+
+| Date | What happened | What we learned |
+|---|---|---|
+| Until 2026-12 | A general workflow in three parts: brief, build loop, ship. It kept its state outside the repo | Plans existed twice, and the owner was not asked to approve the spec |
+| PR 75[^pr-75] | A separate reviewer found a wrong handoff result. A browser test then found a card wider than a phone screen, after the review had approved | Keep the separate reviewer. Test in the app **before** the review |
+| PR 74[^pr-74] | 23 tasks in one PR, 9 of them added after its final check. Approval of the design was added by hand | One phase is one PR. Prototype approval is part of step 2 |
+| 2026-12-24 | The owner defined these four steps and when an agent may go on or merge[^owner] | |
+
+[^pr-74]: Task list of its workflow run.
+[^pr-75]: Review and test results of its workflow run.
+[^owner]: The steps, the conditions and the review page were approved on 2026-12-24.

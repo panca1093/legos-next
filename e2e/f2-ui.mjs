@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node e2e/f2-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f2-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots /tmp/legos-shots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -15,7 +15,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(i * 2 + 2, i * 2 + 4)));
 const studio = resolve(args.get('--studio') || 'daemon/target/debug/studio');
 const fakeengine = resolve(args.get('--fakeengine') || 'daemon/target/fakeengine');
-const shots = resolve(args.get('--shots') || 'e2e/screenshots');
+const shots = resolve(args.get('--shots') || '/tmp/legos-shots');
 const prototype = args.get('--prototype');
 const freePort = () => new Promise((resolve) => {
   const listener = createServer().listen(0, '127.0.0.1', () => {
@@ -50,6 +50,8 @@ try {
   symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
   writeFileSync(env.LEGOS_FAKE_SCRIPT, '{}');
   writeFileSync(join(repo, 'README.md'), '# Payments API\n');
+  // Ubuntu's own zshrc may ask a question about its folders, and that swallows the first command.
+  writeFileSync(join(homedir, '.zshenv'), 'skip_global_compinit=1\n');
   writeFileSync(join(homedir, '.zshrc'), `unset HISTFILE
 autoload -Uz vcs_info
 zstyle ':vcs_info:git:*' formats '%b'
@@ -111,7 +113,7 @@ precmd() {
 
   const webPort = await freePort();
   const webUrl = `http://127.0.0.1:${webPort}`;
-  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort'],
+  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock'],
     { cwd: join(root, 'web'), stdio: 'inherit' }));
   await eventually(() => healthy(webUrl), 'web startup');
   browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -150,7 +152,7 @@ precmd() {
   assert.equal(await toggle(guestPage).count(), 0);
   const openGuest = guestPage.getByRole('button', { name: 'Rhea', exact: false }).first();
   await openGuest.waitFor();
-  await guestPage.keyboard.press('Meta+j');
+  await guestPage.keyboard.press('ControlOrMeta+j');
   assert.equal(await guestPage.getByRole('region', { name: /Terminal in/ }).count(), 0);
   const newTab = ownerPage.getByRole('button', { name: 'New tab', exact: true });
   const newTerminal = ownerPage.getByRole('button', { name: 'Terminal session', exact: true });
@@ -173,7 +175,7 @@ precmd() {
     return terminal.worktree_id;
   }
   await healthSession.click();
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   assert.equal(await readLaunch(), second.worktree_id, 'shortcut');
   await healthSession.click();
   await toggle(ownerPage).click();
@@ -189,7 +191,7 @@ precmd() {
   await ownerPage.getByLabel('Open a tab').getByRole('button', { name: 'New session', exact: true }).click();
   await scope.getByRole('button', { name: 'Branch', exact: true }).waitFor();
   assert.match(await scope.innerText(), /session\/healthz/);
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   const fromTab = await readLaunch();
 
   await pinnedDraft.click();
@@ -207,18 +209,18 @@ precmd() {
   await newTab.click();
 
   await healthSession.click();
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   await eventually(async () => (await api('/terminals')).items[0]?.worktree_id === second.worktree_id, 'health shell');
   await ownerPage.getByRole('button', { name: 'Close pane' }).click();
   await eventually(async () => (await api('/terminals')).items.length === 0, 'last pane closed');
   await ownerPage.getByRole('button', { name: 'New session in Empty Space' }).click();
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   await ownerPage.getByRole('tab', { name: 'Terminal', selected: true }).waitFor();
   const restart = ownerPage.getByRole('button', { name: 'New terminal', exact: true });
   assert.deepEqual({ unmountedDisabled, staleRestart: await restart.count() }, { unmountedDisabled: true, staleRestart: 0 });
   await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
   await pinnedDraft.click();
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   await toggle(ownerPage).click();
   assert.equal(await ownerPage.getByRole('tab', { name: 'Terminal' }).count(), 0);
   assert.deepEqual((await api('/terminals')).items, []);
@@ -234,7 +236,7 @@ precmd() {
   await newTab.click();
   assert.deepEqual({ fromTab, switchedBranch, emptyDisabled },
     { fromTab: second.worktree_id, switchedBranch: first.worktree_id, emptyDisabled: true });
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   await ownerPage.getByText('Add a repository or folder to open a terminal.').waitFor();
   assert.equal(await ownerPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0);
   assert.deepEqual((await api('/terminals')).items, []);
@@ -247,10 +249,12 @@ precmd() {
   const original = pane(ownerPage, 'main');
   const screen = (target) => target.locator('.xterm-rows');
   async function command(page, target, text, expected) {
+    await screen(target).getByText('payments-api').first().waitFor();
     await target.locator('.xterm-helper-textarea').focus();
     await page.keyboard.insertText(text);
     await page.keyboard.press('Enter');
-    await screen(target).getByText(expected, { exact: false }).last().waitFor();
+    await screen(target).getByText(expected, { exact: false }).last().waitFor()
+      .catch(async (error) => { throw new Error(`${text}: the terminal shows\n${await screen(target).innerText()}`, { cause: error }); });
   }
   const tab = ownerPage.getByRole('tab', { name: 'Terminal', exact: true });
   await original.waitFor();
@@ -264,7 +268,7 @@ precmd() {
   await command(ownerPage, original, 'git status --short --branch', '## main');
   await toggle(ownerPage).click();
   assert.equal(await tab.getAttribute('aria-selected'), 'false');
-  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.keyboard.press('ControlOrMeta+j');
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   assert.equal((await api('/terminals')).items[0].id, originalId);
   assert.equal(await screen(original).getByText('## main').count(), 1);
@@ -322,7 +326,7 @@ precmd() {
     reference = await context.newPage();
     await reference.goto(prototype);
     await reference.getByRole('button', { name: 'Sessions & code' }).click();
-    await reference.keyboard.press('Meta+j');
+    await reference.keyboard.press('ControlOrMeta+j');
     const referencePane = reference.locator('.term-pane');
     await referencePane.first().getByRole('button', { name: 'Split right' }).click();
     const select = referencePane.nth(1).getByRole('combobox', { name: 'Worktree' });
@@ -490,7 +494,7 @@ precmd() {
 
   const emptyPage = await studioPage(pair);
   await emptyPage.getByRole('button', { name: 'New session in Empty Space' }).click();
-  await emptyPage.keyboard.press('Meta+j');
+  await emptyPage.keyboard.press('ControlOrMeta+j');
   await emptyPage.getByText('Add a repository or folder to open a terminal.').waitFor();
   assert.equal(await emptyPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0, '⌘J in an empty space must not offer another space’s repo');
   assert.deepEqual((await api('/terminals')).items, []);

@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: "Read-only review of a Legos Studio PR or branch: reviewer-ordered walkthrough, findings proven by a concrete case, six verification checks, verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
+description: "Read-only review of a Legos Studio PR or branch: reviewer-ordered walkthrough, findings proven by a concrete case, seven verification checks, verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
 ---
 
 # PR review
@@ -24,9 +24,12 @@ Read each hunk's surrounding code, callers and tests. When a signature, route, e
 Every finding needs a concrete case: this input or state gives this wrong result. No case, no finding. Re-read the lines to confirm it. No style taste, no "consider".
 
 ## 4. Checks (run each one)
-- **Checks (CI):** `gh pr checks <n>` on the head SHA (CI runs fmt, clippy `--all-targets`, `cargo test`, web lint and build). No CI result: run them yourself. Fakeengine only, never real engines.
-- **Repo rules** (`AGENTS.md`): openapi changed in the same PR; no raw `tokio::spawn`; engine env drops gh tokens; `web/` uses DS components and tokens only; no per-feature folders; replaced code deleted; no AI attribution; only the PR's own `plan.md` row changed among docs; DS changes published to the artifact.
-- **Docs:** `plan.md` row status; verify-legos `features/` entry; PR body has real Verify output.
+- **Checks:** two parts, both on the head SHA.
+  - *GitHub:* `gh pr checks <n>`. `ci` must pass. No result: run `scripts/check.sh` in the review worktree. Fakeengine only, never real engines.
+  - *This computer:* GitHub does not test Keychain code, build the app, or run the browser journeys on a PR. The PR body must show the result of `scripts/check.sh journeys` when the server or the app changed; if not, run it. Run `scripts/check.sh server` when `daemon/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. Both leave no tracked file changed. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
+- **Spec:** read the feature's `spec-` and `plan-` files in `.agents/adr-docs/`. Every acceptance point of this phase is in the diff and has a test or other proof, nothing beyond the plan was added, and no test was weakened since the red tests. No spec (a small fix): compare with the plan. Missing or wrong behaviour is a BLOCKER.
+- **Repo rules** (`AGENTS.md`): openapi changed in the same PR; no raw `tokio::spawn`; engine env drops gh tokens; `web/` uses DS components and tokens only; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to the artifact.
+- **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match the code, or the PR says why not needed; no decision in a spec changed without the owner; open points are in `.agents/adr-docs/backlog.md`; verify-legos `features/` entry; PR body has real Verify output.
 - **Missing tests:** for each TEST finding, the test file, what it asserts, the input that triggers it.
 - **UI** (only if `web/` or `prototype/` changed): `ui-inventory.mjs` shows no new hand-built components; `ui-render-diff.mjs` output in the PR body or run; light and dark screenshots next to the prototype. Contrast passes when `npm run lint` passes and no new colour token or text/background pair was added; otherwise measure 4.5:1. New clickable elements are buttons or links (keyboard reachable).
 - **Security** (only if `daemon/src/http/`, `access.rs`, `permission.rs`, `exec.rs`, `term*`, `acp.rs`, `login.rs`, `apikey.rs`, `mcp_proxy.rs` or engine env changed): every new route checks the token; no path escapes the space, worktree or agent folder; no argument or shell injection into `git`/`gh`/terminal; no token or stream ticket in logs or URLs; no gh token in engine env; engines stay within the chat's access level.
@@ -60,6 +63,7 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
 | Check | Result | Evidence |
 |---|---|---|
 | Checks | `<icon> <result>` | `<command, file or link>` |
+| Spec | `<icon> <result>` | `<command, file or link>` |
 | Repo rules | `<icon> <result>` | `<command, file or link>` |
 | Docs | `<icon> <result>` | `<command, file or link>` |
 | Missing tests | `<icon> <result>` | `<command, file or link>` |

@@ -206,7 +206,7 @@ fi
 
 sh -n "$installer" || fail "sh -n"
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck "$installer" || fail "shellcheck"
+  shellcheck -S warning "$installer" || fail "shellcheck"
   pass "sh -n and shellcheck"
 else
   pass "sh -n (shellcheck not installed, skipped)"

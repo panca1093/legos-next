@@ -4,9 +4,11 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## Read first
 
-1. `docs/v0.3.0/plan.md`: where we are and the feature you were given (§2). Decisions and behaviour for v0.3.0 are in `docs/v0.3.0/adr.md` and `docs/v0.3.0/spec.md`; the v0.2.0 docs in `docs/v0.2.0/` stay the baseline, and `docs/v0.3.0/` wins where they disagree.
-2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (behaviour and acceptance criteria), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
-3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/v0.2.0/05-design-system.md`.
+New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`), where things are (`directory-structure.md`), how we test (`tdd.md`), how work gets to `main` (`development-workflow.md`) and what to write down where (`work-records.md`).
+
+1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path.
+2. `docs/wiki/decisions.md` (decisions for the whole app), `docs/wiki/standards/app-rules.md` (what every change must keep), `docs/wiki/product.md` (words), `api/openapi.yaml` and `docs/wiki/api.md` (contract and stream).
+3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/wiki/standards/design.md`.
 
 ## State of the code
 
@@ -21,19 +23,21 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## How to work
 
-- **One feature row = one branch = one PR.** Branch `<agent>/<feature-id>-<slug>`, e.g. `codex/f1-goals-pr`.
+- **Every change follows `.agents/refs/development-workflow.md`,** run with the `zone-dev` skill: understand, prove with red tests, build, review.
+- **One phase of a plan = one branch = one PR.** Branch `<agent>/<slug>`, e.g. `codex/auto-memory-capture`.
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
-- The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
+- The PR body has: the feature and phase, what you built, the plan's checks with their real output (pass or fail), and screenshots for UI.
+- **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
-- Update your row's status in `docs/v0.3.0/plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
-- Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
+- Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and `.agents/adr-docs/backlog.md` for what stays open. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
+- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition under "Who merges?" in `.agents/refs/development-workflow.md` is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
-- Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
+- Tests that call real engines spend real tokens: run them only when the plan or the owner asks. Use the fakeengine otherwise.
 
 ## Code layout and no redundancy
 
-The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
+The code is organized by module as in `.agents/refs/directory-structure.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
 
 - Search before you write. If a helper, type, hook, component, query or error already exists, use or extend it. Two functions doing the same job is a bug.
 - One source per concept: one API client (types generated from `api/openapi.yaml`), one stream client, one store per entity, one git/`gh` wrapper, one token stylesheet, one icon set.
@@ -43,13 +47,13 @@ The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by fea
 
 ## Rust rules (`daemon/`)
 
-From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
+How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `daemon/SPIKE.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
 - WebSockets via axum's `ws` feature. `sqlite-vec` pinned to `=0.1.9`.
 - Stream tickets and tokens are never logged at any level; access logs redact the query on stream URLs.
-- Checks before a PR: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+- Checks before a PR: `scripts/check.sh`, and `scripts/check.sh journeys` when the server or the app changed.
 
 ## UI rules (`web/`)
 
@@ -58,7 +62,7 @@ From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 - If the prototype and the design system disagree: features and layout follow the prototype and the docs; visual style follows the design system.
 - Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
-- Checks before a PR: `npm run lint`, type check, `npm run build`, and the Tauri build when the shell changes.
+- Checks before a PR: `scripts/check.sh`, `scripts/check.sh journeys`, and `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
 - UI audit before a UI PR (from the repo root): `node scripts/ui-inventory.mjs` (components rebuilt by hand instead of using the design system) and `node scripts/ui-render-diff.mjs` (where `web/` differs from `prototype/`; build `daemon/target/debug/studio` and `daemon/target/fakeengine` first). Fix the differences you caused and paste the output in the PR.
 
 ### Design-system enforcement (`web/` and `prototype/`)
@@ -87,11 +91,11 @@ The design system is the one standard; every new look goes into it, not only int
 2. **Put it in the design system in the same change.** In the artifact (*Legos Studio Design System*): the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`; images as assets with a group `README.md`; the index `design-system.json` last, with `lastChange`. Mirror every changed file into `design/system/` and commit it.
 3. **Refresh the Prototype card:** `cd prototype && npm run ds-preview` rebuilds `design/system/components/Prototype/preview.html`; publish it to the artifact. Images must be uploaded to the artifact first; the script stops and names any that are missing.
 4. **Generated art is regenerated, never hand-edited:** agent characters come from `design/agent-lineup` (`lineup.py icons`, `lineup.py animate`), then copied to `prototype/src/assets/agents/` and the artifact's Agents group.
-5. **Retake the screenshots** of every changed screen in light and dark (`prototype/screenshots/<version>/`).
+5. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.
 6. **Keep third-party images out of the repo.** Reference photos of other brands' products stay local; the repo is public.
 
 ## Never
 
 - Commit secrets, `.env` files or tokens.
 - Merge code inside Legos' own logic (code goals end in a PR; Legos never merges).
-- Change a decision in `docs/v0.2.0/02-architecture.md` §1 or `docs/v0.3.0/adr.md` without the owner.
+- Change a decision in `docs/wiki/decisions.md` or a `spec-<feature>.md` in `.agents/adr-docs/` without the owner.

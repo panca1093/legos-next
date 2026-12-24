@@ -24,6 +24,7 @@ type step struct {
 	Text       string                          `json:"text"`
 	Write      *struct{ Path, Content string } `json:"write"`
 	SleepMS    int                             `json:"sleep_ms"`
+	WaitFor    string                          `json:"wait_for"`
 	Permission *struct{ Kind, Title string }   `json:"permission"`
 	MCP        string                          `json:"mcp"`
 	Quiet      bool                            `json:"quiet"`
@@ -248,6 +249,14 @@ func runScripted() {
 					}
 				case s.SleepMS > 0:
 					time.Sleep(time.Duration(s.SleepMS) * time.Millisecond)
+				case s.WaitFor != "":
+					// At most 60 s, so that a test that dies leaves no engine behind.
+					for range 3000 {
+						if _, err := os.Stat(s.WaitFor); err == nil {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
 				case s.Permission != nil:
 					id := fmt.Sprintf("perm-%d", prompts)
 					write(Message{ID: Raw(id), Method: "session/request_permission", Params: Raw(map[string]any{

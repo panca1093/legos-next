@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// Decides which checks a change needs. Usage: git diff --name-only --no-renames <base> | node scripts/ci-scope.mjs
+import { readFileSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const NOTHING = /\.md$|^(docs|\.agents|\.claude)\//;
+const SERVER = /^daemon\//;
+const WEB = /^(web|prototype|design|src-tauri)\//;
+const APP = /^src-tauri\/|^web\/package(-lock)?\.json$|^scripts\/build-app\.sh$|^\.github\/workflows\/release\.yml$/;
+
+export function scope(files) {
+  const relevant = files.filter((file) => !NOTHING.test(file));
+  // An empty list means that the comparison failed, so it runs everything too.
+  const everything = files.length === 0 || relevant.some((file) => !SERVER.test(file) && !WEB.test(file));
+  return {
+    server: everything || relevant.some((file) => SERVER.test(file)),
+    web: everything || relevant.some((file) => WEB.test(file)),
+    app: relevant.some((file) => APP.test(file)),
+  };
+}
+
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const { server, web, app } = scope(readFileSync(0, 'utf8').split('\n').filter(Boolean));
+  console.log(`server=${server}\nweb=${web}\napp=${app}`);
+}

@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST contract for the Legos (Workspace Agents Studio) daemon. Conventions, message/card model,
-    WebSocket stream, Studio MCP tools and ACP mapping are in docs/v0.2.0/03-api-spec.md.
+    WebSocket stream, Studio MCP tools and ACP mapping are in docs/wiki/api.md.
     Every authenticated GET except /stream returns an X-Event-Seq header: the newest stream seq reflected in the body.
 servers:
   - url: http://127.0.0.1:7420/api/v1
@@ -880,29 +880,8 @@ paths:
                           type: boolean
                           description: "True when the branch is checked out in a Git worktree outside Studio"
         "409": {$ref: "#/components/responses/Problem"}
-  /sources/{source_id}/worktrees:
-    parameters: [{$ref: "#/components/parameters/SourceId"}]
-    get:
-      tags: [worktrees]
-      operationId: listWorktrees
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Worktree"}}}}}}}
-    post:
-      tags: [worktrees]
-      operationId: createWorktree
-      requestBody:
-        required: true
-        content: {application/json: {schema: {type: object, required: [branch], properties: {branch: {type: string, examples: [session/healthz-spike]}, from: {type: string, description: "Base ref, default is the source base branch"}}}}}
-      responses:
-        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Worktree"}}}}
-        "422": {$ref: "#/components/responses/Problem"}
   /worktrees/{worktree_id}:
     parameters: [{$ref: "#/components/parameters/WorktreeId"}]
-    get:
-      tags: [worktrees]
-      operationId: getWorktree
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Worktree"}}}}
     delete:
       tags: [worktrees]
       operationId: removeWorktree
@@ -1253,20 +1232,6 @@ paths:
       responses:
         "200": {description: Reopened, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
-  /goals/{goal_id}/cost:
-    parameters: [{$ref: "#/components/parameters/GoalId"}]
-    get:
-      tags: [observability]
-      operationId: getGoalCost
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/GoalCost"}}}}
-  /goals/{goal_id}/timeline:
-    parameters: [{$ref: "#/components/parameters/GoalId"}]
-    get:
-      tags: [observability]
-      operationId: getGoalTimeline
-      responses:
-        "200": {description: Flat span list ordered by start, content: {application/json: {schema: {type: object, properties: {spans: {type: array, items: {$ref: "#/components/schemas/Span"}}}}}}}
   /checks/{check_id}/rerun:
     parameters: [{name: check_id, in: path, required: true, schema: {type: string, pattern: "^chk_"}}]
     post: {tags: [goals], operationId: rerunCheck, responses: {"202": {description: Running}}}
@@ -1321,15 +1286,6 @@ paths:
       responses:
         "202": {description: Queued}
         "409": {$ref: "#/components/responses/Problem"}
-  /issues/{issue_id}/frames:
-    parameters: [{$ref: "#/components/parameters/IssueId"}]
-    get:
-      tags: [observability]
-      operationId: listIssueFrames
-      description: P1 raw ACP frame access. P0 collects frame metadata for metrics.
-      parameters: [{name: include_payload, in: query, schema: {type: boolean, default: false}}, {$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Frame"}}, next_cursor: {type: [string, "null"]}}}}}}
 
   /permissions:
     get:
@@ -1670,7 +1626,7 @@ paths:
       tags: [system]
       security: []
       operationId: streamEvents
-      description: WebSocket event stream with seq resume. See docs/v0.2.0/03-api-spec.md section 4 for frames.
+      description: WebSocket event stream with seq resume. See docs/wiki/api.md for frames.
       parameters: [{name: ticket, in: query, required: true, schema: {type: string}}]
       responses:
         "101": {description: Switching protocols}
@@ -2985,22 +2941,6 @@ components:
         reason: {type: [string, "null"], description: "Why phase is blocked: the failed issue, limit or check"}
         started_at: {type: [string, "null"], format: date-time}
         closed_at: {type: [string, "null"], format: date-time}
-    GoalCost:
-      type: object
-      properties:
-        wall_ms: {type: number}
-        split:
-          type: object
-          description: "Each instant counted once, priority waiting > tools > agents > idle; the four sum to wall_ms"
-          properties: {waiting_on_you_ms: {type: number}, tools_ms: {type: number}, agents_ms: {type: number}, idle_ms: {type: number}}
-        agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel issues"}
-        tokens: {type: [integer, "null"], description: "Only from the turn result usage (optional in ACP); null when no engine reported"}
-        cost: {type: [number, "null"], description: Sum of reported run cost deltas}
-        issues: {type: integer}
-        by_agent:
-          type: array
-          items: {type: object, properties: {agent_id: {type: string}, engine_id: {type: string}, ttft_ms: {type: [number, "null"]}, turn_ms: {type: number}, tokens: {type: [integer, "null"]}}}
-
     PermissionRequest:
       type: object
       properties:
@@ -3138,30 +3078,6 @@ components:
         promoted_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
 
-    Frame:
-      type: object
-      properties:
-        id: {type: integer}
-        dir: {type: string, enum: [in, out]}
-        method: {type: [string, "null"]}
-        rpc_id: {type: [string, "null"]}
-        bytes: {type: integer}
-        ts: {type: string, format: date-time}
-        ingest_us: {type: integer}
-        rtt_ms: {type: [number, "null"]}
-        payload: {type: [object, "null"], additionalProperties: true}
-    Span:
-      type: object
-      properties:
-        id: {type: string}
-        trace_id: {type: [string, "null"], description: Goal ID when associated with goal work}
-        parent_id: {type: [string, "null"]}
-        name: {type: string, enum: [goal, plan, issue, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge, ttft]}
-        status: {type: string, enum: [ok, error, unset]}
-        start: {type: string, format: date-time}
-        end: {type: [string, "null"], format: date-time}
-        duration_ms: {type: [number, "null"]}
-        attrs: {type: object, additionalProperties: true}
     AgentChat:
       type: object
       properties:

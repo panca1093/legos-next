@@ -1003,24 +1003,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/sources/{source_id}/worktrees": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: components["parameters"]["SourceId"];
-            };
-            cookie?: never;
-        };
-        get: operations["listWorktrees"];
-        put?: never;
-        post: operations["createWorktree"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/worktrees/{worktree_id}": {
         parameters: {
             query?: never;
@@ -1030,7 +1012,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        get: operations["getWorktree"];
+        get?: never;
         put?: never;
         post?: never;
         delete: operations["removeWorktree"];
@@ -1460,42 +1442,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/goals/{goal_id}/cost": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                goal_id: components["parameters"]["GoalId"];
-            };
-            cookie?: never;
-        };
-        get: operations["getGoalCost"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/goals/{goal_id}/timeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                goal_id: components["parameters"]["GoalId"];
-            };
-            cookie?: never;
-        };
-        get: operations["getGoalTimeline"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/checks/{check_id}/rerun": {
         parameters: {
             query?: never;
@@ -1616,25 +1562,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["retryIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/issues/{issue_id}/frames": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                issue_id: components["parameters"]["IssueId"];
-            };
-            cookie?: never;
-        };
-        /** @description P1 raw ACP frame access. P0 collects frame metadata for metrics. */
-        get: operations["listIssueFrames"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2042,7 +1969,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description WebSocket event stream with seq resume. See docs/v0.2.0/03-api-spec.md section 4 for frames. */
+        /** @description WebSocket event stream with seq resume. See docs/wiki/api.md for frames. */
         get: operations["streamEvents"];
         put?: never;
         post?: never;
@@ -3641,30 +3568,6 @@ export interface components {
             /** Format: date-time */
             closed_at?: string | null;
         };
-        GoalCost: {
-            wall_ms?: number;
-            /** @description Each instant counted once, priority waiting > tools > agents > idle; the four sum to wall_ms */
-            split?: {
-                waiting_on_you_ms?: number;
-                tools_ms?: number;
-                agents_ms?: number;
-                idle_ms?: number;
-            };
-            /** @description Sum of all agents' turn spans; can exceed wall_ms with parallel issues */
-            agent_time_ms?: number;
-            /** @description Only from the turn result usage (optional in ACP); null when no engine reported */
-            tokens?: number | null;
-            /** @description Sum of reported run cost deltas */
-            cost?: number | null;
-            issues?: number;
-            by_agent?: {
-                agent_id?: string;
-                engine_id?: string;
-                ttft_ms?: number | null;
-                turn_ms?: number;
-                tokens?: number | null;
-            }[];
-        };
         PermissionRequest: {
             id?: string;
             session_id?: string;
@@ -3844,39 +3747,6 @@ export interface components {
             promoted_at?: string;
             /** Format: date-time */
             created_at: string;
-        };
-        Frame: {
-            id?: number;
-            /** @enum {string} */
-            dir?: "in" | "out";
-            method?: string | null;
-            rpc_id?: string | null;
-            bytes?: number;
-            /** Format: date-time */
-            ts?: string;
-            ingest_us?: number;
-            rtt_ms?: number | null;
-            payload?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        Span: {
-            id?: string;
-            /** @description Goal ID when associated with goal work */
-            trace_id?: string | null;
-            parent_id?: string | null;
-            /** @enum {string} */
-            name?: "goal" | "plan" | "issue" | "spawn" | "initialize" | "session_new" | "turn" | "tool_call" | "permission_wait" | "check" | "merge" | "ttft";
-            /** @enum {string} */
-            status?: "ok" | "error" | "unset";
-            /** Format: date-time */
-            start?: string;
-            /** Format: date-time */
-            end?: string | null;
-            duration_ms?: number | null;
-            attrs?: {
-                [key: string]: unknown;
-            };
         };
         AgentChat: {
             id?: string;
@@ -6539,84 +6409,6 @@ export interface operations {
             409: components["responses"]["Problem"];
         };
     };
-    listWorktrees: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: components["parameters"]["SourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items?: components["schemas"]["Worktree"][];
-                    };
-                };
-            };
-        };
-    };
-    createWorktree: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: components["parameters"]["SourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @example session/healthz-spike */
-                    branch: string;
-                    /** @description Base ref, default is the source base branch */
-                    from?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Worktree"];
-                };
-            };
-            422: components["responses"]["Problem"];
-        };
-    };
-    getWorktree: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                worktree_id: components["parameters"]["WorktreeId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Worktree"];
-                };
-            };
-        };
-    };
     removeWorktree: {
         parameters: {
             query?: never;
@@ -7434,52 +7226,6 @@ export interface operations {
             409: components["responses"]["Problem"];
         };
     };
-    getGoalCost: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                goal_id: components["parameters"]["GoalId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalCost"];
-                };
-            };
-        };
-    };
-    getGoalTimeline: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                goal_id: components["parameters"]["GoalId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Flat span list ordered by start */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        spans?: components["schemas"]["Span"][];
-                    };
-                };
-            };
-        };
-    };
     rerunCheck: {
         parameters: {
             query?: never;
@@ -7670,35 +7416,6 @@ export interface operations {
                 content?: never;
             };
             409: components["responses"]["Problem"];
-        };
-    };
-    listIssueFrames: {
-        parameters: {
-            query?: {
-                include_payload?: boolean;
-                limit?: components["parameters"]["Limit"];
-                cursor?: components["parameters"]["Cursor"];
-            };
-            header?: never;
-            path: {
-                issue_id: components["parameters"]["IssueId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items?: components["schemas"]["Frame"][];
-                        next_cursor?: string | null;
-                    };
-                };
-            };
         };
     };
     listPermissions: {

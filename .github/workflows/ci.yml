@@ -1,3 +1,4 @@
+# What runs where, and why: docs/wiki/standards/checks.md
 name: ci
 
 on:
@@ -9,17 +10,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
-  daemon:
-    # macOS too: the Keychain code is compiled and tested only there.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest]
-    runs-on: ${{ matrix.os }}
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.scope.outputs.server }}
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only --no-renames "$BASE" HEAD) || files=
+          printf '%s\n' "$files" | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
+
+  server:
+    needs: scope
+    if: needs.scope.outputs.server == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       NO_PROXY: 127.0.0.1,localhost
@@ -35,15 +51,11 @@ jobs:
         with:
           go-version-file: daemon/testdata/fakeengine/go.mod
           cache: false
-      - run: cargo fmt --check
-        working-directory: daemon
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: daemon
-      - run: daemon/scripts/build-fakeengine.sh
-      - run: cargo test --locked
-        working-directory: daemon
+      - run: scripts/check.sh server
 
   web:
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -55,15 +67,60 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             prototype/package-lock.json
-      - run: npm ci
-        working-directory: web
-      - run: npm run lint
-        working-directory: web
-      - run: npm run api:lint
-        working-directory: web
-      - run: npm run build
-        working-directory: web
-      - run: npm ci
-        working-directory: prototype
-      - run: npm run lint
-        working-directory: prototype
+      - run: scripts/check.sh web
+
+  # Seven to nine minutes, so only after the merge. Before a PR they run on your computer.
+  journeys:
+    needs: scope
+    if: github.event_name == 'push' && (needs.scope.outputs.server == 'true' || needs.scope.outputs.web == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NO_PROXY: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/testdata/fakeengine/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            prototype/package-lock.json
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      - run: python3 -m pip install --break-system-packages websockets
+      - run: scripts/check.sh journeys
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journeys
+          path: /tmp/legos-journeys-*
+
+  # Always runs: deleting any file can break a link in a document.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/check.sh docs
+
+  # The one check to require in the GitHub settings. A part that was not needed counts as fine.
+  ci:
+    needs: [scope, server, web, docs, journeys]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}, docs ${{ needs.docs.result }}, journeys ${{ needs.journeys.result }}"

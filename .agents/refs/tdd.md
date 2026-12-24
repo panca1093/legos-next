@@ -1,0 +1,50 @@
+# How we test
+
+Details and table test examples: [Rust testing standard](../../docs/wiki/standards/rust-testing.md).
+
+Short version: **write the failing test first for new behaviour. When you move code, lock the old behaviour first.**
+
+## Which way for which work
+
+| Work | Way |
+|---|---|
+| New behaviour | Test first. Start from the acceptance list in `spec-<feature>.md`: one criterion, one or more tests |
+| Bug | First a test that shows the bug, then the fix |
+| Moving or cleaning code | Not test-first. Cover today's behaviour, then move. The same tests pass before and after |
+| Answers of an AI model | No pass or fail per answer. A set of example cases and a target percentage |
+
+## The loop
+
+1. **Red:** write one small test. Run it and see it fail for the right reason.
+2. **Green:** write the least code that makes it pass.
+3. **Clean up** while it stays green. Then the next test.
+
+A test that never failed proves nothing. For a fix, check that it fails without the fix.
+
+## Where a test goes
+
+| What | Test | Speed |
+|---|---|---|
+| A rule or calculation | `mod tests` in the same file, plain functions | Instant |
+| A use case | The same, with a fake store, model and clock | Instant |
+| SQL, files, processes | Real temporary SQLite or folder, fake engine | Medium |
+| A route | HTTP request against the test server | Medium |
+| A whole user journey | `e2e/`, only the important ones | Slow |
+
+Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`daemon/src/tests.rs`). Use cases with fakes come with the [new architecture](../adr-docs/spec-server-architecture.md); until then, put a new rule in a plain function so it can be tested without the server.
+
+## Habits
+
+- Several inputs for one rule: one test with a list of cases, like a table test in Go.
+- The name says the rule: `quiet_only_after_30_minutes_without_work`.
+- No waiting with `sleep` for a rule about time. Pass the time in.
+- Let types remove cases: a state as an `enum` cannot have a wrong value.
+- Test the result, not how it was reached.
+
+## What the fake engine cannot prove
+
+It does what the script says, so it proves the plumbing. It does not prove that a real agent behaves that way. Memory passed every test while real agents never saved a note. Features that depend on an agent's choice need one check with a real engine before release. That spends tokens, so ask the owner first.
+
+## Commands
+
+See [quick-start.md](quick-start.md#check-your-work).

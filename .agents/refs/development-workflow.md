@@ -1,0 +1,68 @@
+# Development workflow
+
+How work goes from an idea to `main`. Agents run it with the [`zone-dev`](../skills/zone-dev/SKILL.md) skill. The reasons, examples and history are in the [wiki](../../docs/wiki/standards/development-workflow.md).
+
+```
+architecture (big ideas only, discussed outside this workflow)
+      |
+1. Understand   read, find out, interview the owner        -> summary
+2. Prove        spec, plan, code outline, red tests        -> owner review, or go
+3. Build        green step by step, full checks, app tried -> pull request
+4. Review       pr-review by a fresh agent, fix, repeat    -> merge
+```
+
+- A small fix starts at step 2 with a short plan and one red test.
+- One phase is one pull request.
+- Progress is written in `plan-<feature>.md`. If it disagrees with git, git is right.
+
+| What is wrong | Go back to |
+|---|---|
+| The code | Step 3 |
+| The spec, or a red test | Step 2, and ask the owner |
+| The architecture | Stop and discuss it outside this workflow |
+
+## Does the owner review before building?
+
+**Yes, if one of these is true:**
+
+- What a user sees or can do changes, except a repair back to what a spec already says.
+- There is a new decision, or something differs from the spec or the architecture.
+- The API, the database or a stored format changes.
+- It touches login, tokens or what an agent may do.
+- It removes a feature or data, adds a dependency, or spends real tokens.
+
+**No, go on directly, if one of these is true:**
+
+- A bug: the right behaviour is already in a spec, and a red test shows the bug.
+- A refactor in a plan the owner approved, with today's behaviour locked by tests.
+- The next phase of an approved plan, unchanged.
+- Only documents or tests, and no check becomes weaker.
+
+"Yes" wins, unless the owner already approved exactly that in the plan. In doubt, it is yes. The plan says which way was taken and why.
+
+## Who merges?
+
+**An agent may merge when all of these are true:**
+
+1. The plan was approved, or the work could go on directly, and the result matches it.
+2. `pr-review` says APPROVE and CI is green, both on the last commit.
+3. The branch is up to date with `main`, and no comment is open.
+4. Every acceptance point has proof.
+5. The documents and the wiki are up to date.
+
+**The owner confirms if one of these is true:**
+
+- It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
+- It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
+- The result looks different from the approved prototype.
+- Something could not be tested, or is still not green after three review rounds.
+
+Releases and tags are always the owner's.
+
+## With every merge
+
+The spec, plan, refs and wiki are updated **in the same pull request, before the merge**. The PR lists each of them as updated, or "not needed" with the reason. See [work-records.md](work-records.md).
+
+## How the owner is asked
+
+One screen, in the owner's language: what changes, a picture or diagram, what to decide, the proof, the risks. Never a wall of text. The format is in [review and merge](../../docs/wiki/standards/review-and-merge.md#the-review-page).
