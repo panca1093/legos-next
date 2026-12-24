@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::http::StatusCode;
@@ -1663,7 +1665,34 @@ pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
     git_for(path, args, 20).await
 }
 
+async fn common_dir(repo: &Path) -> Option<PathBuf> {
+    let args = ["rev-parse", "--git-common-dir"];
+    let out = crate::exec::run("git", &args, repo, 20, false).await;
+    out.ok
+        .then(|| repo.join(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+/// Git reads every `.git/worktrees` entry without a lock and fails on one another process is still writing.
+async fn lock_worktrees(common_dir: PathBuf) -> tokio::sync::OwnedMutexGuard<()> {
+    static REPOS: Mutex<Option<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
+    let repo = REPOS
+        .lock()
+        .unwrap()
+        .get_or_insert_default()
+        .entry(common_dir)
+        .or_default()
+        .clone();
+    repo.lock_owned().await
+}
+
 pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
+    let _worktrees = match args.first() {
+        Some(&"worktree") => match common_dir(path).await {
+            Some(common) => Some(lock_worktrees(common).await),
+            None => None,
+        },
+        _ => None,
+    };
     let out = crate::exec::run("git", args, path, seconds, true).await;
     if !out.ok {
         return Err(Error::invalid(out.stderr.trim()));
@@ -1737,16 +1766,11 @@ pub(crate) fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<Path
 
 /// Removes only the single git worktree admin entry matching `wt_path` (never runs repo-wide prune).
 pub(crate) async fn remove_stale_studio_worktree_entry(repo: &Path, wt_path: &Path) {
-    let Ok(common_dir) = git(repo, &["rev-parse", "--git-common-dir"]).await else {
+    let Some(common) = common_dir(repo).await else {
         return;
     };
-    let common = Path::new(&common_dir);
-    let common = if common.is_absolute() {
-        common.to_path_buf()
-    } else {
-        repo.join(common)
-    };
     let admin_root = common.join("worktrees");
+    let _worktrees = lock_worktrees(common).await;
     let Ok(mut entries) = tokio::fs::read_dir(&admin_root).await else {
         return;
     };

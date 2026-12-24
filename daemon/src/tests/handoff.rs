@@ -478,6 +478,47 @@ async fn double_accept_starts_one_session() {
     assert_eq!(trees.lines().count(), 3, "{trees}");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_branch_sessions_add_worktrees_one_at_a_time() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = server().await;
+    let (space, fake) = setup(&env, "Worktree Race").await;
+    let (repo, source) = add_repo(&env, &space).await;
+    let linked = tempfile::tempdir().expect("linked checkout");
+    let linked_path = linked.path().to_str().unwrap();
+    git_in(repo.path(), &["worktree", "add", "-b", "side", linked_path]);
+    let side = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space}/sources"),
+            Some(json!({"kind": "repo", "name": unique("side"), "path": linked_path})),
+            201,
+        )
+        .await;
+    let side = side["id"].as_str().unwrap();
+    // Git's own collision is rare, so this hook makes `worktree add` fail whenever two overlap.
+    let hook = repo.path().join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let busy = repo.path().join("busy");
+    let script = format!(
+        "#!/bin/sh\nmkdir '{0}' || exit 1\nsleep 0.1\nrmdir '{0}'\n",
+        busy.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    tokio::join!(
+        repo_session(&env, &space, &fake, &source),
+        repo_session(&env, &space, &fake, &source),
+        repo_session(&env, &space, &fake, &source),
+        repo_session(&env, &space, &fake, side),
+        repo_session(&env, &space, &fake, side),
+        repo_session(&env, &space, &fake, side)
+    );
+    let (_, trees) = refs_and_trees(repo.path());
+    assert_eq!(trees.lines().count(), 8, "{trees}");
+}
+
 #[tokio::test]
 async fn failed_accept_rolls_back() {
     let env = server().await;
