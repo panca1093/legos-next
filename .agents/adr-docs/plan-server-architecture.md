@@ -1,8 +1,17 @@
 # Plan: Server architecture
 
-Status: planned, starts after PR #74 and its follow-up · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: none yet
+Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
+
+## Progress
+
+- Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [x] 1 Understand
+- [ ] Phase 1: branch `claude/server-arch-1-workspace`
+- [ ] Phase 2
+- [ ] Phase 3
+- [ ] Stop: the owner looks at the result
 
 ## Tried first
 
@@ -99,4 +108,24 @@ Remove `legacy`. Add a CI check that `domain` and `application` depend on nothin
 
 ## Results
 
-None yet.
+### Before (the code before phase 1)
+
+| Measure | Value |
+|---|---|
+| Rust lines in the server, tests included | 56,363 |
+| Server tests | 334 pass |
+| `cargo build` from nothing | 77 s |
+| `cargo build` after touching `memory.rs` | 3 s |
+
+Measured on one Mac that was also doing other work, so treat the times as rough.
+
+### Phase 1
+
+| Step | Result |
+|---|---|
+| 1.1 | `daemon/` is `server/`. Folder paths in CI, release, scripts, journeys, skills and documents changed. The word "daemon" stays where it means the running program |
+| 1.2 | Workspace with `studio` (starts it) and `legacy` (all old code). Same program name and version. No dependency version changed in `Cargo.lock` |
+| 1.3 | An install made by the old server in a temporary home was started with the server inside a new debug app: same node, spaces, memory, devices, agents and settings, with the same login token. The app window and the updater were not started |
+
+- `build.rs` is shared by both crates: a link argument of a library does not reach the program that uses it.
+- The version is now in `server/Cargo.toml` under `[workspace.package]`.
