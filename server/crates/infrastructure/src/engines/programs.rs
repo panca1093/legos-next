@@ -183,8 +183,6 @@ mod tests {
 
     use super::*;
 
-    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     fn exe(dir: &Path, name: &str, body: &str) {
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join(name);
@@ -207,7 +205,7 @@ mod tests {
 
     #[tokio::test]
     async fn signed_out_follows_the_login_cli_status() {
-        let _env = ENV.lock().await;
+        let _env = super::super::ENV.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         exe(&bin, "codex", "exit $CODE");
@@ -215,7 +213,7 @@ mod tests {
         let old = std::env::var_os("PATH").unwrap_or_default();
         let path =
             std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old))).unwrap();
-        // SAFETY: only this test touches PATH and CODE concurrently with the npm test below, which restores it.
+        // SAFETY: ENV keeps other tests away from PATH, and the end of this one restores it.
         unsafe { std::env::set_var("PATH", path) };
         unsafe { std::env::set_var("CODE", "1") };
         assert!(signed_out(None, &engine).await);

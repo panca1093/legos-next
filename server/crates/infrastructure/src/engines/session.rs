@@ -183,6 +183,7 @@ pub struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.release();
         self.running.pty.disconnect();
         self.running.done.send_replace(true);
     }

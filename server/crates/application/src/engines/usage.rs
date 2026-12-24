@@ -19,6 +19,27 @@ pub struct Usage {
 
 type Polled = Vec<(String, PollResult)>;
 
+/// Puts back what an update replaced, unless it was saved. Otherwise the next one would see no
+/// change, and clients would never hear of it.
+struct Undo<'a> {
+    usage: &'a Usage,
+    old: Vec<(String, Option<UsageItem>)>,
+}
+
+impl Drop for Undo<'_> {
+    fn drop(&mut self) {
+        let Ok(mut items) = self.usage.items.lock() else {
+            return;
+        };
+        for (id, old) in self.old.drain(..).rev() {
+            match old {
+                Some(old) => items.insert(id, old),
+                None => items.remove(&id),
+            };
+        }
+    }
+}
+
 impl Usage {
     /// A person may ask for fresh numbers only so often.
     pub fn allow_refresh(&self, now: Instant) -> Result<()> {
@@ -61,6 +82,10 @@ impl Usage {
         let mut tx = db.begin().await?;
         let now = tx.now();
         let mut changed = vec![];
+        let mut undo = Undo {
+            usage: self,
+            old: vec![],
+        };
         {
             let mut items = self.items.lock().map_err(|_| Error::internal())?;
             for (id, result) in polled {
@@ -69,7 +94,7 @@ impl Usage {
                 if old.is_none_or(|old| !old.same_data(&new)) {
                     changed.push(new.clone());
                 }
-                items.insert(id, new);
+                undo.old.push((id.clone(), items.insert(id, new)));
             }
         }
         let told = !changed.is_empty();
@@ -77,6 +102,7 @@ impl Usage {
             tx.publish(&Event::Usage(item)).await?;
         }
         tx.commit().await?;
+        undo.old.clear();
         Ok(told)
     }
 

@@ -11,6 +11,8 @@ use domain::engines::{
 use domain::{Error, Kind, Result};
 
 pub mod ports;
+#[cfg(test)]
+mod tests;
 mod usage;
 
 pub use usage::Usage;

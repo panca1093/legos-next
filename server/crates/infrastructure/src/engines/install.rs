@@ -503,8 +503,6 @@ mod tests {
         );
     }
 
-    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     fn exe(dir: &Path, name: &str, body: &str) {
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join(name);
@@ -548,7 +546,7 @@ mod tests {
 
     #[tokio::test]
     async fn npm_install_swaps_a_staged_prefix_and_failure_leaves_nothing() {
-        let _env = ENV.lock().await;
+        let _env = super::super::ENV.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
