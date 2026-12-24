@@ -129,3 +129,4 @@ Measured on one Mac that was also doing other work, so treat the times as rough.
 
 - `build.rs` is shared by both crates: a link argument of a library does not reach the program that uses it.
 - The version is now in `server/Cargo.toml` under `[workspace.package]`.
+- Checks: `scripts/check.sh server` 332 + 2 + 3 tests pass. All browser journeys, one at a time: 32 of 33 at first; `f7-ui` then passed twice alone. `verify-legos` launch, doctor and cleanup pass.
