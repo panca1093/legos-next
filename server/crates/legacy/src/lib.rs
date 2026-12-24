@@ -20,7 +20,7 @@ mod mcp;
 mod mcp_gateway;
 mod mcp_oauth;
 mod mcp_proxy;
-mod mcp_transport;
+use infrastructure::connections::transport as mcp_transport;
 mod memory;
 mod model;
 mod node;

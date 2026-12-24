@@ -9,6 +9,8 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use infrastructure::connections::secrets;
+
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
@@ -1508,60 +1510,21 @@ async fn test_server(
     Ok(json_response(StatusCode::OK, reply))
 }
 
-fn authorization_key(data: &Path) -> Result<ring::aead::LessSafeKey> {
-    let key = std::fs::read(data.join("secret.key")).map_err(|_| Error::internal())?;
-    let key = ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &key)
-        .map_err(|_| Error::internal())?;
-    Ok(ring::aead::LessSafeKey::new(key))
-}
-
-fn seal_aad(data: &Path, aad: &str, plaintext: &str) -> Result<String> {
-    use base64::Engine as _;
-    use ring::aead::{Aad, Nonce};
-    let mut nonce = [0_u8; 12];
-    getrandom::fill(&mut nonce).map_err(|_| Error::internal())?;
-    let mut ciphertext = plaintext.as_bytes().to_vec();
-    authorization_key(data)?
-        .seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(aad),
-            &mut ciphertext,
-        )
-        .map_err(|_| Error::internal())?;
-    Ok(base64::engine::general_purpose::STANDARD.encode([nonce.as_slice(), &ciphertext].concat()))
-}
-
-fn open_aad(data: &Path, aad: &str, sealed: &str) -> Result<String> {
-    use base64::Engine as _;
-    use ring::aead::{Aad, Nonce};
-    let mut ciphertext = base64::engine::general_purpose::STANDARD
-        .decode(sealed)
-        .map_err(|_| Error::internal())?;
-    let (nonce, body) = ciphertext
-        .split_at_mut_checked(12)
-        .ok_or_else(Error::internal)?;
-    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::internal())?;
-    let plaintext = authorization_key(data)?
-        .open_in_place(nonce, Aad::from(aad), body)
-        .map_err(|_| Error::internal())?;
-    String::from_utf8(plaintext.to_vec()).map_err(|_| Error::internal())
-}
-
 fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
-    seal_aad(data, server, plaintext)
+    Ok(secrets::seal(data, server, plaintext)?)
 }
 
 pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
-    open_aad(data, server, sealed)
+    Ok(secrets::open(data, server, sealed)?)
 }
 
 /// Seals a per-server secret (headers, env, OAuth tokens, Composio key); the purpose binds it to its use.
 pub(crate) fn seal_secret(data: &Path, purpose: &str, id: &str, plaintext: &str) -> Result<String> {
-    seal_aad(data, &format!("{purpose}:{id}"), plaintext)
+    Ok(secrets::seal(data, &format!("{purpose}:{id}"), plaintext)?)
 }
 
 pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) -> Result<String> {
-    open_aad(data, &format!("{purpose}:{id}"), sealed)
+    Ok(secrets::open(data, &format!("{purpose}:{id}"), sealed)?)
 }
 
 fn apply_authorization(

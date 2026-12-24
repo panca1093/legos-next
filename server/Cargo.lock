@@ -1785,6 +1785,7 @@ dependencies = [
  "anyhow",
  "application",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "domain",
  "futures-util",
@@ -1795,6 +1796,7 @@ dependencies = [
  "libsqlite3-sys",
  "ort",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -1802,7 +1804,9 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "tokio",
+ "toml_edit",
  "ulid",
+ "url",
 ]
 
 [[package]]
