@@ -337,6 +337,26 @@ One difference a caller could see: an answer of `/permissions` and `/permission-
 
 **Open for the owner:** should `wake` and the session fields above be in `openapi.yaml`? Nothing changes until that is decided. The owner accepted on 2026-12-24 that session and run records pass through as text for now; it is in the spec. A file without content still cannot be attached.
 
+### Phase 4: chat, pull request 2 of 3
+
+Moved: sending to a session and to an agent chat, commands, the queue and taking a message back from it, stop, the history of a chat, the chat of an agent and `/history`. 11 routes.
+
+| What | Where it is now |
+|---|---|
+| Who a message goes to, how many turns may run, how the queue is batched, quotes and titles | `domain/src/chat.rs` |
+| Sending, admission of a turn, draining the queue, taking back: `send`, `admit`, `next`, `cancel` | `application/src/chat/send.rs` |
+| The running turns and the messages that wait | `infrastructure/src/chat/turns.rs` |
+| The routes, and the reading of a message and its files | `api/src/chat.rs` |
+| What the rules ask of chats, goals and engines | `legacy/src/chat_desk.rs` |
+
+- **One interface for the use cases, `Desk`,** with `Gate` for what starting a turn needs. `legacy` answers both. It shrinks as part 3 and `work` move.
+- **The registry of turns is in `infrastructure`,** not in `application` as the outline said: it holds the signal that stops a turn, which needs `tokio`. Its rules are in `domain`.
+- **A message is passed on as it is stored,** like the events that carry it. The owner's exception names sessions and runs only.
+- Who a message goes to is decided in `domain`; `legacy` still reads the agents and the space.
+- Welcome, side question and the end of a turn stay for part 3.
+- One kind of error is new: `IdempotencyConflict`.
+- **Tests with fakes:** the order in which a text is taken, a busy chat, interrupt, one key, the limits of a turn, `/engine`, the batch of the queue and taking back, in `application/src/chat/send/tests.rs`. Ten rules of sending were broken on purpose; each is noticed.
+
 ### Independent review of the four areas
 
 2026-12-24, by agents that did not write the code. They compared old and new line by line, and broke rules on purpose to see whether a test notices.
