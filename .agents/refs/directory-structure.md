@@ -40,6 +40,9 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | The node itself, sessions, `/engines/{id}/test` and the tree of a space | `http/` |
 | Devices, identity files and spaces, where they meet old code | `security.rs`, `agents.rs`, `spaces.rs`, `http/workspace.rs` |
 | Chat and agent turns | `chat.rs`, `turn.rs`, `runs.rs`, `permission.rs`, `access.rs` |
+| The node itself, agents, spaces, sessions | `http/` |
+| Devices and identity files, where they meet old code | `security.rs`, `agents.rs` |
+| Chat and agent turns not moved yet (moved parts: `chat` in each layer) | `chat.rs`, `turn.rs`; where moved chat meets old code, `chat_area.rs` |
 | Engines, where they meet old code; choosing a model in a chat | `engines.rs`, `model.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |

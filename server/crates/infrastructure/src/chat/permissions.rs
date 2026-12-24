@@ -73,3 +73,48 @@ pub fn question(params: &Value, chat: &ChatInfo, agent: &str, engine: &Engine) -
         rule,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use domain::chat::ChatKind;
+
+    use super::*;
+
+    #[test]
+    fn an_input_that_names_a_command_a_path_or_an_address_reaches_out() {
+        let chat = ChatInfo {
+            kind: ChatKind::Session,
+            id: "ses_1".into(),
+            agent_id: String::new(),
+            space_id: "spc_1".into(),
+            source_id: None,
+            goal_id: String::new(),
+            access: None,
+            read_only: false,
+        };
+        let engine = Engine {
+            key: "x".into(),
+            name: "X".into(),
+            command: "x".into(),
+            args: vec![],
+            read_only: None,
+            custom: true,
+        };
+        let reaches_out = |key: &str| {
+            let params = json!({"toolCall": {"rawInput": {key: "v"}}});
+            question(&params, &chat, "agt_1", &engine).tool.reaches_out
+        };
+        for key in [
+            "command",
+            "cmd",
+            "argv",
+            "script",
+            "path",
+            "file_path",
+            "url",
+        ] {
+            assert!(reaches_out(key), "{key}");
+        }
+        assert!(!reaches_out("title"));
+    }
+}

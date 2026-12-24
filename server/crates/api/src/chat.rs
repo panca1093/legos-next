@@ -361,3 +361,64 @@ async fn external<A: Adapters>(chats: Inject<Chats<A>>, req: Request) -> Answer 
         json!({"items":found.items,"next_cursor":found.next.map(|n| n.to_string()),"indexing":indexing}),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use domain::chat::StoredRule;
+    use domain::ops::Level;
+
+    use super::*;
+    use crate::contract::{keys, listed};
+
+    #[test]
+    fn every_answer_has_the_fields_of_the_contract() {
+        let access = Access {
+            own: None,
+            default: Level::Plan,
+        };
+        assert_eq!(
+            keys(AccessResponse::from(access)),
+            listed(&["\n  schemas:\n", "\n    ChatAccess:\n"])
+        );
+
+        let text = String::new;
+        let permission = Permission {
+            id: text(),
+            session_id: text(),
+            agent_id: text(),
+            tool_call: text(),
+            options: text(),
+            choices: vec![],
+            can_remember: false,
+            pending: true,
+            outcome: None,
+            answered_by: None,
+            selected_option_id: None,
+            requested_at: text(),
+            expires_at: text(),
+            rule: None,
+        };
+        let mut sent = keys(PermissionResponse::from(permission));
+        // Listed for questions that no code of this server asks yet.
+        sent.extend(["issue_id".into(), "rule_id".into()]);
+        assert_eq!(
+            sent,
+            listed(&["\n  schemas:\n", "\n    PermissionRequest:\n"])
+        );
+
+        let rule = StoredRule {
+            id: text(),
+            agent_id: None,
+            space_id: None,
+            source_id: None,
+            engine_id: None,
+            tool_kind: None,
+            pattern: None,
+            created_at: None,
+        };
+        assert_eq!(
+            keys(rule),
+            listed(&["\n  schemas:\n", "\n    PermissionRule:\n"])
+        );
+    }
+}

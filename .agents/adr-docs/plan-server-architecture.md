@@ -332,7 +332,7 @@ Differences from the outline above:
 
 One difference a caller could see: an answer of `/permissions` and `/permission-rules` holds only the fields of the contract. A field that a newer version stored stays in the database and is not sent.
 
-**Open for the owner:** should `wake` and the session fields above be in `openapi.yaml`? Nothing changes until that is decided. A file without content still cannot be attached.
+**Open for the owner:** should `wake` and the session fields above be in `openapi.yaml`? And is it fine that session and run records pass through as text, although the spec says a use case takes no raw JSON? Nothing changes until that is decided. A file without content still cannot be attached.
 
 ### Independent review of the four areas
 
