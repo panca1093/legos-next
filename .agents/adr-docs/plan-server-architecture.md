@@ -8,9 +8,9 @@ Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-
 
 - Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [x] 1 Understand
-- [x] Phase 1: [PR 84](https://github.com/panca1093/legos-next/pull/84)
-- [x] Phase 2: [PR 86](https://github.com/panca1093/legos-next/pull/86)
-- [ ] Phase 3
+- [x] Phase 1: workspace
+- [x] Phase 2: shared base
+- [x] Phase 3: memory. The three phases are one PR, [PR 87](https://github.com/panca1093/legos-next/pull/87), as the owner asked on 2026-12-24
 - [ ] Stop: the owner looks at the result
 
 ## Tried first
