@@ -67,6 +67,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |
 | The installer checks integrity but not who made the file; no Homebrew formula | no |
+| Creating a worktree fails when the repo is a partial clone, or has Git LFS files that are not downloaded yet, and `GH_TOKEN` in the environment of the server is the only sign-in. Signing in with `gh auth login`, the keychain or ssh works | yes |
 | Removing a large worktree holds up opening a terminal or starting a session, because all wait for one lock | yes |
 | Renewing the sign-in of one MCP connection holds up the others for up to 15 seconds | yes |
 | Not verified: real Tailscale, the web app over HTTPS, its service worker, a real phone install, loading the service file on macOS and Linux | no |

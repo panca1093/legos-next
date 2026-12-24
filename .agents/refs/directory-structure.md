@@ -22,7 +22,7 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Folder | Holds |
 |---|---|
 | `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
-| `crates/domain/` | Data and rules, standard library only: errors, `Device`, memory notes (`memory.rs`) |
+| `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`) |
 | `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/` |
 | `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model |
 | `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`) |

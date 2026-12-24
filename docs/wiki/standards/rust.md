@@ -159,7 +159,7 @@ Use a normal `for` when the body has side effects, uses `.await`, or needs more 
 
 ### 8. Convert with `From` and `TryFrom`
 
-DTO, model and record are different types. The conversion lives next to the DTO or record. Use `From` when it always works and `TryFrom` when it can fail:
+DTO, model and record are different types when the thing has rules; [plain data has one](../../../.agents/adr-docs/spec-server-architecture.md#when-one-type-is-enough). The conversion lives next to the DTO or record. Use `From` when it always works and `TryFrom` when it can fail:
 
 ```rust
 #[derive(Debug, PartialEq)]

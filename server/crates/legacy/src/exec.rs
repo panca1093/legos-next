@@ -30,9 +30,9 @@ pub fn forbidden(program: &str, args: &[&str]) -> bool {
     matches!(program, "git" | "gh") && args.contains(&"merge")
 }
 
-/// One process wrapper for git, gh and check commands. `credentials` is true only for push and PR calls.
+/// One process wrapper for git, gh and check commands. `credentials` is true only for a push, PR calls and the check of a remote.
 pub async fn run(program: &str, args: &[&str], cwd: &Path, seconds: u64, credentials: bool) -> Out {
-    let cmd = if credentials {
+    let cmd = if credentials && matches!(program, "git" | "gh") {
         process::with_tokens(program)
     } else {
         process::command(program)

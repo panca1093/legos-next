@@ -132,7 +132,7 @@ answer JSON  <- DTO <- model <- record <- SQLite
 - Conversions are explicit (`From`, or `TryFrom` when it can fail) and live next to the DTO or record. The model knows neither.
 - A use case receives and returns models or its own small input type, never a DTO or raw JSON.
 - States are an `enum`, such as `Pending` or `Saved`, not text.
-- **Saving merges the record into the stored JSON,** in the same transaction, so a field this version does not know is kept.
+- **Saving merges the record, or the plain type, into the stored JSON,** in the same transaction, so a field this version does not know is kept.
 - The web types stay generated from `api/openapi.yaml`. A test compares each response DTO with that contract.
 - **Exception: events.** The stored payload is already what clients receive, so `infrastructure` writes it once and `api` sends it unchanged. The payload has a type too.
 - Free-form content, such as tool arguments from an agent, may stay JSON.

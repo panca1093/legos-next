@@ -314,6 +314,38 @@ mod tests {
         (required, properties)
     }
 
+    /// The properties of an object inside `MemoryNote`.
+    fn inner(name: &str) -> BTreeSet<String> {
+        let text = include_str!("../../../../api/openapi.yaml");
+        let own: Vec<&str> = text
+            .split_once("\n    MemoryNote:\n")
+            .expect("schema")
+            .1
+            .lines()
+            .skip_while(|line| !line.starts_with(&format!("        {name}:")))
+            .enumerate()
+            .take_while(|(n, line)| *n == 0 || line.starts_with("          "))
+            .map(|(_, line)| line)
+            .collect();
+        let own = own.join(" ");
+        let properties = own.split_once("properties:").expect("properties").1;
+        let mut names: Vec<&str> = properties.split(": {type").collect();
+        names.pop();
+        names
+            .iter()
+            .map(|part| part.rsplit([' ', '{']).next().unwrap().to_owned())
+            .collect()
+    }
+
+    fn inner_keys(note: &Note, name: &str) -> BTreeSet<String> {
+        shown(note)[name]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     fn keys(note: &Note) -> BTreeSet<String> {
         shown(note).as_object().unwrap().keys().cloned().collect()
     }
@@ -352,6 +384,8 @@ mod tests {
             agent_id: Some("a".into()),
             goal_id: Some("gol_1".into()),
         });
+        assert_eq!(inner_keys(&note, "source"), inner("source"));
+        assert_eq!(inner_keys(&note, "evidence"), inner("evidence"));
         let mut all = keys(&note);
         note.promotion = Some(Promotion {
             from: "agent:a".into(),
