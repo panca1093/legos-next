@@ -16,7 +16,7 @@ const arg = (name, fallback) => {
 };
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const prototype = arg('prototype', '');
 const dir = mkdtempSync(join(tmpdir(), 'legos-f6-ui-'));
 const viewport = { width: 1440, height: 860 };

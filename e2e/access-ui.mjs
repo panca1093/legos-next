@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Per-chat access level picker in system Chrome: default, override looser than default, keyboard/a11y, chat independence, Plan disabled on agy.
-// Usage: node e2e/access-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/access-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots /tmp/legos-shots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,7 +14,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });

@@ -29,7 +29,7 @@ Claude, Codex and other agents are strong at different things. Using several of 
 |---|---|
 | **Someone who builds alone** (first) | Hand over work in plain words, and approve risky steps from anywhere |
 | **A tech lead** | Compare agents and engines on real work |
-| **Anyone with other work than code** | The same for documents, research, decisions and data. See [agents for any work](../../.agents/adr-docs/spec-agents-for-any-work.md) |
+| **Anyone with other work than code** | The same for documents, research, decisions and data. See [agents for any work](../architecture/agents-for-any-work.md) |
 
 ## Words
 

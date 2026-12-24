@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F4 UI acceptance in system Chrome: the Memory inspector tab against a fresh daemon, and the prototype's tab for comparison.
-// Usage: node e2e/f4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --model DIR [--shots e2e/screenshots]
+// Usage: node e2e/f4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --model DIR [--shots /tmp/legos-shots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,7 +15,7 @@ const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); r
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
 const model = resolve(arg('model'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });

@@ -2,7 +2,7 @@
 
 Status: built and released in v0.5.0 ([#74](https://github.com/panca1093/legos-next/pull/74), [#77](https://github.com/panca1093/legos-next/pull/77)) · Plan: [plan-studio-settings.md](plan-studio-settings.md)
 
-**[Prototype](../../prototype/screenshots/g13-settings/) approved · 22 December 2026** · [Delivery plan](plan-studio-settings.md) · [Open the interactive example](studio-settings/sync.html)
+**Prototype approved · 22 December 2026** · [Delivery plan](plan-studio-settings.md) · [Open the interactive example](studio-settings/sync.html)
 
 Open the HTML file locally. Try **Linear → Copy → Confirm copy → Test connection → Agent access → Search only → View Rhea’s tools**. Return through Review, install in Claude, simulate drift and re-sync. Reset the preview to try Move instead. The example uses sample data and never touches real accounts or files. It illustrates the principal paths. The rules below cover production states the example omits.
 

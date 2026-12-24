@@ -23,7 +23,7 @@ const arg = (name, fallback) => {
 };
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const claude = arg('claude');
 const pass = (message) => console.log('PASS', message);
 const temp = mkdtempSync(join(tmpdir(), 'studio-f12-'));
