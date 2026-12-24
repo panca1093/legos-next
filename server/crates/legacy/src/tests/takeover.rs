@@ -362,3 +362,52 @@ async fn a_start_says_what_it_did_with_the_installs() {
         )]
     );
 }
+
+#[tokio::test]
+async fn a_skill_that_cannot_be_copied_leaves_studio_as_it_was() {
+    let env = server().await;
+    let home = Home::new(&env);
+    write(
+        &home,
+        ".claude/skills/notes/SKILL.md",
+        "---\nname: Notes\ndescription: mine\n---\n",
+    );
+    let linked = write(
+        &home,
+        ".codex/skills/notes/SKILL.md",
+        "---\nname: Notes\ndescription: other\n---\n",
+    );
+    std::os::unix::fs::symlink(&linked, linked.with_file_name("link.md")).unwrap();
+    let all = found(&env).await;
+    let from = |harness: &str| {
+        let mut sources = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|item| item["sources"].as_array().unwrap());
+        sources.find(|s| s["harness"] == harness).unwrap()["source_id"].clone()
+    };
+    let copy = "/harness/found/copy";
+    let refused = async || {
+        let body = json!({"source_id":from("codex")});
+        let got = refusal(&env, Method::POST, copy, Some(body), &[]).await;
+        assert_eq!(
+            got,
+            (
+                400,
+                "validation_failed".into(),
+                "skill contains a symbolic link or special file".into()
+            )
+        );
+        env.call(Method::GET, "/skills", None, 200).await["items"].clone()
+    };
+    assert_eq!(refused().await, json!([]), "nothing is stored");
+    let body = Some(json!({"source_id":from("claude")}));
+    env.call(Method::POST, copy, body, 200).await;
+    let mine = env.call(Method::GET, "/skills", None, 200).await["items"].clone();
+    assert_eq!(
+        refused().await,
+        mine,
+        "the skill of the same name is untouched"
+    );
+}

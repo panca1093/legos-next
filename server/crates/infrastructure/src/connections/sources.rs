@@ -183,11 +183,15 @@ impl Sources for NativeSources {
         })
     }
 
-    fn same_tree(&self, found: &Found, slug: &str, hash: &str) -> Result<Option<String>> {
-        let source = harness::source_tree(&found.path)
+    fn source_hash(&self, found: &Found) -> Result<String> {
+        let tree = harness::source_tree(&found.path)
             .map_err(|error| Error::new(Kind::Validation, error.to_string()))?;
-        let stored = harness::skill_tree(&self.folder(slug, hash)).ok();
-        Ok((stored.as_ref() == Some(&source)).then(|| harness::owned_tree_hash(&source, None)))
+        Ok(harness::owned_tree_hash(&tree, None))
+    }
+
+    fn stored_hash(&self, slug: &str, hash: &str) -> Option<String> {
+        let tree = harness::skill_tree(&self.folder(slug, hash)).ok()?;
+        Some(harness::owned_tree_hash(&tree, None))
     }
 
     fn server_hash(&self, server: &Server) -> Option<String> {

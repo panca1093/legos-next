@@ -91,8 +91,10 @@ pub trait Sources: Send + Sync {
     /// The one confirmed, user-managed source at its own writable place.
     fn check_move(&self, id: &str, confirmation: &str) -> Result<Found>;
     fn remove(&self, id: &str, confirmation: &str) -> std::result::Result<(), Removal>;
-    /// Whether the stored version holds exactly the files of a found skill, and their hash.
-    fn same_tree(&self, found: &Found, slug: &str, hash: &str) -> Result<Option<String>>;
+    /// The hash of a found skill's files; refuses a folder that cannot be copied.
+    fn source_hash(&self, found: &Found) -> Result<String>;
+    /// The same hash of a stored version.
+    fn stored_hash(&self, slug: &str, hash: &str) -> Option<String>;
     /// The hash of a stored server with its credentials, as baselines keep it.
     fn server_hash(&self, server: &Server) -> Option<String>;
     fn server_is_current(&self, harness: &str, id: &str) -> Option<bool>;
@@ -417,10 +419,12 @@ impl<A: Adapters> Connections<A> {
             let folder = Source::Folder {
                 path: item.path.to_string_lossy().into_owned(),
             };
+            // Read before anything is stored, so a folder that is refused changes nothing.
+            let original = sources.source_hash(item)?;
             let (version, _) = self.save_skill(&item.path, folder, policy).await?;
-            let Some(original) = sources.same_tree(item, &version.slug, &version.hash)? else {
+            if sources.stored_hash(&version.slug, &version.hash).as_ref() != Some(&original) {
                 return Err(conflict("The stored skill does not match the source"));
-            };
+            }
             let slug = version.slug;
             self.record_baseline("skill", &slug, baseline(original, version.hash))
                 .await?;
