@@ -1,6 +1,6 @@
 # Plan: Work records
 
-Status: parts 1 and 2 done, part 3 open · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1)
+Status: parts 1 and 2 done, part 3 open · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1), [#80](https://github.com/panca1093/legos-next/pull/80) (part 2), [#81](https://github.com/panca1093/legos-next/pull/81) (part 3, step 1)
 
 ## Decisions
 
@@ -48,6 +48,6 @@ The old files stay in git: `git show 474004d:docs/v0.2.0/<file>`. The screenshot
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken. It must also run for a PR with only documents | A broken test link turns CI red |
+| 1 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken. It must also run for a PR with only documents | Done 2026-12-24: `scripts/check-docs.mjs`, job `docs` in CI. A broken test link turns it red |
 | 2 | Move `spec-agents-for-any-work.md` to `docs/architecture/`, because it is a brainstorm | Its links work |
 | 3 | Remove the committed screenshots (633 files, 61 MB, and the 52 of the old audit), **if the owner agrees**. Test scripts save outside the repo. Change the screenshot rules in `AGENTS.md` and the `pr-review` skill. Keep images the app and docs use | No screenshot in git, all links work |

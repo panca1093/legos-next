@@ -51,13 +51,20 @@ test('GitHub runs the same script as the Mac', () => {
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /scripts\/check\.sh server/);
   assert.match(ci, /scripts\/check\.sh web/);
+  assert.match(ci, /scripts\/check\.sh docs/);
   assert.doesNotMatch(ci, /run: (cargo|npm run)/);
 });
 
 test('one final check decides, and is red when any part failed or was cancelled', () => {
   const job = read('.github/workflows/ci.yml').split(/\n {2}ci:\n/)[1];
-  assert.match(job, /needs: \[scope, server, web\]\n {4}if: always\(\)/);
+  assert.match(job, /needs: \[scope, server, web, docs\]\n {4}if: always\(\)/);
   assert.match(job, /if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)\n {8}run: exit 1/);
+});
+
+test('the documents are checked on every change', () => {
+  const job = read('.github/workflows/ci.yml').split(/\n {2}docs:\n/)[1].split(/\n {2}(?=\S)/)[0];
+  assert.doesNotMatch(job, /^ {4}(needs|if):/m);
+  assert.match(job, /run: scripts\/check\.sh docs$/m);
 });
 
 test('a broken scope rule fails instead of choosing nothing', () => {
@@ -148,6 +155,23 @@ test('both parts run from any folder', () => {
   assert.equal(status, 0, stderr);
   assert.match(stdout, /server and web: ok/);
 });
+
+const parts = [
+  { name: 'the documents alone', args: ['docs'], fails: false, status: 0, says: /^node scripts\/check-docs\.mjs\n$/ },
+  { name: 'everything includes the documents', args: [], fails: false, status: 0, says: /node scripts\/check-docs\.mjs/ },
+  { name: 'broken documents turn everything red', args: [], fails: true, status: 1, says: /failed: docs/ },
+];
+
+for (const { name, args, fails, status, says } of parts) {
+  test(`check.sh: ${name}`, () => {
+    const node = `echo "node $*"${fails ? '; case "$*" in *check-docs.mjs) exit 1 ;; esac' : ''}`;
+    const box = sandbox({ commands: { node } });
+    const run = spawnSync(box.path('scripts/check.sh'), args, { env: box.env, encoding: 'utf8' });
+    box.remove();
+    assert.equal(run.status, status, run.stderr);
+    assert.match(run.stdout + run.stderr, says);
+  });
+}
 
 const packages = [
   { name: 'nothing changed', changed: [], installs: false },

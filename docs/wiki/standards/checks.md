@@ -5,7 +5,7 @@ description: Which checks run on your computer, on a pull request and at a relea
 tags: [ci, testing, release, standard]
 sources:
   - {id: runs, resource: "GitHub Actions runs of panca1093/legos-next up to 2026-12-24"}
-generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T03:00:00+07:00"}
+generated: {by: "claude-code/claude-sonnet-5-6", at: "2026-12-24T10:10:00+07:00"}
 ---
 
 # Checks
@@ -15,12 +15,26 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 | Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
 |---|---|---|---|
 | Server: format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
+| Documents: links and wiki headers | `scripts/check.sh` | Ubuntu, always | - |
 | Keychain tests | Included on a Mac | No | Included |
 | App: lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
 | Trial build of the app | `scripts/check.sh app`, as far as your system can | No | - |
 | Real app builds and signing | No | No | Yes |
 | The app in a browser | `verify-legos` and `e2e/` | Not yet | - |
 | Real engines | Only after the owner's OK | Never | Never |
+
+## What the document check finds
+
+`scripts/check-docs.mjs` reads the Markdown files that git tracks in `.agents/` and `docs/`, plus `AGENTS.md`, `CLAUDE.md` and the main `README.md` files. It reports:
+
+- a link or image to a file that does not exist;
+- a `#heading` link to a heading that does not exist;
+- a wiki page without a header that has a `type`;
+- a wiki page that the `index.md` of its folder does not link to.
+
+Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered.
+
+It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
 
 ## Why no macOS on a pull request
 
@@ -48,10 +62,10 @@ A build that your system cannot do does not block the PR. Write in the PR what w
 
 ## How GitHub chooses
 
-`scripts/ci-scope.mjs` looks at the changed files. Documents run nothing. A file it does not know runs everything. The final check `ci` is red when any part failed or was cancelled; it is the only one to require in the GitHub settings.
+`scripts/ci-scope.mjs` looks at the changed files. Documents run no server or app checks; the document check always runs. A file it does not know runs everything. The final check `ci` is red when any part failed or was cancelled; it is the only one to require in the GitHub settings.
 
 ## Changing a check
 
-Change `scripts/check.sh` or the rule in `ci-scope.mjs`, and the test in `scripts/ci.test.mjs` first. The owner confirms the merge.
+Change `scripts/check.sh` or the rule in `ci-scope.mjs`, and the test in `scripts/ci.test.mjs` first. The document check has its tests in `scripts/check-docs.test.mjs`. The owner confirms the merge.
 
 [^runs]: Counted from the job results: "The job was not acquired by Runner of type hosted".
