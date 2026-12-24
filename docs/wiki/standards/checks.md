@@ -38,7 +38,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Browser journeys
 
-`scripts/check.sh journeys` builds the server and runs every journey in `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to `legos-journeys` in the temporary folder; GitHub keeps them when a journey fails.
+`scripts/check.sh journeys` builds the server and runs every journey in `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to a new `legos-journeys-…` folder in the temporary folder; GitHub keeps them when a journey fails.
 
 A new file in `e2e/` runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
 
