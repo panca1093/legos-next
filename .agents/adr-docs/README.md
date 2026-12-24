@@ -18,9 +18,9 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Automatic memory | [spec](spec-auto-memory.md) | [plan](plan-auto-memory.md) | Planned |
 | App and server apart | [spec](spec-app-server-split.md) | [plan](plan-app-server-split.md) | Planned |
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Planned |
-| Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | CI built, the rest planned |
+| Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | Built |
 | One web source | - | [plan](plan-one-web-source.md) | Planned |
-| Work records | - | [plan](plan-work-records.md) | Parts 1 and 2 done |
+| Work records | - | [plan](plan-work-records.md) | Done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |
 | Agents for any work | [spec](../../docs/architecture/agents-for-any-work.md) | - | Brainstorm |
