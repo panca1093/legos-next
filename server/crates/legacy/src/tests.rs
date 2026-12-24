@@ -5231,6 +5231,8 @@ mod ops;
 mod pairing_request;
 mod security;
 mod shared_base;
+mod sources;
+mod spaces;
 mod terminal;
 mod usage;
 
