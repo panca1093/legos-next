@@ -219,6 +219,10 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
         .map(|update| update.version))
 }
 
+fn reopen_command(_exe: &std::path::Path) -> Option<Command> {
+    None
+}
+
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     let Some(update) = app
@@ -308,6 +312,20 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn an_updated_app_is_reopened_in_front() {
+        let command =
+            reopen_command(std::path::Path::new("/a/Legos Studio.app/Contents/MacOS/legos-studio"))
+                .unwrap();
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        // `-g`, which Tauri's own restart passes, leaves the new window behind other apps.
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["-n", "/a/Legos Studio.app"]
+        );
+        assert!(reopen_command(std::path::Path::new("/a/target/debug/legos-studio")).is_none());
+    }
 
     #[test]
     fn data_dir_is_created_private() {
