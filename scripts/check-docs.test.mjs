@@ -19,10 +19,12 @@ const good = {
     '[twice](docs/wiki/page.md#same) [again](docs/wiki/page.md#same-1) [linked](docs/wiki/page.md#see-the-guide)',
     '[code line](src/a%20b.js#L1) [angle](<src/a b.js>)',
     '[ref]: logo.png',
+    '[letters](docs/more.md#über-uns) [html](docs/more.md#a-b) [image](docs/more.md#-logo)',
   ].join('\n'),
   'AGENTS.md': '# Agents',
   'logo.png': 'png',
   'src/a b.js': '',
+  'docs/more.md': '---\nnote: "[gone](gone.md)"\n---\n## Über _uns_\n## a<br> b\n## ![x](../logo.png) Logo',
   'docs/wiki/index.md': '# Wiki\n[page](page.md)',
   'docs/wiki/log.md': '# Log',
   'docs/wiki/page.md': page("## The **goal**: `api_key` & v2\n## Same\n## Same\n## See [the guide](index.md) ##"),
@@ -56,6 +58,17 @@ const cases = [
     },
     want: [],
   },
+  {
+    name: 'a code block that starts on a list line',
+    files: { 'docs/a.md': '1. ```bash\n   [gone](gone.md)\n   ```\n- ```\n  x\n  ```\n[late](late.md)\n## Later\n[later](#later)' },
+    want: ['docs/a.md:7: broken link: late.md'],
+  },
+  {
+    name: 'a file deleted but not yet removed from git',
+    files: { 'docs/a.md': '[old](old.md)', 'docs/old.md': '# Old' },
+    deleted: 'docs/old.md',
+    want: ['docs/a.md:1: broken link: old.md'],
+  },
   { name: 'a wiki page without a header', files: { 'docs/wiki/page.md': '# Page\n## The **goal**: `api_key` & v2\n## Same\n## Same\n## See the guide' }, want: ['docs/wiki/page.md:1: no header with a type'] },
   {
     name: 'a wiki page with an empty type',
@@ -71,7 +84,7 @@ const cases = [
   },
 ];
 
-for (const { name, files, want } of cases) {
+for (const { name, files, deleted, want } of cases) {
   test(`docs: ${name}`, () => {
     const dir = mkdtempSync(join(tmpdir(), 'docs-'));
     for (const [file, text] of Object.entries({ ...good, ...files })) {
@@ -80,6 +93,7 @@ for (const { name, files, want } of cases) {
     }
     spawnSync('git', ['init', '-q'], { cwd: dir });
     spawnSync('git', ['add', '-A'], { cwd: dir });
+    if (deleted) rmSync(join(dir, deleted));
     // From a folder inside the repo, to prove that the place it is started from does not matter.
     const { status, stdout, stderr } = spawnSync(process.execPath, [script], { cwd: join(dir, 'docs'), encoding: 'utf8' });
     rmSync(dir, { recursive: true });

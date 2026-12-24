@@ -24,7 +24,8 @@ function prose(file) {
   let fence = '';
   return lines.map((line, i) => {
     if (i <= header) return '';
-    const [, mark, rest] = line.match(/^[\s>]*(`{3,}|~{3,})(.*)$/) ?? [];
+    // A block can open on the line of a list item, but not close there.
+    const [, mark, rest] = line.match(fence ? /^[\s>]*(`{3,}|~{3,})(.*)$/ : /^(?:[\s>]|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/) ?? [];
     if (fence) {
       if (mark?.startsWith(fence) && !rest.trim()) fence = '';
       return '';

@@ -32,7 +32,7 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a wiki page without a header that has a `type`;
 - a wiki page that the `index.md` of its folder does not link to.
 
-Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen.
+Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered.
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
 
