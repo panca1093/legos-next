@@ -28,7 +28,7 @@
 .studio-library .direct-agent { display: grid; }
 .studio-library .library-home-chat { padding-inline: var(--space-6); }
 .studio-library .space-row:focus-within .space-action { opacity: 1; }
-.activity-library .activity-back {
+:is(.activity-library, .settings-frame) .activity-back {
   border-bottom: 1px solid var(--line);
   color: var(--ink);
 }

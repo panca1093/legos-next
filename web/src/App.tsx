@@ -1580,7 +1580,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     : <SessionHistoryPanel api={api} sessions={sessions} trees={trees} agents={agents} engines={engines}
                       activeSession={activeSession}
                       activeSpaceId={activeSession?.space_id || (tabScope !== 'direct' ? tabScope : undefined)}
-                      onOpen={(session) => open(sessionTab(session))} />)
+                      onOpen={(session) => open(sessionTab(session))} onSettings={() => openSettings('general')} />)
                   : workspaceInspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
                     refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
                     onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />

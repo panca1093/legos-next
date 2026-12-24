@@ -14,7 +14,7 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-export function SessionHistoryPanel({ api, sessions, trees, agents, engines, activeSession, activeSpaceId, onOpen }: {
+export function SessionHistoryPanel({ api, sessions, trees, agents, engines, activeSession, activeSpaceId, onOpen, onSettings }: {
   api: Client;
   sessions: Schema['SessionSummary'][];
   trees: Tree[];
@@ -23,6 +23,7 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
   activeSession?: Schema['SessionSummary'];
   activeSpaceId?: string;
   onOpen: (session: Schema['SessionSummary']) => void;
+  onSettings: () => void;
 }) {
   const [scope, setScope] = useState<'worktree' | 'space' | 'all'>(activeSpaceId ? 'space' : 'all');
   const [query, setQuery] = useState('');
@@ -46,7 +47,8 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
   const [tick, setTick] = useState(0);
   const [more, setMore] = useState<{ url: string; items: Schema['ExternalSession'][]; next?: string | null }>();
   const [moreError, setMoreError] = useState('');
-  const first = usePreview<Schema['ExternalSessionPage']>(api, url, tick)?.data;
+  const imports = usePreview<Schema['ExternalSessionPage']>(api, url, tick);
+  const first = imports?.data;
   const extra = more?.url === url ? more : undefined;
   const next = extra ? extra.next : first?.next_cursor;
   const imported = [...new Map([...(first?.items ?? []), ...(extra?.items ?? [])].map((item) => [item.id, item])).values()];
@@ -108,6 +110,15 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
     <p className="flex justify-between text-label tabular-nums text-[var(--muted)]">
       <span>{entries.length} {entries.length === 1 ? 'session' : 'sessions'}</span><span>Latest first</span>
     </p>
+    {imports?.error && <div role="status" className="space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm text-[var(--ink-secondary)]">
+      {imports.error === 'terminal_forbidden' ? <>
+        <p>Claude and Codex sessions are hidden because this device has no terminal access. Turn it on for this device from one that has access.</p>
+        <Button variant="quiet" size="sm" onClick={onSettings}>Open General</Button>
+      </> : <>
+        <p>Claude and Codex sessions could not load. {imports.error}</p>
+        <Button variant="quiet" size="sm" onClick={() => setTick((n) => n + 1)}>Retry</Button>
+      </>}
+    </div>}
     {entries.length === 0 ? <p className="text-body-sm text-[var(--muted)]">No closed sessions in this scope.</p> : (
       <div className="space-y-3">
         {groups.map((group) => <div key={group.id} className="space-y-2">

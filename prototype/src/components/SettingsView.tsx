@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpen, Plug, Settings2 } from 'lucide-react';
+import { BookOpen, ChevronLeft, Plug, Settings2 } from 'lucide-react';
 import type { AppUpdate } from './UpdateCard';
 import type { AgentProfile, McpServer, PluginSkill, SettingsTab, WorkspaceSettings } from '../types/studio';
 import { GeneralSettings } from './GeneralSettings';
@@ -42,13 +42,11 @@ export function SettingsView(props: SettingsViewProps) {
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)] md:flex-row">
       <aside className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 md:w-[var(--sidebar-width)] md:border-r md:border-b-0 md:p-4">
-        <div className="mb-3 flex items-center gap-2 md:mb-6">
-          <button type="button" title="Back" aria-label="Back from settings" onClick={onBack}
-            className="rounded-ds-sm p-2 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-            <ArrowLeft size={16} />
-          </button>
-          <h1 className="text-title font-semibold">Settings</h1>
-        </div>
+        <h1 className="flex h-control-md items-center px-1 text-body font-semibold tracking-tight">Settings</h1>
+        <button type="button" aria-label="Back from settings" onClick={onBack}
+          className="mb-3 flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-2 py-2 text-body-sm hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+          <ChevronLeft size={16} aria-hidden />Back
+        </button>
         <nav aria-label="Settings sections" className="flex flex-wrap gap-1 md:flex-col">
           {sections.map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" onClick={() => onChangeTab(id)}

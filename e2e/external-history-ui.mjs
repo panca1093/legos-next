@@ -132,6 +132,22 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Imported "]').length === 207);
   assert.equal(await panel.getByRole('button', { name: 'Load more imported sessions' }).count(), 0);
   pass('HX-6 Load more follows next_cursor: 200 rows, then all 207');
+
+  const guest = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await guest.addInitScript((v) => sessionStorage.setItem('legos.pairing', v), JSON.stringify({ origin, token: phone.token, deviceId: phone.device.id, kind: 'remote' }));
+  await guest.goto(state.web_url);
+  await guest.getByRole('button', { name: 'Verify host', exact: true }).first().click();
+  await guest.getByRole('button', { name: 'Toggle inspector' }).click();
+  await guest.getByRole('button', { name: 'Session history' }).click();
+  await guest.getByText(/hidden because this device has no terminal access/).waitFor();
+  await guest.screenshot({ path: join(evidence, 'external-history-no-access-light.png'), animations: 'disabled' });
+  await guest.getByRole('button', { name: 'Open General' }).click();
+  await guest.getByRole('heading', { name: 'General', exact: true }).waitFor();
+  await guest.getByRole('button', { name: 'Back from settings' }).click();
+  await guest.route('**/history/external?*', (route) => route.fulfill({ status: 500, contentType: 'application/problem+json', body: '{"detail":"Index unavailable"}' }));
+  await guest.getByRole('button', { name: 'All', exact: true }).click();
+  await guest.getByText(/could not load\. Index unavailable/).waitFor();
+  pass('HX-7 the panel says when imported sessions are hidden or failed, and opens General');
 } finally {
   await browser.close();
 }
