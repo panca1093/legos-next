@@ -20,7 +20,9 @@ export const LEFT_OUT = {
 };
 // These use a node that verify-env.mjs starts; the others start their own.
 const ON_VERIFY_NODE = ['external-history-ui.mjs', 'g11-memory.mjs', 'g11-ui.mjs', 'g12-ui.mjs', 'g13-files-ui.mjs'];
-const EXTRA_ENV = { 'g11-ui.mjs': { LEGOS_FAKE_MODELS: '[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]' } };
+const EXTRA_ENV = {
+  'g11-ui.mjs': { LEGOS_FAKE_MODELS: '[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]' },
+};
 const NO_OPTIONS = ['install.sh', 'pwa-cache.mjs'];
 const LIMIT_MS = 6 * 60_000;
 
@@ -31,7 +33,7 @@ const PROGRAM = { mjs: process.execPath, py: 'python3', sh: 'sh' };
 
 function call(program, args, log, extra = {}) {
   return new Promise((done) => {
-    const child = spawn(program, args, { cwd: root, detached: true, env: { ...process.env, ...extra } });
+    const child = spawn(program, args, { cwd: root, detached: true, env: { ...process.env, XDG_CONFIG_HOME: undefined, ...extra } });
     const timer = setTimeout(() => {
       log.push(`stopped after ${LIMIT_MS / 60_000} minutes`);
       process.kill(-child.pid, 'SIGKILL');

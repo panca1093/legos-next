@@ -123,7 +123,7 @@ try {
   await trigger.waitFor({ timeout: 15000 });
   await page.getByRole('button', { name: 'Chat access level · Accept edits', exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await trigger.textContent(), '', 'permission control displays only the shield');
-  assert.equal(await trigger.getAttribute('title'), 'Chat access level · Accept edits');
+  await page.getByTitle('Chat access level · Accept edits', { exact: true }).waitFor();
   assert(chatAccessPath, 'picker requested the agent chat access endpoint');
   const homePath = chatAccessPath;
 

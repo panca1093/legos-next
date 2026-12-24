@@ -38,13 +38,24 @@ export function daemonUrl(input: string) {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly problem: Schema['Problem']) {
+  readonly status: number;
+  readonly problem: Schema['Problem'];
+
+  constructor(status: number, problem: Schema['Problem']) {
     super(problem.detail || problem.title || `Daemon request failed (${status})`);
+    this.status = status;
+    this.problem = problem;
   }
 }
 
 export class Client {
-  constructor(readonly origin: string, private readonly token?: string) {}
+  readonly origin: string;
+  private readonly token?: string;
+
+  constructor(origin: string, token?: string) {
+    this.origin = origin;
+    this.token = token;
+  }
 
   async request<T>(path: string, method = 'GET', body?: unknown, headers?: HeadersInit, keepalive?: boolean): Promise<Snapshot<T>> {
     const options = new Headers(headers);
