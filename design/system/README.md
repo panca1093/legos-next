@@ -29,7 +29,7 @@ Use these words exactly, in the UI and in docs.
 
 `TypeTag` names the type everywhere a goal appears. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
 
-Settings rows carry one icon, one name and at most one line of text. Rows are separated by a hairline only, never wrapped in a box, and start where the section title starts. Tables have no outline either: a filled header, hairlines between rows and a light fill on every second row. A code block is a filled surface without an outline. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
+Settings rows carry one icon, one name and at most one line of text. Rows are separated by a hairline only, never wrapped in a box, and start where the section title starts. Tables have no outline either: a filled header, hairlines between rows and a light fill on every second row. Cards and code blocks in chat are a filled surface without an outline, with one hairline under the title and none above the footer. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
 
 ## The workspace (user's point of view)
 
