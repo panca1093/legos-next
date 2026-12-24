@@ -39,6 +39,7 @@ Status: step 1 done, step 4 done, step 7 done, step 2 started, the rest can star
 - The MCP proxy socket proves itself after it opens, so it has its own test.
 - Proof: with the login check removed from `GET /memory`, and then from `DELETE /routines/{routine_id}`, the test failed and named that route.
 - The test takes less than one second.
+- It covers routes, not files. Files have their own test, `daemon/tests/start_folder.rs`.
 
 **2026-12-24, step 2, server tests that failed at random:** both were mistakes in the test, not in the server.
 
