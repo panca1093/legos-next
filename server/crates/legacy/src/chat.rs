@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{attachments, http::device::hash};
+use crate::{attachments, security::hash};
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::middleware::LimitBody;

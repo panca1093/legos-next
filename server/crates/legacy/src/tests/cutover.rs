@@ -1,10 +1,10 @@
 use std::fs;
 
 use super::*;
-use crate::http::device::{consume_ticket, hash};
+use crate::security::{hash, use_ticket as consume_ticket};
 
-fn clear_pair_limit(env: &Env) {
-    *env.daemon.pairing_attempts.lock().unwrap() = (std::time::Instant::now(), 0);
+async fn clear_pair_limit(env: &Env) {
+    security_cases(env).await.limits.code.clear();
 }
 
 async fn pair(env: &Env, name: &str) -> Value {
@@ -21,7 +21,7 @@ async fn pair(env: &Env, name: &str) -> Value {
 #[tokio::test]
 async fn pairing_code_is_single_use_and_expires() {
     let env = server().await;
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
     let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
     let body = json!({"device_name":"Once","platform":"cli","code":code["code"]});
     env.call(Method::POST, "/pair", Some(body.clone()), 201)
@@ -49,13 +49,13 @@ async fn pairing_code_is_single_use_and_expires() {
         )
         .await;
     assert_eq!(status, 400);
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
 }
 
 #[tokio::test]
 async fn stream_ticket_is_bound_to_target_and_live_device() {
     let env = server().await;
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
     let ticket = env
         .call(
             Method::POST,
@@ -92,7 +92,7 @@ async fn stream_ticket_is_bound_to_target_and_live_device() {
     env.app
         .scope(async || assert!(consume_ticket(&raw, "stream").await.is_err()))
         .await;
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
 }
 
 #[tokio::test]
@@ -143,7 +143,7 @@ fn fresh_node_config_defaults() {
 #[tokio::test]
 async fn raw_tokens_never_reach_sqlite() {
     let env = server().await;
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
     let device = pair(&env, "Secret").await;
     let device_token = store::field(&device, "token").to_owned();
     let ticket = env
@@ -171,5 +171,5 @@ async fn raw_tokens_never_reach_sqlite() {
         checked += 1;
     }
     assert!(checked >= 1);
-    clear_pair_limit(&env);
+    clear_pair_limit(&env).await;
 }

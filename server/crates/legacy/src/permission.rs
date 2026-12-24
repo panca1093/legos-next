@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use crate::{
     Daemon, acp,
     chat::{self, Chat},
-    http::{self, Error, Result, device},
-    hub,
+    http::{self, Error, Result},
+    hub, security,
     store::{self, field},
 };
 
@@ -40,7 +40,7 @@ fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option
     if field(tool, "kind") != "execute" || command.is_empty() || command.len() > 4096 {
         return None;
     }
-    let fingerprint = device::hash(
+    let fingerprint = security::hash(
         &json!([
             agent,
             chat.space(),

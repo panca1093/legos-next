@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon,
-    http::{self, Error, Result, device},
+    http::{self, Error, Result},
     mcp::{self, Scope},
     mcp_oauth,
     mcp_proxy::{call_timeout, unavailable_rpc},
     mcp_transport::Upstream,
+    security,
     store::{self, field},
 };
 
@@ -53,13 +54,13 @@ pub(crate) fn revoke(digests: &[String]) {
 }
 
 fn lease(req: &Request, server: &str) -> Result<Grant> {
-    let grant = device::bearer(req.headers())
+    let grant = security::bearer(req.headers())
         .and_then(|token| {
             GRANTS
                 .lock()
                 .ok()?
                 .as_ref()?
-                .get(&device::hash(token))
+                .get(&security::hash(token))
                 .cloned()
         })
         .ok_or_else(|| {
@@ -93,7 +94,7 @@ async fn credential_rev(data: &std::path::Path, server: &Value) -> String {
 }
 
 async fn config_key(data: &std::path::Path, server: &Value) -> String {
-    device::hash(
+    security::hash(
         &json!([
             server["transport"],
             server["endpoint"],

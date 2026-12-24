@@ -224,7 +224,7 @@ async fn terminal_streams_resize_and_replay_without_persisting_bytes() {
         .scope(async || {
             let mut db = store::connection().await.unwrap();
             sqlx::query("UPDATE stream_tickets SET expires_at = 0 WHERE hash = ?")
-                .bind(crate::http::device::hash(&expired))
+                .bind(crate::security::hash(&expired))
                 .execute(&mut *db)
                 .await
                 .unwrap();

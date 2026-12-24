@@ -309,7 +309,7 @@ impl Engine {
             .and_then(|e| e.session_meta.build(read_only))
     }
     pub fn probe_key(&self) -> String {
-        crate::http::device::hash(&json!([self.key, self.command, self.args]).to_string())
+        crate::security::hash(&json!([self.key, self.command, self.args]).to_string())
     }
 }
 

@@ -7,6 +7,8 @@ pub enum Kind {
     Engine,
     Forbidden,
     PreconditionFailed,
+    RateLimited,
+    InvalidTicket,
     Internal,
 }
 

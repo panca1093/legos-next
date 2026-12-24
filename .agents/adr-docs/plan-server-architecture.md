@@ -13,7 +13,8 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: `ops` moved · Sp
 - [x] Phase 3: memory. The three phases are one PR, [PR 87](https://github.com/panca1093/legos-next/pull/87), as the owner asked on 2026-12-24
 - [x] Stop: the owner looked at the result and asked for phase 4 on 2026-12-24, starting with `ops`
 - [x] Phase 4, area 1: `ops`
-- [ ] Phase 4, areas 2 to 8
+- [ ] Phase 4, area 2: `security`. Code moved and server tests pass. Left: contract test for `Device` and `PairRequest`, browser journeys, `verify-legos`, results and maps in the documents, review. On the owner's word it shares PR 89 with `ops`
+- [ ] Phase 4, areas 3 to 8
 
 ## Tried first
 

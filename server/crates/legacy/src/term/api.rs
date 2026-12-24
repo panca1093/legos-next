@@ -1,12 +1,13 @@
 use std::path::Path;
 
+use domain::security::may_use_terminals;
 use laravel::http::Response;
 use laravel::prelude::{Inject, Params, Request, Router};
 
 use super::*;
 use crate::{
-    http::{body, device, json_response, query, required},
-    node,
+    http::{body, json_response, query, required},
+    node, security,
     store::field,
 };
 
@@ -29,15 +30,15 @@ async fn authorized<'a>(
     req: &Request,
 ) -> Result<tokio::sync::MutexGuard<'a, node::Config>> {
     let settings = daemon.settings.lock().await;
-    let (_, allowed) = device::auth(req.headers()).await?;
-    gate(settings.terminal.enabled, allowed)?;
+    let device = security::auth(req.headers()).await?;
+    may_use_terminals(settings.terminal.enabled, device.terminal)?;
     Ok(settings)
 }
 
 async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let paths = daemon.terminal_paths.lock().await;
     let settings = daemon.settings.lock().await;
-    let (owner, allowed) = device::auth(req.headers()).await?;
+    let device = security::auth(req.headers()).await?;
     if daemon
         .shutting_down
         .load(std::sync::atomic::Ordering::Acquire)
@@ -48,9 +49,9 @@ async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             "The node is shutting down",
         ));
     }
-    if let Err(error) = gate(settings.terminal.enabled, allowed) {
+    if let Err(error) = may_use_terminals(settings.terminal.enabled, device.terminal) {
         let mut db = store::connection().await?;
-        let detail = json!({"detail":error.2});
+        let detail = json!({"detail":error.detail});
         store::record_activity(
             &mut db,
             "",
@@ -61,8 +62,9 @@ async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             Some(&detail),
         )
         .await?;
-        return Err(error);
+        return Err(error.into());
     }
+    let owner = device.id;
     let data = body(&req)?;
     let size = Size::parse(&data)?;
     let mut db = store::connection().await?;

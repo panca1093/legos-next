@@ -12,9 +12,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::{
     Daemon, harness,
-    http::{Error, Result, device},
+    http::{Error, Result},
     mcp::{gateway_revision, upstream},
     mcp_transport::Upstream,
+    security,
     store::{self, field},
 };
 
@@ -50,7 +51,7 @@ impl ProxyTarget {
             self.port, self.harness, self.server
         ))
         .await?;
-        let client = device::token()?;
+        let client = security::token()?;
         socket.send(Message::Text(client.clone().into())).await?;
         let Some(Ok(Message::Text(frame))) = socket.next().await else {
             anyhow::bail!("Studio MCP authentication challenge unavailable");
@@ -189,7 +190,7 @@ pub async fn proxy_upgrade(
     req: Request,
 ) -> Result<Response> {
     if req.headers().contains_key("origin")
-        || !device::is_local_peer(req.ip())
+        || !security::is_local_peer(req.ip())
         || !harness::supported(&name)
     {
         return Err(Error::new(
@@ -238,7 +239,7 @@ fn verify_proof(key: &hmac::Key, role: &str, client: &str, server: &str, proof: 
 
 async fn authenticate_proxy(socket: &mut axum::extract::ws::WebSocket, key: &hmac::Key) -> bool {
     use axum::extract::ws::Message;
-    let (Some(Ok(Message::Text(client))), Ok(server)) = (socket.recv().await, device::token())
+    let (Some(Ok(Message::Text(client))), Ok(server)) = (socket.recv().await, security::token())
     else {
         return false;
     };

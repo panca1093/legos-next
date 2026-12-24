@@ -221,7 +221,7 @@ async fn ask_mode_ignores_remembered_rules_and_cannot_remember() {
         .await;
     let chat = chat(Kind::Agent, session);
     let raw_input = json!({"command": "echo hi"});
-    let fingerprint = crate::http::device::hash(
+    let fingerprint = crate::security::hash(
         &json!([
             agent_id,
             chat.space(),

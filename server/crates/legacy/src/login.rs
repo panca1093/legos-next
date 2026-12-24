@@ -14,8 +14,8 @@ use tokio::sync::{Notify, watch};
 
 use crate::{
     Daemon, acp,
-    http::{Error, Result, device, json_response},
-    hub,
+    http::{Error, Result, json_response},
+    hub, security,
     term::{Size, pty::Pty},
 };
 
@@ -367,8 +367,8 @@ fn unsupported() -> Error {
 
 fn local_request(daemon: &Daemon, req: &Request) -> bool {
     daemon.config.kind.as_deref().unwrap_or("local") == "local"
-        && device::same_machine(req.headers())
-        && device::is_local_peer(req.ip())
+        && security::same_machine(req.headers())
+        && security::is_local_peer(req.ip())
 }
 
 fn view(
@@ -604,7 +604,7 @@ async fn cancel(
 }
 
 fn require_local_desktop_api_key(daemon: &Daemon, req: &Request, engine_key: &str) -> Result<()> {
-    if !local_request(daemon, req) || !device::is_desktop_origin(req.headers()) {
+    if !local_request(daemon, req) || !security::is_desktop_origin(req.headers()) {
         return Err(Error::new(
             StatusCode::FORBIDDEN,
             "forbidden",

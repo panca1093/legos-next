@@ -222,22 +222,6 @@ impl Terminals {
     }
 }
 
-pub fn gate(enabled: bool, allowed: bool) -> Result<()> {
-    match (enabled, allowed) {
-        (false, _) => Err(Error::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "terminal_disabled",
-        )),
-        (_, false) => Err(Error::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "terminal_forbidden",
-        )),
-        _ => Ok(()),
-    }
-}
-
 fn exited() -> Error {
     Error::conflict("The terminal has exited")
 }

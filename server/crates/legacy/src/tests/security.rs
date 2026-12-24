@@ -3,10 +3,10 @@
 use super::*;
 
 async fn clear_limits(env: &Env) {
-    let now = std::time::Instant::now();
-    *env.daemon.pairing_attempts.lock().unwrap() = (now, 0);
-    *env.daemon.local_pairing_attempts.lock().unwrap() = (now, 0);
-    crate::http::pairing::ATTEMPTS.lock().unwrap().clear();
+    let security = security_cases(env).await;
+    security.limits.code.clear();
+    security.limits.local.clear();
+    security.limits.request.clear();
     env.app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
@@ -421,7 +421,10 @@ async fn a_pairing_request_is_announced_answered_and_collected_once() {
     );
     let node = "node".to_owned();
     let created = (node.clone(), "pair_request.created".to_owned(), shown);
-    assert_eq!(events(&env, "pair_request.%").await, [created.clone()]);
+    assert_eq!(
+        events(&env, "pair_request.%").await,
+        std::slice::from_ref(&created)
+    );
 
     let approve = format!("/pair-requests/{id}/approve");
     env.call(Method::POST, &approve, None, 204).await;

@@ -1785,6 +1785,7 @@ dependencies = [
  "application",
  "chrono",
  "domain",
+ "getrandom 0.4.3",
  "laravel-rust",
  "libsqlite3-sys",
  "ort",

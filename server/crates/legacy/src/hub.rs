@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::{Extension, extract::Request, middleware::Next, response::Response as AxumResponse};
+use domain::security::STREAM;
+use infrastructure::security::is_paired;
 use laravel::context::Context;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
@@ -11,11 +13,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::{
-    Daemon,
-    http::{self, device},
-    store,
-};
+use crate::{Daemon, http, security, store};
 
 pub async fn emit(
     tx: &mut SqliteConnection,
@@ -85,7 +83,7 @@ pub async fn upgrade(
     Extension(ticket): Extension<TicketQuery>,
     up: WebSocketUpgrade,
 ) -> http::Result<Response> {
-    let (device, _) = device::consume_ticket(&ticket.0, "stream").await?;
+    let device = security::use_ticket(&ticket.0, STREAM).await?.id;
     let context = Context::current().ok_or_else(http::Error::internal)?;
     let daemon = Arc::from(daemon);
     Ok(Response::from_http(
@@ -142,16 +140,6 @@ async fn error(socket: &mut WebSocket, detail: &str) -> bool {
         json!({"op":"error","code":"validation_failed","detail":detail}),
     )
     .await
-}
-
-async fn live_device(id: &str) -> http::Result<bool> {
-    let mut db = store::connection().await?;
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)",
-    )
-    .bind(id)
-    .fetch_one(&mut *db)
-    .await?)
 }
 
 type EventRow = (i64, String, String, String);
@@ -242,7 +230,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
         tokio::select! {
             _ = changed.changed() => {}
             _ = timer.tick() => {
-                if !live_device(&device).await.unwrap_or(false) {
+                if !is_paired(&device).await.unwrap_or(false) {
                     close(&mut socket,4003,"device revoked").await;
                     return;
                 }

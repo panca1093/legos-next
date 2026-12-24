@@ -249,15 +249,13 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::ops::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::security::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
                         changed,
-                        pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
-                        local_pairing_attempts: std::sync::Mutex::new((
-                            std::time::Instant::now(),
-                            0,
-                        )),
                         turns: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),
@@ -321,10 +319,10 @@ sys.exit(proc.wait())
             let pair_code: String = app
                 .scope(async || {
                     let mut db = store::connection().await.expect("db");
-                    let val = crate::http::device::new_pair_code(&mut db, port)
+                    let val = crate::security::new_pair_code(&mut db, port)
                         .await
                         .expect("pair code");
-                    val["code"].as_str().unwrap().to_owned()
+                    val.code
                 })
                 .await;
             let client = reqwest::Client::new();
@@ -3660,6 +3658,12 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
 }
 
 // ---------- F7: Org chart and A2A packets ----------
+
+async fn security_cases(
+    env: &Env,
+) -> Inject<application::security::Security<crate::security::Legacy>> {
+    env.app.resolve().await
+}
 
 async fn wait_for<F, Fut>(mut check: F, label: &str)
 where

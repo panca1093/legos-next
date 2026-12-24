@@ -26,6 +26,11 @@ pub trait Moment: Send {
     fn now(&self) -> String;
 }
 
+/// Bytes that nobody can guess.
+pub trait Random: Send + Sync {
+    fn fill(&self, bytes: &mut [u8]) -> Result<()>;
+}
+
 /// Tells live clients that there are new events.
 pub trait Changes: Send + Sync {
     fn notify(&self);

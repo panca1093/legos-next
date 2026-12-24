@@ -985,7 +985,7 @@ async fn compose_prompt(
         static_preamble.push_str(domain::memory::REFLECTION);
         "none"
     };
-    let preamble_hash = crate::http::device::hash(&static_preamble);
+    let preamble_hash = crate::security::hash(&static_preamble);
 
     let mut prompt = String::new();
     if last_preamble_hash != Some(preamble_hash.as_str()) {

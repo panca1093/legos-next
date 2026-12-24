@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use laravel::db::sqlx;
+use laravel::db::sqlx::Connection;
 
-use crate::{acp, http::device, store};
+use crate::{acp, security, store};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -299,7 +299,7 @@ pub fn trusted_hosts(config: &Config, ip: IpAddr) -> Vec<String> {
 }
 
 pub fn origin_ok(config: &Config, ip: IpAddr, origin: &str) -> bool {
-    if device::origin_allowed(origin) {
+    if security::origin_allowed(origin) {
         return true;
     }
     let Ok(url) = url::Url::parse(origin) else {
@@ -439,7 +439,8 @@ pub async fn sync_terminal_config(daemon: std::sync::Arc<crate::Daemon>) {
                 .and_then(|text| toml::from_str::<Config>(&text).ok())
                 .map_or(config.terminal.enabled, |latest| latest.terminal.enabled);
             if enabled != settings.terminal.enabled {
-                let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+                let _ = crate::http::node::apply_terminal_setting(&daemon, &mut settings, enabled)
+                    .await;
             }
         }
     }
@@ -513,13 +514,10 @@ pub fn health_dir(config: &Config) -> Result<()> {
 
 pub async fn pair(config: &Config, ip: IpAddr) -> Result<()> {
     let mut db = store::connection().await?;
-    let result = device::new_pair_code(&mut db, config.port).await?;
-    let payload = store::field(&result, "qr_payload").replacen("127.0.0.1", &ip.to_string(), 1);
+    let code = security::new_pair_code(&mut db, config.port).await?;
+    let payload = code.qr_payload.replacen("127.0.0.1", &ip.to_string(), 1);
     let qr = qrcode::QrCode::new(payload.as_bytes())?;
-    println!(
-        "Pairing code (10 minutes): {}",
-        result["code"].as_str().unwrap_or_default()
-    );
+    println!("Pairing code (10 minutes): {}", code.code);
     println!(
         "{}",
         qr.render::<qrcode::render::unicode::Dense1x2>().build()
@@ -529,20 +527,11 @@ pub async fn pair(config: &Config, ip: IpAddr) -> Result<()> {
 
 pub async fn revoke(id: &str) -> Result<()> {
     let mut db = store::connection().await?;
-    let changed =
-        sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-            .bind(store::now())
-            .bind(id)
-            .execute(&mut *db)
-            .await?
-            .rows_affected();
-    if changed == 0 {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    if !security::forget(&mut tx, id).await? {
         bail!("device {id} not found or already revoked");
     }
-    sqlx::query("DELETE FROM stream_tickets WHERE device_id = ?")
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
+    tx.commit().await?;
     println!(
         "Revoked device {id}. A running daemon refuses it on its next request; open terminals stay until restart."
     );

@@ -30,6 +30,7 @@ mod ops;
 mod permission;
 mod routines;
 mod runs;
+mod security;
 mod service;
 mod skills;
 mod store;
@@ -55,8 +56,6 @@ struct Daemon {
     config: node::Config,
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
-    pairing_attempts: Mutex<(std::time::Instant, u8)>,
-    local_pairing_attempts: Mutex<(std::time::Instant, u8)>,
     turns: turn::Turns,
     peers: turn::Peers,
     mcp: Mutex<HashMap<String, mcp::Scope>>,
@@ -103,8 +102,8 @@ impl Daemon {
 }
 fn api(route: &mut Router) {
     // No device token: each gives nothing away, or checks a proof of its own.
-    http::device::public_routes(route);
-    http::pairing::public_routes(route);
+    http::node::public_routes(route);
+    security::public_routes(route);
     term::public_routes(route);
     route.get("/stream", hub::upgrade);
     // Everything else needs a login, so a new route belongs in `private`.
@@ -112,8 +111,8 @@ fn api(route: &mut Router) {
 }
 
 fn private(route: &mut Router) {
-    http::device::routes(route);
-    http::pairing::routes(route);
+    http::node::routes(route);
+    security::routes(route);
     http::workspace::routes(route);
     http::session::routes(route);
     http::worktree::routes(route);
@@ -225,12 +224,11 @@ pub async fn run() -> anyhow::Result<()> {
             let changed = watch::channel(()).0;
             app.instance(memory::cases(embedder.clone(), changed.clone()));
             app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
                 changed,
-                pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
-                local_pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
                 turns: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),

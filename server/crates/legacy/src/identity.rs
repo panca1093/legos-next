@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
-    http::{Error, Result, device::hash},
+    http::{Error, Result},
     hub,
+    security::hash,
     store::{self, field},
 };
 

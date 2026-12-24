@@ -14,6 +14,8 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::Engine => (StatusCode::BAD_GATEWAY, "engine_error"),
         Kind::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         Kind::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        Kind::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+        Kind::InvalidTicket => (StatusCode::UNAUTHORIZED, "invalid_ticket"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }
