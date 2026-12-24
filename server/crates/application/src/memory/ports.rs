@@ -17,6 +17,8 @@ pub trait Notes: Send {
     fn add(&mut self, draft: Draft) -> impl Future<Output = Result<Note>> + Send;
     /// Writes the note over what is stored, keeps fields it does not know and raises the version.
     fn save(&mut self, note: &Note) -> impl Future<Output = Result<()>> + Send;
+    /// The scope key of a note, without reading the rest of it.
+    fn scope_of(&mut self, id: &str) -> impl Future<Output = Result<String>> + Send;
     fn delete(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
     fn find(&mut self, filter: &Filter) -> impl Future<Output = Result<Vec<Note>>> + Send;
     fn pending_of_goal(&mut self, goal: &str) -> impl Future<Output = Result<Vec<Note>>> + Send;
@@ -47,6 +49,9 @@ pub trait Neighbours: Send {
     fn agent_memory_on(&mut self, agent: &str) -> impl Future<Output = bool> + Send;
     fn require_agent(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
     fn require_archived_agent(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Also an archived one.
+    fn require_any_space(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
+    /// A space that is not archived.
     fn require_space(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
     fn goal_status(&mut self, id: &str) -> impl Future<Output = Result<String>> + Send;
 }

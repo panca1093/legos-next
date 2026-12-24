@@ -24,11 +24,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(Self, &str); 3] = [
-        (Self::Pending, "pending"),
-        (Self::Saved, "saved"),
-        (Self::Discarded, "discarded"),
-    ];
+    pub const ALL: [Self; 3] = [Self::Pending, Self::Saved, Self::Discarded];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -48,11 +44,11 @@ pub enum Review {
 }
 
 impl Review {
-    pub const ALL: [(Self, &str); 4] = [
-        (Self::Pending, "pending"),
-        (Self::Approved, "approved"),
-        (Self::Rejected, "rejected"),
-        (Self::Invalidated, "invalidated"),
+    pub const ALL: [Self; 4] = [
+        Self::Pending,
+        Self::Approved,
+        Self::Rejected,
+        Self::Invalidated,
     ];
 
     pub fn name(self) -> &'static str {
@@ -113,6 +109,15 @@ pub struct Note {
     pub evidence: Option<Evidence>,
     pub review: Option<Review>,
     pub promotion: Option<Promotion>,
+}
+
+/// Where the events of a scope are published.
+pub fn topic(scope_key: &str) -> &str {
+    if scope_key.starts_with("space:") {
+        scope_key
+    } else {
+        "node"
+    }
 }
 
 /// What a new note starts from. Only `new` makes one, so it is always within the limits.
@@ -185,13 +190,8 @@ impl Note {
         self.scope_key.split(':').next().unwrap_or_default()
     }
 
-    /// Where its events are published.
     pub fn topic(&self) -> &str {
-        if self.scope_key.starts_with("space:") {
-            &self.scope_key
-        } else {
-            "node"
-        }
+        topic(&self.scope_key)
     }
 
     pub fn awaits_review(&self) -> bool {

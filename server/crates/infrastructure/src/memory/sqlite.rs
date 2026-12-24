@@ -31,6 +31,11 @@ pub trait Host: Activity {
         db: &mut SqliteConnection,
         id: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    fn require_any_space(
+        &self,
+        db: &mut SqliteConnection,
+        id: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
     fn require_space(
         &self,
         db: &mut SqliteConnection,
@@ -59,6 +64,9 @@ where
             .require_archived_agent(&mut self.conn, id)
             .await
     }
+    async fn require_any_space(&mut self, id: &str) -> Result<()> {
+        self.activity.require_any_space(&mut self.conn, id).await
+    }
     async fn require_space(&mut self, id: &str) -> Result<()> {
         self.activity.require_space(&mut self.conn, id).await
     }
@@ -67,8 +75,16 @@ where
     }
 }
 
+// A note a newer version wrote in a way this one cannot read is left out, not an error for all.
 fn notes(rows: Vec<String>) -> Result<Vec<Note>> {
-    rows.iter().map(|data| record::read(data)).collect()
+    Ok(rows
+        .iter()
+        .filter_map(|data| {
+            record::read(data)
+                .inspect_err(|_| eprintln!("memory: an unreadable note was left out"))
+                .ok()
+        })
+        .collect())
 }
 
 async fn row(db: &mut SqliteConnection, id: &str) -> Result<(i64, String, String, i64)> {
@@ -127,6 +143,10 @@ where
             .await
             .map_err(internal)?;
         Ok(())
+    }
+
+    async fn scope_of(&mut self, id: &str) -> Result<String> {
+        Ok(row(self.conn(), id).await?.1)
     }
 
     async fn delete(&mut self, id: &str) -> Result<()> {

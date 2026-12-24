@@ -158,7 +158,7 @@ The old memory tests make the same checks. The tests inside `memory.rs` call the
 What a client can see:
 
 - An answer now holds only the fields of the contract. A field stored by a newer version stays in the database but is not sent.
-- A stored note with a `state` or `review` that this version does not know now makes the list fail. Before, it was passed through.
+- A stored note with a `state` or `review` that this version does not know is left out of lists, search and recall, and reading or changing it by id fails. It can still be deleted. Before, it was passed through.
 
 ### What the owner asked to compare
 

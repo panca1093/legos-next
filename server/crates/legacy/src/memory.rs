@@ -71,6 +71,10 @@ impl Host for ActivityLog {
         store::get(db, "archived_agent", id).await.map_err(failed)?;
         Ok(())
     }
+    async fn require_any_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
+        store::get(db, "space", id).await.map_err(failed)?;
+        Ok(())
+    }
     async fn require_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
         http::workspace::get_space(db, id).await.map_err(failed)?;
         Ok(())
@@ -161,13 +165,10 @@ pub async fn insert(tx: &mut SqliteConnection, draft: Draft) -> Result<Note> {
 
 /// Removes a note in a transaction of the old code.
 pub async fn remove(tx: &mut SqliteConnection, id: &str) -> Result<()> {
-    use application::memory::ports::Notes;
-    let mut session = Session::within(tx, ActivityLog);
-    let (note, _) = session.get(id).await?;
-    application::memory::remove(&mut session, &note).await
+    application::memory::remove(&mut Session::within(tx, ActivityLog), id).await
 }
 
-fn caller<'a>(scope: &'a mcp::Scope, plan_mode: bool) -> Caller<'a> {
+fn caller<'a>(scope: &'a mcp::Scope, plan_mode: Result<bool>) -> Caller<'a> {
     Caller {
         agent: &scope.agent,
         chat_id: scope.chat.id(),
@@ -183,7 +184,7 @@ fn caller<'a>(scope: &'a mcp::Scope, plan_mode: bool) -> Caller<'a> {
 }
 
 pub fn source(scope: &mcp::Scope, turn: &Turn) -> domain::memory::Source {
-    caller(scope, false).source(turn)
+    caller(scope, Ok(false)).source(turn)
 }
 
 pub async fn call(
@@ -197,13 +198,14 @@ pub async fn call(
         return None;
     }
     let plan = async {
-        let mut db = store::connection().await?;
-        Ok::<_, http::Error>(crate::access::level(&mut db, &scope.chat).await? == "plan")
+        if name != "memory_save" {
+            return Ok(false);
+        }
+        let mut db = store::connection().await.map_err(failed)?;
+        let level = crate::access::level(&mut db, &scope.chat).await;
+        Ok(level.map_err(failed)? == "plan")
     };
-    let plan = match plan.await {
-        Ok(plan) => plan,
-        Err(error) => return Some(Err(error)),
-    };
+    let plan = plan.await;
     let done = api::memory::call(&of(daemon), &caller(scope, plan), turn, name, args).await?;
     Some(done.map_err(Into::into))
 }

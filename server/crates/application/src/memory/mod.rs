@@ -90,7 +90,7 @@ async fn scope_key(tx: &mut impl Neighbours, scope: &ScopeRef<'_>, read: bool) -
         return Err(invalid("scope_id is required for space and agent"));
     }
     if scope == "space" {
-        tx.require_space(id).await?;
+        tx.require_any_space(id).await?;
     } else if let Err(error) = tx.require_agent(id).await {
         // The notes of a removed agent can still be read.
         if !read || error.kind != Kind::NotFound {
@@ -128,13 +128,11 @@ pub async fn insert(tx: &mut (impl Notes + Events<Event>), draft: Draft) -> Resu
 }
 
 /// Removes a note and tells clients, in the caller's transaction.
-pub async fn remove(tx: &mut (impl Notes + Events<Event>), note: &Note) -> Result<()> {
-    tx.delete(&note.id).await?;
-    tx.publish(&Event::Removed {
-        topic: note.topic().into(),
-        note_id: note.id.clone(),
-    })
-    .await
+pub async fn remove(tx: &mut (impl Notes + Events<Event>), id: &str) -> Result<()> {
+    let topic = memory::topic(&tx.scope_of(id).await?).into();
+    tx.delete(id).await?;
+    let note_id = id.into();
+    tx.publish(&Event::Removed { topic, note_id }).await
 }
 
 /// Ends a goal's pending notes in the caller's transaction; returns their ids.
@@ -150,7 +148,7 @@ pub async fn settle_in(
             Settled::Save => "memory.saved",
             Settled::Discard => "memory.deleted",
             Settled::Remove => {
-                remove(tx, &note).await?;
+                remove(tx, &note.id).await?;
                 continue;
             }
             Settled::Keep => continue,
@@ -235,7 +233,8 @@ pub struct Caller<'a> {
     pub space: &'a str,
     pub goal_id: Option<&'a str>,
     pub source_id: Option<&'a str>,
-    pub plan_mode: bool,
+    /// Read only for a save; an error is reported there.
+    pub plan_mode: Result<bool>,
 }
 
 impl Caller<'_> {
@@ -439,8 +438,7 @@ impl<A: Adapters> Memory<A> {
 
     pub async fn delete(&self, id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        let (note, _) = tx.get(id).await?;
-        remove(&mut tx, &note).await?;
+        remove(&mut tx, id).await?;
         tx.commit().await?;
         self.changes.notify();
         Ok(())
@@ -579,7 +577,7 @@ impl<A: Adapters> Memory<A> {
         if !self.db.read().await?.agent_memory_on(caller.agent).await {
             return Err(Self::off());
         }
-        if caller.plan_mode {
+        if caller.plan_mode.clone()? {
             return Err(Error::new(
                 Kind::Forbidden,
                 "Memory writes are unavailable in Plan mode",

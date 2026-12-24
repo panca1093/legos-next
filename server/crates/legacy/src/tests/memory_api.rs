@@ -263,12 +263,7 @@ async fn every_kind_of_stored_note_is_read_and_written_back_unchanged() {
                 fields.remove(key);
             }
         }
-        let mut answer = env.call(Method::GET, &path, None, 200).await;
-        // TODO: uncertain — an unknown field is answered today but is not in the contract
-        answer
-            .as_object_mut()
-            .unwrap()
-            .remove("from_a_newer_version");
+        let answer = env.call(Method::GET, &path, None, 200).await;
         fields.remove("from_a_newer_version");
         assert_eq!(answer, shown, "{id}");
         if note["review"] != "pending" {
@@ -291,4 +286,36 @@ async fn every_kind_of_stored_note_is_read_and_written_back_unchanged() {
         env.call(Method::DELETE, &format!("/memory/{id}"), None, 204)
             .await;
     }
+}
+
+#[tokio::test]
+async fn an_unreadable_note_is_left_out_of_the_list_and_can_be_deleted() {
+    let env = server().await;
+    let note = json!({"id":"mem_newer","scope":"user","scope_key":"user","title":"newer","body":"",
+        "state":"saved","review":"superseded"});
+    seed(&env, &note).await;
+    let items = env.call(Method::GET, "/memory?scope=user", None, 200).await["items"].clone();
+    assert!(!items.to_string().contains("mem_newer"));
+    env.call(Method::DELETE, "/memory/mem_newer", None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn an_archived_space_keeps_its_notes_readable_and_writable() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Old space"})),
+            201,
+        )
+        .await;
+    let id = space["id"].as_str().unwrap();
+    env.call(Method::DELETE, &format!("/spaces/{id}"), None, 204)
+        .await;
+    let note = json!({"scope":"space","scope_id":id,"title":"kept","body":"text"});
+    env.call(Method::POST, "/memory", Some(note), 201).await;
+    let path = format!("/memory?scope=space&scope_id={id}");
+    env.call(Method::GET, &path, None, 200).await;
 }

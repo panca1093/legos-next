@@ -65,10 +65,10 @@ struct EvidenceRecord {
     reference: String,
 }
 
-fn named<T: Copy>(all: &[(T, &str)], name: &str) -> Result<T> {
+fn named<T: Copy>(all: &[T], name_of: fn(T) -> &'static str, name: &str) -> Result<T> {
     all.iter()
-        .find(|(_, known)| *known == name)
-        .map(|(value, _)| *value)
+        .copied()
+        .find(|value| name_of(*value) == name)
         .ok_or_else(Error::internal)
 }
 
@@ -84,7 +84,7 @@ impl TryFrom<NoteRecord> for Note {
             pinned: r.pinned,
             uses: r.uses,
             saved_by: r.saved_by,
-            state: named(&State::ALL, &r.state)?,
+            state: named(&State::ALL, State::name, &r.state)?,
             created_at: r.created_at,
             goal_id: r.goal_id,
             source: r.source.map(|s| Source {
@@ -100,7 +100,7 @@ impl TryFrom<NoteRecord> for Note {
             }),
             review: r
                 .review
-                .map(|review| named(&Review::ALL, &review))
+                .map(|review| named(&Review::ALL, Review::name, &review))
                 .transpose()?,
             promotion: r.promoted_at.map(|at| Promotion {
                 from: r.promoted_from.unwrap_or_default(),
