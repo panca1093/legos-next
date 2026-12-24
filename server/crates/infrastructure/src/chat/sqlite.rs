@@ -4,15 +4,17 @@ use std::future::Future;
 use std::ops::DerefMut;
 
 use application::chat::ports::{Neighbours, Records};
-use domain::chat::{ChatInfo, ChatKind, Event, Permission, Rule, StoredRule};
+use domain::chat::{ChatInfo, ChatKind, Event, Permission, Rule, RunFilter, StoredRule};
 use domain::ops::Level;
 use domain::{Error, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
 
 use super::record::{PermissionRecord, RuleRecord};
+use super::runs::run_view;
 use crate::db::{Session, all, internal, new_id, one, put, remove, time};
 use crate::events::Stored;
+use crate::ops::run_at;
 
 /// Chats, goals and engines of agents, in code that has not moved.
 pub trait Host: Send + Sync {
@@ -47,6 +49,10 @@ pub trait Host: Send + Sync {
     ) -> impl Future<Output = Result<()>> + Send;
 }
 
+fn view(row: &str) -> Result<String> {
+    Ok(run_view(parse(row)?).to_string())
+}
+
 fn parse<T: serde::de::DeserializeOwned>(data: &str) -> Result<T> {
     serde_json::from_str(data).map_err(internal)
 }
@@ -56,6 +62,32 @@ where
     C: DerefMut<Target = SqliteConnection> + Send,
     A: Send,
 {
+    async fn runs(&mut self, filter: &RunFilter) -> Result<Vec<String>> {
+        let rows: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT data FROM entities WHERE kind='run' AND (?1 IS NULL OR json_extract(data,'$.space_id')=?1)
+             AND (?2 IS NULL OR json_extract(data,'$.agent_id')=?2) AND (?3 IS NULL OR json_extract(data,'$.issue_id')=?3)
+             AND (?4 IS NULL OR json_extract(data,'$.session_id')=?4)
+             AND (?5 IS NULL OR ",run_at!()," >= ?5) AND (?6 IS NULL OR ",run_at!()," < ?6)
+             ORDER BY ",run_at!()," DESC,id DESC LIMIT ?7"
+        ))
+        .bind(&filter.space_id)
+        .bind(&filter.agent_id)
+        .bind(&filter.issue_id)
+        .bind(&filter.session_id)
+        .bind(&filter.from)
+        .bind(&filter.until)
+        .bind(filter.limit)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        rows.iter().map(|row| view(row)).collect()
+    }
+
+    async fn run(&mut self, id: &str) -> Result<String> {
+        let (row, _) = one(self.conn(), "run", id).await?;
+        view(&row)
+    }
+
     fn new_permission_id(&self) -> String {
         new_id("prm")
     }

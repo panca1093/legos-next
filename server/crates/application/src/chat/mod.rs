@@ -2,7 +2,7 @@
 
 use domain::chat::{
     ANSWER_SECONDS, Access, ChatInfo, ChatKind, Choice, Decision, Event, ExternalFilter,
-    ExternalSession, Permission, Rule, StoredRule, Tool, choice, decide, typed_answer,
+    ExternalSession, Permission, Rule, RunFilter, StoredRule, Tool, choice, decide, typed_answer,
 };
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
@@ -299,6 +299,18 @@ impl<A: Adapters> Chats<A> {
         tx.commit().await?;
         self.node.notify();
         Ok(())
+    }
+
+    pub async fn runs(&self, filter: &RunFilter) -> Result<(Vec<String>, i64)> {
+        let mut tx = self.db.read().await?;
+        let rows = tx.runs(filter).await?;
+        Ok((rows, tx.head().await?))
+    }
+
+    pub async fn run(&self, id: &str) -> Result<(String, i64)> {
+        let mut tx = self.db.read().await?;
+        let row = tx.run(id).await?;
+        Ok((row, tx.head().await?))
     }
 
     pub async fn rules(&self) -> Result<(Vec<StoredRule>, i64)> {

@@ -3,7 +3,7 @@
 use application::chat::Chats;
 use application::chat::ports::Adapters;
 use axum::http::StatusCode;
-use domain::chat::{Access, ChatKind, ExternalFilter, Permission, parse_level};
+use domain::chat::{Access, ChatKind, ExternalFilter, Permission, RunFilter, parse_level};
 use domain::{Error, Kind};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Params, Request, Router};
@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::http::{body, json_response, page, query, required, snapshot};
+use crate::http::{body, json_response, page, query, required, snapshot, timestamp};
 use crate::security::device;
 
 type Answer = std::result::Result<Response, ApiError>;
@@ -22,6 +22,8 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/agents/{id}/chat/access", set_agent_access::<A>);
     route.get("/sessions/{id}/access", session_access::<A>);
     route.post("/sessions/{id}/access", set_session_access::<A>);
+    route.get("/runs", runs::<A>);
+    route.get("/runs/{id}", run::<A>);
     route.get("/permissions", permissions::<A>);
     route.post("/permissions/{id}/answer", answer::<A>);
     route.get("/permission-rules", rules::<A>);
@@ -138,6 +140,38 @@ async fn set_session_access<A: Adapters>(
     req: Request,
 ) -> Answer {
     write_access(&chats, ChatKind::Session, &id, &req).await
+}
+
+fn stored(row: &str) -> domain::Result<Value> {
+    serde_json::from_str(row).map_err(|_| Error::internal())
+}
+
+async fn runs<A: Adapters>(chats: Inject<Chats<A>>, req: Request) -> Answer {
+    let (_, limit, _) = page(&req)?;
+    let filter = RunFilter {
+        space_id: query(&req, "space_id"),
+        agent_id: query(&req, "agent_id"),
+        issue_id: query(&req, "issue_id"),
+        session_id: query(&req, "session_id"),
+        from: timestamp(&req, "from")?,
+        until: timestamp(&req, "until")?,
+        limit,
+    };
+    let (rows, head) = chats.runs(&filter).await?;
+    let rows = rows
+        .iter()
+        .map(|row| stored(row))
+        .collect::<domain::Result<Vec<_>>>()?;
+    Ok(snapshot(list(rows), head, None))
+}
+
+async fn run<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (row, head) = chats.run(&id).await?;
+    Ok(snapshot(stored(&row)?, head, None))
 }
 
 async fn permissions<A: Adapters>(chats: Inject<Chats<A>>, req: Request) -> Answer {

@@ -5,6 +5,7 @@ pub mod external;
 pub mod files;
 pub mod permissions;
 mod record;
+pub mod runs;
 mod sqlite;
 pub mod worktrees;
 

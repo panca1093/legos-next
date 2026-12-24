@@ -129,7 +129,6 @@ fn private(route: &mut Router) {
     skills::routes(route);
     routines::routes(route);
     ops::routes(route);
-    runs::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
     engines::routes(route);

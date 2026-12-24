@@ -125,7 +125,3 @@ pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
 pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
     Ok(api::http::page(req)?)
 }
-
-pub fn timestamp(req: &Request, key: &str) -> Result<Option<String>> {
-    Ok(api::http::timestamp(req, key)?)
-}

@@ -315,6 +315,41 @@ pub enum Event {
     },
 }
 
+/// Which runs to list.
+#[derive(Debug, Default)]
+pub struct RunFilter {
+    pub space_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub issue_id: Option<String>,
+    pub session_id: Option<String>,
+    pub from: Option<String>,
+    pub until: Option<String>,
+    pub limit: i64,
+}
+
+/// Tokens of a run, as clients read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
+}
+
+impl Usage {
+    /// An engine that names no total has the sum of what it names.
+    pub fn new(input: Option<i64>, output: Option<i64>, total: Option<i64>) -> Self {
+        let total = total.or_else(|| {
+            (input.is_some() || output.is_some())
+                .then(|| input.unwrap_or(0).saturating_add(output.unwrap_or(0)))
+        });
+        Self {
+            input_tokens: input,
+            output_tokens: output,
+            total_tokens: total,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +419,19 @@ mod tests {
             decide(&chat, true, &edit, Level::FullAccess, true),
             Decision::Reject
         );
+    }
+
+    #[test]
+    fn a_total_is_made_from_the_parts_when_it_is_missing() {
+        let cases = [
+            ((Some(3), Some(4), None), Some(7)),
+            ((Some(3), None, None), Some(3)),
+            ((Some(3), Some(4), Some(9)), Some(9)),
+            ((None, None, None), None),
+        ];
+        for ((input, output, total), want) in cases {
+            assert_eq!(Usage::new(input, output, total).total_tokens, want);
+        }
     }
 
     #[test]

@@ -4,7 +4,8 @@ use std::future::Future;
 
 use domain::Result;
 use domain::chat::{
-    ChatInfo, ChatKind, Event, ExternalFilter, ExternalSession, Permission, Rule, StoredRule,
+    ChatInfo, ChatKind, Event, ExternalFilter, ExternalSession, Permission, Rule, RunFilter,
+    StoredRule,
 };
 use domain::ops::Level;
 
@@ -24,6 +25,10 @@ pub trait Transcripts: Send + Sync {
 
 /// Records of chats inside one transaction.
 pub trait Records: Send {
+    /// Newest first, each as clients get it (JSON).
+    fn runs(&mut self, filter: &RunFilter) -> impl Future<Output = Result<Vec<String>>> + Send;
+    fn run(&mut self, id: &str) -> impl Future<Output = Result<String>> + Send;
+
     fn new_permission_id(&self) -> String;
     /// The stored form of the time this many seconds from now.
     fn later(&self, seconds: i64) -> String;

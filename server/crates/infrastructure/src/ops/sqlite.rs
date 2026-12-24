@@ -77,6 +77,7 @@ macro_rules! run_at {
         "coalesce(json_extract(data,'$.created_at'),json_extract(data,'$.started_at'))"
     };
 }
+pub(crate) use run_at;
 macro_rules! run_tokens {
     () => {
         "coalesce(json_extract(data,'$.usage.total_tokens'),json_extract(data,'$.usage.totalTokens'),\
