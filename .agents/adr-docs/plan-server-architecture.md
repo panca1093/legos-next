@@ -2,7 +2,7 @@
 
 Status: planned, starts after PR #74 and its follow-up · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: none yet
 
-**How we build it:** with the `ponytail` skill. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
+**How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
 ## Tried first
 

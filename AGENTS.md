@@ -24,10 +24,10 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 ## How to work
 
 - **Every change follows `.agents/refs/development-workflow.md`,** run with the `zone-dev` skill: understand, prove with red tests, build, review.
-- **One feature row = one branch = one PR.** Branch `<agent>/<feature-id>-<slug>`, e.g. `codex/f1-goals-pr`.
+- **One phase of a plan = one branch = one PR.** Branch `<agent>/<slug>`, e.g. `codex/auto-memory-capture`.
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
-- The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
+- The PR body has: the feature and phase, what you built, the plan's checks with their real output (pass or fail), and screenshots for UI.
 - **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
 - Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and your row in `docs/v0.3.0/plan.md` §1 until that file is split. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.

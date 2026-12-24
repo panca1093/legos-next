@@ -25,9 +25,9 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 
 ### Devices
 
-The owner's list shows five entries named "Legos Studio on Mac". One is this app. The other four came from approved pairing requests on 18 and 22 December.
+The list can show several entries named "Legos Studio on Mac". One is the app, the others come from approved pairing requests.
 
-- **Why they pile up:** a browser keeps its pairing only for that tab, so a new tab must pair again and becomes a new "device". Whether all four were browser tabs cannot be seen from the data.
+- **Why they pile up:** a browser keeps its pairing only for that tab, so a new tab must pair again and becomes a new "device". Whether each one was a browser tab cannot be seen from the data.
 - **Why they look the same:** the name is always "Legos Studio on Mac", also for a browser.
 - **Why old ones are not visible:** "last seen" is written once, when pairing, and never updated.
 

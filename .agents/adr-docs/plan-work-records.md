@@ -1,6 +1,6 @@
 # Plan: Work records
 
-Status: part 1 done, wiki started with the standards, parts 2 and 3 after PR #74 and PR #77 · Started 2026-12-23 · PRs: none yet
+Status: part 1 done, wiki started with the standards, parts 2 and 3 can start now that PR #74 and PR #77 are merged · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1)
 
 ## Decisions
 

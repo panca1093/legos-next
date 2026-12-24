@@ -4,14 +4,14 @@ Status: agreed direction, not started · Started 2026-12-23 · Plan: [plan-auto-
 
 ## Problem
 
-Checked on 2026-12-23 against the owner's local Studio data (counts only) and the code.
+Checked on 2026-12-23 against real local use and the code.
 
 | Part | State |
 |---|---|
 | Storage, search, sharing rules | **Works.** All 11 memory tests pass |
-| Search model on this machine | **Works.** All 41 replies since 21 Dec report search as available |
-| Agents saving a lesson | **Never happened.** 55 runs, 0 calls to `memory_save`, 0 notes |
-| Recall | **Nothing to recall.** 0 notes were ever added to a prompt |
+| Search model on this machine | **Works.** Every recent reply reports search as available |
+| Agents saving a lesson | **Never happened.** No run ever called `memory_save`, and there are no notes |
+| Recall | **Nothing to recall.** No note was ever added to a prompt |
 | "Auto-save space memory" in Settings | **Does nothing.** The value is stored and no daemon code reads it |
 
 **Why nothing is saved.** Saving depends entirely on the agent choosing to do it, and the push is weak:
@@ -56,7 +56,7 @@ It uses the engine login the owner already has, so no new API key.
 
 Capture also runs when a goal ends, and after every 20 owner messages in a chat that never goes quiet. A new message resets the clock. Captures missed while the server was off run at the next start.
 
-Why 30 minutes: measured on the owner's own chats, 56 messages would give 22 captures after 10 minutes, 13 after 30 and 12 after 60. Waiting longer than 30 saves almost nothing. The largest chat had about 25,000 characters of text, so each call is small.
+Why 30 minutes: tried on real chats, waiting 30 minutes instead of 10 needs about 40% fewer captures, and waiting longer saves almost nothing. The text of a chat is small, so each call is small.
 
 **What happens then:**
 

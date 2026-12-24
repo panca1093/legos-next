@@ -6736,9 +6736,12 @@ async fn g1_6_queue_coalesces_two_messages_into_one_followup_turn() {
 async fn g1_6_cancel_queued_message_prevents_dispatch() {
     let env = server().await;
     let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    // The first turn stays open until the withdrawal is done, however slow this machine is.
+    let gate = tempfile::tempdir().unwrap();
+    let withdrawn = gate.path().join("withdrawn");
     let _script = set_fake_script(json!({
         "Kai": [
-            [{"sleep_ms": 400}, {"text": "only first turn"}],
+            [{"wait_for": withdrawn}, {"text": "only first turn"}],
             [{"text": "should not run"}]
         ]
     }));
@@ -6783,6 +6786,7 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
         )
         .await;
     assert_eq!(st, 404);
+    fs::write(&withdrawn, "").unwrap();
 
     wait_for_session_text(&env, &session_id, "only first turn").await;
     wait_for(

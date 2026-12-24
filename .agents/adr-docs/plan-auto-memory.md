@@ -2,7 +2,7 @@
 
 Status: planned, right after the memory area has moved · Spec: [spec-auto-memory.md](spec-auto-memory.md) · PRs: none yet
 
-Needs: phases 1 to 3 of [plan-server-architecture.md](plan-server-architecture.md). Build with the `ponytail` skill.
+Needs: phases 1 to 3 of [plan-server-architecture.md](plan-server-architecture.md). Build with the `ponytail` skill, as the owner asked for the refactor.
 
 ## Phase 1: Saving that works
 
@@ -74,7 +74,7 @@ An insight is never trusted more than its weakest note. An insight for a shared 
 |---|---|
 | Useless notes pile up | "Nothing" is a normal answer; the gate measures quality |
 | Cost | One small call per quiet period, visible and inside the budget |
-| 30 minutes is the wrong wait | It comes from only 5 chats. Measure again in the 2 weeks of the gate |
+| 30 minutes is the wrong wait | It comes from only a few chats. Measure again in the 2 weeks of the gate |
 | Private text goes to a model | It goes only to the engine that already had the chat; secrets are removed first |
 
 If MemoryOS code is copied, such as its secret filter, keep its Apache-2.0 notice.

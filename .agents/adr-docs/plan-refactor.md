@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: planning · Started 2026-12-23 · **Nothing is built yet. The start waits for [PR #74](https://github.com/panca1093/legos-next/pull/74) and its follow-up phase.**
+Status: planning · Started 2026-12-23 · **Row 0 is done, rows 1 and 2 have started. Nothing of the server refactor is built yet.**
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -10,7 +10,7 @@ Status: planning · Started 2026-12-23 · **Nothing is built yet. The start wait
 
 | # | Work | Plan | Needs | Kind |
 |---|---|---|---|---|
-| 0 | PR #74 and its follow-up phase | In that PR | | Running |
+| 0 | [PR #74](https://github.com/panca1093/legos-next/pull/74) and [PR #77](https://github.com/panca1093/legos-next/pull/77) | In those PRs | | Merged 2026-12-24 |
 | 1 | Finish the document move | [plan-work-records.md](plan-work-records.md) | 0 | Docs |
 | 2 | Safety net, CI and clean-up | [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) | 0 | Refactor |
 | 3 | Updates that show up and reopen | [plan-update-reopen.md](plan-update-reopen.md) | 0 | Repair |
@@ -36,7 +36,7 @@ Memory comes first on purpose, so notes start collecting while the rest of the s
 
 ## Rules for every step
 
-- Built with the `ponytail` skill: the smallest change that fully works.
+- Built with the `ponytail` skill, which the owner asked for on 2026-12-23, inside the steps of `zone-dev`: the smallest change that fully works.
 - Refactor, repair and feature never share a PR. File moves and logic changes do not either.
 - Every step can be the last one: the app stays releasable.
 - The result of each check goes into the plan file of that feature.
@@ -51,13 +51,13 @@ Memory comes first on purpose, so notes start collecting while the rest of the s
 | Updates, app and server apart | Agreed 2026-12-23 |
 | Tasks is one list of all agent work | Decided 2026-12-23 |
 | Remove `prototype/` once demo mode covers it | **Open.** Recommended: yes |
-| Stop macOS tests on PRs | **Open.** Recommended: yes, run them at release |
+| macOS tests: on the Mac and at release, not on PRs | Decided 2026-12-24, [spec-ci.md](spec-ci.md) |
 | Port or drop the command palette, metrics view and deliverable view | **Open** |
 | Remove all committed screenshots | **Open.** Recommended: yes |
 | Start the server when the Mac starts | **Open.** Recommended: yes |
 | Agent skills: for this repo, or also for Studio users | **Open.** Recommended: this repo first |
 
-None of the open ones blocks steps 1 to 5, except the macOS tests and screenshots in 1 and 2.
+None of the open ones blocks steps 1 to 5, except the screenshots in 1.
 
 ## What the scan found
 

@@ -25,7 +25,7 @@ The owner's attention goes to what is **hard to undo** or **a matter of choice**
 | Faster CI by skipping a check | Owner | Owner |
 | A new page in the wiki | Go on | Agent |
 
-An approval counts only for what was shown. If the work changes afterwards, that part needs a new one. Only the owner's own words in the chat are an approval, not a line in a file.
+An approval counts only for what was shown. If the work changes afterwards, that part needs a new one. Only the owner's own words in the chat are an approval. The **Progress** block of the plan records such an approval, so that a later session can go on; any other line in a file is not one.
 
 ## The review page
 

@@ -25,7 +25,7 @@ architecture (big ideas only, discussed outside this workflow)
 
 **Yes, if one of these is true:**
 
-- What a user sees or can do changes.
+- What a user sees or can do changes, except a repair back to what a spec already says.
 - There is a new decision, or something differs from the spec or the architecture.
 - The API, the database or a stored format changes.
 - It touches login, tokens or what an agent may do.

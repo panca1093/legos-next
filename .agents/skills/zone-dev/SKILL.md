@@ -29,7 +29,7 @@ The plan carries this block. Update it at the end of every step:
 
 - Way: owner review | direct, because <condition>
 - [x] 1 Understand
-- [x] 2 Prove: red at <commit>, approved by the owner on <date>
+- [x] 2 Prove: red in "<commit title>", approved by the owner on <date>
 - [ ] 3 Build: PR <link>
 - [ ] 4 Review: results and merge are in the PR
 ```
