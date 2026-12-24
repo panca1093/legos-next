@@ -4,7 +4,8 @@ use std::future::Future;
 
 use domain::Result;
 use domain::connections::Owned;
-use domain::connections::servers::{Server, View};
+use domain::connections::servers::{Authority, Server, View};
+use domain::connections::sign_in::{Client, Reply, Tokens};
 
 use super::Apps;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
@@ -107,6 +108,69 @@ pub trait Composio: Send + Sync {
     ) -> impl Future<Output = Result<Apps>> + Send;
     /// The page on which one app is connected.
     fn link(&self, slug: &str) -> impl Future<Output = Result<String>> + Send;
+}
+
+/// Why the sign-in of a server could not start.
+pub enum Fail {
+    Unreachable(String),
+    Unsupported(String),
+}
+
+/// What a sign-in server says about itself.
+pub struct Found {
+    pub authority: Authority,
+    pub registration_endpoint: Option<String>,
+}
+
+/// The sign-in server, and what it takes to talk to it safely.
+pub trait SignInServer: Send + Sync {
+    fn discover(
+        &self,
+        endpoint: &str,
+    ) -> impl Future<Output = Result<std::result::Result<Found, Fail>>> + Send;
+    fn register(
+        &self,
+        found: &Found,
+        redirect: &str,
+    ) -> impl Future<Output = Result<std::result::Result<Client, Fail>>> + Send;
+    /// The error is the code of the server, `network` or `server_error`.
+    fn token(
+        &self,
+        endpoint: &str,
+        form: &[(&'static str, String)],
+    ) -> impl Future<Output = std::result::Result<Reply, String>> + Send;
+    fn revoke(
+        &self,
+        endpoint: &str,
+        form: &[(&'static str, String)],
+    ) -> impl Future<Output = ()> + Send;
+    fn authorization_url(
+        &self,
+        authority: &Authority,
+        client_id: &str,
+        redirect: &str,
+        state: &str,
+        verifier: &str,
+    ) -> Result<String>;
+    fn random(&self, bytes: usize) -> Result<String>;
+    fn digest(&self, value: &str) -> String;
+    fn seal_client(&self, id: &str, client: &Client) -> Result<String>;
+    fn open_client(&self, id: &str, sealed: &str) -> Option<Client>;
+    fn seal_tokens(&self, id: &str, tokens: &Tokens) -> Result<String>;
+    fn open_tokens(&self, id: &str, sealed: &str) -> Option<Tokens>;
+    fn seal_verifier(&self, id: &str, verifier: &str) -> Result<String>;
+    fn open_verifier(&self, id: &str, sealed: &str) -> Result<String>;
+    /// Held while one token is renewed, so that two requests do not both do it.
+    fn one_renewal(&self) -> impl Future<Output = impl Send> + Send;
+}
+
+pub trait SignInStore: Moment + Servers + Events<Event> {}
+impl<T: Moment + Servers + Events<Event>> SignInStore for T {}
+
+/// The adapters that a sign-in runs on. It needs no running node, only somebody to tell.
+pub trait SignInAdapters: Send + Sync + 'static {
+    type Db: Database<Tx: SignInStore + Transaction>;
+    type Server: SignInServer;
 }
 
 /// The running node.

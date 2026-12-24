@@ -2,6 +2,7 @@
 
 pub mod composio;
 pub mod harness;
+pub mod oauth;
 pub mod record;
 pub mod secrets;
 pub mod sqlite;

@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use application::connections::ports::{Adapters, Composio, HarnessFiles};
-use application::connections::{Add, Change, Connections, Given, New};
+use application::connections::ports::SignInAdapters;
+use application::connections::ports::{Adapters, Composio, HarnessFiles, Node};
+use application::connections::{Add, Change, Connections, Given, New, SignIns};
+use application::ports::Changes;
 use axum::http::StatusCode;
 use domain::connections::servers::{Allow, ToolPolicy, check_policy};
 use domain::connections::{Harnesses, Scope, bad_scope};
@@ -288,4 +290,134 @@ async fn connect<A: Adapters>(
 ) -> Answer {
     let url = connections.connect_composio_app(&slug).await?;
     Ok(json_response(StatusCode::OK, json!({"url":url})))
+}
+
+/// How long a sign-in waits for the browser.
+const PENDING_SECONDS: i64 = 600;
+
+pub fn sign_in_routes<A: Adapters, S: SignInAdapters>(route: &mut Router) {
+    route.post("/mcp-servers/{id}/sign-in", start::<A, S>);
+    route.delete("/mcp-servers/{id}/sign-in", sign_out::<A, S>);
+    route.post("/mcp-servers/{id}/sign-in/finish", finish::<A, S>);
+}
+
+/// Running engines read the new sign-in, and clients hear of it.
+fn signed<A: Adapters>(connections: &Connections<A>) {
+    connections.node.restart_engines();
+    connections.node.notify();
+}
+
+async fn start<A: Adapters, S: SignInAdapters>(
+    connections: Inject<Connections<A>>,
+    sign_ins: Inject<SignIns<S>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let started = sign_ins.start(&id, &sign_ins.redirect).await?;
+    connections.node.notify();
+    let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(PENDING_SECONDS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    Ok(json_response(
+        StatusCode::OK,
+        json!({"authorization_url":started.authorization_url,"expires_at":expires_at}),
+    ))
+}
+
+async fn finish<A: Adapters, S: SignInAdapters>(
+    connections: Inject<Connections<A>>,
+    sign_ins: Inject<SignIns<S>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let pasted = url::Url::parse(required(&input, "callback_url", 4096)?)
+        .map_err(|_| Error::new(Kind::Validation, "callback_url is not a valid URL"))?;
+    let param = |key: &str| {
+        pasted
+            .query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    let invalid = |detail: &str| ApiError(Error::new(Kind::Validation, detail));
+    let state = param("state").ok_or_else(|| invalid("The pasted URL has no state"))?;
+    if server_of(&state) != Some(id.as_str()) {
+        return Err(invalid("Unknown sign-in state"));
+    }
+    if param("error").is_some() {
+        let _ = sign_ins.take_pending(&id, &state).await;
+        return Err(invalid("The sign-in was declined"));
+    }
+    let code = param("code").ok_or_else(|| invalid("The pasted URL has no code"))?;
+    let (view, head, version) = sign_ins.complete(&id, &state, &code).await?;
+    signed(&connections);
+    Ok(snapshot(json!(view), head, Some(version)))
+}
+
+async fn sign_out<A: Adapters, S: SignInAdapters>(
+    connections: Inject<Connections<A>>,
+    sign_ins: Inject<SignIns<S>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (view, head, version) = sign_ins.sign_out(&id).await?;
+    signed(&connections);
+    Ok(snapshot(json!(view), head, Some(version)))
+}
+
+/// The state names its server before the dot.
+fn server_of(state: &str) -> Option<&str> {
+    state.rsplit_once('.').map(|(id, _)| id)
+}
+
+fn page(status: StatusCode, message: &str) -> Response {
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><title>Legos Studio</title><body style=\"font:16px system-ui;margin:4rem auto;max-width:28rem\"><h1>Legos Studio</h1><p>{message}</p>"
+    );
+    let mut res = (status, html).into_response();
+    for (name, value) in [
+        ("content-type", "text/html; charset=utf-8"),
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        put_header(&mut res, name, value.into());
+    }
+    res
+}
+
+/// Where the browser returns from a sign-in. No login: the one-time state is the proof.
+pub async fn callback<A: Adapters, S: SignInAdapters>(
+    connections: Inject<Connections<A>>,
+    sign_ins: Inject<SignIns<S>>,
+    req: Request,
+) -> Response {
+    let invalid = || page(StatusCode::BAD_REQUEST, "This sign-in link is not valid.");
+    let Some(state) = query(&req, "state") else {
+        return invalid();
+    };
+    let Some(id) = server_of(&state).map(str::to_owned) else {
+        return invalid();
+    };
+    if query(&req, "error").is_some() {
+        let _ = sign_ins.take_pending(&id, &state).await;
+        return page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in was declined. You can close this tab.",
+        );
+    }
+    let Some(code) = query(&req, "code") else {
+        return invalid();
+    };
+    match sign_ins.complete(&id, &state, &code).await {
+        Ok(_) => {
+            signed(&connections);
+            page(
+                StatusCode::OK,
+                "Signed in. You can close this tab and return to Studio.",
+            )
+        }
+        Err(_) => page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in could not be completed. Start it again from Studio.",
+        ),
+    }
 }

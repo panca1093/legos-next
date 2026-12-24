@@ -11,7 +11,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use application::connections::ports::{Adapters, Node, Upstreams};
-use application::connections::{Connections, New};
+use application::connections::{Connections, New, SignIns};
 use domain::connections::Scope as Grants;
 use domain::connections::servers::{Provenance, Server};
 use infrastructure::connections::record::{self, Record};
@@ -95,6 +95,15 @@ pub fn cases(daemon: Arc<Daemon>) -> Connections<Legacy> {
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// Where the browser returns from a sign-in, with the adapters of this node.
+pub async fn callback(
+    connections: Inject<Connections<Legacy>>,
+    sign_ins: Inject<SignIns<crate::mcp_oauth::Legacy>>,
+    req: Request,
+) -> Response {
+    api::connections::callback(connections, sign_ins, req).await
 }
 
 pub fn routes(route: &mut Router) {

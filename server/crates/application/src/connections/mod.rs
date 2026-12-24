@@ -11,8 +11,10 @@ use domain::connections::{Scope, conflict, invalid};
 
 mod catalog;
 pub mod ports;
+mod sign_in;
 
 pub use catalog::Add;
+pub use sign_in::{SignIns, Started};
 
 use ports::{
     Adapters, Event, HarnessFiles, Ledger, Logged, Node, Secrets, Servers as _, Upstreams,

@@ -125,7 +125,7 @@ fn private(route: &mut Router) {
     memory::routes(route);
     permission::routes(route);
     mcp::routes(route);
-    mcp_oauth::routes(route);
+    api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
     harness::routes(route);
     skills::routes(route);
     routines::routes(route);
@@ -224,6 +224,13 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| {
+                let daemon = app.resolve::<Daemon>().await?;
+                Ok(mcp_oauth::cases_of(
+                    daemon.config.data.clone(),
+                    daemon.config.port,
+                ))
+            });
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
@@ -269,7 +276,7 @@ pub async fn run() -> anyhow::Result<()> {
             routing.api(api).api_prefix("/api/v1");
             routing.routes(|route| {
                 route.post("/mcp", mcp::handle);
-                route.get("/oauth/callback", mcp_oauth::callback);
+                route.get("/oauth/callback", mcp::callback);
                 route.post("/mcp/s/{id}", mcp_gateway::handle);
                 route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
             });
