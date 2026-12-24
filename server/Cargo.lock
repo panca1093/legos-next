@@ -1787,6 +1787,7 @@ dependencies = [
  "domain",
  "getrandom 0.4.3",
  "laravel-rust",
+ "libc",
  "libsqlite3-sys",
  "ort",
  "reqwest",

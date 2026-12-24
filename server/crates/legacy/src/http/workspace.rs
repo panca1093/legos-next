@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::http::StatusCode;
+use domain::agents::Name;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, chat, hub, identity, ops,
+    Daemon, acp, agents, chat, hub, ops,
     store::{self, field, items},
 };
 
@@ -21,7 +22,6 @@ pub fn routes(route: &mut Router) {
     route.post("/engines/{id}/test", test_engine);
     route.post("/engines/{id}/prepare", prepare_engine);
     route.post("/engines/{id}/agent", engine_agent);
-    super::identity::routes(route);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
     route.get("/agents/{id}", agent);
@@ -245,7 +245,11 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
         Ok(engine) => probe_result(db, engine).await?["ok"] == true && installed(engine),
         Err(_) => false,
     });
-    data["identity_folder"] = json!(identity::root(&daemon.config.data)?.join(field(&data, "id")));
+    data["identity_folder"] = json!(
+        agents::folders(&daemon.config.data)
+            .root()?
+            .join(field(&data, "id"))
+    );
     let status = daemon.turns.status(field(&data, "id"));
     data["status"] = json!(status);
     data["doing"] = json!(match status {
@@ -463,10 +467,10 @@ pub(crate) async fn create_agent_in(
         "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,"space_ids":[],"created_at":store::now()});
     pick(&mut data, input, AGENT_FIELDS);
     if let Some(soul) = input.get("soul") {
-        identity::Name::Soul.validate(soul)?;
+        Name::Soul.check(soul.as_str())?;
     }
     validate_agent(tx, daemon, &mut data).await?;
-    identity::provision(&daemon.config.data, &mut data).await?;
+    agents::provision(&daemon.config.data, &mut data).await?;
     store::add(tx, "agent", "", &data).await?;
     link_agent(tx, &data, None).await?;
     hub::emit(tx, "node", "agent.created", &data).await?;
@@ -490,7 +494,7 @@ pub(crate) async fn ensure_engine_agent(
     let mut data = json!({"id":store::id("agt"),"name":engine.name,"role":"lead","title":"","reports_to":"human",
         "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,
         "space_ids":[],"engine_id":engine.id(),"implicit_engine":engine.id(),"created_at":store::now()});
-    identity::provision(&daemon.config.data, &mut data).await?;
+    agents::provision(&daemon.config.data, &mut data).await?;
     store::add(db, "agent", "", &data).await?;
     hub::emit(db, "node", "agent.created", &data).await?;
     Ok(data)
@@ -637,8 +641,8 @@ async fn update_agent(
         .get("soul")
         .map(|text| {
             Ok::<_, Error>((
-                super::identity::precondition(req.headers())?,
-                identity::Name::Soul.validate(text)?,
+                api::agents::precondition(req.headers())?,
+                Name::Soul.check(text.as_str())?,
             ))
         })
         .transpose()?;
@@ -662,16 +666,13 @@ async fn update_agent(
     }
     validate_agent(&mut tx, &daemon, &mut after).await?;
     let changed = if let Some((expected, text)) = soul {
-        let folder = identity::folder(&daemon.config.data, &id)?;
-        identity::save(&folder, identity::Name::Soul, expected, text, &mut after)
-            .await?
-            .1
+        agents::save_soul(&daemon.config.data, &mut after, expected, text).await?
     } else {
         vec![]
     };
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
-    identity::announce(&mut tx, &after, &changed, None).await?;
+    agents::announce(&mut tx, &after, &changed, None).await?;
     ops::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     if after["skills"] != before["skills"] {
@@ -838,14 +839,10 @@ async fn delete_agent(
             "Archive the agent and confirm permanent deletion",
         ));
     }
-    match store::get(&mut tx, identity::PURGE_KIND, &id).await {
-        Ok(_) => {
-            identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
-            tx.commit().await?;
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
-        Err(error) if error.1 == "not_found" => {}
-        Err(error) => return Err(error),
+    if agents::is_purged(&mut tx, &id).await? {
+        agents::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let (agent, _) = store::get(&mut tx, "archived_agent", &id).await?;
     check_removal(&mut tx, &daemon, &agent).await?;
@@ -860,7 +857,7 @@ async fn delete_agent(
             "Reassign this agent's routines before deleting it",
         ));
     }
-    identity::folder(&daemon.config.data, &id)?;
+    agents::check_folder(&daemon.config.data, &id)?;
     update_archived_manager_links(&mut tx, &id, false).await?;
     let notes: Vec<String> =
         sqlx::query_scalar("SELECT id FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
@@ -878,12 +875,12 @@ async fn delete_agent(
     .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
     ops::reconcile(&mut tx, None, Some(&id)).await?;
-    store::add(&mut tx, identity::PURGE_KIND, "", &json!({"id":id})).await?;
+    agents::add_purge(&mut tx, &id).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     ops::wake_waiting(daemon.clone().into());
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+    agents::finish_purge(&mut tx, &daemon.config.data, &id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

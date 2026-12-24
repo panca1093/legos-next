@@ -99,7 +99,7 @@ pub async fn migrate(config: &Config) -> Result<()> {
         .bind(id("nod"))
         .execute(&mut *tx)
         .await?;
-    crate::identity::migrate(&mut tx, &config.data).await?;
+    crate::agents::migrate(&mut tx, &config.data).await?;
     crate::mcp::migrate(&mut tx).await?;
     sqlx::query("DELETE FROM events WHERE at < unixepoch() - 604800")
         .execute(&mut *tx)

@@ -1,6 +1,7 @@
 mod a2a;
 mod access;
 mod acp;
+mod agents;
 mod apikey;
 mod attachments;
 mod chat;
@@ -15,7 +16,6 @@ mod harness;
 mod home;
 mod http;
 mod hub;
-mod identity;
 mod install;
 mod login;
 mod mcp;
@@ -114,6 +114,7 @@ fn private(route: &mut Router) {
     http::node::routes(route);
     security::routes(route);
     http::workspace::routes(route);
+    agents::routes(route);
     http::session::routes(route);
     http::worktree::routes(route);
     access::routes(route);
@@ -224,6 +225,7 @@ pub async fn run() -> anyhow::Result<()> {
             let changed = watch::channel(()).0;
             app.instance(memory::cases(embedder.clone(), changed.clone()));
             app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),

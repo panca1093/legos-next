@@ -27,7 +27,7 @@ async fn agent(env: &Env, id: &str) -> Value {
 async fn propose(env: &Env, agent: &str, input: Value) -> crate::http::Result<Value> {
     let scope = home::scope_for(env, crate::chat::Kind::Agent, agent, agent).await;
     env.app
-        .scope(async || crate::http::identity::propose(&env.daemon, &scope, &input).await)
+        .scope(async || crate::agents::propose(&env.daemon, &scope, &input).await)
         .await
 }
 
@@ -211,7 +211,7 @@ async fn a_change_on_disk_reaches_the_agent_before_its_next_turn() {
     let folder = env.data.join("agents").join(&id);
     let sync = async || {
         env.app
-            .scope(async || crate::identity::sync(&env.daemon, &id, None).await.unwrap())
+            .scope(async || crate::agents::sync(&env.daemon, &id, None).await.unwrap())
             .await
     };
     let before = sync().await;

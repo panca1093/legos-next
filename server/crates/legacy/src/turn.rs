@@ -522,7 +522,7 @@ pub async fn side_question(
 ) -> Result<String> {
     // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
     can_start(engine, true)?;
-    let identity = crate::identity::sync(daemon, field(agent, "id"), None).await?;
+    let identity = crate::agents::sync(daemon, field(agent, "id"), None).await?;
     let cwd = daemon.config.data.join("scratch").join("side-question");
     tokio::fs::create_dir_all(&cwd).await?;
     let spawn_read_only = engine.read_only();
@@ -549,7 +549,7 @@ pub async fn side_question(
         "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        crate::identity::prompt(&identity)
+        crate::agents::prompt(&identity)
     );
     prompt.push_str(
         "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
@@ -675,7 +675,7 @@ async fn acquire(
     strict: bool,
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let canonical_cwd = cwd.canonicalize()?;
-    let identity_root = crate::identity::root(&daemon.config.data)?;
+    let identity_root = crate::agents::folders(&daemon.config.data).root()?;
     if canonical_cwd.starts_with(&identity_root) || identity_root.starts_with(&canonical_cwd) {
         anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
     }
@@ -921,7 +921,7 @@ async fn compose_prompt(
         "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        crate::identity::prompt(agent)
+        crate::agents::prompt(agent)
     ));
     if ask_mode(chat, engine) {
         static_preamble.push_str(
@@ -1305,7 +1305,7 @@ async fn prompt(
     msg: &mut Value,
     stats: &Mutex<RunStats>,
 ) -> anyhow::Result<TurnOutcome> {
-    let identity = crate::identity::sync(daemon, &reservation.agent, Some(chat)).await?;
+    let identity = crate::agents::sync(daemon, &reservation.agent, Some(chat)).await?;
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {

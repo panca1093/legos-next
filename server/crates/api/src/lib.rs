@@ -1,5 +1,6 @@
 //! HTTP: requests in, answers and error bodies out.
 
+pub mod agents;
 #[cfg(test)]
 mod contract;
 pub mod error;

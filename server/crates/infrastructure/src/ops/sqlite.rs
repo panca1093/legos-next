@@ -12,7 +12,7 @@ use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
 
 use super::record::{self, CardRecord, SettingsRecord, WORKSPACE};
-use crate::db::{Session, internal, over};
+use crate::db::{Session, all, internal, put};
 use crate::events::Stored;
 
 /// What the old code still answers for ops, inside the same transaction.
@@ -259,43 +259,6 @@ where
     }
 }
 
-/// Adds a record, or writes it over the stored one and raises its version.
-async fn put(
-    db: &mut SqliteConnection,
-    kind: &str,
-    id: &str,
-    record: &(impl serde::Serialize + Sync),
-) -> Result<()> {
-    let stored: Option<String> =
-        sqlx::query_scalar("SELECT data FROM entities WHERE id = ? AND kind = ?")
-            .bind(id)
-            .bind(kind)
-            .fetch_optional(&mut *db)
-            .await
-            .map_err(internal)?;
-    let sql = if stored.is_some() {
-        "UPDATE entities SET data = ?3, version = version + 1 WHERE id = ?1 AND kind = ?2"
-    } else {
-        "INSERT INTO entities(id, kind, parent, data) VALUES (?1, ?2, '', ?3)"
-    };
-    sqlx::query(sql)
-        .bind(id)
-        .bind(kind)
-        .bind(over(record, stored.as_deref())?)
-        .execute(db)
-        .await
-        .map_err(internal)?;
-    Ok(())
-}
-
-async fn all(db: &mut SqliteConnection, kind: &str) -> Result<Vec<String>> {
-    sqlx::query_scalar("SELECT data FROM entities WHERE kind = ? ORDER BY id")
-        .bind(kind)
-        .fetch_all(db)
-        .await
-        .map_err(internal)
-}
-
 impl<C, A> Limits for Session<C, A>
 where
     C: DerefMut<Target = SqliteConnection> + Send,
@@ -317,12 +280,12 @@ where
 
     async fn save_settings(&mut self, settings: &Settings) -> Result<()> {
         let record = SettingsRecord::from(settings);
-        put(self.conn(), "workspace_settings", WORKSPACE, &record).await
+        put(self.conn(), "workspace_settings", "", WORKSPACE, &record).await
     }
 
     async fn cards(&mut self) -> Result<Vec<Card>> {
         // A card this version cannot read must not stop every turn; a reached limit writes it anew.
-        Ok(all(self.conn(), "budget")
+        Ok(all(self.conn(), "budget", None)
             .await?
             .iter()
             .filter_map(|data| {
@@ -334,11 +297,11 @@ where
     }
 
     async fn save_card(&mut self, card: &Card) -> Result<()> {
-        put(self.conn(), "budget", &card.id, &CardRecord::from(card)).await
+        put(self.conn(), "budget", "", &card.id, &CardRecord::from(card)).await
     }
 
     async fn waiting(&mut self) -> Result<Vec<Waiting>> {
-        all(self.conn(), "budget_wait")
+        all(self.conn(), "budget_wait", None)
             .await?
             .iter()
             .map(|data| serde_json::from_str(data).map_err(internal))

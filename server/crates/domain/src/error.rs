@@ -9,6 +9,8 @@ pub enum Kind {
     PreconditionFailed,
     RateLimited,
     InvalidTicket,
+    PreconditionRequired,
+    IdentityUnavailable,
     Internal,
 }
 

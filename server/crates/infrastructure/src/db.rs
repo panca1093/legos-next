@@ -54,6 +54,74 @@ fn merge(into: &mut Value, new: Value) {
     }
 }
 
+/// Adds a record below a parent, or writes it over the stored one and raises its version.
+pub(crate) async fn put(
+    db: &mut SqliteConnection,
+    kind: &str,
+    parent: &str,
+    id: &str,
+    record: &(impl Serialize + Sync),
+) -> Result<()> {
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT data FROM entities WHERE id = ? AND kind = ?")
+            .bind(id)
+            .bind(kind)
+            .fetch_optional(&mut *db)
+            .await
+            .map_err(internal)?;
+    let sql = if stored.is_some() {
+        "UPDATE entities SET data = ?3, version = version + 1 WHERE id = ?1 AND kind = ?2"
+    } else {
+        "INSERT INTO entities(id, kind, parent, data) VALUES (?1, ?2, ?4, ?3)"
+    };
+    sqlx::query(sql)
+        .bind(id)
+        .bind(kind)
+        .bind(over(record, stored.as_deref())?)
+        .bind(parent)
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+/// The stored records of a kind, of one parent or of all, by id.
+pub(crate) async fn all(
+    db: &mut SqliteConnection,
+    kind: &str,
+    parent: Option<&str>,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT data FROM entities WHERE kind = ?1 AND (?2 IS NULL OR parent = ?2) ORDER BY id",
+    )
+    .bind(kind)
+    .bind(parent)
+    .fetch_all(db)
+    .await
+    .map_err(internal)
+}
+
+/// A stored record and its version.
+pub(crate) async fn one(db: &mut SqliteConnection, kind: &str, id: &str) -> Result<(String, i64)> {
+    sqlx::query_as("SELECT data, version FROM entities WHERE id = ? AND kind = ?")
+        .bind(id)
+        .bind(kind)
+        .fetch_optional(db)
+        .await
+        .map_err(internal)?
+        .ok_or_else(Error::not_found)
+}
+
+pub(crate) async fn remove(db: &mut SqliteConnection, kind: &str, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM entities WHERE kind = ? AND id = ?")
+        .bind(kind)
+        .bind(id)
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
 /// The stores and events of one connection: our own transaction, or one a caller has open.
 pub struct Session<C, A> {
     pub(crate) conn: C,

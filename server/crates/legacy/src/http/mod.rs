@@ -1,4 +1,3 @@
-pub mod identity;
 pub mod node;
 pub mod session;
 pub mod workspace;
@@ -8,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use domain::Kind;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::Request;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub type Result<T> = std::result::Result<T, Error>;
 pub struct Error(
@@ -30,13 +29,10 @@ impl Error {
         error
     }
 
-    pub fn changed_on_disk(current: &Value) -> Self {
-        let mut error = Self::new(
-            StatusCode::CONFLICT,
-            "changed_on_disk",
-            "The identity file changed on disk",
-        );
-        error.3 = Some(Box::new(json!({"current":current})));
+    pub fn changed_on_disk(found: &application::agents::Found) -> Self {
+        let (detail, extra) = api::agents::changed_on_disk(found);
+        let mut error = Self::new(StatusCode::CONFLICT, "changed_on_disk", detail);
+        error.3 = Some(Box::new(extra));
         error
     }
 

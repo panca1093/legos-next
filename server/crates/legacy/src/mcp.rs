@@ -160,7 +160,7 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     if !scope.chat.data["handoff_id"].is_null() {
         tools.retain(|tool| tool["name"] != "goal_propose");
     }
-    tools.push(http::identity::tool());
+    tools.push(api::agents::tool());
     let result = match field(&request, "method") {
         "initialize" => {
             json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
@@ -196,7 +196,7 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                     "instructions_propose"
                         if daemon.turns.agent_running(scope.chat.id(), &scope.agent) =>
                     {
-                        http::identity::propose(&daemon, &scope, args).await
+                        crate::agents::propose(&daemon, &scope, args).await
                     }
                     "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
                         crate::draft::propose(&daemon, &scope, args).await
@@ -655,7 +655,7 @@ pub(crate) async fn select(
             _ => Kind::Agent,
         })
     };
-    legos_tools.push(http::identity::tool());
+    legos_tools.push(api::agents::tool());
     if crate::memory::memory_on(db, agent).await {
         legos_tools.extend(api::memory::tools());
     }

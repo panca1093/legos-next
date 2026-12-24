@@ -250,6 +250,9 @@ sys.exit(proc.wait())
                         Ok(crate::ops::cases(app.resolve::<Daemon>().await?))
                     });
                     app.singleton(async |app| {
+                        Ok(crate::agents::of(&*app.resolve::<Daemon>().await?))
+                    });
+                    app.singleton(async |app| {
                         Ok(crate::security::cases(app.resolve::<Daemon>().await?))
                     });
                     app.instance(Daemon {
