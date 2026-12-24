@@ -12,7 +12,7 @@ If a red test from step 2 turns out to be wrong, stop: go back to step 2 and ask
 When all steps are done:
 
 3. No `todo!()` is left. `git fetch origin && git rebase origin/main`, and solve conflicts.
-4. Run `scripts/check.sh`. Ask `scripts/ci-scope.mjs` whether the trial app build is needed too (`docs/wiki/standards/checks.md`).
+4. Run `scripts/check.sh`, and `scripts/check.sh journeys` when the server or the app changed; put the last line of both in the PR. Ask `scripts/ci-scope.mjs` whether the trial app build is needed too (`docs/wiki/standards/checks.md`).
 5. Try it in the app with the `verify-legos` skill, and add or update its feature entry. Include a phone width and light and dark when the UI changed.
 6. Fill in the acceptance table: each point with its proof. "Not proven" is allowed, but it means that the owner confirms the merge.
 7. Update the documents: spec, plan, refs and wiki. Note each as updated, or "not needed" with the reason. Write the plan as it will be true after the merge, with the PR link.

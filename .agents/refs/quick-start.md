@@ -51,10 +51,10 @@ scripts/check.sh app
 
 Which check runs where: [checks](../../docs/wiki/standards/checks.md).
 
-After a UI change, also the matching journey in `e2e/`:
+If the server or the app changed, also the browser journeys in `e2e/`, about three minutes on a Mac:
 
 ```bash
-scripts/check.sh journeys g4-ui   # by name; without a name, all of them
+scripts/check.sh journeys         # all of them; add a name, such as g4-ui, for one
 ```
 
 ## Before you change something
