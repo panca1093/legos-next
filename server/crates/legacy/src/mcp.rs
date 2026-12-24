@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::Weak;
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -10,14 +9,23 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use api::connections::StudioTools;
+use api::error::ApiError;
+use application::connections::delivery::{self, Keys, Through};
+use application::connections::gateway::{Gateway, GatewayAdapters};
+use application::connections::leases::{self, Leases, Session};
 use application::connections::ports::{Adapters, Node, Upstreams};
 use application::connections::{Connections, New, SignIns};
 use domain::connections::servers::{Provenance, Server};
 use domain::connections::{HarnessState, Scope as Grants};
 use infrastructure::connections::record::{self, Record};
+use infrastructure::connections::sqlite::{ActivityCalls, Tools};
+use infrastructure::connections::upstream::{self, Pool};
 use infrastructure::connections::{
-    ComposioService, HarnessConfigs, NodeSecrets, composio, secrets, skill_files::SkillLibrary,
+    ComposioService, HarnessConfigs, NodeSecrets, SessionKeys, acp_servers, secrets,
+    skill_files::SkillLibrary,
 };
+use infrastructure::db::Session as DbSession;
 use infrastructure::db::SqliteDatabase;
 
 use crate::{
@@ -27,9 +35,6 @@ use crate::{
     http::{self, Error, Result, json_response},
     hub,
     hub::{ActivityLog, Running},
-    mcp_gateway,
-    mcp_transport::Upstream,
-    security,
     store::{self, field},
 };
 
@@ -59,11 +64,14 @@ impl Upstreams for Reach {
         infrastructure::connections::is_header_value(value)
     }
     async fn probe(&self, server: &Server) -> std::result::Result<Vec<String>, String> {
-        let stored = json!(Record::of(server, None));
-        tokio::time::timeout(Duration::from_secs(10), probe(&self.0, &stored))
-            .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("MCP server timed out")))
-            .map_err(|error| error.to_string())
+        let signed = crate::mcp_oauth::cases_of(self.0.clone(), 0);
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            upstream::probe(&self.0, server, &signed),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("MCP server timed out")))
+        .map_err(|error| error.to_string())
     }
     async fn sign_out(&self, id: &str) {
         let _ = crate::mcp_oauth::sign_out(&self.0, id).await;
@@ -113,18 +121,15 @@ pub fn routes(route: &mut Router) {
     api::connections::routes::<Legacy>(route);
 }
 
-#[derive(Clone)]
-pub struct Scope {
-    pub chat: Chat,
-    pub agent: String,
-}
+/// Who a token of Studio's own tools speaks for.
+pub type Scope = Session<Chat>;
 
+/// The tokens of one session, and its servers as ACP takes them.
 pub struct Lease {
-    daemon: Weak<Daemon>,
-    digest: Option<String>,
-    gateway: Vec<String>,
+    _lease: leases::Lease<Chat>,
     pub servers: Value,
 }
+
 impl Lease {
     pub fn issue(
         daemon: &std::sync::Arc<Daemon>,
@@ -133,97 +138,48 @@ impl Lease {
         extra: Vec<Value>,
         engine: &str,
     ) -> Result<Self> {
-        let mut servers = Vec::new();
-        let mut gateway = Vec::new();
-        let digest = if include_legos_http {
-            let token = security::token()?;
-            let digest = security::hash(&token);
-            daemon
-                .mcp
-                .lock()
-                .map_err(|_| Error::internal())?
-                .insert(digest.clone(), scope.clone());
-            let url = format!("http://127.0.0.1:{}/mcp", daemon.config.port);
-            servers.push(json!({
-                "type": "http",
-                "name": "legos",
-                "url": url,
-                "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
-            }));
-            Some(digest)
-        } else {
-            None
-        };
+        let mut through = Vec::new();
+        let mut plain = Vec::new();
         for entry in extra {
-            let Some(server) = entry["gateway"].as_str() else {
-                servers.push(entry);
+            let Some(id) = entry["gateway"].as_str() else {
+                plain.push(entry);
                 continue;
             };
-            let token = security::token()?;
-            let digest = security::hash(&token);
-            mcp_gateway::register(
-                digest.clone(),
-                mcp_gateway::Grant {
-                    scope: scope.clone(),
-                    server: server.into(),
-                    harness: harness_of(engine).map(str::to_owned),
+            through.push(Through {
+                id: id.into(),
+                name: field(&entry, "name").into(),
+                mode: if entry["mode"] == "http" {
+                    "http"
+                } else {
+                    "stdio"
                 },
-            );
-            gateway.push(digest);
-            let port = daemon.config.port;
-            servers.push(if entry["mode"] == "http" {
-                json!({
-                    "type": "http", "name": entry["name"],
-                    "url": format!("http://127.0.0.1:{port}/mcp/s/{server}"),
-                    "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
-                })
-            } else {
-                let exe = std::env::current_exe().map_err(|_| Error::internal())?;
-                json!({
-                    "type": "stdio", "name": entry["name"],
-                    "command": exe.to_string_lossy(), "args": ["mcp-proxy", server],
-                    "env": [
-                        {"name": "STUDIO_MCP_TOKEN", "value": token},
-                        {"name": "STUDIO_MCP_PORT", "value": port.to_string()}
-                    ]
-                })
             });
         }
+        let space = scope.chat.space().to_owned();
+        let lease = daemon.mcp.issue(
+            &SessionKeys,
+            leases::Issue {
+                session: scope,
+                space,
+                studio: include_legos_http,
+                servers: through,
+                harness: harness_of(engine).map(str::to_owned),
+            },
+        )?;
+        let mut servers = acp_servers(daemon.config.port, &lease).map_err(|_| Error::internal())?;
+        servers.extend(plain);
         Ok(Self {
-            daemon: std::sync::Arc::downgrade(daemon),
-            digest,
-            gateway,
+            _lease: lease,
             servers: Value::Array(servers),
         })
     }
 }
-impl Drop for Lease {
-    fn drop(&mut self) {
-        mcp_gateway::revoke(&self.gateway);
-        if let Some(digest) = &self.digest
-            && let Some(daemon) = self.daemon.upgrade()
-            && let Ok(mut scopes) = daemon.mcp.lock()
-        {
-            scopes.remove(digest);
-        }
-    }
-}
 
-pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let scope = security::bearer(req.headers())
-        .and_then(|token| daemon.mcp.lock().ok()?.get(&security::hash(token)).cloned())
-        .ok_or_else(|| {
-            Error::new(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
-                "A valid ACP session token is required",
-            )
-        })?;
-    let request = http::body(&req)?;
-    let id = request.get("id");
-    if id.is_none() {
-        return Ok(StatusCode::ACCEPTED.into_response());
-    }
+/// Studio's own tools, which belong to chats and work.
+struct Studio(Arc<Daemon>);
+
+/// The tools a session may call, without those of its memory.
+async fn session_tools(scope: &Scope) -> Result<(Vec<Value>, bool)> {
     let home = {
         let mut db = store::connection().await?;
         crate::home::is_home(&mut db, &scope.chat).await
@@ -238,83 +194,130 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         tools.retain(|tool| tool["name"] != "goal_propose");
     }
     tools.push(api::agents::tool());
-    let result = match field(&request, "method") {
-        "initialize" => {
-            json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
-            "capabilities":{"tools":{}},"serverInfo":{"name":"legos","version":env!("CARGO_PKG_VERSION")}})
-        }
-        "ping" => json!({}),
-        "tools/list" => {
-            let mut tools = tools.clone();
+    Ok((tools, home))
+}
+
+impl StudioTools for Studio {
+    type Chat = Chat;
+
+    fn leases(&self) -> &Leases<Chat> {
+        &self.0.mcp
+    }
+
+    fn keys(&self) -> &impl Keys {
+        &SessionKeys
+    }
+
+    async fn list(&self, scope: &Scope) -> std::result::Result<Vec<Value>, ApiError> {
+        let listed = async {
+            let (mut tools, _) = session_tools(scope).await?;
             let mut db = store::connection().await?;
             if crate::memory::memory_on(&mut db, &scope.agent).await {
                 tools.extend(api::memory::tools());
             }
-            json!({"tools":tools})
-        }
-        "tools/call" => {
-            let name = field(&request["params"], "name");
-            let args = &request["params"]["arguments"];
-            let memory = if let Some(turn) = daemon.turns.memory(scope.chat.id(), &scope.agent) {
-                crate::memory::call(&daemon, &scope, &turn, name, args).await
-            } else {
-                None
-            };
-            let allowed_tool = tools.iter().any(|tool| tool["name"] == name);
-            let a2a = if memory.is_none() && allowed_tool && daemon.turns.busy(scope.chat.id()) {
-                crate::a2a::call(&std::sync::Arc::from(daemon.clone()), &scope, name, args).await
-            } else {
-                None
-            };
-            let outcome = if let Some(outcome) = memory.or(a2a) {
-                outcome
-            } else if allowed_tool {
-                match name {
-                    "instructions_propose"
-                        if daemon.turns.agent_running(scope.chat.id(), &scope.agent) =>
-                    {
-                        crate::agents::propose(&daemon, &scope, args).await
-                    }
-                    "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
-                        crate::draft::propose(&daemon, &scope, args).await
-                    }
-                    "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
-                    "issue_report" => crate::goal::report(&daemon, &scope, args).await,
-                    "handoff" if daemon.turns.busy(scope.chat.id()) => {
-                        crate::goal::handoff::offer_from_mcp(&daemon, &scope, args).await
-                    }
-                    "ask_user" if daemon.turns.busy(scope.chat.id()) => {
-                        ask(&daemon, &scope, args).await
-                    }
-                    _ => Err(unavailable()),
-                }
-            } else if home {
-                Err(Error::new(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "The home chat can only propose drafts; nothing starts until the user accepts a card",
-                ))
-            } else {
-                Err(unavailable())
-            };
-            match outcome {
-                Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}]}),
-                Err(error) => {
-                    json!({"isError":true,"content":[{"type":"text","text":json!({"code":error.1,"detail":error.2}).to_string()}]})
-                }
-            }
-        }
-        _ => {
-            return Ok(http::json_response(
-                StatusCode::OK,
-                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unknown method"}}),
-            ));
-        }
+            Ok::<_, Error>(tools)
+        };
+        listed.await.map_err(failed)
+    }
+
+    async fn call(
+        &self,
+        scope: &Scope,
+        name: &str,
+        args: &Value,
+    ) -> std::result::Result<std::result::Result<Value, Value>, ApiError> {
+        let daemon = &self.0;
+        let (tools, home) = session_tools(scope).await.map_err(failed)?;
+        let outcome = call_tool(daemon, scope, &tools, home, name, args).await;
+        Ok(outcome.map_err(|error| json!({"code":error.1,"detail":error.2})))
+    }
+}
+
+fn failed(error: Error) -> ApiError {
+    ApiError(domain::Error::new(domain::Kind::Internal, error.2))
+}
+
+async fn call_tool(
+    daemon: &Arc<Daemon>,
+    scope: &Scope,
+    tools: &[Value],
+    home: bool,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
+    let memory = if let Some(turn) = daemon.turns.memory(scope.chat.id(), &scope.agent) {
+        crate::memory::call(daemon, scope, &turn, name, args).await
+    } else {
+        None
     };
-    Ok(http::json_response(
-        StatusCode::OK,
-        json!({"jsonrpc":"2.0","id":id,"result":result}),
-    ))
+    let allowed_tool = tools.iter().any(|tool| tool["name"] == name);
+    let a2a = if memory.is_none() && allowed_tool && daemon.turns.busy(scope.chat.id()) {
+        crate::a2a::call(daemon, scope, name, args).await
+    } else {
+        None
+    };
+    if let Some(outcome) = memory.or(a2a) {
+        outcome
+    } else if allowed_tool {
+        match name {
+            "instructions_propose" if daemon.turns.agent_running(scope.chat.id(), &scope.agent) => {
+                crate::agents::propose(daemon, scope, args).await
+            }
+            "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
+                crate::draft::propose(daemon, scope, args).await
+            }
+            "goal_propose" => crate::goal::propose(daemon, scope, args).await,
+            "issue_report" => crate::goal::report(daemon, scope, args).await,
+            "handoff" if daemon.turns.busy(scope.chat.id()) => {
+                crate::goal::handoff::offer_from_mcp(daemon, scope, args).await
+            }
+            "ask_user" if daemon.turns.busy(scope.chat.id()) => ask(daemon, scope, args).await,
+            _ => Err(unavailable()),
+        }
+    } else if home {
+        Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "The home chat can only propose drafts; nothing starts until the user accepts a card",
+        ))
+    } else {
+        Err(unavailable())
+    }
+}
+
+pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Response {
+    let studio = Studio(daemon.into());
+    api::connections::studio(&studio, req)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// The gateway on the adapters of this node.
+pub struct ToServers;
+
+impl GatewayAdapters for ToServers {
+    type Db = SqliteDatabase<ActivityLog>;
+    type Relay = Pool<SignIns<crate::mcp_oauth::Legacy>>;
+    type Log = ActivityCalls;
+}
+
+pub fn gateway_of(data: PathBuf) -> Gateway<ToServers> {
+    Gateway {
+        db: SqliteDatabase {
+            activity: ActivityLog,
+        },
+        relay: Pool::new(data.clone(), crate::mcp_oauth::cases_of(data, 0)),
+        log: ActivityCalls,
+    }
+}
+
+pub async fn gateway(
+    daemon: Inject<Daemon>,
+    gateway: Inject<Gateway<ToServers>>,
+    Params(server): Params<String>,
+    req: Request,
+) -> Response {
+    api::connections::gateway(&gateway, &daemon.mcp, &SessionKeys, &server, req).await
 }
 
 fn unavailable() -> Error {
@@ -440,29 +443,8 @@ pub async fn questions(req: Request) -> Result<Response> {
     Ok(http::snapshot(store::items(rows), seq, None))
 }
 
-fn split_command(input: &str) -> Result<(String, Vec<String>)> {
-    Ok(domain::connections::servers::split_command(input)?)
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Negotiated {
-    pub http: bool,
-    pub skill_dirs: bool,
-}
-
-static NEGOTIATED: std::sync::Mutex<Option<std::collections::HashMap<String, Negotiated>>> =
-    std::sync::Mutex::new(None);
-
-pub(crate) fn remember_negotiated(engine: &str, negotiated: Negotiated) {
-    if let Ok(mut map) = NEGOTIATED.lock() {
-        map.get_or_insert_default()
-            .insert(engine.into(), negotiated);
-    }
-}
-
-pub(crate) fn negotiated(engine: &str) -> Option<Negotiated> {
-    NEGOTIATED.lock().ok()?.as_ref()?.get(engine).copied()
-}
+pub(crate) use application::connections::delivery::{negotiated, remember_negotiated};
+pub(crate) use domain::connections::delivery::{Negotiated, harness_of};
 
 pub(crate) struct Selection {
     pub servers: Vec<Value>,
@@ -471,27 +453,25 @@ pub(crate) struct Selection {
     pub revision: String,
 }
 
-pub(crate) fn harness_of(engine: &str) -> Option<&str> {
-    [
-        "claude",
-        "codex",
-        "gemini",
-        "antigravity",
-        "pi",
-        "opencode",
-        "kimi",
-        "copilot",
-    ]
-    .into_iter()
-    .find(|name| *name == engine)
-}
-
-/// Skill-directory support checked for each engine (g12-plan §2); `None` means unverified.
-fn known_skill_dirs(harness: Option<&str>) -> Option<bool> {
-    match harness? {
-        "claude" | "codex" | "antigravity" | "opencode" => Some(true),
-        "gemini" => Some(false),
-        _ => None,
+/// Studio's own tools, by name, as a chat of this kind has them.
+impl Tools for ActivityLog {
+    async fn names(&self, db: &mut SqliteConnection, chat_kind: &str, agent: &str) -> Vec<String> {
+        let mut own = if chat_kind == "home" {
+            crate::draft::tools()
+        } else {
+            tools(match chat_kind {
+                "session" => Kind::Session,
+                "issue" => Kind::Issue,
+                _ => Kind::Agent,
+            })
+        };
+        own.push(api::agents::tool());
+        if crate::memory::memory_on(db, agent).await {
+            own.extend(api::memory::tools());
+        }
+        own.iter()
+            .filter_map(|tool| tool["name"].as_str().map(Into::into))
+            .collect()
     }
 }
 
@@ -504,194 +484,30 @@ pub(crate) async fn select(
     chat_kind: &str,
     negotiated: Option<Negotiated>,
 ) -> Result<Selection> {
-    let harness = harness_of(engine);
-    let mut servers = Vec::new();
-    let mut items = Vec::new();
-    let mut revision = Vec::new();
-    for srv in store::list(db, "mcp_server", None).await? {
-        let name = field(&srv, "name");
-        if name.eq_ignore_ascii_case("legos") {
-            continue;
-        }
-        let installed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='server' AND id=? AND harness=?)",
-        )
-        .bind(field(&srv, "id"))
-        .bind(engine)
-        .fetch_one(&mut *db)
-        .await?;
-        let (delivery, reason, entry) = classify(&srv, harness, agent, negotiated, installed);
-        let mut item = json!({
-            "kind": "server", "name": name, "origin": "managed", "delivery": delivery,
-            "managed": {"kind": "server", "id": field(&srv, "id")},
-        });
-        if let Some(reason) = reason {
-            item["reason"] = json!(reason);
-        }
-        let policy = tool_policy(&srv, agent);
-        item["tool_policy"] = policy.as_ref().map_or(json!("all"), |list| json!(list));
-        if let (Some(list), "gateway_http" | "gateway_stdio") = (&policy, delivery) {
-            item["tools"] = json!(list);
-        }
-        revision.push(json!([
-            field(&srv, "id"),
-            name,
-            field(&srv, "transport"),
-            field(&srv, "endpoint"),
-            delivery,
-            policy,
-            srv["sealed_authorization"],
-            srv["sealed_headers"],
-            srv["sealed_env"],
-        ]));
-        servers.extend(entry);
-        items.push(item);
-    }
-    let skills = crate::skills::agent_skills_for(db, agent, harness).await?;
-    let dirs = negotiated
-        .map(|n| n.skill_dirs)
-        .or_else(|| known_skill_dirs(harness));
-    for skill in &skills {
-        let private =
-            crate::skills::skill_policy(db, &skill.slug).await?["private_agent_id"] == agent;
-        let installed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='skill' AND id=? AND harness=?)",
-        )
-        .bind(&skill.slug)
-        .bind(engine)
-        .fetch_one(&mut *db)
-        .await?;
-        let (delivery, reason) = if !skill.enabled {
-            ("omitted", Some("Turned off"))
-        } else if !skill.delivered() {
-            ("omitted", Some("Waiting for confirmation"))
-        } else if installed {
-            (
-                "harness_install",
-                Some("Installed in the harness's own skills folder"),
-            )
-        } else {
-            match dirs {
-                Some(true) => ("session_skills", None),
-                Some(false) => (
-                    "omitted",
-                    Some("This harness needs an explicit skill install"),
-                ),
-                None => (
-                    "uncertain",
-                    Some("Skill directory support is not verified for this harness"),
-                ),
-            }
-        };
-        let mut item = json!({
-            "kind": "skill", "name": skill.name,
-            "origin": if private { "private" } else { "managed" }, "delivery": delivery,
-        });
-        if !private {
-            item["managed"] = json!({"kind": "skill", "id": skill.slug});
-        }
-        if let Some(reason) = reason {
-            item["reason"] = json!(reason);
-        }
-        if delivery == "session_skills" {
-            item["skill_directory"] =
-                json!(data.join("skills").join(&skill.slug).join(&skill.hash));
-        }
-        revision.push(json!([skill.slug, skill.hash, delivery]));
-        items.push(item);
-    }
-    let legos = match negotiated.map(|n| n.http) {
-        Some(false) => (
-            "omitted",
-            Some("This engine does not accept HTTP session servers"),
-        ),
-        Some(true) => ("builtin", None),
-        None => (
-            "uncertain",
-            Some("HTTP session support is not negotiated yet"),
-        ),
-    };
-    let mut legos_tools = if chat_kind == "home" {
-        crate::draft::tools()
-    } else {
-        tools(match chat_kind {
-            "session" => Kind::Session,
-            "issue" => Kind::Issue,
-            _ => Kind::Agent,
-        })
-    };
-    legos_tools.push(api::agents::tool());
-    if crate::memory::memory_on(db, agent).await {
-        legos_tools.extend(api::memory::tools());
-    }
-    let mut legos_item = json!({
-        "kind": "legos", "name": "legos", "origin": "builtin", "delivery": legos.0,
-        "tools": legos_tools.iter().filter_map(|tool| tool["name"].as_str()).collect::<Vec<_>>(),
-    });
-    if let Some(reason) = legos.1 {
-        legos_item["reason"] = json!(reason);
-    }
-    items.insert(0, legos_item);
+    let mut tx = DbSession::within(db, ActivityLog);
+    let selection = delivery::select(
+        &mut tx,
+        &SessionKeys,
+        data,
+        delivery::Ask {
+            engine,
+            agent,
+            chat_kind,
+            negotiated,
+            now: now(),
+        },
+    )
+    .await?;
     Ok(Selection {
-        servers,
-        skills,
-        items,
-        revision: security::hash(&Value::Array(revision).to_string()),
+        servers: selection
+            .servers
+            .iter()
+            .map(|s| json!({"gateway": s.id, "name": s.name, "mode": s.mode}))
+            .collect(),
+        items: selection.items.iter().map(|item| json!(item)).collect(),
+        skills: selection.skills,
+        revision: selection.revision,
     })
-}
-
-fn classify(
-    srv: &Value,
-    harness: Option<&str>,
-    agent: &str,
-    negotiated: Option<Negotiated>,
-    installed: bool,
-) -> (&'static str, Option<&'static str>, Option<Value>) {
-    let name = field(srv, "name");
-    let endpoint = field(srv, "endpoint");
-    if srv["enabled"] != true {
-        return ("omitted", Some("Turned off"), None);
-    }
-    if srv["confirmed"] != true {
-        return ("omitted", Some("Waiting for confirmation"), None);
-    }
-    if !scope_allows(&srv["scope"], harness, agent) {
-        return (
-            "omitted",
-            Some("Not allowed for this agent or harness"),
-            None,
-        );
-    }
-    if installed {
-        return (
-            "harness_install",
-            Some("Installed in the harness's own configuration"),
-            None,
-        );
-    }
-    if srv["oauth"].is_object() && crate::mcp_oauth::sign_in_state(srv) != "signed_in" {
-        return ("omitted", Some("needs sign-in"), None);
-    }
-    if harness == Some("pi") {
-        return ("omitted", Some("Pi ignores session MCP servers"), None);
-    }
-    let transport = field(srv, "transport");
-    if !matches!(transport, "http" | "sse" | "stdio") {
-        return ("omitted", Some("Unknown transport"), None);
-    }
-    if transport == "stdio" && split_command(endpoint).is_err() {
-        return ("omitted", Some("The command cannot be parsed"), None);
-    }
-    let entry = |mode: &str| Some(json!({"gateway": field(srv, "id"), "name": name, "mode": mode}));
-    match (transport, negotiated) {
-        ("http" | "sse", None) => (
-            "uncertain",
-            Some("HTTP session support is not negotiated yet"),
-            None,
-        ),
-        (_, Some(n)) if n.http => ("gateway_http", None, entry("http")),
-        _ => ("gateway_stdio", None, entry("stdio")),
-    }
 }
 
 async fn agent_capabilities(
@@ -885,20 +701,12 @@ pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
     json!(Grants::of_agent(allow_agent))
 }
 
-/// An explicit agent override wins; otherwise the harness selection decides. Legacy items without a scope allow everything.
-pub(crate) fn scope_allows(scope: &Value, harness: Option<&str>, agent: &str) -> bool {
-    record::scope(scope).allows(harness, agent)
-}
-
+#[cfg(test)]
 pub(crate) fn server_access(server: &Value, harness: Option<&str>, agent: &str) -> bool {
     Record::server(server).access(harness, agent)
 }
 
-/// `None` allows every tool; an empty list allows none.
-pub(crate) fn tool_policy(server: &Value, agent: &str) -> Option<Vec<String>> {
-    Record::server(server).tools_of(agent).map(<[_]>::to_vec)
-}
-
+#[cfg(test)]
 pub(crate) fn tool_permitted(server: &Value, agent: &str, tool: &str) -> bool {
     Record::server(server).permits(agent, tool)
 }
@@ -976,15 +784,7 @@ pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) ->
     Ok(secrets::open(data, &format!("{purpose}:{id}"), sealed)?)
 }
 
-pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str> {
-    if server["enabled"] == true && server["confirmed"] == true {
-        server["harness_sync"][harness].as_str()
-    } else {
-        None
-    }
-}
-
-// What the capability report asks about installs; it moves with delivery.
+// What the capability report asks about installs; it moves with taking over a harness.
 fn server_install_state(
     daemon: &Daemon,
     home: &anyhow::Result<PathBuf>,
@@ -1002,7 +802,7 @@ fn server_install_state(
         name,
         harness::supported(name),
         server["harness_sync"][name].is_string(),
-        gateway_revision(server, name).is_some(),
+        Record::server(server).revision(name).is_some(),
         || {
             harness::server_status(
                 home.as_ref().ok()?,
@@ -1043,132 +843,4 @@ async fn skill_install_states(
             ))
         })
         .collect())
-}
-
-#[derive(Default)]
-pub(crate) struct Credentials {
-    pub authorization: Option<String>,
-    pub headers: Vec<(String, String)>,
-    pub env: Vec<(String, String)>,
-}
-
-fn sealed_pairs(data: &Path, server: &Value, kind: &str) -> anyhow::Result<Vec<(String, String)>> {
-    let Some(sealed) = server[format!("sealed_{kind}")].as_str() else {
-        return Ok(vec![]);
-    };
-    let plain = open_secret(data, kind, field(server, "id"), sealed)
-        .map_err(|_| anyhow::anyhow!("Sealed {kind} cannot be opened"))?;
-    Ok(
-        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&plain)?
-            .into_iter()
-            .collect(),
-    )
-}
-
-/// The one place upstream credentials are resolved: the OAuth bearer wins over a sealed authorization.
-pub(crate) async fn credentials(data: &Path, server: &Value) -> anyhow::Result<Credentials> {
-    let authorization = if server["oauth"].is_object() {
-        crate::mcp_oauth::bearer(data, field(server, "id"))
-            .await
-            .map(|token| format!("Bearer {token}"))
-    } else {
-        server["sealed_authorization"]
-            .as_str()
-            .map(|sealed| open_authorization(data, field(server, "id"), sealed))
-            .transpose()
-            .map_err(|_| anyhow::anyhow!("Sealed authorization cannot be opened"))?
-    };
-    Ok(Credentials {
-        authorization,
-        headers: sealed_pairs(data, server, "headers")?,
-        env: sealed_pairs(data, server, "env")?,
-    })
-}
-
-pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
-    let mut credentials = credentials(data, server).await?;
-    let composio_url;
-    let mut endpoint = field(server, "endpoint");
-    if server["catalog_id"] == "composio" {
-        let (url, headers) = composio::session_upstream(data)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?;
-        composio_url = url;
-        credentials.headers.extend(headers);
-        endpoint = &composio_url;
-    }
-    match field(server, "transport") {
-        "stdio" => {
-            let (program, args) = split_command(endpoint)?;
-            Upstream::stdio(&program, &args, &credentials.env)
-        }
-        transport => {
-            Upstream::http(
-                endpoint,
-                transport == "sse",
-                credentials.authorization.as_deref(),
-                &credentials.headers,
-            )
-            .await
-        }
-    }
-}
-
-async fn probe(data: &Path, server: &Value) -> anyhow::Result<Vec<String>> {
-    let mut peer = upstream(data, server).await?;
-    let protocol = if server["transport"] == "sse" {
-        "2024-11-05"
-    } else {
-        "2025-03-26"
-    };
-    let init = peer.call(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-        "protocolVersion":protocol,"capabilities":{},"clientInfo":{"name":"studio","version":env!("CARGO_PKG_VERSION")}
-    }})).await?;
-    probe_result(server, &init)?;
-    peer.call(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-        .await?;
-    let response = peer
-        .call(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
-        .await?;
-    peer.close().await;
-    probe_result(server, &response)?;
-    Ok(response["result"]["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
-        .collect())
-}
-
-fn probe_result(server: &Value, reply: &Value) -> anyhow::Result<()> {
-    if reply.get("result").is_some() {
-        return Ok(());
-    }
-    let message = if server["sealed_authorization"].is_string() {
-        "Upstream request failed"
-    } else {
-        reply["error"]["message"]
-            .as_str()
-            .unwrap_or("Upstream request failed")
-    };
-    anyhow::bail!("MCP error: {message}")
-}
-
-#[cfg(test)]
-mod gateway_tests {
-    use super::*;
-
-    #[test]
-    fn gateway_requires_current_toggle_and_confirmation() {
-        let mut server = json!({
-            "transport": "stdio", "enabled": true, "confirmed": false,
-            "harness_sync": {"claude":"lease-1"}
-        });
-        assert!(gateway_revision(&server, "claude").is_none());
-        server["confirmed"] = json!(true);
-        assert_eq!(gateway_revision(&server, "claude"), Some("lease-1"));
-        assert!(gateway_revision(&server, "codex").is_none());
-        server["harness_sync"]["claude"] = Value::Null;
-        assert!(gateway_revision(&server, "claude").is_none());
-    }
 }

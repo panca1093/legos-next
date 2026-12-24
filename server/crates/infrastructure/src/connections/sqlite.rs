@@ -2,6 +2,8 @@
 
 use std::ops::DerefMut;
 
+use application::connections::delivery::StudioCatalog;
+use application::connections::gateway::CallLog;
 use application::connections::ports::{Event, Ledger, Logged, Servers};
 use domain::Result;
 use domain::connections::Owned;
@@ -210,5 +212,42 @@ impl Stored for Event {
             Self::SkillUpdated(version) => json!(version),
             Self::AgentChanged(id) => json!({"id":id}),
         }
+    }
+}
+
+/// Studio's own tools, which the areas right of connections offer.
+pub trait Tools: Send + Sync {
+    fn names(
+        &self,
+        db: &mut SqliteConnection,
+        chat_kind: &str,
+        agent: &str,
+    ) -> impl std::future::Future<Output = Vec<String>> + Send;
+}
+
+impl<C, A> StudioCatalog for Session<C, A>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+    A: Tools,
+{
+    async fn studio_tools(&mut self, chat_kind: &str, agent: &str) -> Vec<String> {
+        self.activity.names(&mut self.conn, chat_kind, agent).await
+    }
+}
+
+/// The activity log, for calls that happen outside any transaction.
+pub struct ActivityCalls;
+
+impl CallLog for ActivityCalls {
+    async fn call(
+        &self,
+        space: &str,
+        actor: &str,
+        action: &'static str,
+        server: &str,
+        data: &Value,
+    ) -> Result<()> {
+        let mut db = crate::db::connection().await?;
+        crate::ops::append(&mut db, space, actor, action, KIND, server, Some(data)).await
     }
 }

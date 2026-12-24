@@ -3,18 +3,23 @@
 pub mod composio;
 pub mod harness;
 pub mod oauth;
+pub mod proxy;
 pub mod record;
 pub mod secrets;
 pub mod skill_files;
 pub mod skill_sqlite;
 pub mod sqlite;
 pub mod transport;
+pub mod trial;
+pub mod upstream;
 
 use std::path::PathBuf;
 
+use application::connections::leases::{Lease, Reach};
 use application::connections::ports::{HarnessFiles, Secrets};
 use domain::connections::Owned;
 use domain::{Error, Kind, Result};
+use serde_json::{Value, json};
 
 /// The secrets of this node, in its data folder.
 pub struct NodeSecrets(pub PathBuf);
@@ -170,4 +175,51 @@ impl application::connections::ports::Composio for ComposioService {
     async fn link(&self, slug: &str) -> Result<String> {
         composio::connect(&self.0, composio::base(), slug).await
     }
+}
+
+/// Tokens of sessions, from the random numbers of the system.
+pub struct SessionKeys;
+
+impl application::connections::delivery::Keys for SessionKeys {
+    fn token(&self) -> Result<String> {
+        application::security::new_token(&crate::security::OsRandom)
+    }
+    fn hash(&self, text: &str) -> String {
+        crate::security::token_hash(text)
+    }
+}
+
+/// The servers of a lease as an ACP session takes them.
+pub fn acp_servers<C>(port: u16, lease: &Lease<C>) -> anyhow::Result<Vec<Value>> {
+    let bearer =
+        |token: &str| json!([{"name": "Authorization", "value": format!("Bearer {token}")}]);
+    let mut servers = Vec::new();
+    if let Some(token) = &lease.studio_token {
+        servers.push(json!({
+            "type": "http",
+            "name": "legos",
+            "url": format!("http://127.0.0.1:{port}/mcp"),
+            "headers": bearer(token)
+        }));
+    }
+    for Reach { server, token } in &lease.servers {
+        servers.push(if server.mode == "http" {
+            json!({
+                "type": "http", "name": server.name,
+                "url": format!("http://127.0.0.1:{port}/mcp/s/{}", server.id),
+                "headers": bearer(token)
+            })
+        } else {
+            let exe = std::env::current_exe()?;
+            json!({
+                "type": "stdio", "name": server.name,
+                "command": exe.to_string_lossy(), "args": ["mcp-proxy", server.id],
+                "env": [
+                    {"name": "STUDIO_MCP_TOKEN", "value": token},
+                    {"name": "STUDIO_MCP_PORT", "value": port.to_string()}
+                ]
+            })
+        });
+    }
+    Ok(servers)
 }

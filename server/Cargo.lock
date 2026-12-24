@@ -173,6 +173,7 @@ version = "0.5.4"
 dependencies = [
  "domain",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1808,6 +1809,7 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "tokio",
+ "tokio-tungstenite",
  "toml_edit",
  "ulid",
  "url",

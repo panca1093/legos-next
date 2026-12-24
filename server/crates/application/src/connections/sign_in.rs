@@ -5,7 +5,7 @@ use domain::connections::sign_in::{Client, Tokens};
 use domain::connections::{conflict, invalid};
 use domain::{Error, Result};
 
-use super::ports::{Event, Fail, Servers, SignInAdapters, SignInServer};
+use super::ports::{Bearer, Event, Fail, Servers, SignInAdapters, SignInServer};
 use crate::ports::{Database, Events, Moment, Transaction};
 
 const PENDING_SECONDS: i64 = 600;
@@ -259,7 +259,7 @@ impl<S: SignInAdapters> SignIns<S> {
     }
 
     /// The access token to send, renewed when it is about to end.
-    pub async fn bearer(&self, id: &str) -> Option<String> {
+    pub async fn renewed_bearer(&self, id: &str) -> Option<String> {
         let fresh = |tokens: &Tokens| tokens.expires_at > (self.clock)() + REFRESH_SKEW;
         let (_, tokens) = self.stored(id).await?;
         if fresh(&tokens) {
@@ -306,5 +306,11 @@ impl<S: SignInAdapters> SignIns<S> {
             Err(_) if tokens.expires_at > (self.clock)() => tokens.access_token,
             Err(_) => None,
         }
+    }
+}
+
+impl<S: SignInAdapters> Bearer for SignIns<S> {
+    async fn bearer(&self, server: &str) -> Option<String> {
+        self.renewed_bearer(server).await
     }
 }

@@ -7,6 +7,7 @@ use serde::{Serialize, Serializer};
 use crate::{Error, Kind, Result};
 
 pub mod catalog;
+pub mod delivery;
 pub mod servers;
 pub mod sign_in;
 pub mod skills;

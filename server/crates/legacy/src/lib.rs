@@ -17,10 +17,8 @@ mod home;
 mod http;
 mod hub;
 mod mcp;
-mod mcp_gateway;
 mod mcp_oauth;
 mod mcp_proxy;
-use infrastructure::connections::transport as mcp_transport;
 mod memory;
 mod model;
 mod node;
@@ -55,7 +53,7 @@ struct Daemon {
     changed: watch::Sender<()>,
     turns: turn::Turns,
     peers: turn::Peers,
-    mcp: Mutex<HashMap<String, mcp::Scope>>,
+    mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
@@ -224,6 +222,12 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(skills::trials(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| {
+                Ok(mcp::gateway_of(
+                    app.resolve::<Daemon>().await?.config.data.clone(),
+                ))
+            });
             app.singleton(async |app| {
                 let daemon = app.resolve::<Daemon>().await?;
                 Ok(mcp_oauth::cases_of(
@@ -277,7 +281,7 @@ pub async fn run() -> anyhow::Result<()> {
             routing.routes(|route| {
                 route.post("/mcp", mcp::handle);
                 route.get("/oauth/callback", mcp::callback);
-                route.post("/mcp/s/{id}", mcp_gateway::handle);
+                route.post("/mcp/s/{id}", mcp::gateway);
                 route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
             });
         })

@@ -1,22 +1,24 @@
-//! The skill library lives in the new crates. What is here: the calls of old code, and the test of a skill,
-//! which moves with the chat area because it runs a turn.
+//! The skill library lives in the new crates. What is here: the calls of old code, and what a test of a skill
+//! needs from chats.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use application::connections::trial::{Bench, Run, Runs, TrialAdapters, Trials};
 use domain::connections::servers::Provenance;
 use domain::connections::skills::Source;
 use infrastructure::connections::skill_sqlite;
-use laravel::db::sqlx::{self, SqliteConnection};
-use laravel::http::Response;
+use infrastructure::connections::trial::EngineRunner;
+use infrastructure::db::SqliteDatabase;
+use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::{
-    Daemon, acp,
-    http::{Error, Result, body, json_response},
+    Daemon,
+    http::{Error, Result},
+    hub::{ActivityLog, Running},
     mcp, store,
     store::field,
 };
@@ -25,8 +27,7 @@ pub use domain::connections::skills::{SkillRef, skill_dirs, slug_of};
 
 pub fn routes(route: &mut Router) {
     api::connections::skill_routes::<mcp::Legacy>(route);
-    route.post("/skills/{slug}/test", test_skill);
-    route.post("/skills/{slug}/compare", compare_skill);
+    api::connections::trial_routes::<Trial>(route);
 }
 
 #[derive(Default)]
@@ -64,16 +65,6 @@ pub(crate) async fn save_skill(
     Ok((json!(version), created))
 }
 
-/// Scope, private owner and provenance of a skill; no row means the shared all-agents default.
-pub(crate) async fn skill_policy(db: &mut SqliteConnection, slug: &str) -> Result<Value> {
-    let policy = skill_sqlite::policy(db, slug).await?;
-    Ok(json!({
-        "scope": policy.scope,
-        "private_agent_id": policy.private_agent_id,
-        "provenance": policy.provenance,
-    }))
-}
-
 pub async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
     Ok(skill_sqlite::is_enabled(db, slug).await?)
 }
@@ -105,250 +96,68 @@ pub fn skill_listing(
         .collect()
 }
 
-async fn require_skill(db: &mut SqliteConnection, slug: &str) -> Result<()> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM skill_versions WHERE slug = ?)")
-            .bind(slug)
-            .fetch_one(db)
-            .await?;
-    if !exists {
-        return Err(Error::not_found());
-    }
-    Ok(())
+pub struct Trial;
+
+impl TrialAdapters for Trial {
+    type Db = SqliteDatabase<ActivityLog>;
+    type Runner = EngineRunner;
+    type Runs = ChatRuns;
+    type Bench = Running;
 }
 
-async fn skill_version_ref(
-    db: &mut SqliteConnection,
-    agent_id: &str,
-    slug: &str,
-    hash: &str,
-) -> Result<SkillRef> {
-    skill_sqlite::resolve(db, agent_id, slug, hash)
-        .await?
-        .ok_or_else(Error::not_found)
+pub fn trials(daemon: Arc<Daemon>) -> Trials<Trial> {
+    Trials {
+        db: SqliteDatabase {
+            activity: ActivityLog,
+        },
+        runner: EngineRunner,
+        runs: ChatRuns,
+        data: daemon.config.data.clone(),
+        bench: Running(daemon),
+    }
 }
 
-struct SkillTestCtx {
-    agent: Value,
-    engine: acp::Engine,
-    text: String,
+impl Bench for Running {
+    fn engine(&self, id: &str) -> Option<domain::engines::Engine> {
+        self.0.engines.iter().find(|e| e.id() == id).cloned()
+    }
+    fn is_shutting_down(&self) -> bool {
+        self.0.shutting_down.load(Ordering::Acquire)
+    }
 }
 
-async fn setup_skill_test(daemon: &Daemon, input: &Value, slug: &str) -> Result<SkillTestCtx> {
-    if daemon.shutting_down.load(Ordering::Acquire) {
-        return Err(Error::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "shutting_down",
-            "The daemon is shutting down",
-        ));
-    }
-    let mut db = store::connection().await?;
-    require_skill(&mut db, slug).await?;
-    let agent_id = field(input, "agent_id");
-    let (agent, _) = store::get(&mut db, "agent", agent_id).await?;
-    let mut text = field(input, "text").to_owned();
-    let input_id = field(input, "input_id");
-    if !input_id.is_empty() {
-        let saved: Option<String> =
-            sqlx::query_scalar("SELECT text FROM skill_inputs WHERE slug = ? AND id = ?")
-                .bind(slug)
-                .bind(input_id)
-                .fetch_optional(&mut *db)
-                .await?;
-        text = saved.ok_or_else(Error::not_found)?;
-    }
-    if text.trim().is_empty() || text.chars().count() > 20_000 {
-        return Err(Error::invalid(
-            "Expected input_id or text (up to 20000 characters)",
-        ));
-    }
-    let engine_id = field(&agent, "engine_id");
-    let engine = daemon
-        .engines
-        .iter()
-        .find(|e| e.id() == engine_id)
-        .ok_or_else(|| Error::engine("The agent's engine is not registered"))?
-        .clone();
-    if !engine.read_only() {
-        return Err(Error::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "engine_unsupported",
-            format!(
-                "{} has no read-only mode, so it cannot run a skill test",
-                engine.name
-            ),
-        ));
-    }
-    if crate::exec::executable(Path::new(&engine.command)).is_none() {
-        return Err(Error::engine("The selected engine executable is missing"));
-    }
-    Ok(SkillTestCtx {
-        agent,
-        engine,
-        text,
-    })
-}
+/// Runs and external sessions belong to chats.
+pub struct ChatRuns;
 
-impl SkillTestCtx {
-    async fn run(&self, daemon: &Daemon, skill: &SkillRef) -> Result<Value> {
-        let scratch = tempfile::Builder::new()
-            .prefix("legos-scratch-")
-            .tempdir()?;
-        let cwd = scratch.path();
-        let started = Instant::now();
-        let mut peer =
-            acp::Peer::spawn(&self.engine, cwd, true).map_err(|e| Error::engine(e.to_string()))?;
-        peer.initialize(cwd, true)
+impl Runs for ChatRuns {
+    async fn remember_session(&self, id: &str) -> domain::Result<()> {
+        crate::external_history::remember(id)
             .await
-            .map_err(|e| Error::engine(e.to_string()))?;
-        let delivered = skill.delivered() && peer.supports_additional_directories();
-        let dirs = if delivered {
-            vec![
-                daemon
-                    .config
-                    .data
-                    .join("skills")
-                    .join(&skill.slug)
-                    .join(&skill.hash),
-            ]
-        } else {
-            vec![]
-        };
-        peer.session(&self.engine, cwd, true, json!([]), &dirs, None)
-            .await
-            .map_err(|e| Error::engine(e.to_string()))?;
-        crate::external_history::remember(&peer.native_id).await?;
+            .map_err(|_| domain::Error::internal())
+    }
 
-        let prompt_text = format!(
-            "Agent: {} ({})\n{}\nThis is a skill test in an empty scratch folder. Do not edit files or run commands.\n\n{}",
-            field(&self.agent, "name"),
-            field(&self.agent, "role"),
-            field(&self.agent, "soul"),
-            self.text
-        );
-        let input = json!({
-            "sessionId": peer.native_id,
-            "prompt": [{"type": "text", "text": prompt_text}],
-        });
-        let mut collected = String::new();
-        let native_id = peer.native_id.clone();
-        let reply = tokio::time::timeout(
-            Duration::from_secs(900),
-            peer.call("session/prompt", input, |frame| {
-                let method = field(&frame, "method").to_owned();
-                let params = frame["params"].clone();
-                let session_matches = params["sessionId"] == native_id;
-                if method == "session/update"
-                    && session_matches
-                    && params["update"]["sessionUpdate"] == "agent_message_chunk"
-                {
-                    collected.push_str(field(&params["update"]["content"], "text"));
-                }
-                async move {
-                    if method == "session/request_permission" {
-                        return Ok(acp::IncomingReply::Result(acp::reject(&params)));
-                    }
-                    Ok(acp::IncomingReply::None)
-                }
-            }),
-        )
-        .await;
-        let elapsed_ms = started.elapsed().as_millis() as i64;
-        let result = match reply {
-            Ok(Ok(val)) => Ok(val),
-            Ok(Err(err)) => Err(err.to_string()),
-            Err(_) => Err("Skill test timed out".to_owned()),
-        };
-        let stop_reason = result
-            .as_ref()
-            .ok()
-            .and_then(|v| v["stopReason"].as_str())
-            .map(ToOwned::to_owned);
-        let usage = result.as_ref().ok().and_then(|v| {
-            let u = &v["usage"];
-            if u.is_null() { None } else { Some(u.clone()) }
-        });
-        let recorded_skills = if delivered {
-            vec![json!({"slug": skill.slug, "hash": skill.hash})]
-        } else {
-            vec![]
-        };
-        let run_id = {
+    async fn save(&self, run: Run<'_>) -> domain::Result<String> {
+        let saved = async {
             let mut db = store::connection().await?;
+            let skills: Vec<Value> = run
+                .skills
+                .iter()
+                .map(|(slug, hash)| json!({"slug": slug, "hash": hash}))
+                .collect();
             store::save_run(
                 &mut db,
                 None,
                 None,
-                field(&self.agent, "id"),
+                run.agent,
                 "skill_test",
-                &self.engine.id(),
-                stop_reason.as_deref(),
-                usage.as_ref(),
-                &recorded_skills,
-                elapsed_ms,
+                run.engine_id,
+                run.stop_reason,
+                run.usage,
+                &skills,
+                run.elapsed_ms,
             )
-            .await?
+            .await
         };
-        match result {
-            Ok(_) => Ok(json!({
-                "slug": skill.slug,
-                "hash": skill.hash,
-                "delivered": delivered,
-                "text": collected,
-                "stop_reason": stop_reason.unwrap_or_default(),
-                "usage": usage.unwrap_or(Value::Null),
-                "run_id": run_id,
-            })),
-            Err(err) => Err(Error::engine(format!("The test turn failed: {err}"))),
-        }
+        saved.await.map_err(|_: Error| domain::Error::internal())
     }
-}
-
-async fn test_skill(
-    daemon: Inject<Daemon>,
-    Params(slug): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let input = body(&req)?;
-    let ctx = setup_skill_test(&daemon, &input, &slug).await?;
-    let skill_ref = {
-        let mut db = store::connection().await?;
-        skill_version_ref(
-            &mut db,
-            field(&input, "agent_id"),
-            &slug,
-            field(&input, "hash"),
-        )
-        .await?
-    };
-    let out = ctx.run(&daemon, &skill_ref).await?;
-    Ok(json_response(StatusCode::OK, out))
-}
-
-async fn compare_skill(
-    daemon: Inject<Daemon>,
-    Params(slug): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let input = body(&req)?;
-    let ctx = setup_skill_test(&daemon, &input, &slug).await?;
-    let a = field(&input, "a");
-    let b = field(&input, "b");
-    if a.is_empty() || b.is_empty() {
-        return Err(Error::invalid("Expected version hashes a and b"));
-    }
-    let (ref_a, ref_b) = {
-        let mut db = store::connection().await?;
-        let agent_id = field(&input, "agent_id");
-        (
-            skill_version_ref(&mut db, agent_id, &slug, a).await?,
-            skill_version_ref(&mut db, agent_id, &slug, b).await?,
-        )
-    };
-    let out_a = ctx.run(&daemon, &ref_a).await?;
-    let out_b = ctx.run(&daemon, &ref_b).await?;
-    Ok(json_response(
-        StatusCode::OK,
-        json!({"a": out_a, "b": out_b}),
-    ))
 }

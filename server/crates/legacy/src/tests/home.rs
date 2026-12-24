@@ -101,9 +101,8 @@ pub(super) async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params:
     let token = store::id("tok");
     env.daemon
         .mcp
-        .lock()
-        .unwrap()
-        .insert(crate::security::hash(&token), scope);
+        .add_session(crate::security::hash(&token), scope)
+        .unwrap();
     let reply: Value = env
         .client
         .post(format!("{}/mcp", env.base.trim_end_matches("/api/v1")))

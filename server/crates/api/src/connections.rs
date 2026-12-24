@@ -1,5 +1,8 @@
 //! The routes of MCP servers.
 
+mod delivery;
+pub use delivery::{StudioTools, gateway, proxy, studio, trial_routes};
+
 use std::collections::BTreeMap;
 
 use application::connections::ports::SignInAdapters;
@@ -128,7 +131,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.put("/mcp-servers/{id}/sync/{harness}", install::<A>);
     route.put("/skills/{slug}/install/{harness}", install_skill::<A>);
     route.put("/skills/{slug}/sync/{harness}", install_skill::<A>);
-    route.get("/gateway", gateway::<A>);
+    route.get("/gateway", gateway_state::<A>);
 }
 
 async fn servers<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
@@ -237,7 +240,7 @@ async fn install_skill<A: Adapters>(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn gateway<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
+async fn gateway_state<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
     let (gateway, head) = connections.gateway().await?;
     Ok(snapshot(json!(gateway), head, None))
 }

@@ -241,6 +241,14 @@ impl Server {
             .is_none_or(|list| list.iter().any(|name| name == tool))
     }
 
+    /// The revision a harness was installed with, while the server may be used.
+    pub fn revision(&self, harness: &str) -> Option<&str> {
+        match self.installs.as_ref()?.get(harness)? {
+            Install::Revision(revision) if self.enabled && self.confirmed => Some(revision),
+            _ => None,
+        }
+    }
+
     /// Whether running connections of harnesses must start again.
     pub fn ends_connections(&self, before: &Self) -> bool {
         self.endpoint != before.endpoint
@@ -352,4 +360,28 @@ pub fn split_command(input: &str) -> Result<(String, Vec<String>)> {
     }
     let command = parts.remove(0);
     Ok((command, parts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_requires_current_toggle_and_confirmation() {
+        let installs = [("claude".to_owned(), Install::Revision("lease-1".into()))];
+        let mut server = Server {
+            enabled: true,
+            installs: Some(installs.into_iter().collect()),
+            ..Server::default()
+        };
+        assert!(server.revision("claude").is_none(), "not confirmed");
+        server.confirmed = true;
+        assert_eq!(server.revision("claude"), Some("lease-1"));
+        assert!(server.revision("codex").is_none());
+        server.enabled = false;
+        assert!(server.revision("claude").is_none(), "turned off");
+        server.enabled = true;
+        server.installs = Some([("claude".to_owned(), Install::Removing)].into());
+        assert!(server.revision("claude").is_none());
+    }
 }
