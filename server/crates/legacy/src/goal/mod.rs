@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     Daemon, budget,
     chat::{self, Chat, Kind},
-    http::{self, Error, Result, device::auth, json_response, snapshot, workspace},
+    http::{self, Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
     store::{self, field},
