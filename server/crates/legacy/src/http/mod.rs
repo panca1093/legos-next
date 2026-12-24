@@ -97,7 +97,7 @@ impl IntoResponse for Error {
     }
 }
 
-pub use api::http::{etag, json_response, put_header, query, snapshot};
+pub use api::http::{etag, json_response, query, snapshot};
 
 pub fn body(req: &Request) -> Result<Value> {
     Ok(api::http::body(req)?)

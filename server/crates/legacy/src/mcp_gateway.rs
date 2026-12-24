@@ -87,7 +87,7 @@ async fn credential_rev(data: &std::path::Path, server: &Value) -> String {
             .await
             .unwrap_or_default()
     } else if server["catalog_id"] == "composio" {
-        crate::composio::read_key(data).unwrap_or_default()
+        infrastructure::connections::composio::read_key(data).unwrap_or_default()
     } else {
         String::new()
     }

@@ -16,8 +16,9 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
+- [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings, without finding what a harness has) is built; see [results](#phase-4-connections-settings). Left: that part, then PR 2 (delivery)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
-- [ ] Phase 4, areas 5, 7 and 8
+- [ ] Phase 4, areas 7 and 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -229,7 +230,7 @@ What a client can see:
 - **Moved as they were:** git, the queue for worktree commands, clone, new repository, hiding credentials, listing folders, reading files and diffs, and the running shells. **Rewritten:** agents, spaces, their links and managers, attaching and detaching, when a worktree may go, and when a terminal may open.
 - **Answers and events are the stored record, unchanged.** This differs from the other areas, which answer only the fields of the contract: a change here would have been a change of behaviour. Each model carries its record, and only the fields a use case changed are written.
 - Fields of any type that are stored today (`icon`, `description`, `color`, `skills`, the budget) are still stored as sent. A wrong type is not refused.
-- `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner was asked and has not answered.
+- `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner decided this on 2026-12-24.
 - `TicketQuery` and `close` of the socket moved from `legacy/src/hub.rs` to `api/src/http.rs`.
 - The level names of chat access stand in `api/src/spaces.rs` and in `legacy/src/access.rs`; `chat` takes over its own.
 - Tests of behaviour: 33, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`; the 31 written on the old code pass unchanged except one added import, and two more came from the independent review. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
@@ -244,6 +245,89 @@ What a client can see:
 - Two new tests failed at random: one expected an order that ids of the same millisecond do not have, one shared `PATH` with another test. Repaired.
 - Rules without a test were the main finding. They have one now: a revoked device loses its terminals, a request that waited is checked again, and the rules of `engines`, which run against stand-ins in `application/src/engines/tests.rs` in milliseconds. This is the pattern for the next areas.
 - Still without a test: local pairing refuses another computer. The test server has no second address.
+
+### Phase 4: connections, outline
+
+Written on 2026-12-24, before the move. 7,900 lines without tests, in nine files.
+
+**Two pull requests.** `spaces` and `chat` call only functions that keep their name and signature, so they need not wait for the second.
+
+| PR | What | Lines today |
+|---|---|---:|
+| 1, settings | Servers, their secrets, sign-in, catalog, Composio, skill library, installs in harnesses, finding and taking over what a harness has | 6,000 |
+| 2, delivery | What a session gets and why, the token of a session, Studio's own endpoint `/mcp`, the gateway, the proxy for harnesses, the test of a skill | 1,900 |
+
+Until PR 2, the gateway in `legacy` reads servers as JSON through thin functions of `mcp.rs`.
+
+**Moves whole, with `git mv`** (files, programs, network; no rules):
+
+| From | To `infrastructure/src/connections/` |
+|---|---|
+| `mcp_transport.rs` | `transport.rs` |
+| `harness.rs` up to its routes, and removing a source | `harness.rs`, with its tests |
+| `mcp_oauth.rs`: finding, registering, token calls | `oauth.rs`, with its fake server |
+| `composio.rs`: calls and the key file | `composio.rs`, with its fake server |
+| `mcp.rs`: sealing and opening secrets | `secrets.rs` |
+| `skills.rs`: copy, hash, read, git clone. `scripts/check-layers.mjs` names the new place, because a clone may sign in | `skill_files.rs` |
+| `mcp_proxy.rs`: the command line side (PR 2) | `proxy.rs` |
+
+**Is rewritten into layers:**
+
+| Crate | What |
+|---|---|
+| `domain/src/connections/` | `servers.rs`: `Server`, `Transport`, `Scope`, `ToolPolicy`, status, sign-in state, splitting a command, what a change resets. `skills.rs`: `Skill`, front matter, slug, delivered or not, changing access. `catalog.rs`: the table of vendors. PR 2: `delivery.rs`, the rules of `classify` in their order |
+| `application/src/connections/` | `servers.rs`, `sign_in.rs`, `skills.rs`, `installs.rs`, `imports.rs`; PR 2: `delivery.rs`, `gateway.rs`. `tests.rs` with fakes, as in `engines` |
+| `infrastructure/src/connections/` | `record.rs` and `sqlite.rs` |
+| `api/src/connections/` | Answers and routes |
+| `legacy/src/connections.rs` | Connects them. `mcp.rs` and `skills.rs` keep the thin functions that others call |
+
+**Interfaces** (`application/src/connections/ports.rs`), async and with errors left out:
+
+```rust
+trait Servers  { server(id) -> (Server, i64); servers() -> Vec<Server>; add(&Server); save(&Server); remove(id) }
+trait Skills   { versions(slug); latest(); settings(slug); add_version(..); promote(slug, hash); confirm(agent, slug, hash); inputs(slug); assigned(agent) }
+trait Installs { owned(kind, id, harness) -> Option<Owned>; put(..); drop(..); baselines(kind, id); add_baseline(..) }
+trait Secrets  { seal(purpose, id, text) -> String; open(purpose, id, sealed) -> String }
+trait Upstreams { check_address(..); check_header(..); probe(&Server, Credentials) -> Result<Vec<String>, String> }
+trait SignInServer { discover(address) -> Found; register(..) -> Client; exchange(..) -> Tokens; renew(..) -> Tokens; revoke(..) }
+trait Apps     { has_key(); check_and_save_key(..); clear_key(); list(..); connect(slug) -> Url }
+trait HarnessFiles { write_server(..); server_state(..); write_skill(..); skill_state(..); scan() -> Scan; remove(source) }
+trait SkillFiles { stage(Source) -> Staged; keep(Staged, slug, hash); read(slug, hash) }
+trait Node     // the one of `engines`: tells clients, and restarts running engines
+```
+
+**To areas on the right,** answered by `legacy`, both in PR 2:
+
+| Interface | Why |
+|---|---|
+| `StudioTools`: the tools of a chat, and calling one | Goal, handoff, draft, packet and question tools belong to `chat` and `work`. The endpoint itself only checks the token and speaks MCP |
+| `TestRuns`: store the run of a skill test, remember its session | `runs` and `external_history` belong to `chat` |
+
+**Stays in `legacy/src/mcp.rs` until `chat` moves it:** the questions of an agent (`ask_user`, `/questions`, `pending_question`, `answer_question`). A question is part of a chat, and its list also holds budget cards and packets. The two maps of live tokens stay with `Scope`, which holds a chat.
+
+**The riskiest point: saving must be able to take something away.** The shared `put` lays the new record over the stored one, key by key and also inside objects. For a server that would bring back an agent whose access was removed, a tool list that was cleared, and the tokens of somebody who signed out. So the record of a server keeps unknown fields itself (`#[serde(flatten)]`) and is written as a whole. Locked by `a_change_of_a_server_is_checked_stored_and_announced`, `signing_in_to_a_server_from_start_to_sign_out` and `a_server_is_installed_in_a_harness_and_taken_out_again`.
+
+**Will be different inside:** signing in and out, and the change of a Composio server for an agent, are saved in one transaction with their event. Today the event follows in a second one, or is missing.
+
+**Tests written first,** on the old code: 31. They cover the answers, texts of errors, stored fields, events and activity of the routes above, all of sign-in through HTTP, installs in a home folder of their own, `/mcp`, the gateway and the proxy. Then 19 rules were broken on purpose: 18 were noticed, and the last one has a case now.
+
+**Found on the way, not repaired here:**
+
+- A program skill that is limited to one harness can never be confirmed: `POST /agents/{id}/skills/{slug}/confirm` answers 404, and the skill is missing in the agent's list. Taking over a skill from a harness limits it in exactly this way.
+- *Test connection* shows the text of an upstream error, except when the server has an `Authorization` value. With only secret headers, an environment or a sign-in, an upstream that repeats a secret in its error would show it. Read in the code, not tried.
+- The framework trims text in requests, so a skill file that is edited in Studio loses the line break at its end.
+
+### Phase 4: connections, settings
+
+Built on 2026-12-24. Moved into the layers: MCP servers (add, change, confirm, test, delete, install in a harness), sealed secrets, sign-in, the catalog, Composio, the skill library with its test inputs and confirmations, installs of skills and the gateway status. MCP transport, secrets, harness files, skill files, the sign-in server and Composio moved to `infrastructure`.
+
+**Left for a PR of its own:** finding what a harness has and taking it over (`/harness/found*`, comparisons, reconcile at start). It is still in `legacy/src/harness.rs` and uses the new use cases for servers and skills. Its tests use internal functions of `legacy` and need their own move. `spaces` and `chat` do not need it.
+
+**Different inside:** signing in and out are saved in one transaction with their event. Allowing an agent on the Composio server now sends `mcp_server.updated` and tells live clients; before, it sent nothing. A stored access in a form this version does not know allows nothing more than before, is shown as no harness, and is written back as it was; a server that cannot be read at all allows nothing.
+
+**What a client can see:** an answer about a server holds only the fields of the contract. An unknown stored field stays in the database but is not sent.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. No real engine and no real sign-in server was used.
 
 ### Clean-up after four areas
 

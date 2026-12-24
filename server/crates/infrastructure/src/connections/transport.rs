@@ -22,7 +22,7 @@ pub enum Upstream {
 
 impl Upstream {
     pub fn stdio(command: &str, args: &[String], env: &[(String, String)]) -> Result<Self> {
-        let mut cmd = infrastructure::process::without_tokens(command);
+        let mut cmd = crate::process::without_tokens(command);
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

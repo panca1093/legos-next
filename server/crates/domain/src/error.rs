@@ -20,6 +20,7 @@ pub enum Kind {
     FileUnavailable,
     UnsupportedPreview,
     ShuttingDown,
+    ConfirmationRequired,
     Internal,
 }
 

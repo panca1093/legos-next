@@ -172,6 +172,8 @@ name = "application"
 version = "0.5.4"
 dependencies = [
  "domain",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]
@@ -1786,6 +1788,7 @@ dependencies = [
  "anyhow",
  "application",
  "axum",
+ "base64 0.22.1",
  "cap-primitives",
  "chrono",
  "domain",
@@ -1797,6 +1800,7 @@ dependencies = [
  "libsqlite3-sys",
  "ort",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -1804,6 +1808,7 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "tokio",
+ "toml_edit",
  "ulid",
  "url",
 ]
@@ -2659,7 +2664,6 @@ dependencies = [
  "application",
  "axum",
  "base64 0.22.1",
- "cap-primitives",
  "chrono",
  "domain",
  "futures-util",

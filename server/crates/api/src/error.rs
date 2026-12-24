@@ -27,6 +27,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::FileUnavailable => (StatusCode::UNPROCESSABLE_ENTITY, "file_unavailable"),
         Kind::UnsupportedPreview => (StatusCode::UNPROCESSABLE_ENTITY, "unsupported_preview"),
         Kind::ShuttingDown => (StatusCode::SERVICE_UNAVAILABLE, "shutting_down"),
+        Kind::ConfirmationRequired => (StatusCode::CONFLICT, "confirmation_required"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }
