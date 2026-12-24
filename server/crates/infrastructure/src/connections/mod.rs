@@ -10,6 +10,7 @@ pub mod skill_files;
 pub mod skill_sqlite;
 pub mod sqlite;
 pub mod transport;
+pub mod trial;
 pub mod upstream;
 
 use std::path::PathBuf;

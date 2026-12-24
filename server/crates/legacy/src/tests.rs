@@ -264,6 +264,9 @@ sys.exit(proc.wait())
                     });
                     app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
                     app.singleton(async |app| {
+                        Ok(crate::skills::trials(app.resolve::<Daemon>().await?))
+                    });
+                    app.singleton(async |app| {
                         Ok(mcp::gateway_of(
                             app.resolve::<Daemon>().await?.config.data.clone(),
                         ))

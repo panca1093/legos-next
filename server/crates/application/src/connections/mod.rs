@@ -17,6 +17,7 @@ pub mod leases;
 pub mod ports;
 mod sign_in;
 mod skills;
+pub mod trial;
 
 pub use catalog::Add;
 pub use installs::Gateway;

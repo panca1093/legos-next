@@ -222,6 +222,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(skills::trials(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| {
                 Ok(mcp::gateway_of(
                     app.resolve::<Daemon>().await?.config.data.clone(),

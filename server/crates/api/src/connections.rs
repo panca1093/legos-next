@@ -1,7 +1,7 @@
 //! The routes of MCP servers.
 
 mod delivery;
-pub use delivery::{StudioTools, gateway, proxy, studio};
+pub use delivery::{StudioTools, gateway, proxy, studio, trial_routes};
 
 use std::collections::BTreeMap;
 

@@ -21,6 +21,7 @@ pub enum Kind {
     UnsupportedPreview,
     ShuttingDown,
     ConfirmationRequired,
+    ShuttingDown,
     Internal,
 }
 

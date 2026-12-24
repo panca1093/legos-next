@@ -9,6 +9,7 @@ use application::connections::gateway::{
     unavailable,
 };
 use application::connections::leases::{Leases, Session};
+use application::connections::trial::{TrialAdapters, Trials, TryIt};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::StatusCode;
 use domain::connections::delivery::call_seconds;
@@ -16,7 +17,7 @@ use domain::connections::servers::Server;
 use domain::{Error, Kind};
 use laravel::context::Context;
 use laravel::http::{IntoResponse, Response};
-use laravel::prelude::Request;
+use laravel::prelude::{Inject, Params, Request, Router};
 use serde_json::{Value, json};
 
 use crate::error::{ApiError, problem};
@@ -253,4 +254,57 @@ async fn relay<G: GatewayAdapters, P: ProxySide>(
     if let Some((_, upstream)) = session {
         side.close(upstream).await;
     }
+}
+
+/// The fields of a request that tries a skill.
+fn asked(input: &Value) -> TryIt<'_> {
+    let text = |key: &str| input[key].as_str().unwrap_or_default();
+    TryIt {
+        agent: text("agent_id"),
+        text: text("text"),
+        input_id: text("input_id"),
+    }
+}
+
+pub fn trial_routes<A: TrialAdapters>(route: &mut Router) {
+    route.post("/skills/{slug}/test", test_skill::<A>);
+    route.post("/skills/{slug}/compare", compare_skill::<A>);
+}
+
+async fn test_skill<A: TrialAdapters>(
+    trials: Inject<Trials<A>>,
+    Params(slug): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let ready = trials.prepare(&slug, asked(&input)).await?;
+    let hash = input["hash"].as_str().unwrap_or_default();
+    let skill = trials.version(&ready, &slug, hash).await?;
+    let outcome = trials.run(&ready, &skill).await?;
+    Ok(json_response(StatusCode::OK, outcome.answer()))
+}
+
+async fn compare_skill<A: TrialAdapters>(
+    trials: Inject<Trials<A>>,
+    Params(slug): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let ready = trials.prepare(&slug, asked(&input)).await?;
+    let a = input["a"].as_str().unwrap_or_default();
+    let b = input["b"].as_str().unwrap_or_default();
+    if a.is_empty() || b.is_empty() {
+        return Err(ApiError(Error::new(
+            Kind::Validation,
+            "Expected version hashes a and b",
+        )));
+    }
+    let first = trials.version(&ready, &slug, a).await?;
+    let second = trials.version(&ready, &slug, b).await?;
+    let first = trials.run(&ready, &first).await?;
+    let second = trials.run(&ready, &second).await?;
+    Ok(json_response(
+        StatusCode::OK,
+        json!({"a": first.answer(), "b": second.answer()}),
+    ))
 }

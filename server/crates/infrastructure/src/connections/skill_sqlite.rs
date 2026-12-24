@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ops::DerefMut;
 
 use application::connections::ports::{Input, SkillLine, Skills};
+use application::connections::trial::{Tester, Testers};
 use domain::Result;
 use domain::connections::servers::Provenance;
 use domain::connections::skills::{Policy, SkillRef, Stored};
@@ -474,5 +475,32 @@ fn input_of(row: InputRow) -> Input {
         text,
         created_at,
         updated_at,
+    }
+}
+
+impl<C, A> Testers for Session<C, A>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+    A: Send,
+{
+    async fn tester(&mut self, agent: &str) -> Result<Tester> {
+        let (data, _) = one(self.conn(), "agent", agent).await?;
+        let agent: Value = serde_json::from_str(&data).map_err(internal)?;
+        let text = |key: &str| agent[key].as_str().unwrap_or_default().to_owned();
+        Ok(Tester {
+            name: text("name"),
+            role: text("role"),
+            soul: text("soul"),
+            engine_id: text("engine_id"),
+        })
+    }
+
+    async fn resolve_skill(
+        &mut self,
+        agent: &str,
+        slug: &str,
+        hash: &str,
+    ) -> Result<Option<SkillRef>> {
+        resolve(self.conn(), agent, slug, hash).await
     }
 }
