@@ -199,6 +199,8 @@ pub async fn run() -> anyhow::Result<()> {
     let serve_embedder = embedder.clone();
     embedder.on_ready(Box::new(|embedder| Box::pin(memory::reindex(embedder))));
     let app = Application::configure()
+        // An empty one: the framework would read `.env` of the folder studio was started in.
+        .replace_env(laravel::config::Env::default())
         .with_config(move |config, _| {
             config.database = store::configure(&db_path);
             // The framework serves `public/` below this folder, by default the one studio was started in.

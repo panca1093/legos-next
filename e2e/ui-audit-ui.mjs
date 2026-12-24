@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Screenshots for the v0.2.0 UI audit fixes: markdown in a reply, the branch tree, the new-session form on an existing branch; light and dark.
-// Usage: node e2e/ui-audit-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/ui-audit-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots /tmp/legos-shots] [--prototype http://127.0.0.1:3000]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,7 +14,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const prototype = arg('prototype', '');
 mkdirSync(shots, { recursive: true });
 
@@ -50,7 +50,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);

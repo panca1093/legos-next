@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F4 UI acceptance in system Chrome: the Memory inspector tab against a fresh daemon, and the prototype's tab for comparison.
-// Usage: node e2e/f4-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --model DIR [--shots e2e/screenshots]
+// Usage: node e2e/f4-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --model DIR [--shots /tmp/legos-shots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,7 +15,7 @@ const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); r
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const model = resolve(arg('model'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
@@ -35,7 +35,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 mkdirSync(join(dir, 'home/.legos/models'), { recursive: true });
 symlinkSync(model, join(dir, 'home/.legos/models/multilingual-e5-small'));
-const vite = (cwd, port) => spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, cwd), stdio: 'ignore' });
+const vite = (cwd, port) => spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, cwd), stdio: 'ignore' });
 const procs = [spawn(studio, ['serve'], { env, stdio: 'ignore' }), vite('web', webPort), vite('prototype', protoPort)];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);

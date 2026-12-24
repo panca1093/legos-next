@@ -16,7 +16,7 @@ const arg = (name, fallback) => {
 };
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const prototype = arg('prototype', '');
 const dir = mkdtempSync(join(tmpdir(), 'legos-f6-ui-'));
 const viewport = { width: 1440, height: 860 };
@@ -55,7 +55,7 @@ try {
   const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
   const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
   children.push(spawn(studio, ['serve'], { env, stdio: 'ignore' }));
-  children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'],
+  children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'],
     { cwd: join(root, 'web'), stdio: 'ignore' }));
   for (const url of [`${origin}/api/v1/health`, web]) {
     for (let attempt = 0; ; attempt++) {

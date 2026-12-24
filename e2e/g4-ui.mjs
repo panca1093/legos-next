@@ -15,7 +15,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
-const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g4'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const protoUrl = arg('proto-url', '');
 mkdirSync(shots, { recursive: true });
 
@@ -176,7 +176,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const pairCode = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => {
   try { probeServer.close(); } catch { /* already closed */ }

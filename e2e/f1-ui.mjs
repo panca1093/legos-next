@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F1 UI acceptance in system Chrome: session goal proposal card → start → review → accept → PR, then the Board, in light and dark.
-// Usage: node e2e/f1-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f1-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots /tmp/legos-shots] [--prototype http://127.0.0.1:3000]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,7 +14,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const prototype = arg('prototype', '');
 mkdirSync(shots, { recursive: true });
 

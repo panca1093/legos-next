@@ -91,7 +91,7 @@ The design system is the one standard; every new look goes into it, not only int
 2. **Put it in the design system in the same change.** In the artifact (*Legos Studio Design System*): the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`; images as assets with a group `README.md`; the index `design-system.json` last, with `lastChange`. Mirror every changed file into `design/system/` and commit it.
 3. **Refresh the Prototype card:** `cd prototype && npm run ds-preview` rebuilds `design/system/components/Prototype/preview.html`; publish it to the artifact. Images must be uploaded to the artifact first; the script stops and names any that are missing.
 4. **Generated art is regenerated, never hand-edited:** agent characters come from `design/agent-lineup` (`lineup.py icons`, `lineup.py animate`), then copied to `prototype/src/assets/agents/` and the artifact's Agents group.
-5. **Retake the screenshots** of every changed screen in light and dark (`prototype/screenshots/<version>/`).
+5. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.
 6. **Keep third-party images out of the repo.** Reference photos of other brands' products stay local; the repo is public.
 
 ## Never

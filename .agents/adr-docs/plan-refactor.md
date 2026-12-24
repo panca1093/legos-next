@@ -53,11 +53,11 @@ Memory comes first on purpose, so notes start collecting while the rest of the s
 | Remove `prototype/` once demo mode covers it | **Open.** Recommended: yes |
 | macOS tests: on the Mac and at release, not on PRs | Decided 2026-12-24, [spec-ci.md](spec-ci.md) |
 | Port or drop the command palette, metrics view and deliverable view | **Open** |
-| Remove all committed screenshots | **Open.** Recommended: yes |
+| Remove all committed screenshots | **Yes**, 2026-12-24. Done |
 | Start the server when the Mac starts | **Open.** Recommended: yes |
 | Agent skills: for this repo, or also for Studio users | **Open.** Recommended: this repo first |
 
-None of the open ones blocks steps 1 to 5, except the screenshots in 1.
+None of the open ones blocks steps 1 to 5.
 
 ## What the scan found
 
@@ -105,6 +105,8 @@ The last three need a behaviour or settings change, so they are separate decisio
 - **The browser journeys in `e2e/` never run in CI.** Neither does the only web unit test, which has no script to start it.
 
 ### Probably obsolete
+
+The first three rows were removed on 2026-12-24.
 
 | Item | Why |
 |---|---|

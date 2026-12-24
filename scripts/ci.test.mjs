@@ -7,12 +7,12 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scope } from './ci-scope.mjs';
+import { journeys, LEFT_OUT } from './journeys.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
 const cases = [
   { name: 'only documents', files: ['README.md', 'docs/wiki/index.md', '.agents/refs/tdd.md'], server: false, web: false, app: false },
-  { name: 'spikes', files: ['spikes/storage/go.sum'], server: false, web: false, app: false },
   { name: 'the design system, which the app is built from', files: ['design/system/components/bundle.js'], server: false, web: true, app: false },
   { name: 'only server code', files: ['server/crates/legacy/src/chat.rs'], server: true, web: false, app: false },
   { name: 'only app code', files: ['web/src/App.tsx', 'prototype/src/App.tsx'], server: false, web: true, app: false },
@@ -57,7 +57,7 @@ test('GitHub runs the same script as the Mac', () => {
 
 test('one final check decides, and is red when any part failed or was cancelled', () => {
   const job = read('.github/workflows/ci.yml').split(/\n {2}ci:\n/)[1];
-  assert.match(job, /needs: \[scope, server, web, docs\]\n {4}if: always\(\)/);
+  assert.match(job, /needs: \[scope, server, web, docs, journeys\]\n {4}if: always\(\)/);
   assert.match(job, /if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)\n {8}run: exit 1/);
 });
 
@@ -222,4 +222,10 @@ test('Ctrl-C during a trial app build keeps an own server binary', async () => {
   const binary = readFileSync(box.path('src-tauri/binaries/studio-fake-host'), 'utf8');
   box.remove();
   assert.deepEqual({ alive, binary }, { alive: [], binary: 'old' });
+});
+
+test('a journey is left out only when it exists', () => {
+  const gone = Object.keys(LEFT_OUT).filter((file) => !existsSync(new URL(`../e2e/${file}`, import.meta.url)));
+  assert.deepEqual(gone, []);
+  assert(journeys().length > 30);
 });

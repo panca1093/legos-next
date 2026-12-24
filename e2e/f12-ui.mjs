@@ -23,7 +23,7 @@ const arg = (name, fallback) => {
 };
 const studio = resolve(arg('studio', 'server/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const claude = arg('claude');
 const pass = (message) => console.log('PASS', message);
 const temp = mkdtempSync(join(tmpdir(), 'studio-f12-'));
@@ -288,7 +288,7 @@ try {
   let daemon = startDaemon();
   for (const [workspace, port] of [['web', webPort], ['prototype', protoPort]]) {
     const cwd = join(root, workspace);
-    start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'],
+    start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'],
       { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
   }
   await Promise.all([ready(`${origin}/api/v1/health`), ready(webOrigin), ready(protoOrigin)]);

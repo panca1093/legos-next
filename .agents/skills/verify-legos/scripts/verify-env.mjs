@@ -101,7 +101,7 @@ async function launch() {
 
   const webProc = spawn(
     join(root, 'web/node_modules/.bin/vite'),
-    ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'],
+    ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'],
     { cwd: join(root, 'web'), env: process.env, stdio: 'ignore', detached: true },
   );
   webProc.unref();

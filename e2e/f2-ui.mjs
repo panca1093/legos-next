@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node e2e/f2-ui.mjs [--studio server/target/debug/studio] [--fakeengine server/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f2-ui.mjs [--studio server/target/debug/studio] [--fakeengine server/target/fakeengine] [--shots /tmp/legos-shots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -15,7 +15,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(i * 2 + 2, i * 2 + 4)));
 const studio = resolve(args.get('--studio') || 'server/target/debug/studio');
 const fakeengine = resolve(args.get('--fakeengine') || 'server/target/fakeengine');
-const shots = resolve(args.get('--shots') || 'e2e/screenshots');
+const shots = resolve(args.get('--shots') || '/tmp/legos-shots');
 const prototype = args.get('--prototype');
 const freePort = () => new Promise((resolve) => {
   const listener = createServer().listen(0, '127.0.0.1', () => {
@@ -111,7 +111,7 @@ precmd() {
 
   const webPort = await freePort();
   const webUrl = `http://127.0.0.1:${webPort}`;
-  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort'],
+  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock'],
     { cwd: join(root, 'web'), stdio: 'inherit' }));
   await eventually(() => healthy(webUrl), 'web startup');
   browser = await chromium.launch({ channel: 'chrome', headless: true });
