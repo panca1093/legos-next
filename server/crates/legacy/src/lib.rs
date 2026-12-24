@@ -31,8 +31,8 @@ mod runs;
 mod security;
 mod service;
 mod skills;
+mod spaces;
 mod store;
-mod term;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -61,7 +61,7 @@ struct Daemon {
     embedder: std::sync::Arc<embed::Embedder>,
     /// How many live clients follow the node.
     node_subscribers: std::sync::atomic::AtomicUsize,
-    terminals: term::Terminals,
+    terminals: infrastructure::spaces::Terminals,
     logins: std::sync::Arc<infrastructure::engines::session::SignIns>,
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
@@ -102,7 +102,7 @@ fn api(route: &mut Router) {
     // No device token: each gives nothing away, or checks a proof of its own.
     http::node::public_routes(route);
     security::public_routes(route);
-    term::public_routes(route);
+    spaces::public_routes(route);
     route.get("/stream", hub::upgrade);
     // Everything else needs a login, so a new route belongs in `private`.
     route.middleware(RequireLogin(SqliteDevices)).group(private);
@@ -112,9 +112,9 @@ fn private(route: &mut Router) {
     http::node::routes(route);
     security::routes(route);
     http::workspace::routes(route);
+    spaces::routes(route);
     agents::routes(route);
     http::session::routes(route);
-    http::worktree::routes(route);
     access::routes(route);
     chat::routes(route);
     goal::routes(route);
@@ -135,7 +135,6 @@ fn private(route: &mut Router) {
     runs::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
-    term::routes(route);
     engines::routes(route);
 }
 
@@ -225,6 +224,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,

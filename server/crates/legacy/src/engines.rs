@@ -5,12 +5,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use application::engines::Engines;
-use application::engines::ports::{Adapters, Node, Probes};
-use domain::Result;
-use domain::engines::{Engine, Probe};
-use infrastructure::db::{Session, SqliteDatabase};
+use application::engines::ports::{Adapters, Node};
+use domain::engines::Engine;
+use infrastructure::db::SqliteDatabase;
 use infrastructure::engines::EnginePrograms;
-use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 use serde_json::{Value, json};
 
@@ -59,11 +57,6 @@ pub fn cases(daemon: Arc<Daemon>) -> Engines<Legacy> {
 
 pub fn routes(route: &mut Router) {
     api::engines::routes::<Legacy>(route);
-}
-
-pub async fn probe(db: &mut SqliteConnection, engine: &Engine) -> Result<Probe> {
-    let (probe, _) = Session::within(db, ActivityLog).probe(engine).await?;
-    Ok(probe)
 }
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);

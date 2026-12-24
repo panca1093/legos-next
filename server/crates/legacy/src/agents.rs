@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use application::agents::ports::{Adapters, Files, Identities};
+use application::agents::ports::Adapters;
+#[cfg(test)]
+use application::agents::ports::Identities;
 use application::agents::{self, Agents, Refusal};
-use domain::agents::Name;
 use domain::{Error, Result};
-use infrastructure::agents::{AgentFolders, Host, read, write};
+use infrastructure::agents::{AgentFolders, Host, read};
 use infrastructure::db::{Session, SqliteDatabase};
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::prelude::Router;
@@ -43,11 +44,6 @@ pub fn folders(data: &Path) -> AgentFolders {
     AgentFolders(data.into())
 }
 
-/// Fails when the folder of an agent is not a plain folder of ours.
-pub fn check_folder(data: &Path, id: &str) -> Result<()> {
-    folders(data).folder(id).map(drop)
-}
-
 pub fn routes(route: &mut Router) {
     api::agents::routes::<Legacy>(route);
 }
@@ -78,29 +74,6 @@ impl From<Refusal> for http::Error {
             Refusal::ChangedOnDisk(found) => Self::changed_on_disk(&found),
         }
     }
-}
-
-/// Makes the files of a new agent, and remembers them in it.
-pub async fn provision(data: &Path, agent: &mut Value) -> Result<()> {
-    let mut identity = read(agent);
-    agents::provision(&folders(data), &mut identity).await?;
-    write(&identity, agent);
-    Ok(())
-}
-
-/// Writes a new SOUL.md and remembers it in the agent. Returns the changed files.
-pub async fn save_soul(
-    data: &Path,
-    agent: &mut Value,
-    expected: &str,
-    text: &str,
-) -> std::result::Result<Vec<&'static str>, Refusal> {
-    let mut identity = read(agent);
-    let files = folders(data);
-    let (_, changed) =
-        agents::write_file(&files, &mut identity, Name::Soul, expected, text).await?;
-    write(&identity, agent);
-    Ok(changed)
 }
 
 pub async fn announce(
@@ -161,16 +134,9 @@ pub async fn migrate(db: &mut SqliteConnection, data: &Path) -> Result<()> {
     agents::migrate(&mut within(db), &folders(data)).await
 }
 
-pub async fn is_purged(db: &mut SqliteConnection, id: &str) -> Result<bool> {
-    Ok(within(db).purges().await?.iter().any(|purge| purge == id))
-}
-
+#[cfg(test)]
 pub async fn add_purge(db: &mut SqliteConnection, id: &str) -> Result<()> {
     within(db).add_purge(id).await
-}
-
-pub async fn finish_purge(db: &mut SqliteConnection, data: &Path, id: &str) -> Result<()> {
-    agents::finish_purge(&mut within(db), &folders(data), id).await
 }
 
 pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, input: &Value) -> http::Result<Value> {
@@ -181,6 +147,8 @@ pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, input: &Value) -> http
 mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    use domain::agents::Name;
 
     use super::*;
 

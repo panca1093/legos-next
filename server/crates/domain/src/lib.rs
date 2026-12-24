@@ -6,5 +6,6 @@ mod error;
 pub mod memory;
 pub mod ops;
 pub mod security;
+pub mod spaces;
 
 pub use error::{Error, Kind, Result};

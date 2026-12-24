@@ -259,6 +259,9 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::engines::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::spaces::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,

@@ -1,5 +1,6 @@
 //! Reading a request and writing an answer.
 
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use axum::http::{HeaderValue, StatusCode};
 use domain::{Error, Kind, Result};
 use laravel::http::{IntoResponse, Response};
@@ -100,4 +101,19 @@ pub fn snapshot(data: Value, head: i64, version: Option<i64>) -> Response {
         put_header(&mut res, "etag", etag(version));
     }
     res
+}
+
+/// The ticket of a socket, taken out of its address before anything logs it.
+#[derive(Clone)]
+pub struct TicketQuery(pub String);
+
+pub async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_millis(250),
+        socket.send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        }))),
+    )
+    .await;
 }

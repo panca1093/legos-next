@@ -1,4 +1,5 @@
 use super::*;
+use application::spaces::ports::Shells as _;
 
 #[tokio::test]
 async fn terminal_open_requires_both_gates() {

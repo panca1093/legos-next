@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow = "1"
 application = { path = "../application" }
+cap-primitives = "4.0"
 domain = { path = "../domain" }
 chrono = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
@@ -23,6 +24,7 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-
 tempfile = { workspace = true }
 tokio = { workspace = true }
 ulid = { workspace = true }
+url = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

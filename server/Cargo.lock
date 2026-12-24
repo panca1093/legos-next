@@ -163,6 +163,7 @@ dependencies = [
  "laravel-rust",
  "serde",
  "serde_json",
+ "tokio",
  "url",
 ]
 
@@ -1785,6 +1786,7 @@ dependencies = [
  "anyhow",
  "application",
  "axum",
+ "cap-primitives",
  "chrono",
  "domain",
  "futures-util",
@@ -1803,6 +1805,7 @@ dependencies = [
  "tokenizers",
  "tokio",
  "ulid",
+ "url",
 ]
 
 [[package]]
