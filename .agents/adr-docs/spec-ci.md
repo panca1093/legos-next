@@ -33,9 +33,9 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 | Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
 |---|---|---|---|
 | Format, clippy, server tests | Yes, on a Mac with the Keychain tests | Ubuntu, if server code changed | macOS, before the app build |
-| Web and prototype lint, API contract, web build | Yes | If app code changed | - |
+| Web unit tests, web and prototype lint, API contract, web build | Yes | If app code changed | - |
 | Links and wiki headers of the documents | Yes | Always | - |
-| App in a browser (`verify-legos`, the matching journey) | Yes | Later, step 3 of the plan | - |
+| Browser journeys (`scripts/check.sh journeys`) | The matching ones | Ubuntu, if server or app code changed | - |
 | Trial build of the app | If the app shell, its packages or its build changed | No | - |
 | Real app builds, signing | No | No | Yes |
 | Real engines | Only after the owner's OK | Never: costs tokens | Never |
@@ -64,4 +64,4 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 
 ## Out of scope
 
-Browser journeys and web unit tests on GitHub (plan step 3); starting the trial app; making `ci` required in the GitHub settings, which only the owner does.
+Starting the trial app; making `ci` required in the GitHub settings, which only the owner does.

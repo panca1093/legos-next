@@ -39,6 +39,7 @@ docs() {
 web() {
   node --test scripts/ci.test.mjs scripts/check-docs.test.mjs scripts/check-layers.test.mjs
   packages web
+  npm --prefix web test
   npm --prefix web run lint
   npm --prefix web run api:lint
   npm --prefix web run build

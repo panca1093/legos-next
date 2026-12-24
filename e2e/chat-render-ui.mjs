@@ -107,7 +107,7 @@ try {
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Render check').first().click();
   const composer = page.getByRole('textbox', { name: 'Message' });
-  const put = async (text) => { await composer.press('Meta+a'); await composer.press('Backspace'); if (text) await composer.fill(text); };
+  const put = async (text) => { await composer.press('ControlOrMeta+a'); await composer.press('Backspace'); if (text) await composer.fill(text); };
 
   await put('- one');
   await composer.press('Shift+Enter');
@@ -125,7 +125,7 @@ try {
   for (let i = 0; i < 3; i++) await composer.press('Shift+ArrowRight');
   await page.keyboard.press('Backquote');
   assert.equal(await composer.getAttribute('data-value'), 'use `foo` here');
-  await composer.press('Meta+z');
+  await composer.press('ControlOrMeta+z');
   assert.equal(await composer.getAttribute('data-value'), 'use foo here', 'undo reverts the wrap');
   await put('- one\n- two\n1. a\n`code` and **bold**\n```\nfence\n```');
   const live = page.locator('.composer-editor');
