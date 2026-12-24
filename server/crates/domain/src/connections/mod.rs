@@ -6,6 +6,7 @@ use serde::{Serialize, Serializer};
 
 use crate::{Error, Kind, Result};
 
+pub mod catalog;
 pub mod servers;
 
 /// The harnesses a scope may name.

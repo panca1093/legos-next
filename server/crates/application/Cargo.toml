@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 domain = { path = "../domain" }
+serde = { workspace = true }
 
 [lints]
 workspace = true

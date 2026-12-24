@@ -1,20 +1,12 @@
-use laravel::db::sqlx::Connection;
-use laravel::http::Response;
-use laravel::prelude::*;
-use serde_json::{Value, json};
+//! The apps that Studio offers to connect.
 
-use crate::{
-    Daemon,
-    http::{Error, Result, query, snapshot},
-    mcp,
-    store::{self, field},
-};
+use serde::Serialize;
 
-pub fn routes(route: &mut Router) {
-    route.get("/connectors/catalog", list_catalog);
-}
+use super::invalid;
+use super::servers::Server;
+use crate::Result;
 
-const CATEGORIES: [&str; 7] = [
+pub const CATEGORIES: [&str; 7] = [
     "coding",
     "chat",
     "monitoring",
@@ -52,22 +44,32 @@ impl Variable {
         }
     }
 
-    fn view(&self) -> Value {
+    fn view(&self) -> UrlVariable {
         match self {
             Self::Choices {
                 key,
                 label,
                 default,
                 choices,
-            } => json!({"key": key, "label": label, "default": default, "choices": choices}),
+            } => UrlVariable {
+                key,
+                label,
+                default,
+                choices: Some(choices),
+                placeholder: None,
+            },
             Self::Host {
                 key,
                 label,
                 default,
                 placeholder,
-            } => {
-                json!({"key": key, "label": label, "default": default, "placeholder": placeholder})
-            }
+            } => UrlVariable {
+                key,
+                label,
+                default,
+                choices: None,
+                placeholder: Some(placeholder),
+            },
         }
     }
 
@@ -88,7 +90,7 @@ impl Variable {
         if valid {
             Ok(value.into())
         } else {
-            Err(Error::invalid(format!(
+            Err(invalid(format!(
                 "url_variable is not valid for {}",
                 self.key()
             )))
@@ -323,7 +325,7 @@ static VENDORS: [Vendor; 20] = [
 ];
 
 /// Orca's curated Composio apps without a vendor route above (slug, name, line, category).
-pub(crate) const COMPOSIO: [(&str, &str, &str, &str); 15] = [
+pub const COMPOSIO: [(&str, &str, &str, &str); 15] = [
     ("outlook", "Outlook", "Mail, calendar and contacts", "mail"),
     (
         "microsoft_teams",
@@ -372,57 +374,140 @@ pub(crate) const COMPOSIO: [(&str, &str, &str, &str); 15] = [
 ];
 
 /// Apps with a vendor route are never offered through Composio.
-pub(crate) fn has_direct_route(slug: &str) -> bool {
+pub fn has_direct_route(slug: &str) -> bool {
     VENDORS.iter().any(|v| v.id == slug) || matches!(slug, "jira" | "confluence")
 }
 
-fn vendor_url(vendor: &Vendor, value: Option<&str>) -> Result<String> {
-    match &vendor.variable {
-        Some(variable) => Ok(vendor.url.replace(
-            &format!("{{{}}}", variable.key()),
-            &variable.resolve(value)?,
-        )),
-        None => Ok(vendor.url.into()),
+#[derive(Debug, Clone, Serialize)]
+pub struct UrlVariable {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub default: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices: Option<&'static [&'static str]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<&'static str>,
+}
+
+/// An app of the catalog, and how it stands.
+#[derive(Debug, Clone, Serialize)]
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    pub line: String,
+    pub category: &'static str,
+    pub sign_in: &'static str,
+    pub route: &'static str,
+    pub server_id: Option<String>,
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url_variable: Option<UrlVariable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<bool>,
+}
+
+impl Entry {
+    /// An app that is not added yet.
+    pub fn new(
+        id: String,
+        name: &str,
+        line: &str,
+        category: &'static str,
+        route: &'static str,
+        sign_in: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            line: line.into(),
+            category,
+            sign_in,
+            route,
+            server_id: None,
+            state: "add",
+            url: None,
+            url_variable: None,
+            logo: None,
+            allowed: None,
+        }
     }
 }
 
-fn sign_state(server: &Value, sign_in: &str) -> &'static str {
-    if server["oauth"].is_object() {
-        return match crate::mcp_oauth::sign_in_state(server) {
+/// The Composio app of this slug.
+pub fn composio_app(slug: &str, name: &str, line: &str, logo: Option<&str>) -> Entry {
+    let category = COMPOSIO
+        .iter()
+        .find(|row| row.0 == slug)
+        .map_or("docs", |row| row.3);
+    let mut entry = Entry::new(
+        format!("composio:{slug}"),
+        name,
+        line,
+        category,
+        "composio",
+        "oauth",
+    );
+    entry.logo = logo.map(Into::into);
+    entry
+}
+
+/// The curated Composio apps that match, for a node without a key.
+pub fn curated(query: &str, limit: usize) -> Vec<Entry> {
+    let needle = query.trim().to_lowercase();
+    COMPOSIO
+        .iter()
+        .filter(|(slug, name, ..)| {
+            needle.is_empty() || slug.contains(&needle) || name.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .map(|(slug, name, line, _)| composio_app(slug, name, line, None))
+        .collect()
+}
+
+pub const COMPOSIO_ID: &str = "composio";
+
+fn state(server: &Server, sign_in: &str, now: i64) -> &'static str {
+    if server.sign_in.is_some() {
+        return match server.sign_in_state(now) {
             "signed_in" => "connected",
             "sign_in_again" => "sign_in_again",
             _ => "needs_sign_in",
         };
     }
-    match server["sign_in"].as_str() {
-        Some("needs_sign_in") => "needs_sign_in",
-        Some("sign_in_again") => "sign_in_again",
-        Some(_) => "connected",
-        None if sign_in == "oauth" && !server["sealed_authorization"].is_string() => {
-            "needs_sign_in"
-        }
-        None => "connected",
+    if sign_in == "oauth" && server.sealed.authorization.is_none() {
+        "needs_sign_in"
+    } else {
+        "connected"
     }
 }
 
-fn agent_allowed(server: &Value, agent: &str) -> bool {
-    server["scope"]["agents"][agent] == "include"
+fn allowed(server: &Server, agent: &str) -> bool {
+    server.scope.agents.get(agent).map(String::as_str) == Some("include")
 }
 
-fn entries(rows: &[Value], category: Option<&str>, agent: Option<&str>) -> Vec<Value> {
-    let row_of = |id: &str| rows.iter().find(|row| row["catalog_id"] == id);
-    let entry = |id: &str, name: &str, line: &str, category: &str, route: &str, sign_in: &str| {
-        let server = row_of(id);
-        let mut out = json!({
-            "id": id, "name": name, "line": line, "category": category,
-            "sign_in": sign_in, "route": route,
-            "server_id": server.map(|row| row["id"].clone()).unwrap_or(Value::Null),
-            "state": server.map_or("add", |row| sign_state(row, sign_in)),
-        });
-        if let Some(agent) = agent {
-            out["allowed"] = json!(server.is_some_and(|row| agent_allowed(row, agent)));
+/// The catalog as it stands against the servers that are added. `has_key` is Composio's.
+pub fn entries(
+    servers: &[Server],
+    category: Option<&str>,
+    agent: Option<&str>,
+    has_key: bool,
+    now: i64,
+) -> Vec<Entry> {
+    let of = |id: &str| {
+        servers
+            .iter()
+            .find(|server| server.catalog_id.as_deref() == Some(id))
+    };
+    let fill = |mut entry: Entry, server: Option<&Server>| {
+        if let Some(server) = server {
+            entry.server_id = Some(server.id.clone());
         }
-        out
+        entry.allowed = agent.map(|agent| server.is_some_and(|server| allowed(server, agent)));
+        entry
     };
     let mut out = Vec::new();
     for cat in CATEGORIES {
@@ -430,180 +515,167 @@ fn entries(rows: &[Value], category: Option<&str>, agent: Option<&str>) -> Vec<V
             continue;
         }
         for vendor in VENDORS.iter().filter(|v| v.category == cat) {
-            let mut item = entry(
-                vendor.id,
+            let server = of(vendor.id);
+            let mut entry = Entry::new(
+                vendor.id.into(),
                 vendor.name,
                 vendor.line,
                 cat,
                 "mcp",
                 vendor.sign_in,
             );
-            item["url"] = json!(vendor.url);
-            if let Some(variable) = &vendor.variable {
-                item["url_variable"] = variable.view();
+            entry.url = Some(vendor.url);
+            entry.url_variable = vendor.variable.as_ref().map(Variable::view);
+            if let Some(server) = server {
+                entry.state = state(server, vendor.sign_in, now);
             }
-            out.push(item);
+            out.push(fill(entry, server));
         }
         for (slug, name, line, _) in COMPOSIO.iter().filter(|c| c.3 == cat) {
-            out.push(entry(
-                &format!("composio:{slug}"),
-                name,
-                line,
-                cat,
-                "composio",
-                "oauth",
-            ));
+            let id = format!("composio:{slug}");
+            let server = of(&id);
+            let mut entry = composio_app(slug, name, line, None);
+            if let Some(server) = server {
+                entry.state = state(server, "oauth", now);
+            }
+            out.push(fill(entry, server));
         }
     }
     if category.is_none() {
-        out.push(entry(
-            "custom",
+        let mut entry = Entry::new(
+            "custom".into(),
             "Add by URL",
             "Any MCP server by its address",
             "docs",
             "custom",
             "none",
-        ));
+        );
+        entry.url = None;
+        let server = of("custom");
+        if let Some(server) = server {
+            entry.state = state(server, "none", now);
+        }
+        out.push(fill(entry, server));
+    }
+    // Composio apps go through the one Studio server; per-app state would need a network call.
+    if let Some(server) = of(COMPOSIO_ID) {
+        for entry in out.iter_mut().filter(|entry| entry.route == "composio") {
+            entry.server_id = Some(server.id.clone());
+            entry.state = if has_key { "connected" } else { "add" };
+            entry.allowed = agent.map(|agent| allowed(server, agent));
+        }
     }
     out
 }
 
-async fn list_catalog(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let category = query(&req, "category");
-    if category
-        .as_deref()
-        .is_some_and(|c| !CATEGORIES.contains(&c))
-    {
-        return Err(Error::invalid("Unknown category"));
-    }
-    let agent = query(&req, "agent_id");
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let rows = store::list(&mut tx, "mcp_server", None).await?;
-    let mut items = entries(&rows, category.as_deref(), agent.as_deref());
-    crate::composio::decorate(&mut items, &rows, &daemon.config.data, agent.as_deref());
-    Ok(snapshot(store::items(items), seq, None))
+/// The name, address and description of a vendor's server.
+pub struct Offer {
+    pub name: &'static str,
+    pub endpoint: String,
+    pub description: &'static str,
 }
 
-/// Server input and initial scope for a catalog add; allows no agent unless `allow_agent` is set.
-fn catalog_input(input: &Value) -> Result<(Value, Value)> {
-    let id = field(input, "catalog_id");
+/// What a catalog add creates.
+pub fn offer(catalog_id: &str, variable: Option<&str>) -> Result<Offer> {
     let vendor = VENDORS
         .iter()
-        .find(|v| v.id == id)
-        .ok_or_else(|| Error::invalid("catalog_id must name a vendor MCP entry"))?;
-    let url = vendor_url(vendor, input["url_variable"].as_str())?;
-    let mut server = json!({
-        "name": vendor.id, "transport": "http", "endpoint": url, "description": vendor.line,
-    });
-    if let Some(enabled) = input.get("enabled") {
-        server["enabled"] = enabled.clone();
-    }
-    let scope = mcp::catalog_scope(input["allow_agent"].as_str().filter(|a| !a.is_empty()));
-    Ok((server, scope))
-}
-
-/// POST /mcp-servers with `catalog_id` routes here. Catalog servers start unscoped to agents.
-pub(crate) async fn add_from_catalog(
-    daemon: &std::sync::Arc<Daemon>,
-    input: &Value,
-) -> Result<Value> {
-    let (mut server, scope) = catalog_input(input)?;
-    let catalog_id = field(input, "catalog_id");
-    let mut db = store::connection().await?;
-    let exists = store::list(&mut db, "mcp_server", None)
-        .await?
-        .iter()
-        .any(|row| row["catalog_id"] == catalog_id);
-    if exists {
-        return Err(Error::conflict("This app is already added"));
-    }
-    drop(db);
-    server["catalog_id"] = json!(catalog_id);
-    mcp::save_server(daemon, &server, Some(scope), None).await
+        .find(|v| v.id == catalog_id)
+        .ok_or_else(|| invalid("catalog_id must name a vendor MCP entry"))?;
+    let endpoint = match &vendor.variable {
+        Some(v) => vendor
+            .url
+            .replace(&format!("{{{}}}", v.key()), &v.resolve(variable)?),
+        None => vendor.url.into(),
+    };
+    Ok(Offer {
+        name: vendor.id,
+        endpoint,
+        description: vendor.line,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connections::Scope;
+    use crate::connections::servers::{Sealed, SignIn};
 
-    fn ids(items: &[Value]) -> Vec<&str> {
-        items.iter().map(|i| i["id"].as_str().unwrap()).collect()
+    fn ids(items: &[Entry]) -> Vec<&str> {
+        items.iter().map(|i| i.id.as_str()).collect()
     }
 
     #[test]
     fn catalog_follows_category_order_and_leaves_chat_empty() {
-        let items = entries(&[], None, None);
+        let items = entries(&[], None, None, false, 0);
         let order: Vec<usize> = items
             .iter()
-            .filter(|i| i["route"] != "custom")
-            .map(|i| CATEGORIES.iter().position(|c| *c == i["category"]).unwrap())
+            .filter(|i| i.route != "custom")
+            .map(|i| CATEGORIES.iter().position(|c| *c == i.category).unwrap())
             .collect();
         assert!(order.windows(2).all(|w| w[0] <= w[1]));
-        assert!(!items.iter().any(|i| i["category"] == "chat"));
+        assert!(!items.iter().any(|i| i.category == "chat"));
         for cat in ["coding", "monitoring", "docs", "mail", "sales", "design"] {
-            assert!(items.iter().any(|i| i["category"] == cat), "{cat}");
+            assert!(items.iter().any(|i| i.category == cat), "{cat}");
         }
         assert_eq!(ids(&items).last(), Some(&"custom"));
         assert!(!ids(&items).contains(&"composio:notion"));
         assert!(ids(&items).contains(&"composio:hubspot"));
-        assert_eq!(entries(&[], Some("design"), None).len(), 2);
+        assert_eq!(entries(&[], Some("design"), None, false, 0).len(), 2);
     }
 
     #[test]
     fn url_variable_is_filled_defaulted_or_rejected() {
-        let datadog = |value: Option<&str>| {
-            catalog_input(&json!({"catalog_id": "datadog", "url_variable": value}))
-                .map(|(s, _)| s["endpoint"].as_str().unwrap().to_string())
-        };
+        let datadog = |value| offer("datadog", value).map(|o| o.endpoint);
         assert_eq!(datadog(None).unwrap(), "https://mcp.datadoghq.com/v1/mcp");
         assert_eq!(
             datadog(Some("datadoghq.eu")).unwrap(),
             "https://mcp.datadoghq.eu/v1/mcp"
         );
         assert!(datadog(Some("evil.com")).is_err());
-        let gitlab =
-            catalog_input(&json!({"catalog_id": "gitlab", "url_variable": "git.acme.io:8443"}))
-                .unwrap();
-        assert_eq!(gitlab.0["endpoint"], "https://git.acme.io:8443/api/v4/mcp");
-        assert!(
-            catalog_input(&json!({"catalog_id": "gitlab", "url_variable": "a.com/#"})).is_err()
+        assert_eq!(
+            offer("gitlab", Some("git.acme.io:8443")).unwrap().endpoint,
+            "https://git.acme.io:8443/api/v4/mcp"
         );
-        assert!(catalog_input(&json!({"catalog_id": "composio:hubspot"})).is_err());
+        assert!(offer("gitlab", Some("a.com/#")).is_err());
+        assert!(offer("composio:hubspot", None).is_err());
     }
 
     #[test]
     fn state_reflects_added_and_signed_in_servers() {
-        let rows = vec![
-            json!({"id": "mcs_1", "catalog_id": "sentry", "sign_in": "signed_in", "scope": {"harnesses": [], "agents": {"agt_a": "include"}}}),
-            json!({"id": "mcs_2", "catalog_id": "notion", "sign_in": "sign_in_again", "scope": {"harnesses": [], "agents": {}}}),
-            json!({"id": "mcs_3", "catalog_id": "vercel", "scope": {"harnesses": [], "agents": {}}}),
-            json!({"id": "mcs_4", "catalog_id": "context7", "scope": {"harnesses": [], "agents": {}}}),
+        let row = |id: &str, catalog: &str, sign_in: Option<SignIn>, agent: Option<&str>| Server {
+            id: id.into(),
+            transport: "http".into(),
+            catalog_id: Some(catalog.into()),
+            sign_in,
+            sealed: Sealed::default(),
+            scope: Scope::of_agent(agent),
+            ..Server::default()
+        };
+        let signed = SignIn {
+            tokens: Some("t".into()),
+            ..SignIn::default()
+        };
+        let lost = SignIn {
+            lost: true,
+            ..SignIn::default()
+        };
+        let rows = [
+            row("mcs_1", "sentry", Some(signed), Some("agt_a")),
+            row("mcs_2", "notion", Some(lost), None),
+            row("mcs_3", "vercel", None, None),
+            row("mcs_4", "context7", None, None),
         ];
-        let items = entries(&rows, None, Some("agt_a"));
-        let get = |id: &str| items.iter().find(|i| i["id"] == id).unwrap().clone();
-        assert_eq!(get("sentry")["state"], "connected");
-        assert_eq!(get("sentry")["allowed"], true);
-        assert_eq!(get("sentry")["server_id"], "mcs_1");
-        assert_eq!(get("notion")["state"], "sign_in_again");
-        assert_eq!(get("notion")["allowed"], false);
-        assert_eq!(get("vercel")["state"], "needs_sign_in");
-        assert_eq!(get("context7")["state"], "connected");
-        assert_eq!(get("stripe")["state"], "add");
-        assert!(get("stripe")["server_id"].is_null());
-        assert!(entries(&rows, None, None)[0].get("allowed").is_none());
-    }
-
-    #[test]
-    fn catalog_add_allows_no_agent_unless_asked() {
-        let (_, none) = catalog_input(&json!({"catalog_id": "sentry"})).unwrap();
-        assert_eq!(none, json!({"harnesses": [], "agents": {}}));
-        let (_, one) =
-            catalog_input(&json!({"catalog_id": "sentry", "allow_agent": "agt_a"})).unwrap();
-        assert_eq!(
-            one,
-            json!({"harnesses": [], "agents": {"agt_a": "include"}})
-        );
+        let items = entries(&rows, None, Some("agt_a"), false, 0);
+        let get = |id: &str| items.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(get("sentry").state, "connected");
+        assert_eq!(get("sentry").allowed, Some(true));
+        assert_eq!(get("sentry").server_id.as_deref(), Some("mcs_1"));
+        assert_eq!(get("notion").state, "sign_in_again");
+        assert_eq!(get("notion").allowed, Some(false));
+        assert_eq!(get("vercel").state, "needs_sign_in");
+        assert_eq!(get("context7").state, "connected");
+        assert_eq!(get("stripe").state, "add");
+        assert!(get("stripe").server_id.is_none());
+        assert!(entries(&rows, None, None, false, 0)[0].allowed.is_none());
     }
 }

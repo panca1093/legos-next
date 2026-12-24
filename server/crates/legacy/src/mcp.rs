@@ -15,7 +15,9 @@ use application::connections::{Connections, New};
 use domain::connections::Scope as Grants;
 use domain::connections::servers::{Provenance, Server};
 use infrastructure::connections::record::{self, Record};
-use infrastructure::connections::{HarnessConfigs, NodeSecrets, secrets};
+use infrastructure::connections::{
+    ComposioService, HarnessConfigs, NodeSecrets, composio, secrets,
+};
 use infrastructure::db::SqliteDatabase;
 
 use crate::{
@@ -38,6 +40,7 @@ impl Adapters for Legacy {
     type Secrets = NodeSecrets;
     type Harness = HarnessConfigs;
     type Upstreams = Reach;
+    type Composio = ComposioService;
     type Node = Running;
 }
 
@@ -83,7 +86,8 @@ pub fn cases(daemon: Arc<Daemon>) -> Connections<Legacy> {
             data: data.clone(),
             port: daemon.config.port,
         },
-        upstreams: Reach(data),
+        upstreams: Reach(data.clone()),
+        composio: ComposioService(data),
         node: Running(daemon),
         clock: now,
     }
@@ -98,7 +102,6 @@ pub fn routes(route: &mut Router) {
     route.get("/agents/{agent_id}/capabilities", agent_capabilities);
     route.put("/skills/{slug}/install/{harness}", sync_skill);
     route.put("/skills/{slug}/sync/{harness}", sync_skill);
-    route.post("/mcp-servers", create_server);
     api::connections::routes::<Legacy>(route);
 }
 
@@ -861,29 +864,6 @@ async fn observe(
     Ok(())
 }
 
-async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let daemon: Arc<Daemon> = daemon.into();
-    let input = body(&req)?;
-    let view = match input["catalog_id"].as_str() {
-        Some(id) if id.starts_with("composio:") => {
-            crate::composio::add(&daemon, input["allow_agent"].as_str()).await?
-        }
-        Some(_) => crate::connectors::add_from_catalog(&daemon, &input).await?,
-        None => {
-            let scope = input["allow_agent"]
-                .as_str()
-                .filter(|agent| !agent.is_empty())
-                .map(|agent| catalog_scope(Some(agent)));
-            save_server(&daemon, &input, scope, None).await?
-        }
-    };
-    let mut res = json_response(StatusCode::CREATED, view);
-    if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
-        res.headers_mut().insert("etag", val);
-    }
-    Ok(res)
-}
-
 pub(crate) fn default_scope() -> Value {
     json!(Grants::default())
 }
@@ -892,6 +872,7 @@ pub(crate) fn import_scope(harness: &str) -> Value {
     json!(Grants::of_harness(harness))
 }
 
+#[cfg(test)]
 pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
     json!(Grants::of_agent(allow_agent))
 }
@@ -1223,7 +1204,7 @@ pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
     let composio_url;
     let mut endpoint = field(server, "endpoint");
     if server["catalog_id"] == "composio" {
-        let (url, headers) = crate::composio::session_upstream(data)
+        let (url, headers) = composio::session_upstream(data)
             .await
             .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?;
         composio_url = url;

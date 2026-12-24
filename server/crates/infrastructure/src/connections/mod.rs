@@ -1,5 +1,6 @@
 //! MCP servers, skills, and the harnesses on this machine.
 
+pub mod composio;
 pub mod harness;
 pub mod record;
 pub mod secrets;
@@ -84,4 +85,30 @@ pub fn is_header_name(name: &str) -> bool {
 
 pub fn is_header_value(value: &str) -> bool {
     reqwest::header::HeaderValue::from_str(value).is_ok()
+}
+
+/// Composio, with the key in the data folder.
+pub struct ComposioService(pub PathBuf);
+
+impl application::connections::ports::Composio for ComposioService {
+    fn has_key(&self) -> bool {
+        composio::read_key(&self.0).is_some()
+    }
+    async fn save_key(&self, key: &str) -> Result<()> {
+        composio::set_key(&self.0, composio::base(), key).await
+    }
+    fn delete_key(&self) -> Result<()> {
+        composio::clear_key(&self.0)
+    }
+    async fn apps(
+        &self,
+        query: &str,
+        cursor: &str,
+        limit: usize,
+    ) -> Result<application::connections::Apps> {
+        composio::list_apps(&self.0, composio::base(), query, cursor, limit).await
+    }
+    async fn link(&self, slug: &str) -> Result<String> {
+        composio::connect(&self.0, composio::base(), slug).await
+    }
 }

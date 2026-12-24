@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use application::connections::ports::{Adapters, HarnessFiles};
-use application::connections::{Change, Connections, Given};
+use application::connections::ports::{Adapters, Composio, HarnessFiles};
+use application::connections::{Add, Change, Connections, Given, New};
 use axum::http::StatusCode;
 use domain::connections::servers::{Allow, ToolPolicy, check_policy};
 use domain::connections::{Harnesses, Scope, bad_scope};
@@ -13,7 +13,7 @@ use laravel::prelude::{Inject, Params, Request, Router};
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::http::{body, etag, if_match, json_response, put_header, required, snapshot};
+use crate::http::{body, etag, if_match, json_response, put_header, query, required, snapshot};
 
 type Answer = std::result::Result<Response, ApiError>;
 
@@ -108,6 +108,12 @@ pub fn change(input: &Value) -> Change {
 
 pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/mcp-servers", servers::<A>);
+    route.post("/mcp-servers", create::<A>);
+    route.get("/connectors/catalog", catalog::<A>);
+    route.put("/composio/key", save_key::<A>);
+    route.delete("/composio/key", delete_key::<A>);
+    route.get("/composio/apps", apps::<A>);
+    route.post("/composio/apps/{slug}/connect", connect::<A>);
     route.get("/mcp-servers/{id}", server::<A>);
     route.patch("/mcp-servers/{id}", update::<A>);
     route.delete("/mcp-servers/{id}", delete::<A>);
@@ -204,9 +210,82 @@ async fn install<A: Adapters>(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// A new server as an answer, with the version it starts with.
-pub fn created(view: &domain::connections::servers::View) -> Response {
+async fn create<A: Adapters>(connections: Inject<Connections<A>>, req: Request) -> Answer {
+    let input = body(&req)?;
+    let allow_agent = input["allow_agent"].as_str();
+    let view = match input["catalog_id"].as_str() {
+        Some(catalog_id) => {
+            connections
+                .add_from_catalog(Add {
+                    catalog_id,
+                    url_variable: input["url_variable"].as_str(),
+                    allow_agent,
+                    enabled: input["enabled"].as_bool(),
+                })
+                .await?
+        }
+        None => {
+            let agent = allow_agent.filter(|agent| !agent.is_empty());
+            connections
+                .create(New {
+                    change: change(&input),
+                    scope: agent.map(|agent| Scope::of_agent(Some(agent))),
+                    ..New::default()
+                })
+                .await?
+        }
+    };
     let mut response = json_response(StatusCode::CREATED, json!(view));
     put_header(&mut response, "etag", etag(1));
-    response
+    Ok(response)
+}
+
+async fn catalog<A: Adapters>(connections: Inject<Connections<A>>, req: Request) -> Answer {
+    let category = query(&req, "category");
+    let agent = query(&req, "agent_id");
+    let (entries, head) = connections
+        .catalog(category.as_deref(), agent.as_deref())
+        .await?;
+    Ok(snapshot(
+        json!({"items":entries,"next_cursor":null}),
+        head,
+        None,
+    ))
+}
+
+async fn save_key<A: Adapters>(connections: Inject<Connections<A>>, req: Request) -> Answer {
+    let input = body(&req)?;
+    connections
+        .save_composio_key(input["key"].as_str().unwrap_or_default())
+        .await?;
+    Ok(json_response(StatusCode::OK, json!({"has_key":true})))
+}
+
+async fn delete_key<A: Adapters>(connections: Inject<Connections<A>>, _req: Request) -> Answer {
+    connections.composio.delete_key()?;
+    Ok(json_response(StatusCode::OK, json!({"has_key":false})))
+}
+
+async fn apps<A: Adapters>(connections: Inject<Connections<A>>, req: Request) -> Answer {
+    let limit = query(&req, "limit")
+        .and_then(|value| value.parse().ok())
+        .map_or(30, |value: usize| value.clamp(1, 100));
+    let apps = connections
+        .composio
+        .apps(
+            &query(&req, "query").unwrap_or_default(),
+            &query(&req, "cursor").unwrap_or_default(),
+            limit,
+        )
+        .await?;
+    Ok(json_response(StatusCode::OK, json!(apps)))
+}
+
+async fn connect<A: Adapters>(
+    connections: Inject<Connections<A>>,
+    Params(slug): Params<String>,
+    _req: Request,
+) -> Answer {
+    let url = connections.connect_composio_app(&slug).await?;
+    Ok(json_response(StatusCode::OK, json!({"url":url})))
 }

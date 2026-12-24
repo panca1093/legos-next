@@ -6,6 +6,7 @@ use domain::Result;
 use domain::connections::Owned;
 use domain::connections::servers::{Server, View};
 
+use super::Apps;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 #[derive(Debug, Clone)]
@@ -92,6 +93,22 @@ pub trait Upstreams: Send + Sync {
     fn sign_out(&self, id: &str) -> impl Future<Output = ()> + Send;
 }
 
+/// The Composio service and the owner's key to it.
+pub trait Composio: Send + Sync {
+    fn has_key(&self) -> bool;
+    /// Asks Composio before saving.
+    fn save_key(&self, key: &str) -> impl Future<Output = Result<()>> + Send;
+    fn delete_key(&self) -> Result<()>;
+    fn apps(
+        &self,
+        query: &str,
+        cursor: &str,
+        limit: usize,
+    ) -> impl Future<Output = Result<Apps>> + Send;
+    /// The page on which one app is connected.
+    fn link(&self, slug: &str) -> impl Future<Output = Result<String>> + Send;
+}
+
 /// The running node.
 pub trait Node: Changes {
     /// Running engines start again before their next turn.
@@ -107,5 +124,6 @@ pub trait Adapters: Send + Sync + 'static {
     type Secrets: Secrets;
     type Harness: HarnessFiles;
     type Upstreams: Upstreams;
+    type Composio: Composio;
     type Node: Node;
 }

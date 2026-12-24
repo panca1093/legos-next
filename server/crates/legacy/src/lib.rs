@@ -3,8 +3,8 @@ mod access;
 mod agents;
 mod attachments;
 mod chat;
+#[cfg(test)]
 mod composio;
-mod connectors;
 mod draft;
 mod engines;
 use infrastructure::engines::{acp, install, keys as apikey};
@@ -125,9 +125,7 @@ fn private(route: &mut Router) {
     memory::routes(route);
     permission::routes(route);
     mcp::routes(route);
-    connectors::routes(route);
     mcp_oauth::routes(route);
-    composio::routes(route);
     harness::routes(route);
     skills::routes(route);
     routines::routes(route);

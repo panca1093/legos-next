@@ -9,7 +9,10 @@ use domain::connections::servers::{
 };
 use domain::connections::{Scope, conflict, invalid};
 
+mod catalog;
 pub mod ports;
+
+pub use catalog::Add;
 
 use ports::{
     Adapters, Event, HarnessFiles, Ledger, Logged, Node, Secrets, Servers as _, Upstreams,
@@ -53,6 +56,14 @@ pub struct New {
     pub catalog_id: Option<String>,
 }
 
+/// A page of Composio apps.
+#[derive(Debug, serde::Serialize)]
+pub struct Apps {
+    pub has_key: bool,
+    pub items: Vec<domain::connections::catalog::Entry>,
+    pub next_cursor: Option<String>,
+}
+
 pub struct Tested {
     pub ok: bool,
     pub status: &'static str,
@@ -66,6 +77,7 @@ pub struct Connections<A: Adapters> {
     pub secrets: A::Secrets,
     pub harness: A::Harness,
     pub upstreams: A::Upstreams,
+    pub composio: A::Composio,
     pub node: A::Node,
     /// Unix seconds, for the state of a sign-in.
     pub clock: fn() -> i64,
