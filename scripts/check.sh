@@ -17,17 +17,19 @@ packages() {
 }
 
 server() {
-  cd daemon
+  cd server
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
   scripts/build-fakeengine.sh
   cargo test --locked
+  # After cargo: the Ctrl-C test of this script expects cargo to be the first program here.
+  node ../scripts/check-layers.mjs
 }
 
 journeys() {
   packages web
   packages prototype
-  (cd daemon && cargo build --locked && scripts/build-fakeengine.sh)
+  (cd server && cargo build --locked && scripts/build-fakeengine.sh)
   node scripts/journeys.mjs "$@"
 }
 
@@ -36,7 +38,7 @@ docs() {
 }
 
 web() {
-  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs
+  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs scripts/check-layers.test.mjs
   packages web
   npm --prefix web test
   npm --prefix web run lint
@@ -67,9 +69,9 @@ throw_away_afterwards() {
 app_linux() {
   throw_away_afterwards "src-tauri/binaries/studio-$(rustc -vV | sed -n 's/^host: //p')" ""
   packages web
-  cargo build --locked --manifest-path daemon/Cargo.toml
+  cargo build --locked --manifest-path server/Cargo.toml
   mkdir -p src-tauri/binaries
-  cp "${CARGO_TARGET_DIR:-$ROOT/daemon/target}/debug/studio" "$sidecar"
+  cp "${CARGO_TARGET_DIR:-$ROOT/server/target}/debug/studio" "$sidecar"
   npm --prefix web run tauri -- build --debug --no-bundle
   echo "trial app build: compiles on Linux; the Mac app is not checked"
 }
@@ -80,8 +82,8 @@ app_mac() {
   bundle="$target/debug/bundle/macos/Legos Studio.app"
   throw_away_afterwards src-tauri/binaries/studio-aarch64-apple-darwin "$bundle"
   packages web
-  cargo build --locked --manifest-path daemon/Cargo.toml
-  STUDIO_BIN="${CARGO_TARGET_DIR:-$ROOT/daemon/target}/debug/studio" LEGOS_APP_DEBUG=1 LEGOS_APP_OUT="$out" scripts/build-app.sh
+  cargo build --locked --manifest-path server/Cargo.toml
+  STUDIO_BIN="${CARGO_TARGET_DIR:-$ROOT/server/target}/debug/studio" LEGOS_APP_DEBUG=1 LEGOS_APP_OUT="$out" scripts/build-app.sh
   hdiutil verify -quiet "$out/legos-studio-aarch64-apple-darwin.dmg"
   inside=$(HOME="$out" "$bundle/Contents/MacOS/studio" version)
   case "$inside" in *"$version"*) ;; *) echo "the app is $version, but the server inside says: $inside" >&2; exit 1 ;; esac

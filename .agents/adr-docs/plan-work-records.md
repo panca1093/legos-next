@@ -39,7 +39,7 @@ Owner, 2026-12-24: from `docs/v0.2.0/`, keep only what is important, was a first
 | `06-alignment-audit.md` | One open question, in the backlog | A record of changes that are done |
 | `07-spec.md` | D8, D9, the list about Paperclip and the words | D17, the old navigation |
 | `08-plan.md` | Open points came along earlier through the v0.3.0 plan | Finished rows |
-| `laravel-rust-notes.md` | Five rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Notes about parts of the framework we do not use. The proof is in `daemon/SPIKE.md` |
+| `laravel-rust-notes.md` | Five rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Notes about parts of the framework we do not use. The proof is in `server/SPIKE.md` |
 | `legos-app.png` and `.excalidraw` | Nothing | They show the Go server, local merging and a Metrics page. All are gone |
 
 The old files stay in git: `git show 474004d:docs/v0.2.0/<file>`. The screenshots of the v0.2.0 audit moved to `prototype/screenshots/v0.2.0-ui-audit/`, and left the repo with all other screenshots; `git show 0b61984:<path>` still shows them.

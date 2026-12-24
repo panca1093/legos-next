@@ -22,7 +22,7 @@ Preconditions: an isolated run, not the user's `~/.legos`. `launch` seeds engine
 - **Prepare (`INS-1`, `INS-2`)**: `curl -XPOST -H "authorization: Bearer $TOKEN" $URL/api/v1/engines/eng_codex/prepare` → `202`; read `select data from events where type='engine.prepare'` from `legos-rs.db` → `preparing` then `ready`.
 - **Managed files (`INS-3`)**: `ls ~/.legos/engines/codex/node_modules/.bin/codex-acp ~/.legos/engines/antigravity/agy`.
 - **Doctor (`INS-6`)**: run `studio doctor` with `PATH=/usr/bin:/bin` and read the `node` line.
-- **Unit proof**: `cd daemon && NO_PROXY=127.0.0.1,localhost cargo test install::` and `cargo test prepare_engine`.
+- **Unit proof**: `cd server && NO_PROXY=127.0.0.1,localhost cargo test install::` and `cargo test prepare_engine`.
 
 ## Gotchas
 

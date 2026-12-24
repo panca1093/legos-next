@@ -24,13 +24,13 @@ export LEGOS_FAKE_MODELS='[{"id":"small","name":"Small"},{"id":"large","name":"L
 export LEGOS_FAKE_PROMPT_LOG="$(node -p 'require("os").tmpdir()')/legos-verify-$RUN_ID/prompts"
 ```
 
-- **Identity and permission changes** — run `python3 e2e/g11-identity.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
+- **Identity and permission changes** — run `python3 e2e/g11-identity.py --studio server/target/debug/studio --fakeengine server/target/fakeengine`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
 - **Review and move** — launch and doctor per index. Run `node e2e/g11-ui.mjs "$RUN_ID"`. Check both themes, draft preservation, schedule, access, promotion, archive protection, restore and deletion.
 - **Files and recovery** — with a fresh launch, run `node e2e/g13-files-ui.mjs "$RUN_ID"`. It checks file tabs (clearing a private skill, returning to an earlier version, closing after the terminal, an archived agent), keyboard focus when a note moves, retrying a failed access read, telling two copies in one harness apart, and adding from another source after a refused move.
 - **Offline copy** — run `node e2e/pwa-cache.mjs`. It needs no daemon and checks that a browser whose node has stopped shows the last version served, not an older one.
 - **Learn and recall** — run `node e2e/g11-memory.mjs "$RUN_ID"`. Expect live refresh, retry, delayed-read and later prompt checks. Clean up per index and confirm screenshots survived.
-- **Restart** — run `python3 e2e/g11-promotion.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Confirm both agents recall the moved lesson only in the destination.
-- **Failure paths** — run `cargo test --locked --manifest-path daemon/Cargo.toml` for filesystem failures, prompt budgets, settlement, review gates and rollback.
+- **Restart** — run `python3 e2e/g11-promotion.py --studio server/target/debug/studio --fakeengine server/target/fakeengine`. Confirm both agents recall the moved lesson only in the destination.
+- **Failure paths** — run `cargo test --locked --manifest-path server/Cargo.toml` for filesystem failures, prompt budgets, settlement, review gates and rollback.
 
 ## Gotchas
 
@@ -67,5 +67,5 @@ Run the standalone `f2-ui.mjs` and `f6-ui.mjs` with `--shots "$EVIDENCE_DIR"` so
 
 ### Automation flags
 
-- `auto_memory` travels from Auto-save space memory to `PATCH /workspace/settings`, then through boolean validation and persistence in `daemon/src/budget.rs`. A repository search in `daemon/src` finds no runtime reader of the field. Reusable lesson saving uses the reflection prompt and explicit `memory_save` with access, provenance and pending-goal gates in `daemon/src/memory.rs`. Successful goal settlement processes pending notes independently of the flag (`daemon/src/goal/mod.rs`, `daemon/src/goal/deliver.rs`).
-- `auto_clean_worktrees` follows the same settings write path. No runtime code reads the field. PR-open completion calls `cleanup_delivered(..., true)` from `daemon/src/goal/deliver.rs`. Terminal exit calls it with `false` from `daemon/src/term.rs`. Worktree state and safety guards live in `daemon/src/http/worktree.rs`. A boolean round-trip establishes persistence only.
+- `auto_memory` travels from Auto-save space memory to `PATCH /workspace/settings`, then through boolean validation and persistence in `server/crates/legacy/src/budget.rs`. A repository search in `server/crates/legacy/src` finds no runtime reader of the field. Reusable lesson saving uses the reflection prompt and explicit `memory_save` with access, provenance and pending-goal gates in `server/crates/legacy/src/memory.rs`. Successful goal settlement processes pending notes independently of the flag (`server/crates/legacy/src/goal/mod.rs`, `server/crates/legacy/src/goal/deliver.rs`).
+- `auto_clean_worktrees` follows the same settings write path. No runtime code reads the field. PR-open completion calls `cleanup_delivered(..., true)` from `server/crates/legacy/src/goal/deliver.rs`. Terminal exit calls it with `false` from `server/crates/legacy/src/term.rs`. Worktree state and safety guards live in `server/crates/legacy/src/http/worktree.rs`. A boolean round-trip establishes persistence only.

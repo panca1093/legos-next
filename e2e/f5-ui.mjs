@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // F5 UI acceptance in system Chrome against fresh daemons (Local + VPS + Unconfigured VPS)
 // with scripted `codex app-server` JSON-RPC usage responders.
-// Usage: node e2e/f5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots /tmp/legos-shots]
+// Usage: node e2e/f5-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots /tmp/legos-shots]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,8 +14,8 @@ import { startCodex } from './onboarding.mjs';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
-const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const studio = resolve(arg('studio', 'server/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 

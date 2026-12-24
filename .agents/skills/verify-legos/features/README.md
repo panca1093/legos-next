@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Build `daemon/target/debug/studio` (`cargo build --manifest-path daemon/Cargo.toml`) and `daemon/target/fakeengine` (`daemon/scripts/build-fakeengine.sh`).
+- Build `server/target/debug/studio` (`cargo build --manifest-path server/Cargo.toml`) and `server/target/fakeengine` (`server/scripts/build-fakeengine.sh`).
 - Launch an isolated run with `node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id "$RUN_ID"` so concurrent runs never share `HOME`, ports, or SQLite state.
 - Seed state includes one space (`Payments`) and one ready lead agent (`Rhea` on `eng_codex` backed by `fakeengine`).
 - Run `node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id "$RUN_ID"` and require `"ok": true`.

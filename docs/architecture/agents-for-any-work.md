@@ -61,7 +61,7 @@ They meet in one story: *"Build me an operations assistant"* → it needs Gmail 
 2. **Is an onboarding apps step still needed,** or are the catalog and the in-chat card enough? *Leaning: enough.*
 3. **Are job recipes fixed data or written by the orchestrator?** Fixed is predictable and testable; written fits any job but needs a review step. *Leaning: ship the six as data and let free text adapt the closest one.*
 4. **Do check-ins conflict with [ADR §2](../../.agents/adr-docs/README.md)?** It leaves out Paperclip's heartbeat checklist. Check-ins need an explicit decision; watches probably do not.
-5. **Can check-ins be routines?** The daemon already has routines (`daemon/src/routines.rs`), which create goals in a space. Extending them may avoid a second scheduler.
+5. **Can check-ins be routines?** The daemon already has routines (`server/crates/legacy/src/routines.rs`), which create goals in a space. Extending them may avoid a second scheduler.
 6. **How do checks share a budget with active work?** The draft defers optional paid checks when foreground work needs the rest. Thresholds are not set.
 
 ## Suggested order

@@ -32,14 +32,14 @@ Status: done 2026-12-24, except one release run by hand (part 4.4) · Spec for s
 
 ## Results
 
-**2026-12-24, step 1:** `daemon/src/tests/login_required.rs` asks the server itself for its routes, so a new route is covered without a change to the test.
+**2026-12-24, step 1:** `server/crates/legacy/src/tests/login_required.rs` asks the server itself for its routes, so a new route is covered without a change to the test.
 
 - It finds 202 pairs of method and path. 7 are on the public list, each with its reason. 2 belong to the framework, accept only signed links and must answer 403. The other 193 must answer 401.
 - Each one is called without a token, with a wrong token and with the token of a revoked device. The two WebSocket streams get a missing and a wrong ticket.
 - The MCP proxy socket proves itself after it opens, so it has its own test.
 - Proof: with the login check removed from `GET /memory`, and then from `DELETE /routines/{routine_id}`, the test failed and named that route.
 - The test takes less than one second.
-- It covers routes, not files. Files have their own test, `daemon/tests/start_folder.rs`.
+- It covers routes, not files. Files have their own test, `server/crates/studio/tests/start_folder.rs`.
 
 **2026-12-24, step 2, server tests that failed at random:** both were mistakes in the test, not in the server.
 

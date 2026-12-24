@@ -260,7 +260,7 @@ A bug needs no outline: write the test that shows the bug and see it fail on tod
 | Routes | In `api`, by HTTP request |
 | Journeys | `e2e/` |
 
-Until the new crates exist, the last three are in `daemon/src/tests.rs`, `daemon/src/tests/` and `e2e/`.
+Until the areas have moved, tests of SQL, processes and routes also live in `server/crates/legacy/src/tests.rs` and `tests/`, which have the test server and a migrated database. Journeys are in `e2e/`.
 
 ## Good tests
 
@@ -274,8 +274,8 @@ Until the new crates exist, the last three are in `daemon/src/tests.rs`, `daemon
 ## Commands
 
 ```bash
-(cd daemon && cargo test --locked quiet)
-(cd daemon && cargo test --locked quiet -- --nocapture)
+(cd server && cargo test --locked quiet)
+(cd server && cargo test --locked quiet -- --nocapture)
 ```
 
 The word after `--locked` is part of a test name. `--nocapture` shows what a test prints.

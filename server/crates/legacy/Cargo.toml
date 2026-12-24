@@ -1,0 +1,45 @@
+[package]
+name = "legacy"
+version.workspace = true
+edition.workspace = true
+build = "../../build.rs"
+
+[dependencies]
+api = { path = "../api" }
+application = { path = "../application" }
+domain = { path = "../domain" }
+infrastructure = { path = "../infrastructure" }
+laravel = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+axum = { workspace = true }
+
+base64 = "0.22"
+cap-primitives = "4.0"
+chrono = { workspace = true }
+getrandom = "0.4"
+qrcode = { version = "0.14", default-features = false }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+toml = "0.9"
+toml_edit = { version = "0.25", features = ["serde"] }
+tower-http = { version = "0.6", features = ["cors"] }
+ulid = { workspace = true }
+url = { workspace = true }
+
+ring = "0.17"
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-tungstenite = "0.29"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[lints]
+workspace = true

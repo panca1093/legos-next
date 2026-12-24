@@ -1,0 +1,143 @@
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use infrastructure::process;
+use tokio::io::AsyncReadExt;
+
+pub struct Out {
+    pub ok: bool,
+    pub overflow: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+impl Out {
+    pub fn text(&self) -> String {
+        let all = format!("{}{}", String::from_utf8_lossy(&self.stdout), self.stderr);
+        let keep = all.len().saturating_sub(4000);
+        let start = (keep..all.len())
+            .find(|at| all.is_char_boundary(*at))
+            .unwrap_or(0);
+        all[start..].trim().to_owned()
+    }
+}
+
+pub use infrastructure::process::{gh_disabled, scrub};
+
+/// Legos never merges: no code path may run `git merge` or `gh pr merge`.
+pub fn forbidden(program: &str, args: &[&str]) -> bool {
+    matches!(program, "git" | "gh") && args.contains(&"merge")
+}
+
+/// One process wrapper for git, gh and check commands. `credentials` is true only for push and PR calls.
+pub async fn run(program: &str, args: &[&str], cwd: &Path, seconds: u64, credentials: bool) -> Out {
+    run_child(program, args, cwd, seconds, credentials, None).await
+}
+
+pub async fn run_bounded(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    seconds: u64,
+    limit: usize,
+) -> Out {
+    run_child(program, args, cwd, seconds, false, Some(limit)).await
+}
+
+async fn run_child(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    seconds: u64,
+    credentials: bool,
+    limit: Option<usize>,
+) -> Out {
+    let fail = |stderr: String| Out {
+        ok: false,
+        overflow: false,
+        stdout: Vec::new(),
+        stderr,
+    };
+    if forbidden(program, args) {
+        return fail(format!("refused: Legos never runs {program} merge"));
+    }
+    let mut cmd = if credentials {
+        process::with_tokens(program)
+    } else {
+        process::command(program)
+    };
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .kill_on_drop(true);
+    let read = async {
+        if let Some(limit) = limit {
+            let mut child = cmd
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn()?;
+            let mut stdout = Vec::new();
+            child
+                .stdout
+                .take()
+                .expect("stdout is piped")
+                .take(limit as u64 + 1)
+                .read_to_end(&mut stdout)
+                .await?;
+            let overflow = stdout.len() > limit;
+            return Ok(Out {
+                ok: !overflow && child.wait().await?.success(),
+                overflow,
+                stdout,
+                stderr: String::new(),
+            });
+        }
+        let output = cmd.output().await?;
+        Ok::<Out, std::io::Error>(Out {
+            ok: output.status.success(),
+            overflow: false,
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    };
+    match tokio::time::timeout(Duration::from_secs(seconds), read).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => fail(format!("could not run {program}: {error}")),
+        Err(_) => fail(format!("{program} timed out after {seconds} s")),
+    }
+}
+
+pub async fn text(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    seconds: u64,
+    credentials: bool,
+) -> (bool, String) {
+    let out = run(program, args, cwd, seconds, credentials).await;
+    (out.ok, out.text())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn merge_is_refused_and_never_spawned() {
+        let dir = tempfile::tempdir().unwrap();
+        for (program, args) in [
+            ("git", vec!["merge", "main"]),
+            ("git", vec!["-C", ".", "merge", "--squash", "x"]),
+            ("gh", vec!["pr", "merge", "1"]),
+        ] {
+            let out = run(program, &args, dir.path(), 5, true).await;
+            assert!(
+                !out.ok && out.stderr.starts_with("refused"),
+                "{program} {args:?}"
+            );
+        }
+        assert!(run("git", &["--version"], dir.path(), 5, true).await.ok);
+    }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F10 cutover UI: onboarding to first reply, cross-surface Needs-you equality, quick session without a new branch.
-// Usage: node e2e/f10-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots /tmp/legos-shots]
+// Usage: node e2e/f10-ui.mjs [--studio server/target/debug/studio] [--fakeengine server/target/fakeengine] [--shots /tmp/legos-shots]
 import assert from 'node:assert/strict';
 import { fakeCodexLogin, startCodex } from './onboarding.mjs';
 import { execFileSync, spawn } from 'node:child_process';
@@ -13,8 +13,8 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
-const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const studio = resolve(arg('studio', 'server/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 

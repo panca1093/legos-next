@@ -46,10 +46,10 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: daemon
+          workspaces: server
       - uses: actions/setup-go@v5
         with:
-          go-version-file: daemon/testdata/fakeengine/go.mod
+          go-version-file: server/testdata/fakeengine/go.mod
           cache: false
       - run: scripts/check.sh server
 
@@ -82,10 +82,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: daemon
+          workspaces: server
       - uses: actions/setup-go@v5
         with:
-          go-version-file: daemon/testdata/fakeengine/go.mod
+          go-version-file: server/testdata/fakeengine/go.mod
           cache: false
       - uses: actions/setup-node@v4
         with:

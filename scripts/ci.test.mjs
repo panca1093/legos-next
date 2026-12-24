@@ -14,9 +14,9 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const cases = [
   { name: 'only documents', files: ['README.md', 'docs/wiki/index.md', '.agents/refs/tdd.md'], server: false, web: false, app: false },
   { name: 'the design system, which the app is built from', files: ['design/system/components/bundle.js'], server: false, web: true, app: false },
-  { name: 'only server code', files: ['daemon/src/chat.rs'], server: true, web: false, app: false },
+  { name: 'only server code', files: ['server/crates/legacy/src/chat.rs'], server: true, web: false, app: false },
   { name: 'only app code', files: ['web/src/App.tsx', 'prototype/src/App.tsx'], server: false, web: true, app: false },
-  { name: 'documents next to server code', files: ['README.md', 'daemon/Cargo.lock'], server: true, web: false, app: false },
+  { name: 'documents next to server code', files: ['README.md', 'server/Cargo.lock'], server: true, web: false, app: false },
   { name: 'the contract touches both', files: ['api/openapi.yaml'], server: true, web: true, app: false },
   { name: 'the checks themselves', files: ['.github/workflows/ci.yml'], server: true, web: true, app: false },
   { name: 'a script', files: ['scripts/check-ds.mjs'], server: true, web: true, app: false },
@@ -100,7 +100,7 @@ function sandbox({ system = 'Linux', machine = 'x86_64', commands = {} } = {}) {
     hdiutil: 'true',
   };
   for (const [name, body] of Object.entries({ ...defaults, ...commands })) script(`bin/${name}`, body);
-  script('daemon/scripts/build-fakeengine.sh', 'true');
+  script('server/scripts/build-fakeengine.sh', 'true');
   // Stands in for the real app build: leaves an app and a .dmg where the real one does.
   script('scripts/build-app.sh', `app="$CARGO_TARGET_DIR/debug/bundle/macos/Legos Studio.app/Contents/MacOS"
 mkdir -p "$app" "\${LEGOS_APP_OUT:-dist}" src-tauri/binaries

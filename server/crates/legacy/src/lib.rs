@@ -1,0 +1,397 @@
+mod a2a;
+mod access;
+mod acp;
+mod activity;
+mod apikey;
+mod attachments;
+mod budget;
+mod chat;
+mod composio;
+mod connectors;
+mod draft;
+use infrastructure::memory::embed;
+mod exec;
+mod external_history;
+mod goal;
+mod harness;
+mod home;
+mod http;
+mod hub;
+mod identity;
+mod install;
+mod login;
+mod mcp;
+mod mcp_gateway;
+mod mcp_oauth;
+mod mcp_proxy;
+mod mcp_transport;
+mod memory;
+mod model;
+mod node;
+mod observability;
+mod permission;
+mod routines;
+mod service;
+mod skills;
+mod store;
+mod term;
+#[cfg(test)]
+mod tests;
+mod turn;
+mod usage;
+use infrastructure::memory::vectors as vecmem;
+mod web;
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use anyhow::Context as _;
+use api::security::RequireLogin;
+use infrastructure::security::SqliteDevices;
+use laravel::prelude::*;
+use tokio::sync::watch;
+
+struct Daemon {
+    config: node::Config,
+    engines: Vec<acp::Engine>,
+    changed: watch::Sender<()>,
+    pairing_attempts: Mutex<(std::time::Instant, u8)>,
+    local_pairing_attempts: Mutex<(std::time::Instant, u8)>,
+    turns: turn::Turns,
+    peers: turn::Peers,
+    mcp: Mutex<HashMap<String, mcp::Scope>>,
+    drivers: Mutex<HashMap<String, bool>>,
+    settings: tokio::sync::Mutex<node::Config>,
+    embedder: std::sync::Arc<embed::Embedder>,
+    usage: usage::UsageService,
+    terminals: term::Terminals,
+    logins: login::Logins,
+    apikeys: apikey::ApiKeys,
+    terminal_paths: tokio::sync::Mutex<()>,
+    shutting_down: AtomicBool,
+    config_rev: AtomicU64,
+}
+
+impl Daemon {
+    fn engine(&self, id: &str) -> http::Result<&acp::Engine> {
+        self.engines
+            .iter()
+            .find(|engine| engine.id() == id)
+            .ok_or_else(http::Error::not_found)
+    }
+
+    pub(crate) fn find_engine(&self, query: &str) -> http::Result<&acp::Engine> {
+        let needle = query.trim();
+        self.engines
+            .iter()
+            .find(|engine| {
+                engine.id() == needle
+                    || engine.key.eq_ignore_ascii_case(needle)
+                    || engine.name.eq_ignore_ascii_case(needle)
+            })
+            .ok_or_else(|| http::Error::invalid(format!("Unknown engine: {needle}")))
+    }
+
+    pub fn config_rev(&self) -> u64 {
+        self.config_rev.load(Ordering::SeqCst)
+    }
+
+    pub fn invalidate_peers(&self) {
+        self.config_rev.fetch_add(1, Ordering::SeqCst);
+        self.peers.clear();
+    }
+}
+fn api(route: &mut Router) {
+    // No device token: each gives nothing away, or checks a proof of its own.
+    http::device::public_routes(route);
+    http::pairing::public_routes(route);
+    term::public_routes(route);
+    route.get("/stream", hub::upgrade);
+    // Everything else needs a login, so a new route belongs in `private`.
+    route.middleware(RequireLogin(SqliteDevices)).group(private);
+}
+
+fn private(route: &mut Router) {
+    http::device::routes(route);
+    http::pairing::routes(route);
+    http::workspace::routes(route);
+    http::session::routes(route);
+    http::worktree::routes(route);
+    access::routes(route);
+    chat::routes(route);
+    goal::routes(route);
+    home::routes(route);
+    external_history::routes(route);
+    draft::routes(route);
+    model::routes(route);
+    memory::routes(route);
+    permission::routes(route);
+    mcp::routes(route);
+    connectors::routes(route);
+    mcp_oauth::routes(route);
+    composio::routes(route);
+    harness::routes(route);
+    skills::routes(route);
+    routines::routes(route);
+    budget::routes(route);
+    observability::routes(route);
+    route.get("/activity", activity::list);
+    route.get("/questions", mcp::questions);
+    a2a::routes(route);
+    usage::routes(route);
+    term::routes(route);
+    login::routes(route);
+}
+
+pub async fn run() -> anyhow::Result<()> {
+    let mut command_line = std::env::args().skip(1).peekable();
+    if command_line.peek().map(String::as_str) == Some("mcp-proxy") {
+        command_line.next();
+        let server = command_line
+            .next()
+            .context("usage: studio mcp-proxy <server>")?;
+        anyhow::ensure!(
+            command_line.next().is_none(),
+            "usage: studio mcp-proxy <server>"
+        );
+        return mcp_proxy::proxy_cli(&server).await;
+    }
+    if matches!(
+        command_line.peek().map(String::as_str),
+        Some("version" | "--version" | "-V")
+    ) {
+        println!("studio {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let args = node::Args::parse(command_line)?;
+    if matches!(args.command.as_str(), "help" | "-h" | "--help") {
+        println!(
+            "studio [start] | <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
+        );
+        return Ok(());
+    }
+    if !matches!(
+        args.command.as_str(),
+        "start" | "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
+    ) {
+        anyhow::bail!("unknown command {}", args.command);
+    }
+    let mut config = args.config;
+    if let Some(enabled) = args.terminal_enabled {
+        node::health_dir(&config)?;
+        if !config.data.join("config.toml").is_file() {
+            anyhow::bail!("config.toml missing; run studio init");
+        }
+        config.terminal.enabled = enabled;
+        node::save_config(&config)?;
+        println!("terminal.enabled = {enabled}");
+        return Ok(());
+    }
+    let first_run = args.command == "start" && !config.data.join("config.toml").is_file();
+    if args.command == "init" || first_run {
+        node::init(&config).await?;
+    }
+    node::health_dir(&config)?;
+    let engines = acp::engines(&config, args.engines.as_deref())?;
+    let db_path = config.data.clone();
+    let boot_config = config.clone();
+    let app_config = config.clone();
+    let ip = if matches!(args.command.as_str(), "start" | "init" | "pair" | "serve") {
+        node::listen_ip(&config)?
+    } else {
+        std::net::Ipv4Addr::LOCALHOST.into()
+    };
+    let trusted = node::trusted_hosts(&config, ip);
+    let cors_config = config.clone();
+
+    vecmem::register();
+    let embedder = embed::Embedder::new(config.data.join("models/multilingual-e5-small"));
+    let serve_embedder = embedder.clone();
+    embedder.on_ready(Box::new(|embedder| {
+        Box::pin(async move {
+            memory::cases(embedder, watch::channel(()).0)
+                .reindex()
+                .await
+        })
+    }));
+    let app = Application::configure()
+        // An empty one: the framework would read `.env` of the folder studio was started in.
+        .replace_env(laravel::config::Env::default())
+        .with_config(move |config, _| {
+            config.database = store::configure(&db_path);
+            // The framework serves `public/` below this folder, by default the one studio was started in.
+            config.app.base_path = db_path.clone();
+        })
+        .with_services(move |app| {
+            let changed = watch::channel(()).0;
+            app.instance(memory::cases(embedder.clone(), changed.clone()));
+            app.instance(Daemon {
+                config: app_config.clone(),
+                engines,
+                changed,
+                pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
+                local_pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
+                turns: Default::default(),
+                peers: Default::default(),
+                mcp: Default::default(),
+                drivers: Default::default(),
+                settings: tokio::sync::Mutex::new(app_config),
+                embedder: embedder.clone(),
+                usage: Default::default(),
+                terminals: Default::default(),
+                logins: Default::default(),
+                apikeys: apikey::ApiKeys::new(String::new()),
+                terminal_paths: Default::default(),
+                shutting_down: AtomicBool::new(false),
+                config_rev: AtomicU64::new(0),
+            });
+        })
+        .booted(move |app| async move {
+            store::migrate(&boot_config)
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            let mut db = store::connection()
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            let node_id: String =
+                laravel::db::sqlx::query_scalar("SELECT value FROM settings WHERE key = 'node_id'")
+                    .fetch_one(&mut *db)
+                    .await
+                    .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            app.resolve::<Daemon>()
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?
+                .apikeys
+                .set_node_id(node_id);
+            Ok(())
+        })
+        .with_middleware(move |middleware, _| {
+            middleware.trust_hosts(trusted.clone());
+        })
+        .with_routing(|routing, _| {
+            routing.api(api).api_prefix("/api/v1");
+            routing.routes(|route| {
+                route.post("/mcp", mcp::handle);
+                route.get("/oauth/callback", mcp_oauth::callback);
+                route.post("/mcp/s/{id}", mcp_gateway::handle);
+                route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
+            });
+        })
+        .try_create()?;
+    app.boot()
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    match args.command.as_str() {
+        "init" | "pair" => {
+            app.scope(async || node::pair(&config, ip).await).await?;
+            if args.service {
+                let home = std::env::var_os("HOME").context("HOME is not set")?;
+                service::install(
+                    &config,
+                    &std::env::current_exe()?,
+                    std::path::Path::new(&home),
+                    cfg!(target_os = "macos"),
+                    args.force,
+                )?;
+            }
+            Ok(())
+        }
+        "revoke" => {
+            let id = args
+                .device_id
+                .context("usage: studio revoke <device_id> [--data PATH]")?;
+            app.scope(async || node::revoke(&id).await).await
+        }
+        "doctor" => {
+            install::init(&config.data, true).await;
+            let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || node::doctor(&config, &daemon.engines).await)
+                .await
+        }
+        "serve" | "start" => {
+            if first_run {
+                app.scope(async || node::pair(&config, ip).await).await?;
+            }
+            node::ensure_local_token(&config.data)?;
+            node::ensure_proxy_token(&config.data)?;
+            install::init(&config.data, true).await;
+            if !ip.is_loopback() {
+                println!(
+                    "listening on {ip} (other private candidates: {:?}; pass --addr to choose)",
+                    node::other_candidates(ip)
+                );
+            }
+            let listener = tokio::net::TcpListener::bind((ip, config.port)).await?;
+            if args.command == "start" {
+                println!(
+                    "Studio is running at http://{ip}:{} (Ctrl+C stops it)",
+                    config.port
+                );
+                if !first_run {
+                    println!("Pair another device with: studio pair");
+                }
+            }
+            app.scope(store::recover).await?;
+            app.scope(goal::recover).await?;
+            let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || {
+                budget::start(daemon.clone().into());
+                observability::start(daemon.into());
+                external_history::start();
+            })
+            .await;
+            app.scope(async || serve_embedder.start()).await;
+            let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || usage::spawn_poller(daemon.clone().into()))
+                .await;
+            let daemon: std::sync::Arc<Daemon> = daemon.into();
+            if let Ok(home) = harness::default_home() {
+                match app
+                    .scope(async || harness::reconcile(&daemon, &home).await)
+                    .await
+                {
+                    Ok(report) => report.iter().for_each(|line| eprintln!("harness: {line}")),
+                    Err(error) => eprintln!("harness reconcile failed: {error:#}"),
+                }
+            }
+            app.scope(async || {
+                routines::spawn_ticker(daemon.clone());
+                laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
+            })
+            .await;
+            let cors = node::cors(cors_config, ip);
+            let router = app.into_router();
+            let router = match web::dir(&config) {
+                Some(root) => {
+                    println!("serving web client from {}", root.display());
+                    web::mount(router, root)
+                }
+                None => router,
+            };
+            axum::serve(
+                listener,
+                router
+                    .layer(cors)
+                    .layer(axum::middleware::from_fn(hub::redact_stream_query))
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown(daemon))
+            .await?;
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+async fn shutdown(daemon: std::sync::Arc<Daemon>) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+    tokio::select! {
+        _ = terminate.recv() => (),
+        _ = tokio::signal::ctrl_c() => (),
+    }
+    let _settings = daemon.settings.lock().await;
+    daemon.shutting_down.store(true, Ordering::Release);
+    daemon.terminals.revoke(None, 1000);
+}

@@ -64,7 +64,7 @@ async function run(file, shots) {
     ok = await node('launch') && await call(program, [script, id], log);
     ok = await node('cleanup') && ok;
   } else {
-    const options = ['--studio', 'daemon/target/debug/studio', '--fakeengine', 'daemon/target/fakeengine'];
+    const options = ['--studio', 'server/target/debug/studio', '--fakeengine', 'server/target/fakeengine'];
     if (file.endsWith('.mjs')) options.push('--shots', join(shots, file.split('.')[0]));
     ok = await call(program, [script, ...(NO_OPTIONS.includes(file) ? [] : options)], log);
   }
@@ -74,7 +74,7 @@ async function run(file, shots) {
 async function main(args) {
   const at = args.indexOf('--jobs');
   const jobs = at < 0 ? 3 : Number(args.splice(at, 2)[1]);
-  for (const file of ['daemon/target/debug/studio', 'daemon/target/fakeengine', 'web/node_modules']) {
+  for (const file of ['server/target/debug/studio', 'server/target/fakeengine', 'web/node_modules']) {
     if (!existsSync(join(root, file))) throw new Error(`missing ${file}: run scripts/check.sh journeys`);
   }
   const named = args.map((name) => journeys().find((file) => file.split('.')[0] === name.split('.')[0]) ?? `${name}?`);

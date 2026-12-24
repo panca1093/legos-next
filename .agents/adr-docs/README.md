@@ -14,7 +14,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Feature | Spec | Plan | Status |
 |---|---|---|---|
 | Refactor, the whole route | - | [plan](plan-refactor.md) | Planning |
-| Server architecture | [spec](spec-server-architecture.md) | [plan](plan-server-architecture.md) | Planned |
+| Server architecture | [spec](spec-server-architecture.md) | [plan](plan-server-architecture.md) | Building |
 | Automatic memory | [spec](spec-auto-memory.md) | [plan](plan-auto-memory.md) | Planned |
 | App and server apart | [spec](spec-app-server-split.md) | [plan](plan-app-server-split.md) | Planned |
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Built, waiting for merge |

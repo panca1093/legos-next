@@ -5,14 +5,14 @@ description: "Drive a real isolated Legos Studio daemon (`studio`) + web UI (`we
 
 # Verify Legos Studio
 
-Scripted verification harness for Legos Studio (`daemon/` Rust daemon + `web/` React client + `daemon/target/fakeengine` ACP test engine). Every run uses a disposable `HOME` and random free loopback ports so concurrent runs never touch the user's `~/.legos` or a running desktop app.
+Scripted verification harness for Legos Studio (`server/` Rust daemon + `web/` React client + `server/target/fakeengine` ACP test engine). Every run uses a disposable `HOME` and random free loopback ports so concurrent runs never touch the user's `~/.legos` or a running desktop app.
 
 ## Launch
 
 1. Build the daemon binary and `fakeengine` once per code change:
    ```bash
-   cargo build --manifest-path daemon/Cargo.toml
-   daemon/scripts/build-fakeengine.sh
+   cargo build --manifest-path server/Cargo.toml
+   server/scripts/build-fakeengine.sh
    ```
 2. Start an isolated instance (daemon + `web/` Vite server, paired with a seeded `Payments` space and `Rhea` agent on `eng_codex` backed by `fakeengine`):
    ```bash
@@ -55,7 +55,7 @@ For visual & design-system parity checks on any UI change, also run:
 ```bash
 npm --prefix web run lint
 node scripts/ui-inventory.mjs
-node scripts/ui-render-diff.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine
+node scripts/ui-render-diff.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine
 ```
 
 ## Evidence

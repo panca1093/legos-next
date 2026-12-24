@@ -1,0 +1,15 @@
+[package]
+name = "studio"
+version.workspace = true
+edition.workspace = true
+build = "../../build.rs"
+
+[dependencies]
+legacy = { path = "../legacy" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

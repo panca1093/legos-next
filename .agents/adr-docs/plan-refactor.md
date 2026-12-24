@@ -111,7 +111,7 @@ The first three rows were removed on 2026-12-24.
 | Item | Why |
 |---|---|
 | `spikes/` | Go and Compose experiments. Both stacks were replaced |
-| `daemon/scripts/run.sh`, `smoke.sh`, `spike2.py` | Written for the spike; `smoke.sh` calls the API without a token |
+| `server/scripts/run.sh`, `smoke.sh`, `spike2.py` | Written for the spike; `smoke.sh` calls the API without a token |
 | Six operations in `api/openapi.yaml` | No daemon route: goal cost, goal timeline, issue frames, list and create source worktrees, get one worktree |
 | Screens that exist only in the prototype | Command palette, metrics view, deliverable view. Each needs a port-or-drop decision |
 

@@ -4,7 +4,7 @@ Behaviour and decisions: [spec-skills-and-mcp.md](spec-skills-and-mcp.md)
 
 ## Status (2026-12-19)
 
-**Revised 2026-12-19 (owner): Studio manages connectors like Orca.** One "Add apps" catalog, the same in Settings and in the agent drawer; Studio is the OAuth client for catalog apps in this row; connectors are Studio-wide and assigned to agents. See §1.1 and D59–D63, which replace D50 and D56 where they disagree. Branch `codex/g12-mcp-skills` keeps the contract (`api/openapi.yaml`), discovery (`daemon/src/harness.rs`) and the Settings prototype; the catalog, sign-in and drawer flow are added on top.
+**Revised 2026-12-19 (owner): Studio manages connectors like Orca.** One "Add apps" catalog, the same in Settings and in the agent drawer; Studio is the OAuth client for catalog apps in this row; connectors are Studio-wide and assigned to agents. See §1.1 and D59–D63, which replace D50 and D56 where they disagree. Branch `codex/g12-mcp-skills` keeps the contract (`api/openapi.yaml`), discovery (`server/crates/legacy/src/harness.rs`) and the Settings prototype; the catalog, sign-in and drawer flow are added on top.
 
 **Written as a proposal; built since, see below.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](README.md) and [spec.md](README.md) only when accepted. The agent page that shows an agent's tools is [G11](plan-agent-manager.md).
 

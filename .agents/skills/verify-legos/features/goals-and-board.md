@@ -19,11 +19,11 @@ Users propose, revise, and run multi-step goals, enforce budget/token caps (incl
 
 ## Driving it with cargo test
 
-Preconditions: `daemon/target/fakeengine` is built (`daemon/scripts/build-fakeengine.sh`) and `NO_PROXY=127.0.0.1,localhost` is set.
+Preconditions: `server/target/fakeengine` is built (`server/scripts/build-fakeengine.sh`) and `NO_PROXY=127.0.0.1,localhost` is set.
 
 - **Verify goal proposals, mid-turn budget cutoff, and transient retry (`GOL-1`, `GOL-2`, `GOL-3`)**:
   ```bash
-  NO_PROXY=127.0.0.1,localhost cargo test --manifest-path daemon/Cargo.toml \
+  NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml \
     goal_propose_creates_lists_in_prompt_and_revises_in_place \
     mid_turn_usage_update_exceeding_budget_stops_turn \
     transient_failure_classification \
@@ -33,8 +33,8 @@ Preconditions: `daemon/target/fakeengine` is built (`daemon/scripts/build-fakeen
 
 ## Driving G5 with e2e/g5-ui.mjs
 
-- `node e2e/g5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` -> exits `0` with 27 `PASS` lines; `--only drafts` runs the 14 `GOL-4`..`GOL-6` lines alone (brainstorm, goal card, revise, double accept, progress and result, plan and Continue plan, decline, agent card, repo-required, stale revision, code goal in an attached repo, Your work, Plan something new). Counts of spaces, goals, issues, agents and handoffs come from the API, prompt counts from `LEGOS_FAKE_PROMPT_LOG`, usage from `/runs`. Daemon side: `cargo test g5_`.
-- `GOL-7`: `node e2e/g5-ui.mjs --only drafts` includes the G6 check *a code draft asks for its repo in the card* and writes `g6-01..03` screenshots in light and dark. Daemon side: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path daemon/Cargo.toml g6_` -> 2 tests pass (`g6_accept_attaches_the_repo_sent_with_the_draft`, `g6_slow_but_reachable_remote_is_reported_reachable`). The native *Choose folder* dialog needs the signed desktop app and is owner-run.
+- `node e2e/g5-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` -> exits `0` with 27 `PASS` lines; `--only drafts` runs the 14 `GOL-4`..`GOL-6` lines alone (brainstorm, goal card, revise, double accept, progress and result, plan and Continue plan, decline, agent card, repo-required, stale revision, code goal in an attached repo, Your work, Plan something new). Counts of spaces, goals, issues, agents and handoffs come from the API, prompt counts from `LEGOS_FAKE_PROMPT_LOG`, usage from `/runs`. Daemon side: `cargo test g5_`.
+- `GOL-7`: `node e2e/g5-ui.mjs --only drafts` includes the G6 check *a code draft asks for its repo in the card* and writes `g6-01..03` screenshots in light and dark. Daemon side: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml g6_` -> 2 tests pass (`g6_accept_attaches_the_repo_sent_with_the_draft`, `g6_slow_but_reachable_remote_is_reported_reachable`). The native *Choose folder* dialog needs the signed desktop app and is owner-run.
 
 ## Gotchas
 

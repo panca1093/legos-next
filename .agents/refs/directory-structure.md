@@ -4,7 +4,7 @@ What is where **today**. The planned server layout is in [spec-server-architectu
 
 ```
 api/openapi.yaml     the contract between app and server
-daemon/              the server (Rust)
+server/              the server (Rust)
 web/                 the app's screens (React, TypeScript)
 src-tauri/           the app's window and updater
 prototype/           screens with sample data
@@ -15,18 +15,34 @@ docs/                about the product; docs/wiki/ is the knowledge base
 .agents/             about the work
 ```
 
-## Server: `daemon/src/`
+## Server: `server/`
+
+A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architecture.md) one area at a time.
+
+| Folder | Holds |
+|---|---|
+| `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
+| `crates/domain/` | Data and rules, standard library only: errors, `Device`, memory notes (`memory.rs`) |
+| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/` |
+| `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model |
+| `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`) |
+| `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
+| `database/migrations/` | SQLite schema |
+| `testdata/` | The fake engine (Go) and test data |
+| `scripts/` | Build the fake engine, package a release |
+
+### Not moved yet: `server/crates/legacy/src/`
 
 | Looking for | Start at |
 |---|---|
-| Start-up, routes, command line | `main.rs`, `node.rs`, `service.rs` |
-| Database, events | `store.rs`, `hub.rs`, `../database/migrations/` |
+| Start-up, routes, command line | `lib.rs`, `node.rs`, `service.rs` |
+| Database, events | `store.rs`, `hub.rs` |
 | Login, devices, spaces, sessions | `http/` |
 | Chat and agent turns | `chat.rs`, `turn.rs`, `permission.rs`, `access.rs` |
 | Engines | `acp.rs`, `install.rs`, `login.rs`, `model.rs`, `usage.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
-| Memory | `memory.rs`, `embed.rs`, `vecmem.rs` |
+| Memory, where it meets old code | `memory.rs` |
 | Terminal | `term.rs`, `term/` |
 | Budgets, activity | `budget.rs`, `observability.rs`, `activity.rs` |
 | Tests | Beside the code, `tests.rs`, `tests/` |

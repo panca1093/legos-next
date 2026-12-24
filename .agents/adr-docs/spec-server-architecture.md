@@ -1,10 +1,10 @@
 # Spec: Server architecture
 
-Status: agreed direction, not started · Started 2026-12-23 · Plan: [plan-server-architecture.md](plan-server-architecture.md)
+Status: being built, see the plan · Started 2026-12-23 · Plan: [plan-server-architecture.md](plan-server-architecture.md)
 
 ## Problem
 
-The server is one Rust crate with 56 files and about 33,000 lines. 22 files mix HTTP routes and SQL. 47 pairs of modules depend on each other, mostly because the shared error type lives in the HTTP module. Records are raw JSON, read by text key about 2,300 times (rough count, requests included).
+Before this work the server was one Rust crate with 56 files and about 33,000 lines. 22 files mix HTTP routes and SQL. 47 pairs of modules depend on each other, mostly because the shared error type lives in the HTTP module. Records are raw JSON, read by text key about 2,300 times (rough count, requests included).
 
 ## Decisions
 

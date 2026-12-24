@@ -1,8 +1,17 @@
 # Plan: Server architecture
 
-Status: planned, starts after PR #74 and its follow-up · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: none yet
+Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
+
+## Progress
+
+- Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [x] 1 Understand
+- [x] Phase 1: workspace
+- [x] Phase 2: shared base
+- [x] Phase 3: memory. The three phases are one PR, [PR 87](https://github.com/panca1093/legos-next/pull/87), as the owner asked on 2026-12-24
+- [ ] Stop: the owner looks at the result
 
 ## Tried first
 
@@ -99,4 +108,78 @@ Remove `legacy`. Add a CI check that `domain` and `application` depend on nothin
 
 ## Results
 
-None yet.
+### Before (the code before phase 1)
+
+| Measure | Value |
+|---|---|
+| Rust lines in the server, tests included | 56,363 |
+| Server tests | 334 pass |
+| `cargo build` from nothing | 77 s |
+| `cargo build` after touching `memory.rs` | 3 s |
+
+Measured on one Mac that was also doing other work, so treat the times as rough.
+
+### Phase 1
+
+| Step | Result |
+|---|---|
+| 1.1 | `daemon/` is `server/`. Folder paths in CI, release, scripts, journeys, skills and documents changed. The word "daemon" stays where it means the running program |
+| 1.2 | Workspace with `studio` (starts it) and `legacy` (all old code). Same program name and version. No dependency version changed in `Cargo.lock` |
+| 1.3 | An install made by the old server in a temporary home was started with the server inside a new debug app: same node, spaces, memory, devices, agents and settings, with the same login token. The app window and the updater were not started |
+
+- `build.rs` is shared by both crates: a link argument of a library does not reach the program that uses it.
+- The version is now in `server/Cargo.toml` under `[workspace.package]`.
+- Checks: `scripts/check.sh server` 332 + 2 + 3 tests pass. All browser journeys, one at a time: 32 of 33 at first; `f7-ui` then passed twice alone. `verify-legos` launch, doctor and cleanup pass.
+
+### Phase 2
+
+| Step | Result |
+|---|---|
+| 2.1 | Works. Code of the new crates runs inside a transaction that old code opened: `Session::within(&mut tx, ..)`. A test drops it and then commits it: the row, the event and the activity are all gone, or all there |
+| 2.2 | `domain` has the error kinds; `api` turns a kind into status and code. The old `http::Error` uses the same mapping, so there is one |
+| 2.3 | `Database`, `Transaction` and `Events` in `application`, done by `infrastructure`. The activity log is still old code, behind the `Activity` interface |
+| 2.4 | One check on the group of private routes. About 150 calls in handlers are gone. Six decisions that are taken after waiting for a lock still read the device again. The 401 test passes unchanged |
+| 2.5 | `infrastructure::process`: `command` removes tokens, `without_tokens` and `with_tokens` keep what each call had before. A test shows that a token does not reach the program |
+| 2.6 | `scripts/check-layers.mjs`, run by `scripts/check.sh server`: areas in the new crates, and no `Command::new` outside `process.rs`. Its test shows both fail |
+
+- One difference a caller could see: a request without a valid token is now refused before its handler reads anything, so it gets 401 where it may have got an error about the request.
+- Checks: `scripts/check.sh server` pass (333 + 1 + 2 + 2 + 3 tests, `login_required.rs` unchanged). All 33 browser journeys pass, one at a time. `verify-legos` launch, doctor and cleanup pass. The app was not built again.
+
+### Phase 3
+
+| Step | Result |
+|---|---|
+| 3.1 | `Note` in `domain`, `NoteRecord` in `infrastructure`, `NoteResponse` in `api`. A test reads seven kinds of old notes, saves them again and finds every field, unknown ones too. A test compares the answer with `MemoryNote` of `openapi.yaml` |
+| 3.2 | Use cases in `application`, SQL and the search model in `infrastructure`, routes and memory tools in `api` |
+| 3.3 | `vecmem.rs` is gone, `embed.rs` moved. `legacy/src/memory.rs` only connects: the questions about agents, spaces, goals and repositories, and calls from old code |
+
+The old memory tests make the same checks. The tests inside `memory.rs` call the new functions, and two of them moved to `domain`.
+
+What a client can see:
+
+- An answer now holds only the fields of the contract. A field stored by a newer version stays in the database but is not sent.
+- A stored note with a `state` or `review` that this version does not know is left out of lists, search and recall, and reading or changing it by id fails. It can still be deleted. Before, it was passed through.
+
+### What the owner asked to compare
+
+| Measure | Before | After |
+|---|---|---|
+| Lines of memory code, without tests and the search model | 1,061 in 2 files | about 2,330 in 10 files |
+| Files to add one field to a note that clients see | 1 and `openapi.yaml` | 3 (`domain`, record, DTO) and `openapi.yaml` |
+| `cargo build` from nothing | 77 s | 84 s |
+| `cargo build` after touching a memory file | 3 s | 3 s (`domain`, `application`), 4 to 5 s (`api`, `legacy`) |
+
+Times are from one Mac that was also doing other work.
+
+**Does the store type clutter the handlers?** Little. One trait, `Adapters`, names the four things memory runs on, so a handler carries one type `<A>`, seven times in `api/memory.rs`. Without it each handler would carry four.
+
+**Checks.** `scripts/check.sh server` pass. Browser journeys, one at a time: 32 of 33; `chat-render-ui` failed once and passed alone (backlog). `scripts/check.sh web` pass. `verify-legos` launch, doctor and cleanup pass. The app was not built in this phase.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes and the tools. Semantic search was not run with the real model.
+
+**Opinion: continue, with one change.**
+
+- It pays off where there are rules: `domain` holds them in about 300 lines that need no database, and `application` shows each use case with its transaction. The compiler and the CI check hold the borders.
+- It costs about twice the lines, mostly the interfaces and the model, record and DTO of one thing. At this rate the 33,000 lines of the old server become 50,000 to 65,000.
+- The change to decide: give an area with no rules (plain reading and writing) one type for record and answer until it has a rule. This changes the spec, so only the owner can decide it.
+

@@ -21,7 +21,7 @@ Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `doctor`
 - **Check and unsupported (`LGN-1`)**: `curl -s -H "$H" $B/engines/eng_pi/login` -> `{"signed_in":false,"state":"unknown"}`; `curl -s -X POST -H "$H" -H 'content-type: application/json' -d '{}' $B/engines/eng_pi/login` -> `422 engine_unsupported`.
 - **Idle cancel and stray code (`LGN-4`)**: `curl -s -X DELETE -H "$H" $B/engines/eng_codex/login` -> `204`; `POST .../eng_claude/login/code` with `{"code":"x"}` -> `409`.
 - **No terminal leak (`LGN-5`)**: `curl -s -H "$H" $B/terminals` -> `{"items":[]}`.
-- **Every outcome with fake CLIs (`LGN-1`–`LGN-5`)**: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path daemon/Cargo.toml login` runs signed in, signed out, network error, URL/code parsing, wrong and right code, force re-login, cancel, replace and timeout against fake `claude`, `codex` and `agy` scripts.
+- **Every outcome with fake CLIs (`LGN-1`–`LGN-5`)**: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml login` runs signed in, signed out, network error, URL/code parsing, wrong and right code, force re-login, cancel, replace and timeout against fake `claude`, `codex` and `agy` scripts.
 
 ## Gotchas
 

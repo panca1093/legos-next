@@ -8,8 +8,8 @@ APP_NAME="Legos Studio.app"
 
 [ -f "$ROOT/web/dist/index.html" ] || (cd "$ROOT/web" && npm ci && npm run build)
 
-BIN=${STUDIO_BIN:-$ROOT/daemon/target/release/studio}
-[ -f "$BIN" ] || (cd "$ROOT/daemon" && cargo build --release --locked)
+BIN=${STUDIO_BIN:-$ROOT/server/target/release/studio}
+[ -f "$BIN" ] || (cd "$ROOT/server" && cargo build --release --locked)
 [ -f "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
 mkdir -p "$ROOT/src-tauri/binaries"
 cp "$BIN" "$ROOT/src-tauri/binaries/studio-$T"
