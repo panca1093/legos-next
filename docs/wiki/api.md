@@ -37,7 +37,7 @@ server -> welcome {seq, oldest_seq}, event {seq, topic, type, data}, resync_requ
 1. Order: `hello`, `subscribe` to all topics, then `resume` with the last `seq` you handled or the `X-Event-Seq` you just got.
 2. The server first sends everything after that number, then goes on live. No gap, nothing twice.
 3. Without `resume`, live events start 250 ms after the first `subscribe`.
-4. `resync_required` means that the number is too old (events are kept for 7 days), in the future, or lower than what this connection already got. Load the data again over REST and continue from its `X-Event-Seq`.
+4. `resync_required` means that the number is too old (events are kept for 7 days, the pieces of a streaming message for one hour, because the finished message has the whole text), in the future, or lower than what this connection already got. Load the data again over REST and continue from its `X-Event-Seq`.
 5. A topic added later starts at the current position. Load the older part over REST.
 6. The app keeps its position per server. The server keeps none.
 7. One event can go to several topics, each with its own `seq`.
@@ -52,27 +52,33 @@ Limits: 128 topics, 16 KiB per frame from the app.
 
 A terminal has its own WebSocket and never uses this stream. It replays the last 256 KiB when an app attaches.
 
+## Messages and cards
+
+A message has ordered parts: `text`, `thought`, `tool`, `card` and `attachment`. An agent's message streams as `message.created`, several `message.delta`, and `message.completed`, which has everything.
+
+A card part has only the kind of card and a `ref`. The app loads the thing behind it and shows it as it is now. When you type instead of clicking, the text answers a card only if exactly one open card fits. Otherwise it goes to the agent.
+
 ## Tools of an agent
 
-An agent reaches Studio through an MCP server that comes with each session. The definitions are in `tools()` in `daemon/src/mcp.rs`, `a2a.rs`, `draft.rs` and `memory.rs`.
+An agent reaches Studio through an MCP server that comes with each session. The definitions are in `tools()` in `daemon/src/mcp.rs`, `a2a.rs`, `draft.rs` and `memory.rs`; `instructions_propose` is in `http/identity.rs`.
 
 | Tool | For |
 |---|---|
 | `goal_propose`, `draft_propose` | Propose work. Nothing starts before you say so |
-| `issue_report` | Finish an issue, with a verdict and notes for a review. Without it the issue ends as blocked |
+| `issue_report` | Finish an issue, with a verdict and notes for a review. Without it the issue ends as blocked, except on an engine without these tools |
 | `issue_create`, `a2a_send` | Hand on work or ask another agent ([coordination](../../.agents/adr-docs/spec-agent-coordination.md)) |
 | `handoff` | Offer a session led by another agent ([handoff](../../.agents/adr-docs/spec-agent-handoff.md)) |
 | `memory_search`, `memory_save` | Memory ([agent manager](../../.agents/adr-docs/spec-agent-manager.md)) |
 | `instructions_propose` | Suggest a change to its own instructions |
 | `ask_user` | Ask you. The agent ends its turn and continues with your answer |
 
-An engine without MCP over HTTP gets none of them. Its agents can chat and work on issues, but not lead, review or remember.
+An engine without MCP over HTTP gets none of them. Its agents can chat and work on issues, but not lead, review or remember. For them, `end_turn` alone finishes an issue.
 
 ## Engines over ACP
 
 | How a turn ends | Result |
 |---|---|
-| `end_turn` | Done. An issue also needs its `issue_report` |
+| `end_turn` | Done. An issue also needs its `issue_report`, if the engine has the tools |
 | `cancelled` | Cancelled |
 | Anything else, such as `max_tokens` or `refusal` | Failed |
 

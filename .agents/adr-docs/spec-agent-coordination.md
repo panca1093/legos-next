@@ -37,7 +37,7 @@ A human `POST /packets` may send only `DELEGATE` and `MEMORY_SYNC`; `REVIEW_REQU
 | Rule | Decision |
 |---|---|
 | Escalation | Along `reportsTo`, one hop at a time, up to the human. Each hop is a new `ESCALATE_APPROVAL` packet with its own row and activity rows; no level is skipped. If no agent can resolve it, the goal stays `running` with the blocked issue and the human gets one card |
-| Audit | Every packet is a durable row; creation writes `packet.created` and every later status change writes `packet.updated` (names in [API and stream](../../docs/wiki/api.md)), with actor `agent:<id>` or `daemon`; packets show in the goal's History and the Agents view. Packets are never deleted while the goal exists |
+| Audit | Every packet is a durable row; creation writes `packet.created` and every later status change writes `packet.updated`, with actor `agent:<id>` or `daemon`; packets show in the goal's History and the Agents view. Packets are never deleted while the goal exists |
 | Channel | No direct agent-to-agent messaging outside packets; issues and comments are the goal's work items and thread |
 | Mentions | `@agent` in a comment links context; it does not wake or assign |
 | Limits | Sub-issues count against the goal's limits; depth ≤ 2; no assigning to oneself or to an agent outside the space |
