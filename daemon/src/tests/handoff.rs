@@ -520,6 +520,35 @@ async fn concurrent_branch_sessions_add_worktrees_one_at_a_time() {
 }
 
 #[tokio::test]
+async fn branch_list_waits_only_for_a_half_written_worktree() {
+    use crate::http::workspace::{checked_out_branches, common_dir, lock_worktrees};
+    let env = server().await;
+    let (space, _) = setup(&env, "Worktree List").await;
+    let (repo, _) = add_repo(&env, &space).await;
+    let common = common_dir(repo.path()).await.expect("git dir");
+    let adding = lock_worktrees(common.clone()).await;
+    let free =
+        tokio::time::timeout(Duration::from_secs(10), checked_out_branches(repo.path())).await;
+    assert!(free.expect("no wait for a checkout").is_ok());
+
+    let half = common.join("worktrees/half");
+    std::fs::create_dir_all(&half).unwrap();
+    for (name, text) in [
+        ("HEAD", "ref: refs/heads/half\n"),
+        ("gitdir", "/nowhere/.git\n"),
+        ("commondir", ""),
+    ] {
+        std::fs::write(half.join(name), text).unwrap();
+    }
+    let mut waiting = Box::pin(checked_out_branches(repo.path()));
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut waiting).await;
+    assert!(early.is_err(), "a half-written entry is read again later");
+    std::fs::write(half.join("commondir"), "../..\n").unwrap();
+    drop(adding);
+    assert!(waiting.await.is_ok());
+}
+
+#[tokio::test]
 async fn failed_accept_rolls_back() {
     let env = server().await;
     let (space, fake) = setup(&env, "Handoff Rollback").await;

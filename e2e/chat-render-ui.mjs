@@ -94,7 +94,7 @@ turns.Rhea[2][0].text = ['Third turn done.', '', '| File | host | port | db_name
   `| [README.md:1](${tree.path}/README.md:1) | \`""\` | \`""\` | \`""\` |`,
   '| [other.yaml](file:///elsewhere/other.yaml#L3) | `""` | `""` | `""` |', '',
   `Sign-in is in [page.tsx](${tree.path}/app/(auth)/page.tsx:3), setup in [README](${tree.path}/README.md#setup), keys in [${tree.path}/config.uat.yaml](${tree.path}/config.uat.yaml).`, '',
-  'The route is [GET](/api/users).'].join('\n');
+  `The route is [GET](/api/users), handled in [/api/users](${tree.path}/README.md:1).`].join('\n');
 writeFileSync(join(dir, 'turns.json'), JSON.stringify(turns));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -240,7 +240,7 @@ try {
   await files.waitFor();
   const prose = page.locator('.agent-message .markdown').last().locator('p');
   assert.equal(await prose.nth(1).innerText(), 'Sign-in is in page.tsx:3, setup in README, keys in config.uat.yaml.');
-  assert.equal(await prose.nth(2).innerText(), 'The route is [GET](/api/users).', 'a route is not taken for a file');
+  assert.equal(await prose.nth(2).innerText(), 'The route is [GET](/api/users), handled in /api/users:1.', 'a route is not taken for a file, nor replaced by one');
   const opened = async (name, tab, line) => {
     const link = prose.nth(1).getByRole('button', { name, exact: true });
     await link.focus();

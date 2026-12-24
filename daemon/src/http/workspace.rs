@@ -1665,7 +1665,7 @@ pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
     git_for(path, args, 20).await
 }
 
-async fn common_dir(repo: &Path) -> Option<PathBuf> {
+pub(crate) async fn common_dir(repo: &Path) -> Option<PathBuf> {
     let args = ["rev-parse", "--git-common-dir"];
     let out = crate::exec::run("git", &args, repo, 20, false).await;
     out.ok
@@ -1673,7 +1673,7 @@ async fn common_dir(repo: &Path) -> Option<PathBuf> {
 }
 
 /// Git reads every `.git/worktrees` entry without a lock and fails on one another process is still writing.
-async fn lock_worktrees(common_dir: PathBuf) -> tokio::sync::OwnedMutexGuard<()> {
+pub(crate) async fn lock_worktrees(common_dir: PathBuf) -> tokio::sync::OwnedMutexGuard<()> {
     static REPOS: Mutex<Option<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
     let repo = REPOS
         .lock()
@@ -1686,14 +1686,24 @@ async fn lock_worktrees(common_dir: PathBuf) -> tokio::sync::OwnedMutexGuard<()>
 }
 
 pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
-    let _worktrees = match args.first() {
-        Some(&"worktree") => match common_dir(path).await {
-            Some(common) => Some(lock_worktrees(common).await),
-            None => None,
-        },
+    let run = || crate::exec::run("git", args, path, seconds, true);
+    // Reading the list joins the queue only after it met a half-written entry, so it never waits for a checkout.
+    let listed = match args {
+        ["worktree", "list", ..] => Some(run().await).filter(|out| out.ok),
         _ => None,
     };
-    let out = crate::exec::run("git", args, path, seconds, true).await;
+    let out = if let Some(out) = listed {
+        out
+    } else {
+        let _worktrees = match args.first() {
+            Some(&"worktree") => match common_dir(path).await {
+                Some(common) => Some(lock_worktrees(common).await),
+                None => None,
+            },
+            _ => None,
+        };
+        run().await
+    };
     if !out.ok {
         return Err(Error::invalid(out.stderr.trim()));
     }

@@ -36,7 +36,7 @@ const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map(
     if (/^(?:file:|\/)/.test(href)) {
       const file = parseFileLink(href);
       if (!file) return part;
-      const name = /^(?:file:\/\/)?\//.test(label) ? file.path.split('/').at(-1) + file.range : undefined;
+      const name = parseFileLink(label)?.path === file.path ? file.path.split('/').at(-1) + file.range : undefined;
       // Outside the workspace a bare /path may be a route or code, so it stays as written.
       return <MdFile key={key} file={file} raw={href.startsWith('/') && !file.range ? part : undefined}>
         {name ?? <>{inline(label, deeper)}{/(?::|#L)\d/.test(label) ? '' : file.range}</>}
