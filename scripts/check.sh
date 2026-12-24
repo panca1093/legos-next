@@ -17,12 +17,13 @@ packages() {
 }
 
 server() {
-  node scripts/check-layers.mjs
   cd server
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
   scripts/build-fakeengine.sh
   cargo test --locked
+  # After cargo: the Ctrl-C test of this script expects cargo to be the first program here.
+  node ../scripts/check-layers.mjs
 }
 
 journeys() {
