@@ -62,27 +62,16 @@ pub struct Reservation {
 }
 
 impl Turns {
-    pub async fn admit(
+    pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
+        Ok(self.place(chat, agent, engine)?)
+    }
+
+    pub(crate) fn place(
         &self,
-        db: &mut SqliteConnection,
         chat: &Chat,
         agent: &Value,
         engine: &acp::Engine,
-    ) -> Result<Reservation> {
-        if let Some(card) = ops::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
-        {
-            return Err(Error::budget(&card));
-        }
-        let read_only = strict_read_only(
-            chat,
-            engine,
-            crate::access::level(db, chat).await? == "plan",
-        );
-        can_start(engine, read_only)?;
-        self.reserve(chat, agent, engine)
-    }
-
-    pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
+    ) -> domain::Result<Reservation> {
         let id = field(agent, "id").to_owned();
         let slot = self.take_slot(chat.id(), &id, chat.read_only(), engine.id())?;
         Ok(Reservation {
@@ -217,14 +206,23 @@ pub fn launch(
     text: String,
     trigger: String,
 ) {
-    let daemon = Arc::from(daemon.clone());
+    start(Arc::from(daemon.clone()), chat, reservation, text, trigger);
+}
+
+pub(crate) fn start(
+    daemon: Arc<Daemon>,
+    chat: Chat,
+    reservation: Reservation,
+    text: String,
+    trigger: String,
+) {
     laravel::task::spawn(async move {
         run(&daemon, chat, reservation, &text, &trigger).await;
     });
 }
 
-pub fn spawn_drain(daemon: &Inject<Daemon>, chat: Chat, agent_id: String) {
-    let daemon = Arc::from(daemon.clone());
+/// Starts the turn of the messages that wait, if one may start.
+pub(crate) fn spawn_drain(daemon: Arc<Daemon>, chat: Chat, agent_id: String) {
     laravel::task::spawn(async move {
         if let Some((reservation, text, trigger)) = next_queued(&daemon, &chat, &agent_id).await {
             run_loop(daemon, chat, reservation, text, trigger).await;
@@ -321,65 +319,8 @@ pub(crate) async fn next_queued(
     chat: &Chat,
     agent_id: &str,
 ) -> Option<(Reservation, String, String)> {
-    let mut items = daemon.turns.take_queued(chat.id(), agent_id);
-    if items.is_empty() {
-        return None;
-    }
-    let agent = items[0].agent.clone();
-    let engine = items[0].engine.clone();
-    let mut db = store::connection().await.ok()?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.ok()?;
-    match daemon.turns.admit(&mut tx, chat, &agent, &engine).await {
-        Ok(reservation) => {
-            // Only the trigger message's files are delivered, so a file-bearing item ends the batch.
-            let rest = match items.iter().position(|item| item.has_files) {
-                Some(last) => items.split_off(last + 1),
-                None => vec![],
-            };
-            mark_queued(&mut tx, chat, &items, "completed", None).await;
-            if tx.commit().await.is_err() {
-                return None;
-            }
-            for item in rest {
-                let _ = daemon.turns.enqueue(item);
-            }
-            hub::notify(daemon);
-            let combined = items
-                .iter()
-                .map(|item| item.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let trigger = items
-                .last()
-                .map(|item| item.message_id.clone())
-                .unwrap_or_default();
-            Some((reservation, combined, trigger))
-        }
-        Err(error) if error.0 == StatusCode::CONFLICT => {
-            for item in items {
-                let _ = daemon.turns.enqueue(item);
-            }
-            None
-        }
-        Err(error) => {
-            if error.1 == "budget_exhausted" {
-                let _ = ops::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
-            }
-            mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
-            let _ = crate::goal::handoff::on_turn(
-                &mut tx,
-                chat,
-                agent_id,
-                "failed",
-                Some(&error.2),
-                "",
-            )
-            .await;
-            let _ = tx.commit().await;
-            hub::notify(daemon);
-            None
-        }
-    }
+    let chats = chat_area::cases(daemon.clone());
+    application::chat::send::next(&chats.db, &chats.node, chat, agent_id).await
 }
 
 pub async fn side_question(

@@ -10,7 +10,7 @@ mod sqlite;
 pub mod turns;
 pub mod worktrees;
 
-pub use sqlite::{Host, repository_of};
+pub use sqlite::{Host, messages, repository_of};
 
 use domain::chat::Repo;
 use domain::ops::Level;

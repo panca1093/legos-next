@@ -10,6 +10,23 @@ use serde_json::{Value, json};
 
 use crate::db::{connection, internal};
 
+/// The parts of a user's message: its text, then what it carries.
+pub fn parts(text: &str, attachments: &[Attachment]) -> Value {
+    let mut parts = vec![];
+    if !text.is_empty() {
+        parts.push(json!({"type":"text","text":text}));
+    }
+    for (index, attachment) in attachments.iter().enumerate() {
+        let size = attachment
+            .files
+            .iter()
+            .map(|(_, bytes)| bytes.len())
+            .sum::<usize>();
+        parts.push(json!({"type":"attachment","index":index,"name":attachment.name,"kind":attachment.kind,"size":size}));
+    }
+    json!(parts)
+}
+
 pub async fn save(
     db: &mut SqliteConnection,
     message: &str,

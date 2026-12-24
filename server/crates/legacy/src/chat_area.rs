@@ -66,6 +66,9 @@ impl Node for Running {
     fn turn_busy(&self, chat: &str) -> bool {
         self.0.turns.busy(chat)
     }
+    fn stop_turns(&self, chat: &str) {
+        self.0.turns.stop(chat);
+    }
 
     type Watch = (watch::Receiver<()>, Instant);
 
@@ -97,7 +100,7 @@ pub fn failed(error: http::Error) -> Error {
     }
 }
 
-fn kind_of(kind: ChatKind) -> chat::Kind {
+pub fn kind_of(kind: ChatKind) -> chat::Kind {
     match kind {
         ChatKind::Session => chat::Kind::Session,
         ChatKind::Agent => chat::Kind::Agent,

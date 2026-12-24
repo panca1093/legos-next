@@ -5,11 +5,12 @@ use std::future::Future;
 use domain::Result;
 use domain::chat::{
     ChatInfo, ChatKind, Event, ExternalFilter, ExternalSession, NewSession, Permission,
-    PreparedWorktree, Repo, Rule, RunFilter, SessionChanges, SessionRecord, StoredRule, Summary,
-    WorktreeAsk,
+    PreparedWorktree, Repo, Rule, RunFilter, Search, SessionChanges, SessionRecord, StoredRule,
+    Summary, WorktreeAsk,
 };
 use domain::ops::Level;
 
+use super::send::Desk;
 use crate::ops::ports::OpsStore;
 use crate::ports::{Changes, Database, Events, Transaction};
 
@@ -65,6 +66,23 @@ pub trait Records: Send {
         worktree: &PreparedWorktree,
     ) -> impl Future<Output = Result<(String, String)>> + Send;
     fn new_session_id(&self) -> String;
+
+    /// The stored record of a chat of a session or an agent.
+    fn chat_record(
+        &mut self,
+        kind: ChatKind,
+        external: &str,
+    ) -> impl Future<Output = Result<String>> + Send;
+    /// Messages of a chat after a number, oldest first; the newest ones when `latest`.
+    fn messages(
+        &mut self,
+        chat: &str,
+        after: i64,
+        limit: i64,
+        latest: bool,
+    ) -> impl Future<Output = Result<Vec<String>>> + Send;
+    /// Sessions whose title or words hold this text, the last changed first.
+    fn search(&mut self, filter: &Search) -> impl Future<Output = Result<Vec<String>>> + Send;
 
     fn new_permission_id(&self) -> String;
     /// The stored form of the time this many seconds from now.
@@ -169,6 +187,7 @@ pub trait Node: Changes {
 
     fn hold_paths(&self) -> impl Future<Output = Self::Held<'_>> + Send;
     fn turn_busy(&self, chat: &str) -> bool;
+    fn stop_turns(&self, chat: &str);
 
     fn engine_reads_only(&self, engine_id: &str) -> Result<bool>;
     fn turn_waiting(&self, chat: &str, agent: &str, waiting: bool);
@@ -184,7 +203,7 @@ impl<T: Records + Neighbours + OpsStore + Events<Event>> ChatStore for T {}
 /// The adapters that chat runs on, named once so that handlers carry one type.
 pub trait Adapters: Send + Sync + 'static {
     type Db: Database<Tx: ChatStore + Transaction>;
-    type Node: Node;
+    type Node: Node + Desk<<Self::Db as Database>::Tx>;
     type Git: Git;
     type Transcripts: Transcripts;
 }

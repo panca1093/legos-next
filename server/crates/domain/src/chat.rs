@@ -347,6 +347,15 @@ impl Usage {
     }
 }
 
+/// Which sessions to find by their words.
+#[derive(Debug, Default)]
+pub struct Search {
+    pub text: String,
+    pub space_id: Option<String>,
+    pub worktree_id: Option<String>,
+    pub limit: i64,
+}
+
 /// The repository a session works in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {

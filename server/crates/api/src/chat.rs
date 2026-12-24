@@ -1,12 +1,22 @@
 //! The routes of chats and sessions.
 
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
 use application::chat::Chats;
 use application::chat::ports::Adapters;
+use application::chat::send::{self, Gate, Incoming, Sent};
 use application::chat::sessions::{Draft, Listed, Patch};
+use application::ports::Database;
 use axum::http::StatusCode;
-use domain::chat::{Access, ChatKind, ExternalFilter, Permission, RunFilter, Summary, WorktreeAsk};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use domain::chat::{
+    Access, Attachment, ChatKind, Delivery, ExternalFilter, Permission, RunFilter, Search, Summary,
+    WorktreeAsk,
+};
 use domain::ops::parse_level;
 use domain::{Error, Kind};
+use laravel::http::middleware::LimitBody;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Params, Request, Router};
 use serde::Serialize;
@@ -18,8 +28,25 @@ use crate::security::device;
 
 type Answer = std::result::Result<Response, ApiError>;
 
-pub fn routes<A: Adapters>(route: &mut Router) {
+pub fn routes<A: Adapters>(route: &mut Router)
+where
+    Failed<A>: IntoResponse,
+{
     route.get("/history/external", external::<A>);
+    route.get("/agents/{id}/chat", agent_chat::<A>);
+    route.get("/agents/{id}/chat/messages", agent_history::<A>);
+    route
+        .post("/agents/{id}/chat/messages", agent_send::<A>)
+        .middleware(LimitBody::megabytes(12));
+    route.delete("/agents/{id}/chat/queue/{message_id}", agent_cancel::<A>);
+    route.post("/agents/{id}/chat/stop", agent_stop::<A>);
+    route.get("/sessions/{id}/messages", session_history::<A>);
+    route
+        .post("/sessions/{id}/messages", session_send::<A>)
+        .middleware(LimitBody::megabytes(12));
+    route.delete("/sessions/{id}/queue/{message_id}", session_cancel::<A>);
+    route.post("/sessions/{id}/stop", session_stop::<A>);
+    route.get("/history", search::<A>);
     route.get("/spaces/{id}/sessions", sessions::<A>);
     route.post("/spaces/{id}/sessions", create_session::<A>);
     route.get("/sessions/{id}", session::<A>);
@@ -94,6 +121,330 @@ impl From<Permission> for PermissionResponse {
 
 fn list(items: impl Serialize) -> Value {
     json!({"items":items,"next_cursor":null})
+}
+
+/// The error of old code that the desk answers with.
+type Failed<A> = <<A as Adapters>::Node as Gate<<<A as Adapters>::Db as Database>::Tx>>::Error;
+type Sending<A> = std::result::Result<Response, Failed<A>>;
+
+const MAX_FILES: usize = 128;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// The files of a message. `allow`: the conversation takes them.
+pub fn decode_attachments(input: &Value, allow: bool) -> domain::Result<Vec<Attachment>> {
+    let Some(input) = input.get("attachments") else {
+        return Ok(vec![]);
+    };
+    let rows = input
+        .as_array()
+        .ok_or_else(|| invalid("attachments must be an array"))?;
+    if (!allow && !rows.is_empty()) || rows.len() > 6 {
+        return Err(invalid(
+            "This conversation does not accept these attachments",
+        ));
+    }
+    let mut attachments = vec![];
+    let mut count = 0;
+    let mut bytes = 0;
+    for row in rows {
+        let name = required(row, "name", 255)?;
+        let kind = field(row, "kind");
+        let files = row["files"]
+            .as_array()
+            .filter(|files| {
+                (kind == "file" && files.len() == 1) || (kind == "folder" && !files.is_empty())
+            })
+            .ok_or_else(|| invalid("Expected a file or a folder with files"))?;
+        count += files.len();
+        if count > MAX_FILES {
+            return Err(invalid("A message can attach up to 128 files"));
+        }
+        let mut found = HashSet::new();
+        let mut decoded = vec![];
+        for file in files {
+            let path = required(file, "path", 4096)?;
+            if !path.split('/').all(|part| {
+                !matches!(part, "" | "." | ".." | ".git") && !part.contains(['\\', '\0'])
+            }) || (kind == "file" && path.contains('/'))
+                || !found.insert(path)
+            {
+                return Err(invalid("Attachment paths must be unique relative paths"));
+            }
+            let data = file["data"]
+                .as_str()
+                .ok_or_else(|| invalid("Attachment is missing base64 data"))?;
+            let data = STANDARD
+                .decode(data)
+                .map_err(|_| invalid("Attachment contains invalid base64"))?;
+            bytes += data.len();
+            if bytes > MAX_BYTES {
+                return Err(invalid("Message attachments exceed 8 MiB"));
+            }
+            decoded.push((path.to_owned(), data));
+        }
+        let paths = found.iter().copied().collect::<BTreeSet<_>>();
+        for path in &paths {
+            if Path::new(path)
+                .ancestors()
+                .skip(1)
+                .any(|parent| parent.to_str().is_some_and(|name| paths.contains(name)))
+            {
+                return Err(invalid("An attachment file conflicts with a folder path"));
+            }
+        }
+        attachments.push(Attachment {
+            name: name.into(),
+            kind: kind.into(),
+            files: decoded,
+        });
+    }
+    Ok(attachments)
+}
+
+fn invalid(detail: &str) -> Error {
+    Error::new(Kind::Validation, detail)
+}
+
+fn parse_quotes(data: &Value) -> domain::Result<Vec<String>> {
+    let Some(raw) = data.get("quotes").filter(|v| !v.is_null()) else {
+        return Ok(vec![]);
+    };
+    let rows = raw
+        .as_array()
+        .ok_or_else(|| invalid("quotes must be an array"))?;
+    if rows.len() > 4 {
+        return Err(invalid("A message can include up to 4 quotes"));
+    }
+    let mut quotes = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !row.is_object() {
+            return Err(invalid("Each quote must be an object"));
+        }
+        if let Some(mid) = row.get("message_id").filter(|v| !v.is_null()) {
+            let mid = mid
+                .as_str()
+                .ok_or_else(|| invalid("quote message_id must be a string"))?;
+            if mid.chars().count() > 128 {
+                return Err(invalid("quote message_id exceeds 128 characters"));
+            }
+        }
+        let text = row
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid("Each quote must include non-empty text"))?;
+        if text.chars().count() > 4000 {
+            return Err(invalid("Quote text exceeds 4,000 characters"));
+        }
+        quotes.push(text.to_owned());
+    }
+    Ok(quotes)
+}
+
+fn incoming(req: &Request, kind: ChatKind, external: &str) -> domain::Result<Incoming> {
+    let device = device(req)?.id;
+    let key = req
+        .headers()
+        .get("idempotency-key")
+        .and_then(|h| h.to_str().ok())
+        .filter(|k| !k.trim().is_empty() && k.len() <= 128)
+        .ok_or_else(|| invalid("Idempotency-Key must contain 1–128 characters"))?;
+    let data = body(req)?;
+    let text = match data.get("text") {
+        None => "",
+        Some(text) => text
+            .as_str()
+            .ok_or_else(|| invalid("text must be a string"))?
+            .trim(),
+    };
+    if text.chars().count() > 20_000 {
+        return Err(invalid("Message text exceeds 20,000 characters"));
+    }
+    let delivery = Delivery::named(
+        data.get("delivery")
+            .filter(|value| !value.is_null())
+            .map(Value::as_str),
+    )?;
+    let quotes = parse_quotes(&data)?;
+    let files = decode_attachments(&data, true)?;
+    if text.is_empty() && files.is_empty() {
+        return Err(invalid("Enter a message or attach a file"));
+    }
+    Ok(Incoming {
+        kind,
+        external: external.into(),
+        device,
+        key: key.into(),
+        request: json!([
+            text,
+            data.get("attachments"),
+            data.get("quotes"),
+            data.get("delivery")
+        ])
+        .to_string(),
+        text: text.into(),
+        delivery,
+        quotes,
+        files,
+    })
+}
+
+/// The answer to a sent message, which is also what its key replays.
+fn sent(sent: &Sent) -> String {
+    let message: Value = serde_json::from_str(&sent.message).unwrap_or(Value::Null);
+    json!({
+        "message": message,
+        "routed_to": sent.routed_to,
+        "answered_card": sent.answered_card,
+        "queued": sent.queued,
+    })
+    .to_string()
+}
+
+async fn send<A: Adapters>(
+    chats: &Chats<A>,
+    kind: ChatKind,
+    external: &str,
+    req: &Request,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    let incoming = incoming(req, kind, external)?;
+    let answer = send::send(&chats.db, &chats.node, incoming, sent).await?;
+    Ok(json_response(StatusCode::ACCEPTED, stored(&answer)?))
+}
+
+async fn cancel<A: Adapters>(
+    chats: &Chats<A>,
+    kind: ChatKind,
+    external: &str,
+    message: &str,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    let withdrawn = send::cancel(&chats.db, &chats.node, kind, external, message).await?;
+    Ok(json_response(StatusCode::OK, stored(&withdrawn)?))
+}
+
+async fn agent_send<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    send(&chats, ChatKind::Agent, &id, &req).await
+}
+
+async fn session_send<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    send(&chats, ChatKind::Session, &id, &req).await
+}
+
+async fn agent_cancel<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params((id, message)): Params<(String, String)>,
+    _req: Request,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    cancel(&chats, ChatKind::Agent, &id, &message).await
+}
+
+async fn session_cancel<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params((id, message)): Params<(String, String)>,
+    _req: Request,
+) -> Sending<A>
+where
+    Failed<A>: IntoResponse,
+{
+    cancel(&chats, ChatKind::Session, &id, &message).await
+}
+
+fn stored_list(rows: &[String]) -> domain::Result<Value> {
+    Ok(list(
+        rows.iter()
+            .map(|row| stored(row))
+            .collect::<domain::Result<Vec<_>>>()?,
+    ))
+}
+
+async fn agent_chat<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (record, head) = chats.chat(ChatKind::Agent, &id).await?;
+    Ok(snapshot(stored(&record)?, head, None))
+}
+
+async fn read_history<A: Adapters>(
+    chats: &Chats<A>,
+    kind: ChatKind,
+    id: &str,
+    req: &Request,
+) -> Answer {
+    let (after, limit, latest) = page(req)?;
+    let (rows, head) = chats.history(kind, id, after, limit, latest).await?;
+    Ok(snapshot(stored_list(&rows)?, head, None))
+}
+
+async fn agent_history<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    read_history(&chats, ChatKind::Agent, &id, &req).await
+}
+
+async fn session_history<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    read_history(&chats, ChatKind::Session, &id, &req).await
+}
+
+async fn agent_stop<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    chats.stop_agent_chat(&id).await?;
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+async fn session_stop<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    chats.stop_session(&id).await?;
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+async fn search<A: Adapters>(chats: Inject<Chats<A>>, req: Request) -> Answer {
+    let (_, limit, _) = page(&req)?;
+    let filter = Search {
+        text: query(&req, "q").unwrap_or_default(),
+        space_id: query(&req, "space_id"),
+        worktree_id: query(&req, "worktree_id"),
+        limit,
+    };
+    let (rows, head) = chats.search(&filter).await?;
+    Ok(snapshot(stored_list(&rows)?, head, None))
 }
 
 /// The stored record of a session, with what a list shows besides it.

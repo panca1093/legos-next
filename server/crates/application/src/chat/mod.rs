@@ -2,7 +2,8 @@
 
 use domain::chat::{
     ANSWER_SECONDS, Access, ChatInfo, ChatKind, Choice, Decision, Event, ExternalFilter,
-    ExternalSession, Permission, Rule, RunFilter, StoredRule, Tool, choice, decide, typed_answer,
+    ExternalSession, Permission, Rule, RunFilter, Search, StoredRule, Tool, choice, decide,
+    typed_answer,
 };
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
@@ -314,6 +315,58 @@ impl<A: Adapters> Chats<A> {
         let mut tx = self.db.read().await?;
         let row = tx.run(id).await?;
         Ok((row, tx.head().await?))
+    }
+
+    /// The chat of an agent, made when it is missing.
+    pub async fn chat(&self, kind: ChatKind, external: &str) -> Result<(String, i64)> {
+        let mut tx = self.db.begin().await?;
+        let head = tx.head().await?;
+        tx.ensure(kind, external).await?;
+        let record = tx.chat_record(kind, external).await?;
+        tx.commit().await?;
+        Ok((record, head))
+    }
+
+    pub async fn history(
+        &self,
+        kind: ChatKind,
+        external: &str,
+        after: i64,
+        limit: i64,
+        latest: bool,
+    ) -> Result<(Vec<String>, i64)> {
+        let mut tx = self.db.begin().await?;
+        let head = tx.head().await?;
+        // A chat of an agent that is there is read without the checks that making one needs.
+        let found = match kind {
+            ChatKind::Agent => tx.find(kind, external).await?,
+            _ => None,
+        };
+        let chat = match found {
+            Some(chat) => chat,
+            None => tx.ensure(kind, external).await?,
+        };
+        let rows = tx.messages(&chat.id, after, limit, latest).await?;
+        tx.commit().await?;
+        Ok((rows, head))
+    }
+
+    pub async fn search(&self, filter: &Search) -> Result<(Vec<String>, i64)> {
+        let mut tx = self.db.read().await?;
+        let head = tx.head().await?;
+        Ok((tx.search(filter).await?, head))
+    }
+
+    pub async fn stop_session(&self, id: &str) -> Result<()> {
+        self.db.read().await?.session(id).await?;
+        self.node.stop_turns(id);
+        Ok(())
+    }
+
+    pub async fn stop_agent_chat(&self, agent: &str) -> Result<()> {
+        let chat = self.db.read().await?.find(ChatKind::Agent, agent).await?;
+        self.node.stop_turns(&chat.ok_or_else(Error::not_found)?.id);
+        Ok(())
     }
 
     pub async fn rules(&self) -> Result<(Vec<StoredRule>, i64)> {

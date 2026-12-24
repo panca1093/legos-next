@@ -4,6 +4,7 @@ mod agents;
 mod attachments;
 mod chat;
 mod chat_area;
+mod chat_desk;
 #[cfg(test)]
 mod composio;
 mod draft;
