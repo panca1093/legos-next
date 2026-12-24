@@ -15,6 +15,7 @@ pub enum Kind {
     EngineUnsupported,
     KeyRejected,
     Network,
+    ConfirmationRequired,
     Internal,
 }
 

@@ -22,6 +22,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::EngineUnsupported => (StatusCode::UNPROCESSABLE_ENTITY, "engine_unsupported"),
         Kind::KeyRejected => (StatusCode::UNPROCESSABLE_ENTITY, "api_key_rejected"),
         Kind::Network => (StatusCode::SERVICE_UNAVAILABLE, "network_error"),
+        Kind::ConfirmationRequired => (StatusCode::CONFLICT, "confirmation_required"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 application = { path = "../application" }
 domain = { path = "../domain" }
 chrono = { workspace = true }
@@ -15,6 +16,7 @@ laravel = { workspace = true }
 libsqlite3-sys = { workspace = true }
 ort = "=2.0.0-rc.15"
 reqwest = { workspace = true }
+ring = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -22,7 +24,9 @@ sqlite-vec = { workspace = true }
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 tempfile = { workspace = true }
 tokio = { workspace = true }
+toml_edit = { version = "0.25", features = ["serde"] }
 ulid = { workspace = true }
+url = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

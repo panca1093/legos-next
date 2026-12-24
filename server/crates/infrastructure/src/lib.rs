@@ -1,6 +1,7 @@
 //! SQLite and everything else outside the program.
 
 pub mod agents;
+pub mod connections;
 pub mod db;
 pub mod engines;
 pub mod events;

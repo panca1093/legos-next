@@ -259,6 +259,14 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::engines::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
+                    app.singleton(async |app| {
+                        let daemon = app.resolve::<Daemon>().await?;
+                        Ok(crate::mcp_oauth::cases_of(
+                            daemon.config.data.clone(),
+                            daemon.config.port,
+                        ))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
@@ -290,7 +298,7 @@ sys.exit(proc.wait())
                     routing.api(api).api_prefix("/api/v1");
                     routing.routes(|route| {
                         route.post("/mcp", mcp::handle);
-                        route.get("/oauth/callback", crate::mcp_oauth::callback);
+                        route.get("/oauth/callback", mcp::callback);
                         route.post("/mcp/s/{id}", crate::mcp_gateway::handle);
                         route.get("/mcp-proxy/{harness}/{id}", crate::mcp_proxy::proxy_upgrade);
                     });
@@ -5217,6 +5225,7 @@ mod access;
 mod agents;
 mod api_contract;
 mod askmode;
+mod connections;
 mod cutover;
 mod engine_files;
 mod external_history;
@@ -5231,6 +5240,7 @@ mod ops;
 mod pairing_request;
 mod security;
 mod shared_base;
+mod skill_library;
 mod terminal;
 mod usage;
 

@@ -55,6 +55,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | Claude Code does not reload MCP servers: only new sessions see a change | no |
 | `tools/list` does not follow `nextCursor` | yes |
+| A program skill limited to one harness, as every one taken over from a harness, cannot be confirmed: 404, and it is missing in the agent's list | yes |
+| *Test connection* hides the text of an upstream error only when the server has an `Authorization` value, not with secret headers, environment or a sign-in | yes |
 | Approval for executable skills in a standalone harness; credentials other than an `Authorization` value; requests that start at the MCP server, progress and subscriptions | no |
 | A memory note cannot be edited to an empty body: the framework turns `""` into null, and `PATCH /memory/{id}` answers that title and body must be strings | yes |
 | Memory: distance limit for search results; notes of a deleted agent; memory tools for read-only chats; a `/memory` command | no |
