@@ -5189,6 +5189,7 @@ async fn f7_security_and_edge_cases() {
 }
 
 mod access;
+mod agents;
 mod api_contract;
 mod askmode;
 mod cutover;
