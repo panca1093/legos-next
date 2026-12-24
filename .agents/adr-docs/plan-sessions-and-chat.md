@@ -86,7 +86,7 @@ One composer button that morphs between Send and Stop; a queued message sits at 
 
 ### Wide content in a chat message
 
-**Status:** built, not released ([#90](https://github.com/panca1093/legos-next/pull/90))
+**Status:** built and released in v0.5.4 ([#90](https://github.com/panca1093/legos-next/pull/90))
 
 Bug: a long code line or a wide table inside a list or a quote made the whole message as wide as that line, so its text no longer wrapped. The grid of `.markdown` had a column that grows with its content; it is now `minmax(0, 1fr)`, so wide content scrolls in its own box. Way: direct, because it is a bug and a red test showed it (`code`, `table` and `quote` did not scroll, the chat did).
 
@@ -94,9 +94,9 @@ Bug: a long code line or a wide table inside a list or a quote made the whole me
 
 ### Late answers in the changed-files card and the first-agent screen
 
-**Status:** built, not released
+**Status:** built and released in v0.5.4
 
-Two bugs that made the browser journeys fail now and then on GitHub (Ubuntu); both were there before v0.5.3. Way: direct, each has a red test.
+Two bugs that made the browser journeys fail now and then on GitHub (Ubuntu); both were there before v0.5.4. Way: direct, each has a red test.
 
 - **Changed-files card:** it compares with the diff from before the turn. When that diff came after the message was sent, the card also counted older changes; when the page heard late that the agent works, the card stayed away. The first diff is now asked for on its own, and a sent message no longer starts a new one.
 - **First-agent screen:** `GET /engines/{id}/login?active_only=true` answers `unknown` without checking the sign-in. The screen took that as a failed check and dropped the real answer, so *Start with* stayed disabled. It now asks for the real check.
