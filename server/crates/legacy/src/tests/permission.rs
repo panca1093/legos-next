@@ -77,7 +77,7 @@ async fn a_question_is_shown_told_and_answered_once() {
         .await;
     let agent_id = agent["id"].as_str().unwrap();
     let _script = set_fake_script(json!({"Ask": [[
-        {"permission": {"kind": "edit", "title": "Change a file"}}, {"text": "changed"}
+        {"permission": {"kind": "edit", "title": "Change a file"}}, {"sleep_ms": 700}, {"text": "changed"}
     ]]}));
     let path = format!("/agents/{agent_id}/chat/messages");
     let (status, answer) = send(&env, &path, json!({"text": "go"})).await;
@@ -145,6 +145,11 @@ async fn a_question_is_shown_told_and_answered_once() {
         ],
         ["resolved", "selected", "yes"]
     );
+    wait_for(
+        || async { env.daemon.turns.status(agent_id) == "working" },
+        "the agent working again",
+    )
+    .await;
     let again = env.call(Method::POST, &answer, yes, 409).await;
     assert_eq!(
         [&again["code"], &again["detail"]],

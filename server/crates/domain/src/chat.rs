@@ -538,6 +538,16 @@ mod tests {
     }
 
     #[test]
+    fn a_fork_keeps_a_title_within_the_limit_and_a_lead_must_be_named() {
+        assert_eq!(fork_title("Plan"), "Plan (fork)");
+        assert_eq!(fork_title(&"é".repeat(200)).chars().count(), 120);
+        assert_eq!(pick_lead(None, "a"), Ok("a".into()));
+        assert_eq!(pick_lead(Some("b"), "a"), Ok("b".into()));
+        assert!(pick_lead(Some(""), "a").is_err());
+        assert!(pick_lead(None, "").is_err());
+    }
+
+    #[test]
     fn a_total_is_made_from_the_parts_when_it_is_missing() {
         let cases = [
             ((Some(3), Some(4), None), Some(7)),

@@ -238,7 +238,7 @@ What a client can see:
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
 ### Phase 4: chat, the plan
 
-Way: direct, because it is the next area of an approved refactor and today's behaviour is locked by tests first. Steps 1 (understand) and 2 (prove) are done. Nothing has moved yet.
+Way: direct, because it is the next area of an approved refactor and today's behaviour is locked by tests first. The first of three pull requests is built, see below.
 
 **What belongs to the area.**
 
@@ -309,6 +309,30 @@ In 1, "is a turn running?" is an interface that `legacy` answers; 2 replaces it.
 **Found on the way, not changed:** a file without content cannot be attached. The framework turns the empty `data` into null, so the answer is 400 "Attachment is missing base64 data". A text of only spaces gets "text must be a string" for the same reason. The tests hold both as they are.
 
 **Not locked by a test:** an engine that loads an old session after a restart (the fake engine cannot), the 10 minutes and 15 minutes limits of an engine, and the text of `pdftotext` and `textutil`.
+
+### Phase 4: chat, pull request 1 of 3
+
+Moved: sessions of a space, `/runs`, permissions and their rules, the access level of a chat, the history of other tools, and the files that only talk to git, files or an engine. 16 routes.
+
+| What | Where it is now |
+|---|---|
+| Who may do what, the access level, fork and lead of a session, token counts | `domain/src/chat.rs` |
+| Sessions, permissions, access, runs, external history | `application/src/chat/` |
+| SQL, stored forms, git worktrees, attachments, file requests of an engine, transcripts | `infrastructure/src/chat/` |
+| The routes | `api/src/chat.rs` |
+| What chats, goals and spaces answer, and calls from old code | `legacy/src/chat_area.rs` |
+
+Differences from the outline above:
+
+- **A session record and a run record are passed on as they are stored,** as text, and not as a typed model. Several areas write fields into them (`source_id`, `model`, `effort`, `access`, `derived_title`, `wake`) that the contract does not list, and the owner has not decided about those yet. A typed answer would have dropped them.
+- **`Engine` and `Clock` are not interfaces yet.** Running a turn moves in pull request 3. A question waits on the node, which holds the time.
+- The `Work` of the outline is `Neighbours`: chats (`ensure`, `find`, `card`, the engine of the lead), the chat a goal started from, and from `spaces` the lead of a space, `join_space`, `ensure_can_lead`, a repository and the state of a worktree. It goes away as `spaces` moves and as pull request 2 moves messages.
+- Git of worktrees is an interface of `infrastructure` (`worktrees::Git`) that `legacy` answers.
+- Two kinds of error are new: `OutsideSpace` and `AlreadyAnswered`.
+
+One difference a caller could see: an answer of `/permissions` and `/permission-rules` holds only the fields of the contract. A field that a newer version stored stays in the database and is not sent.
+
+**Open for the owner:** should `wake` and the session fields above be in `openapi.yaml`? Nothing changes until that is decided. A file without content still cannot be attached.
 
 ### Independent review of the four areas
 
