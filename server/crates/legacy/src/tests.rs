@@ -5251,6 +5251,7 @@ mod connections;
 mod cutover;
 mod engine_files;
 mod external_history;
+mod goals;
 mod handoff;
 mod home;
 mod lifecycle;
@@ -5270,6 +5271,7 @@ mod takeover;
 mod terminal;
 mod turn;
 mod usage;
+mod work;
 
 #[tokio::test]
 async fn fs_dirs_lists_subdirectories_and_flags_repos() {
