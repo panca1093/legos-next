@@ -15,12 +15,15 @@ pub mod gateway;
 mod installs;
 pub mod leases;
 pub mod ports;
+pub mod report;
 mod sign_in;
 mod skills;
+pub mod takeover;
 pub mod trial;
 
 pub use catalog::Add;
 pub use installs::Gateway;
+pub use report::capability_report;
 pub use sign_in::{SignIns, Started};
 pub use skills::{Access, Files, Import, SkillPolicy};
 

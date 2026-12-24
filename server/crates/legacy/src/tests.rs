@@ -264,6 +264,13 @@ sys.exit(proc.wait())
                     });
                     app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
                     app.singleton(async |app| {
+                        let daemon = app.resolve::<Daemon>().await?;
+                        Ok(harness::sources_at(
+                            &daemon,
+                            infrastructure::connections::sources::At::UsersHome,
+                        ))
+                    });
+                    app.singleton(async |app| {
                         Ok(crate::skills::trials(app.resolve::<Daemon>().await?))
                     });
                     app.singleton(async |app| {

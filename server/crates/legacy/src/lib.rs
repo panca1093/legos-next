@@ -220,6 +220,13 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| {
+                let daemon = app.resolve::<Daemon>().await?;
+                Ok(harness::sources_at(
+                    &daemon,
+                    infrastructure::connections::sources::At::UsersHome,
+                ))
+            });
             app.singleton(async |app| Ok(skills::trials(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| {
                 Ok(mcp::gateway_of(

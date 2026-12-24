@@ -1,28 +1,36 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use api::connections::StudioTools;
 use api::error::ApiError;
+#[cfg(test)]
+use application::connections::New;
 use application::connections::delivery::{self, Keys, Through};
 use application::connections::gateway::{Gateway, GatewayAdapters};
 use application::connections::leases::{self, Leases, Session};
 use application::connections::ports::{Adapters, Node, Upstreams};
-use application::connections::{Connections, New, SignIns};
-use domain::connections::servers::{Provenance, Server};
-use domain::connections::{HarnessState, Scope as Grants};
+use application::connections::{self, report::About};
+use application::connections::{Connections, SignIns};
+use domain::connections::Scope as Grants;
+#[cfg(test)]
+use domain::connections::servers::Provenance;
+use domain::connections::servers::Server;
+#[cfg(test)]
 use infrastructure::connections::record::{self, Record};
+#[cfg(test)]
+use infrastructure::connections::secrets;
+use infrastructure::connections::sources::At;
 use infrastructure::connections::sqlite::{ActivityCalls, Tools};
 use infrastructure::connections::upstream::{self, Pool};
 use infrastructure::connections::{
-    ComposioService, HarnessConfigs, NodeSecrets, SessionKeys, acp_servers, secrets,
+    ComposioService, HarnessConfigs, NodeSecrets, SessionKeys, acp_servers,
     skill_files::SkillLibrary,
 };
 use infrastructure::db::Session as DbSession;
@@ -449,6 +457,7 @@ pub(crate) use domain::connections::delivery::{Negotiated, harness_of};
 pub(crate) struct Selection {
     pub servers: Vec<Value>,
     pub skills: Vec<crate::skills::SkillRef>,
+    #[cfg(test)]
     pub items: Vec<Value>,
     pub revision: String,
 }
@@ -504,6 +513,7 @@ pub(crate) async fn select(
             .iter()
             .map(|s| json!({"gateway": s.id, "name": s.name, "mode": s.mode}))
             .collect(),
+        #[cfg(test)]
         items: selection.items.iter().map(|item| json!(item)).collect(),
         skills: selection.skills,
         revision: selection.revision,
@@ -531,7 +541,7 @@ async fn agent_capabilities(
     ))
 }
 
-/// The launch selection plus what the agent's harness holds on its own. Observations never change the selection.
+/// The launch selection plus what the agent's harness holds on its own.
 pub(crate) async fn capability_report(
     daemon: &Daemon,
     home: anyhow::Result<PathBuf>,
@@ -541,157 +551,41 @@ pub(crate) async fn capability_report(
     let mut db = store::connection().await?;
     let (agent, _) = store::get(&mut db, "agent", agent_id).await?;
     let engine = daemon.engine(field(&agent, "engine_id"))?;
-    let mut items = select(
-        &mut db,
+    let at = home.map_or(At::Nowhere, At::Folder);
+    let report = connections::capability_report(
+        &mut DbSession::within(&mut db, ActivityLog),
+        &SessionKeys,
+        &harness::sources_at(daemon, at),
+        &harness::supported,
         &daemon.config.data,
-        &engine.key,
-        agent_id,
-        chat_kind,
-        negotiated(&engine.key),
+        About {
+            engine: &engine.key,
+            agent: agent_id,
+            chat_kind,
+            negotiated: negotiated(&engine.key),
+            now: now(),
+            time: chrono::Utc::now().to_rfc3339(),
+        },
     )
-    .await?
-    .items;
+    .await?;
     let mut out = json!({
         "agent_id": agent_id, "engine_id": engine.id(), "chat_kind": chat_kind,
+        "items": report.items,
     });
-    if let Some(harness) = harness_of(&engine.key) {
+    if let Some(harness) = report.harness {
         out["harness"] = json!(harness);
-        match home.as_deref().map(harness::scan) {
-            Ok(scan) => {
-                out["native_observation"] = scan.observation(Some(harness));
-                observe(daemon, &mut db, &home, &scan, harness, agent_id, &mut items).await?;
-            }
-            Err(_) => {
-                out["native_observation"] =
-                    json!({"status": "unavailable", "observed_at": chrono::Utc::now().to_rfc3339()})
-            }
-        }
     }
-    out["items"] = json!(items);
+    if let Some(observation) = report.observation {
+        out["native_observation"] = observation;
+    }
     Ok(out)
-}
-
-async fn observe(
-    daemon: &Daemon,
-    db: &mut SqliteConnection,
-    home: &anyhow::Result<PathBuf>,
-    scan: &harness::DiscoveryScan,
-    harness: &str,
-    agent: &str,
-    items: &mut Vec<Value>,
-) -> Result<()> {
-    let mut servers = HashMap::new();
-    for server in store::list(db, "mcp_server", None).await? {
-        servers.insert(field(&server, "id").to_owned(), server);
-    }
-    let skills: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT v.slug, v.hash, s.provenance FROM skill_versions v LEFT JOIN skill_settings s ON s.slug = v.slug
-         WHERE v.seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug) AND (s.owner_agent IS NULL OR s.owner_agent = ?)",
-    )
-    .bind(agent)
-    .fetch_all(&mut *db)
-    .await?;
-    let skills: HashMap<_, _> = skills
-        .into_iter()
-        .map(|(slug, hash, provenance)| {
-            let provenance: Value = provenance
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default();
-            (slug, (hash, provenance))
-        })
-        .collect();
-    let mut attached = Vec::new();
-    for item in items.iter_mut() {
-        let kind = field(&item["managed"], "kind").to_owned();
-        let id = field(&item["managed"], "id").to_owned();
-        let (provenance, state) =
-            if let Some(server) = servers.get(&id).filter(|_| kind == "server") {
-                let state = harness::supported(harness)
-                    .then(|| server_install_state(daemon, home, server, harness));
-                (&server["provenance"], state)
-            } else if let Some((hash, provenance)) = skills.get(&id).filter(|_| kind == "skill") {
-                let states = skill_install_states(daemon, db, home, &id, hash).await?;
-                let state = states.into_iter().find(|state| state["harness"] == harness);
-                (provenance, state)
-            } else {
-                continue;
-            };
-        if let Some(mut state) = state {
-            let gone = || {
-                home.as_ref().is_ok_and(|home| {
-                    harness::install_missing(home, harness, &kind, &id).unwrap_or(false)
-                })
-            };
-            if state["enabled"] == true && state["status"] == "drift" && gone() {
-                state["status"] = json!("missing");
-            }
-            let reason = match (state["status"].as_str(), state["enabled"] == true) {
-                (Some("drift"), false) => {
-                    "Removal is pending. The entry may still be in the harness"
-                }
-                (Some("drift"), _) => "The managed entry changed outside Studio",
-                (Some("missing"), _) => "The managed entry is gone from the harness",
-                (Some("unavailable"), _) => {
-                    "The entry could not be checked or the resource is not active in Studio"
-                }
-                _ => "",
-            };
-            if !reason.is_empty() {
-                state["reason"] = json!(reason);
-            }
-            item["installation"] = state;
-        }
-        if let Some(source) =
-            harness::recorded_source(&kind, provenance).filter(|source| source.harness == harness)
-        {
-            let mut observation = scan.source_observation(&source);
-            observation["confidence"] = json!("verified");
-            item["source_observation"] = observation;
-            attached.push(source);
-        }
-    }
-    for found in scan
-        .items
-        .iter()
-        .filter(|found| found.source.harness == harness && !attached.contains(&found.source))
-    {
-        let mut observation = scan.source_observation(&found.source);
-        let id = observation["source_id"].clone();
-        let slug = crate::skills::slug_of(&found.name);
-        let imported = servers
-            .values()
-            .map(|server| &server["provenance"])
-            .chain(skills.values().map(|(_, provenance)| provenance))
-            .any(|provenance| provenance["source_id"] == id);
-        let similar = match observation["kind"].as_str() {
-            Some("server") => servers
-                .values()
-                .any(|server| field(server, "name").eq_ignore_ascii_case(&found.name)),
-            Some("skill") => skills.contains_key(&slug),
-            _ => false,
-        };
-        observation["confidence"] = json!(match (imported, similar) {
-            (true, _) => "verified",
-            (_, true) => "possible",
-            _ => "unmatched",
-        });
-        items.push(json!({
-            "kind": observation["kind"],
-            "name": found.name,
-            "origin": "native",
-            "delivery": if found.inherited { "inherited" } else { "uncertain" },
-            "source_id": id,
-            "reason": "Found in the harness. Studio cannot confirm that the harness loads it",
-            "source_observation": observation,
-        }));
-    }
-    Ok(())
 }
 
 pub(crate) fn default_scope() -> Value {
     json!(Grants::default())
 }
 
+#[cfg(test)]
 pub(crate) fn import_scope(harness: &str) -> Value {
     json!(Grants::of_harness(harness))
 }
@@ -712,6 +606,7 @@ pub(crate) fn tool_permitted(server: &Value, agent: &str, tool: &str) -> bool {
 }
 
 /// Creates a Studio-wide server. `initial_scope` and `provenance` let imports and catalog adds start narrower than the manual default.
+#[cfg(test)]
 pub(crate) async fn save_server(
     daemon: &Arc<Daemon>,
     input: &Value,
@@ -734,6 +629,7 @@ pub(crate) async fn save_server(
     Ok(json!(cases(daemon.clone()).create(new).await?))
 }
 
+#[cfg(test)]
 pub(crate) async fn read_server(id: &str) -> Result<Value> {
     let mut db = store::connection().await?;
     let server = Record::server(&store::get(&mut db, "mcp_server", id).await?.0);
@@ -741,6 +637,7 @@ pub(crate) async fn read_server(id: &str) -> Result<Value> {
 }
 
 /// True when every sealed credential on the stored server opens with this node's key.
+#[cfg(test)]
 pub(crate) async fn credentials_usable(data: &Path, id: &str) -> Result<bool> {
     let mut db = store::connection().await?;
     let (server, _) = store::get(&mut db, "mcp_server", id).await?;
@@ -770,6 +667,7 @@ pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
     Ok(secrets::open(data, server, sealed)?)
 }
@@ -780,67 +678,7 @@ pub(crate) fn seal_secret(data: &Path, purpose: &str, id: &str, plaintext: &str)
     Ok(secrets::seal(data, &format!("{purpose}:{id}"), plaintext)?)
 }
 
+#[cfg(test)]
 pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) -> Result<String> {
     Ok(secrets::open(data, &format!("{purpose}:{id}"), sealed)?)
-}
-
-// What the capability report asks about installs; it moves with taking over a harness.
-fn server_install_state(
-    daemon: &Daemon,
-    home: &anyhow::Result<PathBuf>,
-    server: &Value,
-    name: &str,
-) -> Value {
-    let name = harness::HARNESSES
-        .into_iter()
-        .find(|known| *known == name)
-        .unwrap_or_default();
-    if harness::supported(name) && server["harness_sync"][name] == false {
-        return json!({"harness":name,"enabled":false,"status":"drift"});
-    }
-    json!(HarnessState::of(
-        name,
-        harness::supported(name),
-        server["harness_sync"][name].is_string(),
-        Record::server(server).revision(name).is_some(),
-        || {
-            harness::server_status(
-                home.as_ref().ok()?,
-                name,
-                field(server, "id"),
-                daemon.config.port,
-                &daemon.config.data,
-            )
-            .ok()
-        },
-    ))
-}
-
-async fn skill_install_states(
-    daemon: &Daemon,
-    db: &mut SqliteConnection,
-    home: &anyhow::Result<PathBuf>,
-    slug: &str,
-    hash: &str,
-) -> Result<Vec<Value>> {
-    let source = daemon.config.data.join("skills").join(slug).join(hash);
-    let on: Vec<String> = sqlx::query_scalar(
-        "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=? UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
-    )
-    .bind(slug)
-    .fetch_all(&mut *db)
-    .await?;
-    let enabled = crate::skills::skill_enabled(db, slug).await?;
-    Ok(harness::HARNESSES
-        .into_iter()
-        .map(|name| {
-            json!(HarnessState::of(
-                name,
-                harness::supported(name),
-                on.iter().any(|h| h == name),
-                enabled,
-                || harness::skill_status(home.as_ref().ok()?, name, slug, &source).ok(),
-            ))
-        })
-        .collect())
 }

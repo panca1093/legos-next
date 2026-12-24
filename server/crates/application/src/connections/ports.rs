@@ -332,8 +332,14 @@ pub trait Node: Changes {
     fn restart_engines(&self);
 }
 
-pub trait ConnectionStore: Moment + Servers + Ledger + Skills + Events<Event> {}
-impl<T: Moment + Servers + Ledger + Skills + Events<Event>> ConnectionStore for T {}
+pub trait ConnectionStore:
+    Moment + Servers + Ledger + Skills + super::takeover::Baselines + Events<Event>
+{
+}
+impl<T: Moment + Servers + Ledger + Skills + super::takeover::Baselines + Events<Event>>
+    ConnectionStore for T
+{
+}
 
 /// The adapters that connections run on, named once so that handlers carry one type.
 pub trait Adapters: Send + Sync + 'static {

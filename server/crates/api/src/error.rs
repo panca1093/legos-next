@@ -29,6 +29,11 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::UnsupportedPreview => (StatusCode::UNPROCESSABLE_ENTITY, "unsupported_preview"),
         Kind::ShuttingDown => (StatusCode::SERVICE_UNAVAILABLE, "shutting_down"),
         Kind::ConfirmationRequired => (StatusCode::CONFLICT, "confirmation_required"),
+        Kind::Conflict => (StatusCode::CONFLICT, "conflict"),
+        Kind::SourceAmbiguous => (StatusCode::CONFLICT, "source_ambiguous"),
+        Kind::SourceDrift => (StatusCode::CONFLICT, "source_drift"),
+        Kind::DestinationConflict => (StatusCode::CONFLICT, "destination_conflict"),
+        Kind::CopyVerificationFailed => (StatusCode::CONFLICT, "copy_verification_failed"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }

@@ -8,6 +8,7 @@ pub mod record;
 pub mod secrets;
 pub mod skill_files;
 pub mod skill_sqlite;
+pub mod sources;
 pub mod sqlite;
 pub mod transport;
 pub mod trial;
