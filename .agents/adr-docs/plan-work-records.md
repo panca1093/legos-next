@@ -1,6 +1,6 @@
 # Plan: Work records
 
-Status: parts 1 and 2 done, part 3 open · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1), [#80](https://github.com/panca1093/legos-next/pull/80) (part 2), [#81](https://github.com/panca1093/legos-next/pull/81) (part 3, step 1)
+Status: done 2026-12-24 · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (parts 1 and 3), [#80](https://github.com/panca1093/legos-next/pull/80) (part 2), [#81](https://github.com/panca1093/legos-next/pull/81) (part 3, step 1)
 
 ## Decisions
 
