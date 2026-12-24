@@ -17,10 +17,10 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 | Server: format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
 | Documents: links and wiki headers | `scripts/check.sh` | Ubuntu, always | - |
 | Keychain tests | Included on a Mac | No | Included |
-| App: lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
+| App: unit tests, lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
 | Trial build of the app | `scripts/check.sh app`, as far as your system can | No | - |
 | Real app builds and signing | No | No | Yes |
-| The app in a browser | `verify-legos` and `e2e/` | Not yet | - |
+| Browser journeys with the fake engine | `scripts/check.sh journeys`, or the matching ones by name | Ubuntu, if the server or the app changed | - |
 | Real engines | Only after the owner's OK | Never | Never |
 
 ## What the document check finds
@@ -35,6 +35,14 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered.
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
+
+## Browser journeys
+
+`scripts/check.sh journeys` builds the server and runs every journey in `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to `legos-journeys` in the temporary folder; GitHub keeps them when a journey fails.
+
+A new file in `e2e/` runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
+
+Write a journey so that it also passes on a slow machine and on Linux: wait for something, do not read it once, and press `ControlOrMeta` instead of `Meta`.
 
 ## Why no macOS on a pull request
 

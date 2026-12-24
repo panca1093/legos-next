@@ -85,7 +85,7 @@ Track source and Studio changes independently against the last verified import. 
 
 **Prototype approved · 22 December 2026.** Tasks 1–4 are complete. Task 5 is the next step. Production work has not started. Release requires A and B together.
 
-The owner accepted the [prototype](../../prototype/screenshots/g13-settings/) at `0484404`. The review covered the compact rail, all three Studio settings tabs, the agent inspector, shared settings and the Linear walkthrough. Prototype lint, the local design-system preview build and browser checks passed. The prototype uses sample data. Task 14 still needs production verification.
+The owner accepted the prototype at `0484404`. The review covered the compact rail, all three Studio settings tabs, the agent inspector, shared settings and the Linear walkthrough. Prototype lint, the local design-system preview build and browser checks passed. The prototype uses sample data. Task 14 still needs production verification.
 
 | Tasks | Outcome | Checkpoint |
 |---|---|---|

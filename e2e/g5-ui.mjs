@@ -17,7 +17,7 @@ const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); r
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
 const only = arg('only', '');
-const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g5'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });

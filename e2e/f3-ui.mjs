@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F3 acceptance in system Chrome with a scripted fake ACP engine.
-// Usage: node e2e/f3-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f3-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots /tmp/legos-shots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(2 + i * 2, 4 + i * 2)));
 const studio = resolve(args.get('--studio') || 'daemon/target/debug/studio');
 const fakeengine = resolve(args.get('--fakeengine') || 'daemon/target/fakeengine');
-const shots = resolve(args.get('--shots') || 'e2e/screenshots');
+const shots = resolve(args.get('--shots') || '/tmp/legos-shots');
 const prototype = args.get('--prototype');
 const freePort = () => new Promise((done) => {
   const socket = createServer().listen(0, '127.0.0.1', () => {
@@ -172,7 +172,7 @@ try {
   const paged = Array.from({ length: 1300 }, (_, i) => i === 0 ? '<b>literal source</b>' : `paged-${i + 1}`).join('\n');
   writeFileSync(join(repo, 'docs/paged.txt'), paged);
   procs.push(spawn(join(root, 'web/node_modules/.bin/vite'),
-    ['--port', new URL(webUrl).port, '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'inherit' }));
+    ['--port', new URL(webUrl).port, '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'inherit' }));
   await ready(webUrl);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const viewport = { width: 1440, height: 860 };

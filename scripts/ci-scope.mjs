@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const NOTHING = /\.md$|^(docs|spikes|\.agents|\.claude)\//;
+const NOTHING = /\.md$|^(docs|\.agents|\.claude)\//;
 const SERVER = /^daemon\//;
 const WEB = /^(web|prototype|design|src-tauri)\//;
 const APP = /^src-tauri\/|^web\/package(-lock)?\.json$|^scripts\/build-app\.sh$|^\.github\/workflows\/release\.yml$/;

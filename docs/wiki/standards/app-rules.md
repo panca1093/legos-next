@@ -24,7 +24,7 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 
 - **Tokens and tickets are stored as hashes and never logged.** Access logs leave out the query of stream addresses. No token in an address.
 - **Every route asks for a login,** except the few that a new device needs.
-- **Without a login the server shows only its web client.** The framework gets Studio's data folder as its own, never the folder in which the program was started. `daemon/tests/start_folder.rs` checks this with the real program.
+- **Without a login the server shows only its web client.** The framework gets Studio's data folder as its own, never the folder in which the program was started. It reads no `.env` file, and Studio takes a web client only from `--web`, `STUDIO_WEB` or next to the program. `daemon/tests/start_folder.rs` checks this with the real program.
 - **Push goes only to the address stored when the repo was attached.** If git says something else, delivery stops with `remote_changed`.
 - **Engines, checks and agent commands never see GitHub credentials.** They run with `GH_TOKEN`, `GITHUB_TOKEN` and the `gh` settings removed.
 - **What a terminal prints is never stored.** Both switches, on the server and per device, are checked at every open and attach ([terminal](../../../.agents/adr-docs/spec-terminal.md)).

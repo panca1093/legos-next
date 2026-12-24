@@ -20,7 +20,6 @@ pub fn dir_for(config: &Config, exe: Option<&Path>) -> Option<PathBuf> {
         .chain(std::env::var_os("STUDIO_WEB").map(PathBuf::from))
         .chain(beside.map(|bin| bin.join("web")))
         .chain(beside.map(|bin| bin.join("../share/studio/web")))
-        .chain([PathBuf::from("web/dist")])
         .find(|dir| dir.join("index.html").is_file())
         .and_then(|dir| dir.canonicalize().ok())
 }

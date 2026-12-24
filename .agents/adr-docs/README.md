@@ -23,7 +23,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Work records | - | [plan](plan-work-records.md) | Parts 1 and 2 done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |
-| Agents for any work | [spec](spec-agents-for-any-work.md) | - | Brainstorm |
+| Agents for any work | [spec](../../docs/architecture/agents-for-any-work.md) | - | Brainstorm |
 
 The order is in [plan-refactor.md](plan-refactor.md).
 

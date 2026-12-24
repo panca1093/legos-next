@@ -42,12 +42,12 @@ Owner, 2026-12-24: from `docs/v0.2.0/`, keep only what is important, was a first
 | `laravel-rust-notes.md` | Five rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Notes about parts of the framework we do not use. The proof is in `daemon/SPIKE.md` |
 | `legos-app.png` and `.excalidraw` | Nothing | They show the Go server, local merging and a Metrics page. All are gone |
 
-The old files stay in git: `git show 474004d:docs/v0.2.0/<file>`. The screenshots of the v0.2.0 audit moved to `prototype/screenshots/v0.2.0-ui-audit/`.
+The old files stay in git: `git show 474004d:docs/v0.2.0/<file>`. The screenshots of the v0.2.0 audit moved to `prototype/screenshots/v0.2.0-ui-audit/`, and left the repo with all other screenshots; `git show 0b61984:<path>` still shows them.
 
 ## Part 3: what is left
 
 | Step | Work | Done when |
 |---|---|---|
 | 1 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken. It must also run for a PR with only documents | Done 2026-12-24: `scripts/check-docs.mjs`, job `docs` in CI. A broken test link turns it red |
-| 2 | Move `spec-agents-for-any-work.md` to `docs/architecture/`, because it is a brainstorm | Its links work |
-| 3 | Remove the committed screenshots (633 files, 61 MB, and the 52 of the old audit), **if the owner agrees**. Test scripts save outside the repo. Change the screenshot rules in `AGENTS.md` and the `pr-review` skill. Keep images the app and docs use | No screenshot in git, all links work |
+| 2 | Move `spec-agents-for-any-work.md` to `docs/architecture/`, because it is a brainstorm | Done 2026-12-24: [agents for any work](../../docs/architecture/agents-for-any-work.md) |
+| 3 | Remove the committed screenshots (633 files, 61 MB, and the 52 of the old audit), **if the owner agrees**. Test scripts save outside the repo. Change the screenshot rules in `AGENTS.md` and the `pr-review` skill. Keep images the app and docs use | Done 2026-12-24: 685 files removed. Images the app, the design system and the documents use are still here |

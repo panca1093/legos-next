@@ -15,7 +15,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
-const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g4'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 const protoUrl = arg('proto-url', '');
 mkdirSync(shots, { recursive: true });
 
@@ -86,7 +86,7 @@ mkdirSync(home); mkdirSync(bin);
 symlinkSync(fakeengine, join(bin, 'codex-acp'));
 symlinkSync(fakeengine, join(bin, 'claude-agent-acp'));
 script(bin, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
-script(bin, 'open', `#!/bin/sh\necho "$*" >> "${join(dir, 'opened.log')}"\n`);
+for (const name of ['open', 'xdg-open']) script(bin, name, `#!/bin/sh\necho "$*" >> "${join(dir, 'opened.log')}"\n`);
 script(bin, 'claude', LOGIN_CLI('claude'));
 script(bin, 'codex', LOGIN_CLI('codex'));
 // agy fails ACP initialize until agy.ok exists, so Antigravity gives the failure and Try again path.
@@ -176,7 +176,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const pairCode = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => {
   try { probeServer.close(); } catch { /* already closed */ }
@@ -239,8 +239,8 @@ try {
   await page.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
   await shotBoth(page, 'web-01-connect');
   await page.getByLabel('Code character 1').fill(pairCode);
-  // The first harness (Claude Code) is selected on arrival, so its first engine test is the one that fails.
-  await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }), { times: 1 });
+  // The page may test the engine again when its live connection opens, so every test fails until the retry.
+  await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }));
   await page.getByRole('button', { name: /^Pair/ }).click();
   await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
   const choices = page.getByRole('group', { name: 'Engine choices' });
@@ -267,6 +267,7 @@ try {
   await setup('Claude Code').getByText(/Engine test failed/).waitFor();
   assert.ok(await startButton.isDisabled());
   await shotBoth(page, 'web-probe-failed');
+  await page.unroute('**/engines/eng_claude/test');
   await setup('Claude Code').getByRole('button', { name: 'Try again' }).click();
   pass('a failed engine test blocks Start until a successful retry');
   await setup('Claude Code').getByText('Signed in as t@x.dev · Ready').waitFor();
@@ -286,6 +287,12 @@ try {
   await setup('Antigravity').getByText('Sign in to Antigravity to continue.').waitFor();
   pass('prepare failure shows a plain message; Try again recovers to the sign-in prompt');
 
+  async function opened(count) {
+    const log = join(dir, 'opened.log');
+    const seen = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0);
+    for (let i = 0; i < 40 && seen() < count; i++) await sleep(125);
+    assert.equal(seen(), count, 'browsers opened');
+  }
   async function browserLogin(name, count) {
     const panel = setup(name);
     await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -294,7 +301,7 @@ try {
     await panel.getByText('Waiting for the browser…').waitFor();
     assert.equal(await panel.getByPlaceholder('Paste here').count(), 0);
     await shotBoth(page, 'web-browser-' + name.split(' ')[0].toLowerCase());
-    assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, count);
+    await opened(count);
     pass(name + ' opens one local browser without a code prompt');
     return fallback;
   }
@@ -310,7 +317,7 @@ try {
   await setup('Codex').getByRole('link', { name: /Open sign-in page/ }).waitFor();
   await shotBoth(page, 'web-04-codex-code');
   pass('device-code sign-in state shows the code and link');
-  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 2);
+  await opened(2);
 
   await pick('Claude Code');
   for (let i = 0; (await get('/engines/eng_codex/login')).state === 'in_progress'; i++) {
@@ -352,7 +359,7 @@ try {
   await setup('Claude Code').getByPlaceholder('Paste here').fill('good');
   await setup('Claude Code').getByRole('button', { name: 'Continue', exact: true }).click();
   await setup('Claude Code').getByText(/· Ready/).waitFor();
-  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 4);
+  await opened(4);
   pass('Claude manual fallback completes without reopening the browser');
   await changeTo('Codex');
   pass('current login overrides stale prepare after sign-in and external sign-out');

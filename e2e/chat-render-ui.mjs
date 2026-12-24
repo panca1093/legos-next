@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Chat renderer, composer list/backtick edits, changed-files card and cd-prefix hiding in a worktree session (light and dark screenshots).
-// Usage: node e2e/chat-render-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/chat-render-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots /tmp/legos-shots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,7 +14,7 @@ const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-c
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
-const shots = resolve(arg('shots', 'e2e/screenshots'));
+const shots = resolve(arg('shots', '/tmp/legos-shots'));
 mkdirSync(shots, { recursive: true });
 
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
@@ -58,7 +58,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 process.on('exit', () => procs.forEach((p) => p.kill()));
 for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`]) {
@@ -107,7 +107,7 @@ try {
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Render check').first().click();
   const composer = page.getByRole('textbox', { name: 'Message' });
-  const put = async (text) => { await composer.press('Meta+a'); await composer.press('Backspace'); if (text) await composer.fill(text); };
+  const put = async (text) => { await composer.press('ControlOrMeta+a'); await composer.press('Backspace'); if (text) await composer.fill(text); };
 
   await put('- one');
   await composer.press('Shift+Enter');
@@ -125,7 +125,7 @@ try {
   for (let i = 0; i < 3; i++) await composer.press('Shift+ArrowRight');
   await page.keyboard.press('Backquote');
   assert.equal(await composer.getAttribute('data-value'), 'use `foo` here');
-  await composer.press('Meta+z');
+  await composer.press('ControlOrMeta+z');
   assert.equal(await composer.getAttribute('data-value'), 'use foo here', 'undo reverts the wrap');
   await put('- one\n- two\n1. a\n`code` and **bold**\n```\nfence\n```');
   const live = page.locator('.composer-editor');
