@@ -1,6 +1,6 @@
 # Spike: port the Go daemon to Laravel Rust
 
-A record of the experiment, kept for its findings. Its scripts are gone from the repo; `git show df6fb69:server/scripts/smoke.sh` still shows one.
+A record of the experiment, kept for its findings. Its scripts are gone from the repo; `git show df6fb69:daemon/scripts/smoke.sh` still shows one.
 
 Branch `spike/rust-daemon`. Crate `laravel-rust` 0.2.0, features `database-sqlite`, default features off. Cargo 1.100.1, macOS arm64.
 `laravel-rust` is on crates.io and its docs ship in the crate (`docs/*.md`). It is built on axum and tokio, and sqlx does the database work.
