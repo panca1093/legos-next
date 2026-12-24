@@ -46,7 +46,8 @@ fn start(tmp: &Path, web: Option<&Path>) -> (Server, u16) {
         .env("HOME", tmp)
         .env("PATH", "/usr/bin:/bin")
         .env_remove("STUDIO_WEB")
-        .env_remove("APP_ENV")
+        // The shell must not change the server either.
+        .env("APP_ENV", "local")
         // Nothing listens there, so the memory model is not downloaded.
         .env("HTTPS_PROXY", "http://127.0.0.1:1")
         .stdout(Stdio::null())
