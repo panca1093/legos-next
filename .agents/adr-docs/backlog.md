@@ -66,6 +66,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |
 | The installer checks integrity but not who made the file; no Homebrew formula | no |
 | Removing a large worktree holds up opening a terminal or starting a session, because all wait for one lock | yes |
+| Renewing the sign-in of one MCP connection holds up the others for up to 15 seconds | yes |
 | Not verified: real Tailscale, the web app over HTTPS, its service worker, a real phone install, loading the service file on macOS and Linux | no |
 | IPv6 addresses are refused; `studio doctor` checks the port on 127.0.0.1 only | no |
 | Phone: the account menu is hidden, and checkboxes in Settings are smaller than 44 px | no |
