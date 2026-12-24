@@ -49,6 +49,8 @@ import {
   type Schema,
 } from './lib/client';
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { locateFile, type FileLink } from './lib/fileLinks';
+import { FileOpener } from './components/Markdown';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
@@ -806,7 +808,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const scope = scopeOf(next);
     if (scope) setTabScope(scope);
     if (next.key === active) return;
-    setTabs((items) => items.some((item) => item.key === next.key) ? items : [...items, next]);
+    const moved = next.kind === 'file' && next.line;
+    setTabs((items) => items.some((item) => item.key === next.key) ? moved ? items.map((item) => item.key === next.key ? next : item) : items : [...items, next]);
     if (active) setBack((items) => [...items, active]);
     setForward([]);
     setActive(next.key);
@@ -1190,10 +1193,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     worktree && (inspectorTab === 'explorer' && right || isCodeTab(tab)) ? previewUrl(worktree.id, 'diff', tab?.kind === 'diff' ? { candidate: 'true' } : undefined) : undefined,
     `${codeTick}:${codeGoal?.candidate?.sha || ''}`);
 
-  function openFile(path: string) {
-    if (!worktree) return;
-    open({ kind: 'file', id: worktree.id, key: `file:${worktree.id}:${path}`,
-      path, label: path.split('/').at(-1) || path, worktree, spaceId: explorerEntry?.spaceId || activeSpaceId, origin: isCodeTab(tab) ? tab.origin : tab?.key });
+  function openFile(path: string, target = worktree, line?: number) {
+    if (!target) return;
+    open({ kind: 'file', id: target.id, key: `file:${target.id}:${path}`,
+      path, line, label: path.split('/').at(-1) || path, worktree: target, spaceId: worktrees.find((entry) => entry.worktree.id === target.id)?.spaceId || activeSpaceId, origin: isCodeTab(tab) ? tab.origin : tab?.key });
+  }
+
+  function fileOpener(file: FileLink) {
+    const found = locateFile(file.path, worktrees.map(({ worktree }) => worktree));
+    return found && (() => openFile(found.path, found.root, file.line));
   }
 
   function openDiff(goal: Goal) {
@@ -1541,7 +1549,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 visible={!settingsOpen && view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
-                {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
+                {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path} at={tab.line}
                   refresh={codeTick} diff={diff?.data} notes={reviewNotes} onBack={origin && (() => open(origin))} />
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
@@ -1555,7 +1563,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               </div>}
               {fileTab && !fileAgent && agents.length > 0 && <div className="startup" role="status">This agent is no longer available.</div>}
               {conversation && <div className="conversation" hidden={isCodeTab(tab) || Boolean(fileTab)}>
-                {chatThread}
+                <FileOpener value={fileOpener}>{chatThread}</FileOpener>
               </div>}
               {!activeTab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
@@ -1582,7 +1590,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                       activeSpaceId={activeSession?.space_id || (tabScope !== 'direct' ? tabScope : undefined)}
                       onOpen={(session) => open(sessionTab(session))} onSettings={() => openSettings('general')} />)
                   : workspaceInspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
-                    refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
+                    refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={(path) => openFile(path)}
                     onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
                     : <p>{activeSession?.worktree_id ? 'This session’s worktree was removed outside Studio. Start a new session on its branch from the sidebar to browse files.' : 'Open a repository session to browse its files.'}</p>
                   : workspaceInspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}

@@ -87,11 +87,12 @@ function ReviewNoteCard({ note, onBack }: { note: ReviewNote; onBack?: () => voi
   </div>;
 }
 
-export function CodeEditor({ content, language = '', notes, added, onLine, onBack }: {
+export function CodeEditor({ content, language = '', notes, added, at, onLine, onBack }: {
   content: string;
   language?: string;
   notes?: readonly ReviewNote[];
   added?: ReadonlySet<number>;
+  at?: number;
   onLine?: (line: number) => void;
   onBack?: () => void;
 }) {
@@ -132,13 +133,13 @@ export function CodeEditor({ content, language = '', notes, added, onLine, onBac
       ],
     });
     const view = new EditorView({ state, parent: container.current });
-    const first = widgets[0]?.note.line;
+    const first = at ?? widgets[0]?.note.line;
     if (first && first <= state.doc.lines) {
       const anchor = state.doc.line(first).from;
-      view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor) });
+      view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: at ? 'center' : 'nearest' }) });
     } else lineChanged.current?.(1);
     return () => view.destroy();
-  }, [language, widgets, added, content]);
+  }, [language, widgets, added, content, at]);
 
   return <div className="code-viewport" ref={container}>
     {widgets.map(({ note, element }) => createPortal(<ReviewNoteCard note={note} onBack={onBack} />, element, note.id))}

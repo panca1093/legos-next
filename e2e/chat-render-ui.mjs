@@ -2,7 +2,7 @@
 // Chat renderer, composer list/backtick edits, changed-files card and cd-prefix hiding in a worktree session (light and dark screenshots).
 // Usage: node e2e/chat-render-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -26,6 +26,7 @@ const repo = join(dir, 'payments-api');
 mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin')); mkdirSync(repo);
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 writeFileSync(join(repo, 'README.md'), '# Payments API\n');
+writeFileSync(join(repo, 'config.uat.yaml'), Array.from({ length: 80 }, (_, i) => `key_${i + 1}: value`).join('\n') + '\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: repo, encoding: 'utf8' });
 git('init', '-b', 'main'); git('add', '.'); git('commit', '-m', 'Initial');
 
@@ -83,6 +84,14 @@ await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space }
 const kai = (await api('/agents', 'POST', { name: 'Kai', role: 'Reviewer', engine_id: 'eng_codex', space_ids: [space] })).id;
 const source = await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'payments-api', path: repo });
 const session = await api(`/spaces/${space}/sessions`, 'POST', { mode: 'branch', source_id: source.id, branch: 'session/render', title: 'Render check', lead_agent_id: lead });
+// The worktree path exists only now, so the reply that links to it is added here.
+const tree = (await api(`/spaces/${space}/tree`)).repos.flatMap((item) => item.worktrees).find((item) => item.id === session.worktree_id);
+const turns = JSON.parse(readFileSync(join(dir, 'turns.json'), 'utf8'));
+turns.Rhea[2][0].text = ['Third turn done.', '', '| File | host | port | db_name |', '|---|---|---|---|',
+  `| [config.uat.yaml](file://${tree.path}/config.uat.yaml#L60-L65) | \`a-uat-pgbouncer.uat.example.com\` | \`6432\` | \`loan_state_machine\` |`,
+  `| [README.md:1](${tree.path}/README.md:1) | \`""\` | \`""\` | \`""\` |`,
+  '| [other.yaml](file:///elsewhere/other.yaml#L3) | `""` | `""` | `""` |'].join('\n');
+writeFileSync(join(dir, 'turns.json'), JSON.stringify(turns));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
@@ -206,6 +215,27 @@ try {
     }
   };
   await stop.waitFor({ state: 'hidden' });
+
+  const files = page.locator('.md-table').last();
+  assert.deepEqual(await files.locator('tbody td:first-child').allInnerTexts(), ['config.uat.yaml:60-65', 'README.md:1', 'other.yaml:3'], 'file links show names and lines, not paths');
+  assert.equal(await files.getByRole('button').count(), 2, 'a file outside the workspace is plain text');
+  const port = files.locator('tbody code', { hasText: '6432' });
+  assert.equal(await port.evaluate((el) => el.getClientRects().length), 1, 'a short value is not split over two lines');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => document.documentElement.classList.toggle('dark', value === 'dark'), theme);
+    await sleep(200);
+    await page.screenshot({ path: join(shots, `chat-file-links-${theme}.png`) });
+  }
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await files.getByRole('button', { name: 'config.uat.yaml:60-65' }).click();
+  await page.getByRole('tab', { name: 'config.uat.yaml', selected: true }).waitFor();
+  await page.locator('.cm-activeLine', { hasText: 'key_60: value' }).waitFor();
+  assert(await page.locator('.cm-activeLine').first().evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top > innerHeight / 4 && bottom < innerHeight * 3 / 4; }), 'line 60 is in the middle of the screen');
+  await page.screenshot({ path: join(shots, 'chat-file-open-light.png') });
+  await page.getByRole('button', { name: 'Back to session thread' }).click();
+  await files.waitFor();
+  step('file links show the name and lines and open the file at that line; a file outside the workspace is plain text');
+
   await put('slow turn');
   await page.getByRole('button', { name: 'Send message' }).click();
   await stop.waitFor({ timeout: 15000 });

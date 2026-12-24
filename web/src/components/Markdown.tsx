@@ -1,8 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { parseFileLink, type FileLink } from '../lib/fileLinks';
 import { highlightedCode } from './CodeEditor';
 
-const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
+/** Gives the action that opens a file, or nothing when it is outside the open workspace. */
+export const FileOpener = createContext<(file: FileLink) => (() => void) | undefined>(() => undefined);
+
+function MdFile({ file, children }: { file: FileLink; children: ReactNode }) {
+  const open = useContext(FileOpener)(file);
+  return open ? <button type="button" className="md-file" title={file.path} onClick={open}>{children}</button> : <span title={file.path}>{children}</span>;
+}
+
+const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:|file:\/\/\/|\/(?!\/))[^)\s]+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
 
 const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map((part, index, parts) => {
   if (index % 2 === 0) return part;
@@ -19,7 +28,13 @@ const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map(
   if (part.startsWith('~~')) return <del key={key}>{inline(part.slice(2, -2), deeper)}</del>;
   if (part.startsWith('[')) {
     const split = part.lastIndexOf('](');
-    return <a key={key} href={part.slice(split + 2, -1)} target="_blank" rel="noreferrer">{inline(part.slice(1, split), deeper)}</a>;
+    const href = part.slice(split + 2, -1);
+    const label = part.slice(1, split);
+    if (/^(?:file:|\/)/.test(href)) {
+      const file = parseFileLink(href);
+      return file ? <MdFile key={key} file={file}>{inline(label, deeper)}{/(?::|#L)\d/.test(label) ? '' : file.range}</MdFile> : <span key={key} title={href}>{inline(label, deeper)}</span>;
+    }
+    return <a key={key} href={href} target="_blank" rel="noreferrer">{inline(label, deeper)}</a>;
   }
   return <em key={key}>{inline(part.slice(1, -1), deeper)}</em>;
 });
