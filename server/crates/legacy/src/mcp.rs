@@ -784,15 +784,7 @@ pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) ->
     Ok(secrets::open(data, &format!("{purpose}:{id}"), sealed)?)
 }
 
-pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str> {
-    if server["enabled"] == true && server["confirmed"] == true {
-        server["harness_sync"][harness].as_str()
-    } else {
-        None
-    }
-}
-
-// What the capability report asks about installs; it moves with delivery.
+// What the capability report asks about installs; it moves with taking over a harness.
 fn server_install_state(
     daemon: &Daemon,
     home: &anyhow::Result<PathBuf>,
@@ -810,7 +802,7 @@ fn server_install_state(
         name,
         harness::supported(name),
         server["harness_sync"][name].is_string(),
-        gateway_revision(server, name).is_some(),
+        Record::server(server).revision(name).is_some(),
         || {
             harness::server_status(
                 home.as_ref().ok()?,
@@ -851,23 +843,4 @@ async fn skill_install_states(
             ))
         })
         .collect())
-}
-
-#[cfg(test)]
-mod gateway_tests {
-    use super::*;
-
-    #[test]
-    fn gateway_requires_current_toggle_and_confirmation() {
-        let mut server = json!({
-            "transport": "stdio", "enabled": true, "confirmed": false,
-            "harness_sync": {"claude":"lease-1"}
-        });
-        assert!(gateway_revision(&server, "claude").is_none());
-        server["confirmed"] = json!(true);
-        assert_eq!(gateway_revision(&server, "claude"), Some("lease-1"));
-        assert!(gateway_revision(&server, "codex").is_none());
-        server["harness_sync"]["claude"] = Value::Null;
-        assert!(gateway_revision(&server, "claude").is_none());
-    }
 }

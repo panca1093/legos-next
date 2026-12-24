@@ -361,3 +361,27 @@ pub fn split_command(input: &str) -> Result<(String, Vec<String>)> {
     let command = parts.remove(0);
     Ok((command, parts))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_requires_current_toggle_and_confirmation() {
+        let installs = [("claude".to_owned(), Install::Revision("lease-1".into()))];
+        let mut server = Server {
+            enabled: true,
+            installs: Some(installs.into_iter().collect()),
+            ..Server::default()
+        };
+        assert!(server.revision("claude").is_none(), "not confirmed");
+        server.confirmed = true;
+        assert_eq!(server.revision("claude"), Some("lease-1"));
+        assert!(server.revision("codex").is_none());
+        server.enabled = false;
+        assert!(server.revision("claude").is_none(), "turned off");
+        server.enabled = true;
+        server.installs = Some([("claude".to_owned(), Install::Removing)].into());
+        assert!(server.revision("claude").is_none());
+    }
+}
