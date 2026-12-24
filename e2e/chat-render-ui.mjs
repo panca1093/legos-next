@@ -234,7 +234,11 @@ try {
   await files.getByRole('button', { name: 'config.uat.yaml:60-65' }).click();
   await page.getByRole('tab', { name: 'config.uat.yaml', selected: true }).waitFor();
   await page.locator('.cm-activeLine', { hasText: 'key_60: value' }).waitFor();
-  assert(await page.locator('.cm-activeLine').first().evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top > innerHeight / 4 && bottom < innerHeight * 3 / 4; }), 'line 60 is in the middle of the screen');
+  // The view scrolls one frame after the line is marked.
+  await page.waitForFunction(() => {
+    const { top, bottom } = document.querySelector('.cm-activeLine').getBoundingClientRect();
+    return top > innerHeight / 4 && bottom < innerHeight * 3 / 4;
+  }).catch(() => assert.fail('line 60 is in the middle of the screen'));
   await page.screenshot({ path: join(shots, 'chat-file-open-light.png') });
   await page.getByRole('button', { name: 'Back to session thread' }).click();
   await files.waitFor();
