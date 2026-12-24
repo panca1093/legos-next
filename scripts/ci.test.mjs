@@ -224,6 +224,11 @@ test('Ctrl-C during a trial app build keeps an own server binary', async () => {
   assert.deepEqual({ alive, binary }, { alive: [], binary: 'old' });
 });
 
+test('the journeys run on main, not on a pull request', () => {
+  const job = read('.github/workflows/ci.yml').split('\n  journeys:\n')[1].split('\n    steps:')[0];
+  assert.match(job, /if: github\.event_name == 'push' && /);
+});
+
 test('a journey is left out only when it exists', () => {
   const gone = Object.keys(LEFT_OUT).filter((file) => !existsSync(new URL(`../e2e/${file}`, import.meta.url)));
   assert.deepEqual(gone, []);
