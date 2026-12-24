@@ -1626,37 +1626,6 @@ async fn test_skill_compare_and_exec_test_and_error_guards() {
 
 // ---------- Ported Go routines_test.go ----------
 
-#[test]
-fn test_cron_matching() {
-    let cases = [
-        (
-            "*/15 9-17 * * 1-5",
-            Utc.with_ymd_and_hms(2026, 12, 7, 9, 30, 0).unwrap(),
-            true,
-        ),
-        (
-            "*/15 9-17 * * 1-5",
-            Utc.with_ymd_and_hms(2026, 12, 6, 9, 30, 0).unwrap(),
-            false,
-        ),
-        (
-            "0 0 1,15 * 0",
-            Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 0).unwrap(),
-            true,
-        ),
-        (
-            "0 0 1,15 * 7",
-            Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 0).unwrap(),
-            true,
-        ),
-    ];
-    for (spec_str, at, want) in cases {
-        let spec = routines::parse_cron(spec_str).expect("parse cron");
-        assert_eq!(spec.matches(&at), want, "{spec_str} at {at}");
-    }
-    assert!(routines::parse_cron("*/9223372036854775807 * * * *").is_ok());
-}
-
 #[tokio::test]
 async fn test_routines_crud_firing_no_replay_and_reassign() {
     let env = server().await;

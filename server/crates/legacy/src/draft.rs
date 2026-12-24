@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use domain::work::draft as rules;
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
@@ -40,40 +41,22 @@ fn error(status: StatusCode, code: &'static str, detail: impl Into<String>) -> E
     Error::new(status, code, detail)
 }
 
-fn invalid(detail: impl Into<String>) -> Error {
-    error(StatusCode::UNPROCESSABLE_ENTITY, "draft_invalid", detail)
-}
-
 fn text(value: &Value, key: &str, max: usize) -> Result<String> {
-    value[key]
-        .as_str()
-        .map(str::trim)
-        .filter(|text| !text.is_empty() && text.chars().count() <= max)
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(format!("{key} must contain 1-{max} characters")))
+    Ok(rules::text(value[key].as_str(), key, max)?)
 }
 
 fn goal_spec(value: &Value) -> Result<Value> {
-    let criteria: Vec<String> = value["done_criteria"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.as_str().map(str::trim))
-        .filter(|item| !item.is_empty() && item.chars().count() <= 500)
-        .map(str::to_owned)
-        .collect();
-    if criteria.is_empty() || criteria.len() > 12 {
-        return Err(invalid("done_criteria needs 1-12 items"));
-    }
+    let criteria = rules::criteria(
+        value["done_criteria"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    )?;
     let mut spec = json!({"title":text(value, "title", 200)?,"outcome":text(value, "outcome", 2000)?,
         "scope":text(value, "scope", 2000)?,"done_criteria":criteria});
     if let Some(kind) = value["type"].as_str() {
-        if !matches!(
-            kind,
-            "code" | "doc" | "research" | "decision" | "ops" | "data"
-        ) {
-            return Err(invalid("type is not a goal type"));
-        }
+        rules::goal_type(kind)?;
         spec["type"] = json!(kind);
     }
     Ok(spec)
@@ -91,9 +74,7 @@ fn payload(kind: &str, value: &Value) -> Result<Value> {
         "goal" => with_space(value, goal_spec(value)?),
         "plan" => {
             let goals = value["goals"].as_array().map_or(&[][..], Vec::as_slice);
-            if !(2..=4).contains(&goals.len()) {
-                return Err(invalid("a plan needs 2-4 goals"));
-            }
+            rules::plan_size(goals.len())?;
             let goals = goals.iter().map(goal_spec).collect::<Result<Vec<_>>>()?;
             with_space(
                 value,
@@ -104,7 +85,7 @@ fn payload(kind: &str, value: &Value) -> Result<Value> {
             json!({"name":text(value, "name", 40)?,"purpose":text(value, "purpose", 80)?,
                 "why":text(value, "why", 2000)?,"engine_id":text(value, "engine_id", 60)?}),
         ),
-        _ => Err(invalid("kind must be goal, plan or agent")),
+        _ => Err(rules::invalid("kind must be goal, plan or agent").into()),
     }
 }
 

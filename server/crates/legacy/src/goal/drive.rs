@@ -1,82 +1,5 @@
 use super::*;
-
-pub(super) const MAX_TRANSIENT_RETRIES: i64 = 2;
-
-fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn has_word(haystack: &str, word: &str) -> bool {
-    if word.is_empty() {
-        return false;
-    }
-    let bytes = haystack.as_bytes();
-    haystack.match_indices(word).any(|(start, matched)| {
-        let end = start + matched.len();
-        let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
-        let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
-        left_ok && right_ok
-    })
-}
-
-pub(super) fn is_retryable_issue(issue: &Value) -> bool {
-    matches!(field(issue, "kind"), "read" | "review")
-}
-
-pub(super) fn is_transient_failure(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    const NON_RETRYABLE_WORDS: &[&str] = &[
-        "unauthorized",
-        "unauthenticated",
-        "forbidden",
-        "budget",
-        "budget_exhausted",
-        "permission",
-        "engine_unsupported",
-    ];
-    const NON_RETRYABLE_PHRASES: &[&str] = &[
-        "auth failed",
-        "auth expired",
-        "authentication",
-        "executable is missing",
-    ];
-    if NON_RETRYABLE_WORDS
-        .iter()
-        .chain(NON_RETRYABLE_PHRASES.iter())
-        .any(|needle| has_word(&lower, needle))
-    {
-        return false;
-    }
-    const TRANSIENT: &[&str] = &[
-        "engine closed stdout",
-        "timed out",
-        "timeout",
-        "rate limit",
-        "rate_limit",
-        "http 429",
-        "status 429",
-        "429 too many",
-        "http 502",
-        "status 502",
-        "502 bad gateway",
-        "http 503",
-        "status 503",
-        "503 service",
-        "http 504",
-        "status 504",
-        "504 gateway",
-        "overloaded",
-        "connection reset",
-        "temporarily unavailable",
-        "broken pipe",
-        "unexpected eof",
-    ];
-    TRANSIENT.iter().any(|needle| has_word(&lower, needle))
-}
-
-pub(super) fn should_retry_transient(issue: &Value, retries: i64, error: &str) -> bool {
-    is_retryable_issue(issue) && retries < MAX_TRANSIENT_RETRIES && is_transient_failure(error)
-}
+use rules::{MAX_FIX_ROUNDS, MAX_TRANSIENT_RETRIES};
 
 fn transient_retry_delay() -> Duration {
     if cfg!(test) {
@@ -87,15 +10,12 @@ fn transient_retry_delay() -> Duration {
 }
 
 pub(super) fn tokens(usage: &Value) -> i64 {
-    let cached = usage["cachedReadTokens"].as_f64().unwrap_or(0.0) as i64;
-    match usage["totalTokens"].as_i64().filter(|total| *total > 0) {
-        Some(total) => (total - cached + cached / 10).max(0),
-        None => {
-            usage["inputTokens"].as_i64().unwrap_or(0)
-                + usage["outputTokens"].as_i64().unwrap_or(0)
-                + cached / 10
-        }
-    }
+    rules::tokens(
+        usage["totalTokens"].as_i64(),
+        usage["inputTokens"].as_i64().unwrap_or(0),
+        usage["outputTokens"].as_i64().unwrap_or(0),
+        usage["cachedReadTokens"].as_f64().unwrap_or(0.0) as i64,
+    )
 }
 
 /// Review checks are left out: a review issue satisfies them, and showing them made edit runs review too.
@@ -134,19 +54,12 @@ fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> Strin
 }
 
 pub(crate) fn limit_reached(goal: &Value) -> Option<String> {
-    let used = goal["used"]["tokens"].as_i64().unwrap_or(0);
-    let tokens = goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX);
-    let minutes = goal["used"]["minutes"].as_f64().unwrap_or(0.0);
-    let allowed = goal["limits"]["minutes"].as_f64().unwrap_or(f64::MAX);
-    if used >= tokens {
-        Some(format!("Token limit reached ({used} of {tokens})"))
-    } else if minutes >= allowed {
-        Some(format!(
-            "Time limit reached ({minutes} of {allowed} minutes)"
-        ))
-    } else {
-        None
-    }
+    rules::limit_reached(
+        goal["used"]["tokens"].as_i64().unwrap_or(0),
+        goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX),
+        goal["used"]["minutes"].as_f64().unwrap_or(0.0),
+        goal["limits"]["minutes"].as_f64().unwrap_or(f64::MAX),
+    )
 }
 
 pub(super) async fn block(daemon: &Daemon, id: &str, reason: &str) -> Result<()> {
@@ -313,16 +226,16 @@ async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instan
                     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
                     let (before, _) = store::get(&mut tx, "goal", id).await?;
                     let latest = view(&mut tx, before.clone()).await?;
-                    let open_issues = latest["issues"].as_array().into_iter().flatten().any(|i| {
-                        matches!(
-                            field(i, "status"),
-                            "todo" | "in_progress" | "in_review" | "blocked"
-                        )
-                    });
-                    let sha = field(&latest["candidate"], "sha");
-                    let has_cand = latest["candidate"].is_object();
+                    let open_issues = latest["issues"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|i| rules::unfinished(field(i, "status")));
+                    let candidate = latest["candidate"]
+                        .is_object()
+                        .then(|| field(&latest["candidate"], "sha"));
                     let open_checks = latest["checks"].as_array().into_iter().flatten().any(|c| {
-                        c["state"] != "passed" || (has_cand && field(c, "candidate_sha") != sha)
+                        !rules::passed(field(c, "state"), field(c, "candidate_sha"), candidate)
                     });
                     if before["status"] != "running" || open_issues || open_checks {
                         false
@@ -492,7 +405,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         )
     };
     if let Some(limit) = issue["token_budget"].as_i64()
-        && issue["used_tokens"].as_i64().unwrap_or(0) >= limit
+        && rules::budget_spent(issue["used_tokens"].as_i64().unwrap_or(0), limit)
     {
         set_issue(daemon, &id, "blocked", |item| {
             item["reason"] = json!(format!("Packet token budget reached ({limit} tokens)"));
@@ -764,11 +677,11 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     }
     let budget_exceeded = latest["token_budget"]
         .as_i64()
-        .filter(|&limit| used_issue_tokens > limit);
+        .filter(|&limit| rules::budget_exceeded(used_issue_tokens, limit));
     if budget_exceeded.is_none() && state == "failed" {
         let error = field(&outcome, "error");
         let retries = latest["transient_retries"].as_i64().unwrap_or(0);
-        if should_retry_transient(&latest, retries, error) {
+        if rules::retries(field(&latest, "kind"), retries, error) {
             let attempt = retries + 1;
             let payload = json!({
                 "issue_id": id,
@@ -819,25 +732,19 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             return Ok(true);
         }
     }
-    let (to, reason) = if let Some(limit) = budget_exceeded {
-        (
-            "blocked",
-            Some(format!(
-                "Packet token budget exceeded ({used_issue_tokens} of {limit} tokens)"
-            )),
-        )
-    } else if state != "completed" {
-        ("blocked", Some(field(&outcome, "error").to_owned()))
-    } else if report["status"] == "done" {
-        ("done", None)
-    } else if report["status"] == "blocked" {
-        ("blocked", Some(field(report, "reason").to_owned()))
-    } else if let Some(question) = latest["escalation_requested"].as_str() {
-        ("blocked", Some(question.to_owned()))
-    } else if no_mcp(field(&agent, "engine_id")).await? {
-        ("done", None)
-    } else {
-        ("blocked", Some("no issue_report".to_owned()))
+    let end = rules::end_of_issue(&rules::Turn {
+        over_budget: budget_exceeded.map(|limit| (used_issue_tokens, limit)),
+        state: &state,
+        error: field(&outcome, "error"),
+        report: field(report, "status"),
+        reason: field(report, "reason"),
+        escalation: latest["escalation_requested"].as_str(),
+    });
+    let (to, reason) = match end {
+        rules::End::Done => ("done", None),
+        rules::End::Blocked(reason) => ("blocked", Some(reason)),
+        rules::End::Silent if no_mcp(field(&agent, "engine_id")).await? => ("done", None),
+        rules::End::Silent => ("blocked", Some("no issue_report".to_owned())),
     };
     let ended = {
         let mut db = store::connection().await?;
@@ -960,7 +867,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
             name => {
                 let mut db = store::connection().await?;
                 let (space, _) = workspace::get_space(&mut db, field(&goal, "space_id")).await?;
-                field(&agent_for(&mut db, &space, name, true).await?, "id").to_owned()
+                agent_for(&mut db, &space, name, true).await?
             }
         };
         set_check(daemon, check_id, |check| check["state"] = json!("running")).await?;
@@ -1036,7 +943,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
                 )
             })
             .collect();
-        let approved = ended["report"]["verdict"] != "changes";
+        let approved = rules::approves(field(&ended["report"], "verdict"));
         let evidence = if approved {
             field(&ended["report"], "summary").to_owned()
         } else {
@@ -1065,7 +972,7 @@ pub(super) async fn autofix(
     evidence: &str,
 ) -> Result<Next> {
     let rounds = goal["fix_rounds"].as_i64().unwrap_or(0);
-    if rounds >= 2 {
+    if rounds >= MAX_FIX_ROUNDS {
         return Ok(Next::Blocked("auto-fix rounds used up".into()));
     }
     let Some(agent) = last_editor(&current(field(goal, "id")).await?) else {
@@ -1121,86 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn transient_failure_classification() {
-        for err in [
-            "engine closed stdout: exit status 1",
-            "Request timed out after 300s",
-            "API rate limit exceeded",
-            "HTTP 429 Too Many Requests",
-            "status 429 from upstream",
-            "Upstream overloaded, try again",
-            "connection reset by peer",
-            "service temporarily unavailable",
-            "503 Service Unavailable",
-            "502 Bad Gateway",
-            "504 Gateway Timeout",
-            "author lookup timed out",
-            "missing field in response: timeout",
-        ] {
-            assert!(is_transient_failure(err), "expected transient: {err}");
-        }
-
-        for err in [
-            "",
-            "Turn stopped: budget_exhausted",
-            "401 Unauthorized",
-            "403 Forbidden",
-            "unauthenticated: sign in required",
-            "auth failed: token expired",
-            "auth expired",
-            "authentication required",
-            "executable is missing from PATH",
-            "permission denied writing file",
-            "engine_unsupported: ask mode",
-            "rate limit: auth failed",
-            "HTTP 429 budget exceeded",
-            "issue 5030 failed",
-            "id_429 error",
-            "port 5020 refused",
-            "exit code 5041",
-            "no issue_report",
-            "compilation failed",
-        ] {
-            assert!(!is_transient_failure(err), "expected non-transient: {err}");
-        }
-    }
-
-    #[test]
-    fn transient_retry_only_for_read_and_review_issues() {
-        let err = "engine closed stdout";
-        let read_issue = json!({"kind": "read"});
-        let review_issue = json!({"kind": "review"});
-        let edit_issue = json!({"kind": "edit"});
-
-        assert!(is_retryable_issue(&read_issue));
-        assert!(is_retryable_issue(&review_issue));
-        assert!(!is_retryable_issue(&edit_issue));
-
-        assert!(should_retry_transient(&read_issue, 0, err));
-        assert!(should_retry_transient(&review_issue, 0, err));
-        assert!(!should_retry_transient(&edit_issue, 0, err));
-    }
-
-    #[test]
-    fn transient_retry_budget_stops_at_two() {
-        let issue = json!({"kind": "read"});
-        let mut retries = 0;
-        let err = "engine closed stdout";
-        while should_retry_transient(&issue, retries, err) {
-            retries += 1;
-            assert!(
-                retries <= MAX_TRANSIENT_RETRIES,
-                "retry count must never exceed {MAX_TRANSIENT_RETRIES}"
-            );
-        }
-        assert_eq!(retries, MAX_TRANSIENT_RETRIES);
-        assert!(!should_retry_transient(&issue, MAX_TRANSIENT_RETRIES, err));
-        assert!(!should_retry_transient(
-            &issue,
-            MAX_TRANSIENT_RETRIES + 1,
-            err
-        ));
-        assert!(!should_retry_transient(&issue, 0, "budget_exhausted"));
+    fn a_test_does_not_wait_before_a_retry() {
         assert_eq!(transient_retry_delay(), Duration::ZERO);
     }
 }
