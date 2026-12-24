@@ -16,7 +16,7 @@ use domain::connections::Scope as Grants;
 use domain::connections::servers::{Provenance, Server};
 use infrastructure::connections::record::{self, Record};
 use infrastructure::connections::{
-    ComposioService, HarnessConfigs, NodeSecrets, composio, secrets,
+    ComposioService, HarnessConfigs, NodeSecrets, composio, secrets, skill_files::SkillLibrary,
 };
 use infrastructure::db::SqliteDatabase;
 
@@ -41,6 +41,7 @@ impl Adapters for Legacy {
     type Harness = HarnessConfigs;
     type Upstreams = Reach;
     type Composio = ComposioService;
+    type Skills = SkillLibrary;
     type Node = Running;
 }
 
@@ -87,7 +88,8 @@ pub fn cases(daemon: Arc<Daemon>) -> Connections<Legacy> {
             port: daemon.config.port,
         },
         upstreams: Reach(data.clone()),
-        composio: ComposioService(data),
+        composio: ComposioService(data.clone()),
+        library: SkillLibrary(data),
         node: Running(daemon),
         clock: now,
     }
@@ -884,10 +886,6 @@ pub(crate) fn import_scope(harness: &str) -> Value {
 #[cfg(test)]
 pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
     json!(Grants::of_agent(allow_agent))
-}
-
-pub(crate) fn validate_scope(scope: &Value) -> Result<Value> {
-    Ok(json!(api::connections::scope(scope)?))
 }
 
 /// An explicit agent override wins; otherwise the harness selection decides. Legacy items without a scope allow everything.

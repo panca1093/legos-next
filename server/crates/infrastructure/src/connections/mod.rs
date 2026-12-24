@@ -5,6 +5,8 @@ pub mod harness;
 pub mod oauth;
 pub mod record;
 pub mod secrets;
+pub mod skill_files;
+pub mod skill_sqlite;
 pub mod sqlite;
 pub mod transport;
 
@@ -67,6 +69,18 @@ impl HarnessFiles for HarnessConfigs {
 
     fn new_revision(&self) -> String {
         ulid::Ulid::new().to_string()
+    }
+
+    fn remove_skill(&self, name: &str, slug: &str, owned: Option<&Owned>) -> Result<()> {
+        let home = harness::default_home().map_err(conflict)?;
+        harness::sync_skill(
+            &home,
+            name,
+            slug,
+            None,
+            owned.map(harness::WriteGuard::Ledger),
+        )
+        .map_err(conflict)
     }
 }
 

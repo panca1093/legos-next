@@ -12,9 +12,11 @@ use domain::connections::{Scope, conflict, invalid};
 mod catalog;
 pub mod ports;
 mod sign_in;
+mod skills;
 
 pub use catalog::Add;
 pub use sign_in::{SignIns, Started};
+pub use skills::{Access, Files, Import, SkillPolicy};
 
 use ports::{
     Adapters, Event, HarnessFiles, Ledger, Logged, Node, Secrets, Servers as _, Upstreams,
@@ -80,6 +82,7 @@ pub struct Connections<A: Adapters> {
     pub harness: A::Harness,
     pub upstreams: A::Upstreams,
     pub composio: A::Composio,
+    pub library: A::Skills,
     pub node: A::Node,
     /// Unix seconds, for the state of a sign-in.
     pub clock: fn() -> i64,

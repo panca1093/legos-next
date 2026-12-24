@@ -172,6 +172,7 @@ version = "0.5.4"
 dependencies = [
  "domain",
  "serde",
+ "tempfile",
 ]
 
 [[package]]

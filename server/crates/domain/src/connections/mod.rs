@@ -9,6 +9,7 @@ use crate::{Error, Kind, Result};
 pub mod catalog;
 pub mod servers;
 pub mod sign_in;
+pub mod skills;
 
 /// The harnesses a scope may name.
 pub const HARNESSES: [&str; 8] = [

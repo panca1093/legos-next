@@ -3,9 +3,10 @@
 use std::future::Future;
 
 use domain::Result;
-use domain::connections::Owned;
 use domain::connections::servers::{Authority, Server, View};
 use domain::connections::sign_in::{Client, Reply, Tokens};
+use domain::connections::skills::{Meta, Policy, SkillRef, Stored};
+use domain::connections::{Owned, Scope};
 
 use super::Apps;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
@@ -14,6 +15,8 @@ use crate::ports::{Changes, Database, Events, Moment, Transaction};
 pub enum Event {
     ServerUpdated(Box<View>),
     ServerDeleted(String),
+    SkillUpdated(Box<domain::connections::skills::Version>),
+    AgentChanged(String),
 }
 
 /// A line of the activity log about a server. Never holds a credential.
@@ -78,6 +81,7 @@ pub trait HarnessFiles: Send + Sync {
         owned: Option<&Owned>,
     ) -> Result<Option<Owned>>;
     fn new_revision(&self) -> String;
+    fn remove_skill(&self, harness: &str, slug: &str, owned: Option<&Owned>) -> Result<()>;
 }
 
 /// What the address and headers of a server may look like, and whether it answers.
@@ -173,14 +177,129 @@ pub trait SignInAdapters: Send + Sync + 'static {
     type Server: SignInServer;
 }
 
+/// A version that was put into the library.
+pub struct Added {
+    pub meta: Meta,
+    pub slug: String,
+    pub hash: String,
+    pub trust: String,
+}
+
+/// The files of a version, and those that are too big or no text.
+pub struct ReadFiles {
+    pub files: std::collections::BTreeMap<String, String>,
+    pub skipped: Vec<String>,
+}
+
+/// A folder cloned for an import, gone when dropped.
+pub trait Folder: Send {
+    fn path(&self) -> &std::path::Path;
+}
+
+/// The library of skill folders.
+pub trait SkillFiles: Send + Sync {
+    /// Copies a folder into the library, unless it is there already.
+    fn add(&self, source: &std::path::Path) -> Result<Added>;
+    fn add_texts(&self, files: &[(String, String)]) -> Result<Added>;
+    fn read(&self, slug: &str, hash: &str) -> Result<ReadFiles>;
+    fn clone_commit(
+        &self,
+        url: &str,
+        commit: &str,
+    ) -> impl Future<Output = Result<tempfile::TempDir>> + Send;
+}
+
+/// A line of the activity log about a skill.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SkillLine {
+    Imported { trust: String },
+    Edited { trust: String },
+    Restored,
+    Confirmed { skill: String },
+}
+
+/// A saved test input of a skill.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Input {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub text: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub trait Skills: Send {
+    fn latest_hash(&mut self, slug: &str) -> impl Future<Output = Result<Option<String>>> + Send;
+    /// The newest version of each skill, by slug.
+    fn latest_versions(&mut self) -> impl Future<Output = Result<Vec<Stored>>> + Send;
+    /// Newest first.
+    fn versions(&mut self, slug: &str) -> impl Future<Output = Result<Vec<Stored>>> + Send;
+    fn version(
+        &mut self,
+        slug: &str,
+        hash: &str,
+    ) -> impl Future<Output = Result<Option<Stored>>> + Send;
+    fn is_enabled(&mut self, slug: &str) -> impl Future<Output = Result<bool>> + Send;
+    fn policy(&mut self, slug: &str) -> impl Future<Output = Result<Policy>> + Send;
+    /// Which agents name a skill in their settings.
+    fn assigned(
+        &mut self,
+    ) -> impl Future<Output = Result<std::collections::HashMap<String, Vec<String>>>> + Send;
+    fn set_access(
+        &mut self,
+        slug: &str,
+        enabled: Option<bool>,
+        scope: Option<&Scope>,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// Sets only what is given, as an import does.
+    fn set_policy(
+        &mut self,
+        slug: &str,
+        scope: Option<&Scope>,
+        owner: Option<&str>,
+        provenance: Option<&domain::connections::servers::Provenance>,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// `false` when this version is stored already.
+    fn add_version(&mut self, version: &Stored) -> impl Future<Output = Result<bool>> + Send;
+    /// Makes a version the newest. `false` when it is the newest already.
+    fn promote(&mut self, slug: &str, hash: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// Forgets the installs of a skill, and returns them.
+    fn take_installs(
+        &mut self,
+        slug: &str,
+    ) -> impl Future<Output = Result<Vec<(String, Option<Owned>)>>> + Send;
+    fn inputs(&mut self, slug: &str) -> impl Future<Output = Result<Vec<Input>>> + Send;
+    fn add_input(&mut self, input: &Input) -> impl Future<Output = Result<()>> + Send;
+    /// `false` when the skill has no such input.
+    fn change_input(&mut self, input: &Input) -> impl Future<Output = Result<bool>> + Send;
+    fn input(&mut self, slug: &str, id: &str)
+    -> impl Future<Output = Result<Option<Input>>> + Send;
+    fn remove_input(&mut self, slug: &str, id: &str) -> impl Future<Output = Result<bool>> + Send;
+    fn new_input_id(&self) -> String;
+    /// The versions an agent's settings name, as the agent sees them.
+    fn agent_skills(
+        &mut self,
+        agent: &str,
+        harness: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<SkillRef>>> + Send;
+    fn confirm(
+        &mut self,
+        agent: &str,
+        slug: &str,
+        hash: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn log_skill(&mut self, id: &str, line: SkillLine) -> impl Future<Output = Result<()>> + Send;
+}
+
 /// The running node.
 pub trait Node: Changes {
     /// Running engines start again before their next turn.
     fn restart_engines(&self);
 }
 
-pub trait ConnectionStore: Moment + Servers + Ledger + Events<Event> {}
-impl<T: Moment + Servers + Ledger + Events<Event>> ConnectionStore for T {}
+pub trait ConnectionStore: Moment + Servers + Ledger + Skills + Events<Event> {}
+impl<T: Moment + Servers + Ledger + Skills + Events<Event>> ConnectionStore for T {}
 
 /// The adapters that connections run on, named once so that handlers carry one type.
 pub trait Adapters: Send + Sync + 'static {
@@ -189,5 +308,6 @@ pub trait Adapters: Send + Sync + 'static {
     type Harness: HarnessFiles;
     type Upstreams: Upstreams;
     type Composio: Composio;
+    type Skills: SkillFiles;
     type Node: Node;
 }

@@ -175,13 +175,19 @@ impl Stored for Event {
     }
 
     fn kind(&self) -> &'static str {
-        "mcp_server.updated"
+        match self {
+            Self::ServerUpdated(_) | Self::ServerDeleted(_) => "mcp_server.updated",
+            Self::SkillUpdated(_) => "skill.updated",
+            Self::AgentChanged(_) => "agent.updated",
+        }
     }
 
     fn payload(&self) -> Value {
         match self {
             Self::ServerUpdated(view) => json!(view),
             Self::ServerDeleted(id) => json!({"server_id":id,"deleted":true}),
+            Self::SkillUpdated(version) => json!(version),
+            Self::AgentChanged(id) => json!({"id":id}),
         }
     }
 }
