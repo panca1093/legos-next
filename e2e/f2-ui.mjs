@@ -50,6 +50,8 @@ try {
   symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
   writeFileSync(env.LEGOS_FAKE_SCRIPT, '{}');
   writeFileSync(join(repo, 'README.md'), '# Payments API\n');
+  // Ubuntu's own zshrc may ask a question about its folders, and that swallows the first command.
+  writeFileSync(join(homedir, '.zshenv'), 'skip_global_compinit=1\n');
   writeFileSync(join(homedir, '.zshrc'), `unset HISTFILE
 autoload -Uz vcs_info
 zstyle ':vcs_info:git:*' formats '%b'
@@ -247,10 +249,12 @@ precmd() {
   const original = pane(ownerPage, 'main');
   const screen = (target) => target.locator('.xterm-rows');
   async function command(page, target, text, expected) {
+    await screen(target).getByText('payments-api').first().waitFor();
     await target.locator('.xterm-helper-textarea').focus();
     await page.keyboard.insertText(text);
     await page.keyboard.press('Enter');
-    await screen(target).getByText(expected, { exact: false }).last().waitFor();
+    await screen(target).getByText(expected, { exact: false }).last().waitFor()
+      .catch(async (error) => { throw new Error(`${text}: the terminal shows\n${await screen(target).innerText()}`, { cause: error }); });
   }
   const tab = ownerPage.getByRole('tab', { name: 'Terminal', exact: true });
   await original.waitFor();
