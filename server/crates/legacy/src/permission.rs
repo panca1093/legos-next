@@ -45,7 +45,7 @@ fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option
             agent,
             chat.space(),
             chat.data["source_id"],
-            engine.probe_key(),
+            acp::probe_key(engine),
             raw
         ])
         .to_string(),

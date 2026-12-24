@@ -57,7 +57,7 @@ async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<
         "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
         "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
         "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}});
-    if let Some(prepare) = crate::install::last(&engine.key) {
+    if let Some(prepare) = crate::engines::last(&engine.key) {
         view["prepare"] = prepare;
     }
     Ok(view)
@@ -66,7 +66,7 @@ async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<
 async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
     let data: Option<String> =
         sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-            .bind(engine.probe_key())
+            .bind(acp::probe_key(engine))
             .fetch_optional(db)
             .await?;
     data.map_or(Ok(Value::Null), |data| store::parse(&data))
@@ -96,7 +96,7 @@ async fn engine(
     let version = sqlx::query_scalar(
         "SELECT coalesce((SELECT rowid FROM engine_probes WHERE engine_id = ?),0)",
     )
-    .bind(engine.probe_key())
+    .bind(acp::probe_key(engine))
     .fetch_one(&mut *tx)
     .await?;
     Ok(snapshot(data, seq, Some(version)))
@@ -108,42 +108,11 @@ async fn prepare_engine(
     _req: Request,
 ) -> Result<Response> {
     let engine = daemon.engine(&id)?.clone();
-    crate::install::prepare(std::sync::Arc::from(daemon), engine);
+    crate::engines::prepare(std::sync::Arc::from(daemon), engine);
     Ok(json_response(
         StatusCode::ACCEPTED,
         json!({"state":"preparing"}),
     ))
-}
-
-pub(crate) async fn probe_session(
-    engine: &acp::Engine,
-    path: &Path,
-    skill_dirs: &[PathBuf],
-) -> anyhow::Result<(acp::Peer, Value, Value)> {
-    probe_session_with_auth(engine, path, skill_dirs, None).await
-}
-
-pub(crate) async fn probe_session_with_auth(
-    engine: &acp::Engine,
-    path: &Path,
-    skill_dirs: &[PathBuf],
-    auth: Option<&acp::EngineAuth>,
-) -> anyhow::Result<(acp::Peer, Value, Value)> {
-    let at = Instant::now();
-    let mut peer = acp::Peer::spawn_with_auth(engine, path, false, auth)?;
-    let spawn = at.elapsed().as_millis();
-    let at = Instant::now();
-    let caps = peer.initialize(path, false).await?;
-    peer.authenticate(auth).await?;
-    let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
-    let dirs = if peer.supports_additional_directories() {
-        skill_dirs
-    } else {
-        &[]
-    };
-    peer.session(engine, path, false, json!([]), dirs, None)
-        .await?;
-    Ok((peer, caps, timings))
 }
 
 async fn test_engine(
@@ -190,7 +159,7 @@ async fn test_engine(
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
         let (mut peer, caps, timings) =
-            probe_session_with_auth(engine, tmp.path(), &skill_dirs, engine_auth.as_ref()).await?;
+            acp::probe_with_auth(engine, tmp.path(), &skill_dirs, engine_auth.as_ref()).await?;
         let supports_dirs = peer.supports_additional_directories();
         let commands = if supports_dirs && !skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
@@ -220,7 +189,7 @@ async fn test_engine(
     {
         let mut db = store::connection().await?;
         sqlx::query("INSERT OR REPLACE INTO engine_probes VALUES (?,?)")
-            .bind(engine.probe_key())
+            .bind(acp::probe_key(engine))
             .bind(result.to_string())
             .execute(&mut *db)
             .await?;
@@ -529,11 +498,10 @@ async fn engine_agent(
             )
         })?;
         let tmp = tempfile::tempdir_in(&daemon.config.data)?;
-        let (mut peer, _, _) =
-            probe_session_with_auth(engine, tmp.path(), &[], engine_auth.as_ref())
-                .await
-                .map_err(|err| Error::engine(err.to_string()))?;
-        crate::model::select(&mut peer, wanted).await?;
+        let (mut peer, _, _) = acp::probe_with_auth(engine, tmp.path(), &[], engine_auth.as_ref())
+            .await
+            .map_err(|err| Error::engine(err.to_string()))?;
+        infrastructure::engines::models::select(&mut peer, wanted).await?;
         Some((wanted, peer.models.response()))
     } else {
         None

@@ -66,7 +66,7 @@ async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     }
     let owner = device.id;
     let data = body(&req)?;
-    let size = Size::parse(&data)?;
+    let size = read_size(&data)?;
     let mut db = store::connection().await?;
     let (worktree_id, source_id, target, space_id) =
         match (!data["worktree_id"].is_null(), !data["source_id"].is_null()) {
@@ -258,7 +258,7 @@ async fn resize(
     req: Request,
 ) -> Result<Response> {
     let _settings = authorized(&daemon, &req).await?;
-    let size = Size::parse(&body(&req)?)?;
+    let size = read_size(&body(&req)?)?;
     daemon.terminals.0.lock().unwrap().live(&id)?.resize(size)?;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
 }

@@ -1,8 +1,10 @@
+//! API keys of engines, in the keychain of the system.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::acp::EngineAuth;
+use super::acp::EngineAuth;
 
 #[cfg(target_os = "macos")]
 const SERVICE: &str = "com.legos.studio.engine-key";
@@ -20,12 +22,12 @@ const ENGINES: [&str; 4] = ["claude", "antigravity", "gemini", "opencode"];
 /// Codex (`auth.json` plaintext), Kimi Code (requires configured provider store),
 /// GitHub Copilot (subscription/device flow), and Pi (existing provider credentials)
 /// are intentionally excluded.
-pub(crate) fn supported(engine_key: &str) -> bool {
+pub fn supported(engine_key: &str) -> bool {
     cfg!(target_os = "macos") && ENGINES.contains(&engine_key)
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum KeyStoreError {
+pub enum KeyStoreError {
     Unavailable(String),
 }
 
@@ -37,7 +39,7 @@ impl std::fmt::Display for KeyStoreError {
     }
 }
 
-pub(crate) trait KeyStore: Send + Sync {
+pub trait KeyStore: Send + Sync {
     fn get(&self, node_id: &str, engine_key: &str) -> Result<Option<String>, KeyStoreError>;
     fn set(&self, node_id: &str, engine_key: &str, secret: &str) -> Result<(), KeyStoreError>;
     fn delete(&self, node_id: &str, engine_key: &str) -> Result<(), KeyStoreError>;
@@ -109,21 +111,21 @@ impl KeyStore for UnavailableKeyStore {
 }
 
 /// In-memory fake Keychain for unit tests; never touches the OS Keychain.
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 #[derive(Default)]
-pub(crate) struct MemoryKeyStore {
+pub struct MemoryKeyStore {
     entries: Mutex<HashMap<String, String>>,
     locked: Mutex<bool>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 impl MemoryKeyStore {
-    pub(crate) fn set_locked(&self, locked: bool) {
+    pub fn set_locked(&self, locked: bool) {
         *self.locked.lock().unwrap() = locked;
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 impl KeyStore for MemoryKeyStore {
     fn get(&self, node_id: &str, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
         if *self.locked.lock().unwrap() {
@@ -234,18 +236,18 @@ impl KeyStore for TestFileKeyStore {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum VerifyError {
+pub enum VerifyError {
     Rejected,
     Network,
     Unsupported,
 }
 
-pub(crate) struct ApiKeys {
+pub struct ApiKeys {
     node_id: Mutex<String>,
     store: Arc<dyn KeyStore>,
     // Engines known to hold a stored key: only for these does a Keychain read error fail closed.
     known: Mutex<HashSet<String>>,
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     memory: Option<Arc<MemoryKeyStore>>,
     #[cfg(any(test, debug_assertions))]
     anthropic_url: Mutex<Option<String>>,
@@ -256,7 +258,7 @@ pub(crate) struct ApiKeys {
 }
 
 impl ApiKeys {
-    pub(crate) fn new(node_id: String) -> Self {
+    pub fn new(node_id: String) -> Self {
         #[cfg(debug_assertions)]
         let store: Arc<dyn KeyStore> = match std::env::var_os("STUDIO_TEST_KEYRING_FILE") {
             Some(path) if !path.is_empty() => Arc::new(TestFileKeyStore {
@@ -272,7 +274,7 @@ impl ApiKeys {
             node_id: Mutex::new(node_id),
             store,
             known: Mutex::default(),
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             memory: None,
             #[cfg(any(test, debug_assertions))]
             anthropic_url: Mutex::new(
@@ -295,8 +297,8 @@ impl ApiKeys {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_memory(node_id: String) -> (Self, Arc<MemoryKeyStore>) {
+    #[cfg(any(test, debug_assertions))]
+    pub fn new_memory(node_id: String) -> (Self, Arc<MemoryKeyStore>) {
         let store = Arc::new(MemoryKeyStore::default());
         (
             Self {
@@ -312,14 +314,14 @@ impl ApiKeys {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_locked(&self, locked: bool) {
+    #[cfg(any(test, debug_assertions))]
+    pub fn set_locked(&self, locked: bool) {
         if let Some(mem) = &self.memory {
             mem.set_locked(locked);
         }
     }
 
-    pub(crate) fn set_node_id(&self, node_id: String) {
+    pub fn set_node_id(&self, node_id: String) {
         *self.node_id.lock().unwrap() = node_id;
         for engine_key in ENGINES {
             let _ = self.get(engine_key);
@@ -330,18 +332,18 @@ impl ApiKeys {
         self.node_id.lock().unwrap().clone()
     }
 
-    #[cfg(all(test, target_os = "macos"))]
-    pub(crate) fn set_test_endpoints(&self, anthropic: Option<String>, gemini: Option<String>) {
+    #[cfg(any(test, debug_assertions))]
+    pub fn set_test_endpoints(&self, anthropic: Option<String>, gemini: Option<String>) {
         *self.anthropic_url.lock().unwrap() = anthropic;
         *self.gemini_url.lock().unwrap() = gemini;
     }
 
-    #[cfg(all(test, target_os = "macos"))]
-    pub(crate) fn set_test_openai_endpoint(&self, openai: Option<String>) {
+    #[cfg(any(test, debug_assertions))]
+    pub fn set_test_openai_endpoint(&self, openai: Option<String>) {
         *self.openai_url.lock().unwrap() = openai;
     }
 
-    pub(crate) fn get(&self, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
+    pub fn get(&self, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
         if !supported(engine_key) {
             return Ok(None);
         }
@@ -368,11 +370,11 @@ impl ApiKeys {
         }
     }
 
-    pub(crate) fn has(&self, engine_key: &str) -> Result<bool, KeyStoreError> {
+    pub fn has(&self, engine_key: &str) -> Result<bool, KeyStoreError> {
         Ok(self.get(engine_key)?.is_some())
     }
 
-    pub(crate) fn set(&self, engine_key: &str, secret: &str) -> Result<(), KeyStoreError> {
+    pub fn set(&self, engine_key: &str, secret: &str) -> Result<(), KeyStoreError> {
         if !supported(engine_key) {
             return Err(KeyStoreError::Unavailable(
                 "API key sign-in is not available for this engine.".into(),
@@ -384,7 +386,7 @@ impl ApiKeys {
         Ok(())
     }
 
-    pub(crate) fn delete(&self, engine_key: &str) -> Result<(), KeyStoreError> {
+    pub fn delete(&self, engine_key: &str) -> Result<(), KeyStoreError> {
         if !supported(engine_key) {
             return Ok(());
         }
@@ -394,7 +396,7 @@ impl ApiKeys {
         Ok(())
     }
 
-    pub(crate) fn auth_for_candidate(engine_key: &str, secret: &str) -> Option<EngineAuth> {
+    pub fn auth_for_candidate(engine_key: &str, secret: &str) -> Option<EngineAuth> {
         match engine_key {
             "claude" => Some(EngineAuth::EnvVar {
                 name: "ANTHROPIC_API_KEY",
@@ -416,10 +418,7 @@ impl ApiKeys {
         }
     }
 
-    pub(crate) fn engine_auth(
-        &self,
-        engine_key: &str,
-    ) -> Result<Option<EngineAuth>, KeyStoreError> {
+    pub fn engine_auth(&self, engine_key: &str) -> Result<Option<EngineAuth>, KeyStoreError> {
         let Some(secret) = self.get(engine_key)? else {
             return Ok(None);
         };
@@ -428,7 +427,7 @@ impl ApiKeys {
 
     /// Non-generating provider check. Never sends a prompt or records usage, and
     /// never places the API key in URL query parameters or logs.
-    pub(crate) async fn verify(&self, engine_key: &str, secret: &str) -> Result<(), VerifyError> {
+    pub async fn verify(&self, engine_key: &str, secret: &str) -> Result<(), VerifyError> {
         let client = reqwest::Client::builder()
             .timeout(PROBE_TIMEOUT)
             .build()

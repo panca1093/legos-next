@@ -5196,6 +5196,7 @@ mod agents;
 mod api_contract;
 mod askmode;
 mod cutover;
+mod engine_files;
 mod external_history;
 mod handoff;
 mod home;

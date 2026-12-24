@@ -1,5 +1,4 @@
 mod api;
-pub(crate) mod pty;
 mod stream;
 
 pub use api::{public_routes, routes};
@@ -10,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use infrastructure::pty::{self, Size};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::process::Child;
@@ -26,26 +26,18 @@ const FRAME: usize = 64 * 1024;
 const REPLAY: usize = 256 * 1024;
 const BACKLOG: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Serialize)]
-pub(crate) struct Size {
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-}
-
-impl Size {
-    fn parse(data: &Value) -> Result<Self> {
-        let dimension = |key: &str| {
-            data[key]
-                .as_u64()
-                .filter(|n| (1..=1000).contains(n))
-                .map(|n| n as u16)
-                .ok_or_else(|| Error::invalid(format!("{key} must be between 1 and 1000")))
-        };
-        Ok(Self {
-            cols: dimension("cols")?,
-            rows: dimension("rows")?,
-        })
-    }
+fn read_size(data: &Value) -> Result<Size> {
+    let dimension = |key: &str| {
+        data[key]
+            .as_u64()
+            .filter(|n| (1..=1000).contains(n))
+            .map(|n| n as u16)
+            .ok_or_else(|| Error::invalid(format!("{key} must be between 1 and 1000")))
+    };
+    Ok(Size {
+        cols: dimension("cols")?,
+        rows: dimension("rows")?,
+    })
 }
 
 #[derive(Clone, Serialize)]

@@ -1,24 +1,29 @@
-use infrastructure::process;
+//! The Agent Client Protocol: starting an engine and talking to it.
+
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-use crate::node::Config;
+use domain::engines::SessionMetaPolicy;
+pub use domain::engines::{Engine, Install, presets};
 
-const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
+pub use super::redact::redact_secrets;
+use super::{install, models::Models};
+use crate::process;
+use crate::security::token_hash;
+
 const STDERR_CAP: usize = 8 * 1024;
 
 #[derive(Debug)]
-pub(crate) struct AuthRequired(pub String);
+pub struct AuthRequired(pub String);
 
 /// API key credentials for the target engine: an env var set on the engine process (and so
 /// inherited by every command the agent runs) or an ACP `authenticate` request, which stays
@@ -59,277 +64,45 @@ pub enum IncomingReply {
     Error { code: i32, message: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionMetaPolicy {
-    None,
-    ClaudePermissions {
-        read_only_deny: &'static [&'static str],
-        read_write_ask: &'static [&'static str],
-    },
-}
-
-impl SessionMetaPolicy {
-    pub fn build(&self, read_only: bool) -> Option<Value> {
-        match self {
-            Self::None => None,
-            Self::ClaudePermissions {
-                read_only_deny,
-                read_write_ask,
-            } => {
-                let permissions = if read_only {
-                    json!({"deny": read_only_deny})
-                } else {
-                    json!({"ask": read_write_ask})
-                };
-                Some(json!({
-                    "claudeCode": {
-                        "options": {
-                            "allowDangerouslySkipPermissions": false,
-                            "settings": {"permissions": permissions}
-                        }
+/// How a session is told what it may do, for an engine that takes this in `_meta`.
+pub fn session_meta(engine: &Engine, read_only: bool) -> Option<Value> {
+    match engine.registry_entry()?.session_meta {
+        SessionMetaPolicy::None => None,
+        SessionMetaPolicy::ClaudePermissions {
+            read_only_deny,
+            read_write_ask,
+        } => {
+            let permissions = if read_only {
+                json!({"deny": read_only_deny})
+            } else {
+                json!({"ask": read_write_ask})
+            };
+            Some(json!({
+                "claudeCode": {
+                    "options": {
+                        "allowDangerouslySkipPermissions": false,
+                        "settings": {"permissions": permissions}
                     }
-                }))
-            }
+                }
+            }))
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Install {
-    Npm {
-        packages: &'static [&'static str],
-        node_min: (u32, u32),
-    },
-    Tarball {
-        base: &'static str,
-        version: &'static str,
-    },
+/// Names an engine together with its command, so that a changed command is tested again.
+pub fn probe_key(engine: &Engine) -> String {
+    token_hash(&json!([engine.key, engine.command, engine.args]).to_string())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RegistryEntry {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub command: &'static str,
-    pub args: &'static [&'static str],
-    pub read_only_enforced: bool,
-    pub install_hint: &'static str,
-    pub install: Install,
-    pub env: &'static [(&'static str, &'static str)],
-    pub read_only_env: &'static [(&'static str, &'static str)],
-    pub session_meta: SessionMetaPolicy,
-}
-
-impl RegistryEntry {
-    pub fn to_engine(self) -> Engine {
-        Engine {
-            key: self.key.into(),
-            name: self.name.into(),
-            command: self.command.into(),
-            args: self.args.iter().map(|a| (*a).into()).collect(),
-            read_only: None,
-            custom: false,
-        }
-    }
-}
-
-pub const REGISTRY: &[RegistryEntry] = &[
-    RegistryEntry {
-        key: "claude",
-        name: "Claude Code",
-        command: "claude-agent-acp",
-        args: &[],
-        read_only_enforced: true,
-        install_hint: "npm i -g @agentclientprotocol/claude-agent-acp",
-        install: Install::Npm {
-            packages: &[
-                "@agentclientprotocol/claude-agent-acp@0.117.1",
-                "@anthropic-ai/claude-code@2.1.341",
-            ],
-            node_min: (22, 0),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::ClaudePermissions {
-            read_only_deny: &["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"],
-            read_write_ask: &["Bash", "PowerShell"],
-        },
-    },
-    RegistryEntry {
-        key: "codex",
-        name: "Codex",
-        command: "codex-acp",
-        args: &[],
-        read_only_enforced: true,
-        install_hint: "npm i -g @agentclientprotocol/codex-acp",
-        install: Install::Npm {
-            packages: &[
-                "@agentclientprotocol/codex-acp@2.14.0",
-                "@openai/codex@0.176.1",
-            ],
-            node_min: (16, 0),
-        },
-        env: &[],
-        read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "antigravity",
-        name: "Antigravity",
-        command: "agy",
-        args: &["acp", "--process-per-session"],
-        read_only_enforced: false,
-        install_hint: "install the Antigravity CLI (agy)",
-        install: Install::Tarball {
-            base: "https://storage.googleapis.com/antigravity-public/antigravity-cli",
-            version: "1.5.30",
-        },
-        env: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "pi",
-        name: "Pi",
-        command: "pi-acp",
-        args: &[],
-        read_only_enforced: false,
-        install_hint: "npm i -g pi-acp",
-        install: Install::Npm {
-            packages: &["pi-acp@0.0.36", "@mariozechner/pi-coding-agent@0.73.1"],
-            node_min: (20, 0),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "gemini",
-        name: "Gemini CLI",
-        command: "gemini",
-        args: &["--acp"],
-        read_only_enforced: false,
-        install_hint: "npm i -g @google/gemini-cli@0.73.0",
-        install: Install::Npm {
-            packages: &["@google/gemini-cli@0.73.0"],
-            node_min: (20, 0),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "kimi",
-        name: "Kimi Code",
-        command: "kimi",
-        args: &["acp"],
-        read_only_enforced: false,
-        install_hint: "npm i -g @moonshot-ai/kimi-code@2.10.0",
-        install: Install::Npm {
-            packages: &["@moonshot-ai/kimi-code@2.10.0"],
-            node_min: (24, 15),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "copilot",
-        name: "GitHub Copilot",
-        command: "copilot",
-        args: &["--acp", "--stdio"],
-        read_only_enforced: false,
-        install_hint: "npm i -g @github/copilot@1.0.125",
-        install: Install::Npm {
-            packages: &["@github/copilot@1.0.125"],
-            node_min: (20, 0),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-    RegistryEntry {
-        key: "opencode",
-        name: "OpenCode",
-        command: "opencode",
-        args: &["acp"],
-        read_only_enforced: false,
-        install_hint: "npm i -g @opencode/cli@2.4.3",
-        install: Install::Npm {
-            packages: &["@opencode/cli@2.4.3"],
-            node_min: (20, 0),
-        },
-        env: &[],
-        read_only_env: &[],
-        session_meta: SessionMetaPolicy::None,
-    },
-];
-
-pub fn registry_entry(key: &str) -> Option<&'static RegistryEntry> {
-    REGISTRY.iter().find(|entry| entry.key == key)
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Engine {
-    pub key: String,
-    pub name: String,
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub read_only: Option<bool>,
-    #[serde(skip)]
-    pub custom: bool,
-}
-
-impl Engine {
-    pub fn id(&self) -> String {
-        format!("eng_{}", self.key)
-    }
-    pub fn registry_entry(&self) -> Option<&'static RegistryEntry> {
-        registry_entry(&self.key)
-    }
-    pub fn read_only(&self) -> bool {
-        self.read_only
-            .unwrap_or_else(|| self.registry_entry().is_some_and(|e| e.read_only_enforced))
-    }
-    pub fn install_hint(&self) -> &'static str {
-        self.registry_entry()
-            .map_or(DEFAULT_INSTALL_HINT, |e| e.install_hint)
-    }
-    pub fn env(&self) -> &'static [(&'static str, &'static str)] {
-        self.registry_entry().map_or(&[], |e| e.env)
-    }
-    pub fn read_only_env(&self) -> &'static [(&'static str, &'static str)] {
-        self.registry_entry().map_or(&[], |e| e.read_only_env)
-    }
-    pub fn session_meta(&self, read_only: bool) -> Option<Value> {
-        self.registry_entry()
-            .and_then(|e| e.session_meta.build(read_only))
-    }
-    pub fn probe_key(&self) -> String {
-        crate::security::hash(&json!([self.key, self.command, self.args]).to_string())
-    }
-}
-
-pub fn presets() -> Vec<Engine> {
-    REGISTRY
-        .iter()
-        .copied()
-        .map(RegistryEntry::to_engine)
-        .collect()
-}
-
-pub fn engines(config: &Config, custom: Option<&Path>) -> Result<Vec<Engine>> {
+/// The engines of the registry, where they were found on this machine, and custom ones from a file.
+pub fn engines(detected: &[(String, PathBuf)], custom: Option<&Path>) -> Result<Vec<Engine>> {
     let mut engines = presets();
     for engine in &mut engines {
-        if let Some(detected) = config
-            .detected
+        if let Some((_, path)) = detected
             .iter()
-            .find(|found| found.command == engine.command)
+            .find(|(command, _)| *command == engine.command)
         {
-            engine.command = detected.path.to_string_lossy().into_owned();
+            engine.command = path.to_string_lossy().into_owned();
         }
     }
     if let Some(custom) = custom {
@@ -369,7 +142,7 @@ pub struct Peer {
     stderr: Arc<Mutex<VecDeque<u8>>>,
     next_id: u64,
     pub native_id: String,
-    pub models: crate::model::Models,
+    pub models: Models,
     pub available_commands: Vec<String>,
     supports_skill_dirs: bool,
 }
@@ -410,17 +183,17 @@ impl Peer {
         read_only: bool,
         auth: Option<&EngineAuth>,
     ) -> Result<Self> {
-        let program = crate::install::resolve(&engine.command)
-            .unwrap_or_else(|| engine.command.clone().into());
+        let program =
+            install::resolve(&engine.command).unwrap_or_else(|| engine.command.clone().into());
         let mut cmd = process::command(program);
         cmd.args(&engine.args)
-            .env("PATH", crate::install::spawn_path())
+            .env("PATH", install::spawn_path())
             .envs(engine.env().iter().copied())
             .current_dir(cwd)
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
-        crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
+        process::scrub(&mut cmd, &process::gh_disabled());
         if read_only {
             for (k, v) in engine.read_only_env() {
                 cmd.env(k, v);
@@ -703,7 +476,7 @@ impl Peer {
         if self.supports_skill_dirs && !additional_dirs.is_empty() {
             input["additionalDirectories"] = json!(additional_dirs);
         }
-        if let Some(meta) = engine.session_meta(read_only) {
+        if let Some(meta) = session_meta(engine, read_only) {
             input["_meta"] = meta;
         }
         if let Some(id) = resume {
@@ -747,192 +520,7 @@ fn push_ring(ring: &mut VecDeque<u8>, data: &[u8], cap: usize) {
     ring.extend(data);
 }
 
-fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=' | b'~')
-}
-
-fn is_env_value_byte(b: u8) -> bool {
-    !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}')
-}
-
-pub(crate) fn redact_secrets(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest = &input[i..];
-        let at_word_start =
-            i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-
-        if at_word_start && rest.len() > 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
-            let mut j = i + 7;
-            while j < bytes.len() && bytes[j] == b' ' {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len() && is_token_byte(bytes[j]) {
-                j += 1;
-            }
-            if j > start {
-                out.push_str(&input[i..start]);
-                out.push_str("[REDACTED]");
-                i = j;
-                continue;
-            }
-        }
-
-        if rest.starts_with("://") {
-            let mut j = i + 3;
-            while j < bytes.len()
-                && !bytes[j].is_ascii_whitespace()
-                && !matches!(
-                    bytes[j],
-                    b'/' | b'?' | b'#' | b'"' | b'\'' | b'@' | b'<' | b'>'
-                )
-            {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'@' && bytes[i + 3..j].contains(&b':') {
-                out.push_str("://[redacted]@");
-                i = j + 1;
-                continue;
-            }
-        }
-
-        let at_flag_start = i == 0
-            || !(bytes[i - 1].is_ascii_alphanumeric()
-                || bytes[i - 1] == b'_'
-                || bytes[i - 1] == b'-');
-        if at_flag_start
-            && let Some(flag) = ["--api-key", "--token"].iter().find(|f| {
-                rest.len() > f.len() && bytes[i..i + f.len()].eq_ignore_ascii_case(f.as_bytes())
-            })
-        {
-            let k = i + flag.len();
-            if bytes[k] == b'=' || bytes[k] == b' ' || bytes[k] == b'\t' {
-                let mut v = k + 1;
-                if bytes[k] != b'=' {
-                    while v < bytes.len() && (bytes[v] == b' ' || bytes[v] == b'\t') {
-                        v += 1;
-                    }
-                }
-                let sep_end = v;
-                let quote = if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
-                    let q = bytes[v];
-                    v += 1;
-                    Some(q)
-                } else {
-                    None
-                };
-                let val_start = v;
-                if let Some(q) = quote {
-                    while v < bytes.len() && bytes[v] != q && bytes[v] != b'\n' {
-                        v += 1;
-                    }
-                    if v < bytes.len() && bytes[v] == q {
-                        v += 1;
-                    }
-                } else if !input[v..].starts_with("--") {
-                    while v < bytes.len() && is_env_value_byte(bytes[v]) {
-                        v += 1;
-                    }
-                }
-                if v > val_start {
-                    out.push_str(&input[i..sep_end]);
-                    out.push_str("[REDACTED]");
-                    i = v;
-                    continue;
-                }
-            }
-        }
-
-        if at_word_start
-            && rest.len() >= 20
-            && rest.starts_with("AKIA")
-            && bytes[i + 4..i + 20]
-                .iter()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            && (i + 20 == bytes.len()
-                || !(bytes[i + 20].is_ascii_alphanumeric() || bytes[i + 20] == b'_'))
-        {
-            out.push_str("[REDACTED]");
-            i += 20;
-            continue;
-        }
-
-        if at_word_start
-            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-", "AIza"]
-                .iter()
-                .find(|p| rest.starts_with(**p))
-        {
-            let mut j = i + prefix.len();
-            while j < bytes.len() && is_token_byte(bytes[j]) {
-                j += 1;
-            }
-            if j > i + prefix.len() {
-                out.push_str("[REDACTED]");
-                i = j;
-                continue;
-            }
-        }
-
-        if at_word_start && (bytes[i].is_ascii_uppercase() || bytes[i] == b'_') {
-            let mut k = i;
-            while k < bytes.len()
-                && (bytes[k].is_ascii_uppercase() || bytes[k].is_ascii_digit() || bytes[k] == b'_')
-            {
-                k += 1;
-            }
-            let key = &input[i..k];
-            if k < bytes.len()
-                && bytes[k] == b'='
-                && (key.ends_with("_API_KEY")
-                    || key.ends_with("_TOKEN")
-                    || key.ends_with("_SECRET")
-                    || key.ends_with("_PASSWORD")
-                    || key == "API_KEY"
-                    || key == "TOKEN"
-                    || key == "SECRET"
-                    || key == "PASSWORD")
-            {
-                let mut v = k + 1;
-                let quote = if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
-                    let q = bytes[v];
-                    v += 1;
-                    Some(q)
-                } else {
-                    None
-                };
-                let val_start = v;
-                if let Some(q) = quote {
-                    while v < bytes.len() && bytes[v] != q && bytes[v] != b'\n' {
-                        v += 1;
-                    }
-                    if v < bytes.len() && bytes[v] == q {
-                        v += 1;
-                    }
-                } else {
-                    while v < bytes.len() && is_env_value_byte(bytes[v]) {
-                        v += 1;
-                    }
-                }
-                if v > val_start {
-                    out.push_str(&input[i..=k]);
-                    out.push_str("[REDACTED]");
-                    i = v;
-                    continue;
-                }
-            }
-        }
-
-        let ch = rest.chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-pub(crate) async fn setup(frame: Value) -> Result<IncomingReply> {
+pub async fn setup(frame: Value) -> Result<IncomingReply> {
     Ok(if frame["method"] == "session/request_permission" {
         IncomingReply::Result(reject(&frame["params"]))
     } else {
@@ -960,16 +548,59 @@ pub fn outcome(option: Option<&str>) -> Value {
     }
 }
 
+/// Starts an engine, opens an empty session, and returns it with its capabilities and timings.
+pub async fn probe(
+    engine: &Engine,
+    path: &Path,
+    skill_dirs: &[PathBuf],
+) -> Result<(Peer, Value, Value)> {
+    probe_with_auth(engine, path, skill_dirs, None).await
+}
+
+pub async fn probe_with_auth(
+    engine: &Engine,
+    path: &Path,
+    skill_dirs: &[PathBuf],
+    auth: Option<&EngineAuth>,
+) -> Result<(Peer, Value, Value)> {
+    let at = Instant::now();
+    let mut peer = Peer::spawn_with_auth(engine, path, false, auth)?;
+    let spawn = at.elapsed().as_millis();
+    let at = Instant::now();
+    let caps = peer.initialize(path, false).await?;
+    peer.authenticate(auth).await?;
+    let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
+    let dirs = if peer.supports_additional_directories() {
+        skill_dirs
+    } else {
+        &[]
+    };
+    peer.session(engine, path, false, json!([]), dirs, None)
+        .await?;
+    Ok((peer, caps, timings))
+}
+
 #[cfg(test)]
 mod tests {
+    use domain::engines::{REGISTRY, registry_entry};
+
     use super::*;
+
+    /// Runs a test body where background tasks may start.
+    async fn in_app<F: Future<Output = ()>>(body: impl FnOnce() -> F) {
+        let app = laravel::prelude::Application::configure()
+            .try_create()
+            .unwrap();
+        app.boot().await.unwrap();
+        app.scope(async || body().await).await;
+    }
 
     #[test]
     fn claude_session_meta_and_codex_env_match_legacy_behavior() {
         let claude = registry_entry("claude").expect("claude entry");
         assert!(claude.read_only_env.is_empty());
         assert_eq!(
-            claude.session_meta.build(true),
+            session_meta(&claude.to_engine(), true),
             Some(json!({
                 "claudeCode": {
                     "options": {
@@ -984,7 +615,7 @@ mod tests {
             }))
         );
         assert_eq!(
-            claude.session_meta.build(false),
+            session_meta(&claude.to_engine(), false),
             Some(json!({
                 "claudeCode": {
                     "options": {
@@ -1039,10 +670,13 @@ mod tests {
             custom: true,
         };
         assert!(!custom.read_only());
-        assert_eq!(custom.install_hint(), DEFAULT_INSTALL_HINT);
+        assert_eq!(
+            custom.install_hint(),
+            "check the executable configured on the daemon host"
+        );
         assert!(custom.read_only_env().is_empty());
-        assert_eq!(custom.session_meta(true), None);
-        assert_eq!(custom.session_meta(false), None);
+        assert_eq!(session_meta(&custom, true), None);
+        assert_eq!(session_meta(&custom, false), None);
 
         let bad_json = r#"[{"key":"x","name":"X","command":"/bin/true","unknown_field":1}]"#;
         let parsed: Result<Vec<Engine>, _> = serde_json::from_str(bad_json);
@@ -1138,7 +772,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn peer_stderr_ring_buffer_caps_at_8kib_and_redacts_secrets() {
-        crate::store::in_app(async || {
+        in_app(async || {
             let tmp = tempfile::tempdir().unwrap();
             // Write > 10 KiB to stderr: a marker prefix, 9 KiB of padding, and secret-bearing tail.
             let script = "printf 'OLDEST_MARKER ' >&2; \
@@ -1179,7 +813,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn peer_call_inactivity_timeout_fires_and_resets_on_frames() {
-        crate::store::in_app(async || {
+        in_app(async || {
             let tmp = tempfile::tempdir().unwrap();
 
             // 1. Silent peer triggers inactivity timeout promptly.
@@ -1234,7 +868,7 @@ printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
     #[cfg(unix)]
     #[tokio::test]
     async fn peer_call_pauses_idle_timeout_during_active_tool_call() {
-        crate::store::in_app(async || {
+        in_app(async || {
             let tmp = tempfile::tempdir().unwrap();
 
             // 1. Silent period during an active tool_call longer than idle_timeout succeeds.
@@ -1281,64 +915,6 @@ sleep 5
                 started.elapsed() < Duration::from_secs(2),
                 "inactivity timeout took too long: {:?}",
                 started.elapsed()
-            );
-        })
-        .await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn peer_sends_real_jsonrpc_error_for_denied_fs_requests() {
-        crate::store::in_app(async || {
-            let tmp = tempfile::tempdir().unwrap();
-            let script = r#"read req
-printf '{"jsonrpc":"2.0","id":"fs1","method":"fs/read_text_file","params":{"path":"/etc/passwd"}}\n'
-read reply1
-printf '{"jsonrpc":"2.0","id":"fs2","method":"fs/write_text_file","params":{"path":"out.txt","content":"hi"}}\n'
-read reply2
-printf '{"jsonrpc":"2.0","id":"1","result":{"r1":%s,"r2":%s}}\n' "$reply1" "$reply2"
-"#;
-            let mut peer = Peer::spawn(&sh_engine(script), tmp.path(), true).unwrap();
-            let cwd = tmp.path().to_path_buf();
-            let res = peer
-                .call("session/prompt", json!({}), move |frame| {
-                    let cwd = cwd.clone();
-                    async move {
-                        let method = frame["method"].as_str().unwrap_or("");
-                        if matches!(method, "fs/read_text_file" | "fs/write_text_file") {
-                            return Ok(
-                                match crate::turn::file_request(&cwd, method, &frame["params"], true)
-                                    .await
-                                {
-                                    Ok(v) => IncomingReply::Result(v),
-                                    Err(e) => IncomingReply::Error {
-                                        code: -32000,
-                                        message: e.to_string(),
-                                    },
-                                },
-                            );
-                        }
-                        Ok(IncomingReply::None)
-                    }
-                })
-                .await
-                .unwrap();
-
-            assert_eq!(res["r1"]["error"]["code"], -32000, "r1: {res}");
-            assert!(
-                res["r1"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("path outside workspace"),
-                "r1: {res}"
-            );
-            assert_eq!(res["r2"]["error"]["code"], -32000, "r2: {res}");
-            assert!(
-                res["r2"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("write not allowed"),
-                "r2: {res}"
             );
         })
         .await;

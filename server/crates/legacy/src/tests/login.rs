@@ -440,13 +440,13 @@ async fn managed_install_dir_is_found_for_status() {
         custom: false,
     };
     assert_eq!(
-        crate::usage::resolve_binary(&engine, "codex"),
+        crate::install::resolve_binary(&engine, "codex"),
         bin.join("codex").into_os_string()
     );
-    let recipe = crate::login::recipe("codex").unwrap();
+    let recipe = domain::engines::recipe("codex").unwrap();
     assert_eq!(
-        crate::login::status(&engine, &recipe).await,
-        crate::login::Status::In(None)
+        infrastructure::engines::sign_in::status(&engine, &recipe).await,
+        infrastructure::engines::sign_in::Status::In(None)
     );
     fs::remove_dir_all(engines.join("codex-key")).ok();
 }

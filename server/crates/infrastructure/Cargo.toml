@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow = "1"
 application = { path = "../application" }
 domain = { path = "../domain" }
 chrono = { workspace = true }
@@ -21,6 +22,12 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-
 tempfile = { workspace = true }
 tokio = { workspace = true }
 ulid = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[dev-dependencies]
+axum = { workspace = true }
 
 [lints]
 workspace = true

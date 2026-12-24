@@ -226,7 +226,7 @@ async fn ask_mode_ignores_remembered_rules_and_cannot_remember() {
             agent_id,
             chat.space(),
             chat.data["source_id"],
-            weak.probe_key(),
+            acp::probe_key(&weak),
             raw_input
         ])
         .to_string(),

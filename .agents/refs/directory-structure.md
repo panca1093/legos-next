@@ -22,9 +22,9 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Folder | Holds |
 |---|---|
 | `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
-| `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`), settings, budgets and metrics (`ops.rs`), devices and pairing (`security.rs`), the identity of agents (`agents.rs`) |
+| `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`), settings, budgets and metrics (`ops.rs`), devices and pairing (`security.rs`), the identity of agents (`agents.rs`), the table of engines (`engines.rs`) |
 | `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/`, `ops/`, `security/`, `agents/` |
-| `crates/infrastructure/` | SQLite (`db`, `events`), and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model; `ops/`: settings, budgets, metrics, the activity log; `security/`: devices, tickets; `agents/`: identity files |
+| `crates/infrastructure/` | SQLite (`db`, `events`), and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model; `ops/`: settings, budgets, metrics, the activity log; `security/`: devices, tickets; `agents/`: identity files; `engines/`: installing, starting and signing in; `exec.rs`, `pty.rs`: short programs and terminals |
 | `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`), settings, metrics and activity (`ops.rs`), devices and pairing (`security.rs`), identity files (`agents.rs`) |
 | `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
 | `database/migrations/` | SQLite schema |
@@ -40,7 +40,7 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | The node itself, agents, spaces, sessions | `http/` |
 | Devices and identity files, where they meet old code | `security.rs`, `agents.rs` |
 | Chat and agent turns | `chat.rs`, `turn.rs`, `runs.rs`, `permission.rs`, `access.rs` |
-| Engines | `acp.rs`, `install.rs`, `login.rs`, `model.rs`, `usage.rs` |
+| Engines: sign-in, usage, preparing, model choice | `login.rs`, `usage.rs`, `engines.rs`, `model.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
 | Memory, where it meets old code | `memory.rs` |

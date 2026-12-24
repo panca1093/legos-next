@@ -15,7 +15,8 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: `ops` moved · Sp
 - [x] Phase 4, area 1: `ops`
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
-- [ ] Phase 4, areas 4 to 8
+- [ ] Phase 4, area 4: `engines`. The programs around an engine have moved. Left in `legacy`: the use cases and routes of sign-in (`login.rs`), usage (`usage.rs`), preparing (`engines.rs`) and the engine routes in `http/workspace.rs`
+- [ ] Phase 4, areas 5 to 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -205,6 +206,13 @@ What a client can see:
 - Moved: the identity files `SOUL.md` and `AGENTS.md`, what the database remembers of them, proposals to change them, and the clean-up after a deletion. Creating, changing, archiving and deleting agents is in `http/workspace.rs` and moves with `spaces`, because every step also changes the spaces.
 - A refused change can carry the file as it is now. `Refusal` holds it, because an ordinary error has only a kind and a text.
 - Four tests were written first, on the old code. Before, only a journey covered these routes.
+
+### Phase 4: engines, part 1
+
+- Most of this area is not rules but programs: starting an engine and talking to it, installing it, the keychain, reading what it prints. These files moved whole, with `git mv`, so the code did not grow.
+- The table of engines, with how each one signs in, is in `domain/src/engines.rs`. Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`.
+- `scripts/check-layers.mjs` names the new places of the two files that may hand on tokens. The rule is the same.
+- 372 tests before and after; each moved with its code.
 
 ### What the owner asked to compare
 

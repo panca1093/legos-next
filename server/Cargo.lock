@@ -1782,10 +1782,13 @@ dependencies = [
 name = "infrastructure"
 version = "0.5.3"
 dependencies = [
+ "anyhow",
  "application",
+ "axum",
  "chrono",
  "domain",
  "getrandom 0.4.3",
+ "keyring",
  "laravel-rust",
  "libc",
  "libsqlite3-sys",

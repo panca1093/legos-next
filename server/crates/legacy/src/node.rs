@@ -30,6 +30,16 @@ pub struct Config {
     pub detected: Vec<Detected>,
 }
 
+impl Config {
+    /// The commands that were found at the last start, and where.
+    pub fn detected_paths(&self) -> Vec<(String, PathBuf)> {
+        self.detected
+            .iter()
+            .map(|found| (found.command.clone(), found.path.clone()))
+            .collect()
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Terminal {
     pub enabled: bool,
@@ -342,24 +352,10 @@ pub fn cors(config: Config, ip: IpAddr) -> tower_http::cors::CorsLayer {
         .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")])
 }
 
-pub fn executable(command: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let usable = |path: &Path| {
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if command.is_absolute() {
-        return usable(command).then(|| command.to_path_buf());
-    }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|p| p.join(command))
-        .find(|p| p.is_absolute() && usable(p))
-}
-
 async fn detect() -> Vec<Detected> {
     let mut found = Vec::new();
     for engine in acp::presets() {
-        let Some(path) = executable(Path::new(&engine.command)) else {
+        let Some(path) = crate::exec::executable(Path::new(&engine.command)) else {
             println!(
                 "engine {} missing ({})",
                 engine.command,
@@ -637,7 +633,7 @@ async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String
 }
 
 async fn check_gh_auth(cwd: PathBuf) -> DoctorCheck {
-    if executable(Path::new("gh")).is_none() {
+    if crate::exec::executable(Path::new("gh")).is_none() {
         return DoctorCheck {
             id: "gh_auth".into(),
             status: "fail",
@@ -770,7 +766,7 @@ pub async fn diagnose(
         } else {
             let probe: Option<String> =
                 sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-                    .bind(engine.probe_key())
+                    .bind(acp::probe_key(engine))
                     .fetch_optional(&mut *db)
                     .await?;
             let parsed = probe

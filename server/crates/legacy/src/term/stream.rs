@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::{BACKLOG, End, FRAME, REPLAY, Session, Size};
+use super::{BACKLOG, End, FRAME, REPLAY, Session, read_size};
 use crate::{Daemon, http::Result, hub, security};
 
 pub(super) async fn upgrade(
@@ -151,7 +151,7 @@ async fn serve(
                 }
                 Some(Ok(Message::Text(data))) => {
                     if let Ok(data) = serde_json::from_str::<Value>(&data)
-                        && data["op"] == "resize" && let Ok(size) = Size::parse(&data)
+                        && data["op"] == "resize" && let Ok(size) = read_size(&data)
                     {
                         let _ = session.resize(size);
                     }

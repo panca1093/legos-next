@@ -1,6 +1,7 @@
 //! Data and rules. Only the standard library.
 
 pub mod agents;
+pub mod engines;
 mod error;
 pub mod memory;
 pub mod ops;

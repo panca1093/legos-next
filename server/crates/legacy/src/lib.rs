@@ -1,22 +1,21 @@
 mod a2a;
 mod access;
-mod acp;
 mod agents;
-mod apikey;
 mod attachments;
 mod chat;
 mod composio;
 mod connectors;
 mod draft;
+mod engines;
+use infrastructure::engines::{acp, install, keys as apikey};
+use infrastructure::exec;
 use infrastructure::memory::embed;
-mod exec;
 mod external_history;
 mod goal;
 mod harness;
 mod home;
 mod http;
 mod hub;
-mod install;
 mod login;
 mod mcp;
 mod mcp_gateway;
@@ -191,7 +190,7 @@ pub async fn run() -> anyhow::Result<()> {
         node::init(&config).await?;
     }
     node::health_dir(&config)?;
-    let engines = acp::engines(&config, args.engines.as_deref())?;
+    let engines = acp::engines(&config.detected_paths(), args.engines.as_deref())?;
     let db_path = config.data.clone();
     let boot_config = config.clone();
     let app_config = config.clone();

@@ -13,7 +13,7 @@ use crate::{
     Daemon, acp,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, workspace},
-    hub, mcp, node, ops, permission, runs,
+    hub, mcp, ops, permission, runs,
     store::{self, field},
 };
 
@@ -282,12 +282,12 @@ async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> 
     if let Some(id) = model["id"].as_str()
         && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
     {
-        crate::model::select(peer, id).await?;
+        infrastructure::engines::models::select(peer, id).await?;
     }
     if let Some(effort) = model["effort_id"].as_str()
         && peer.models.efforts.iter().any(|v| v["id"] == effort)
     {
-        crate::model::select_effort(peer, effort).await?;
+        infrastructure::engines::models::select_effort(peer, effort).await?;
     }
     Ok(())
 }
@@ -334,7 +334,7 @@ pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
     if read_only && !engine.read_only() {
         return Err(read_only_unsupported());
     }
-    if node::executable(Path::new(&engine.command)).is_none() {
+    if crate::exec::executable(Path::new(&engine.command)).is_none() {
         return Err(Error::engine("Engine executable is missing"));
     }
     Ok(())
@@ -680,7 +680,7 @@ async fn acquire(
         anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
     }
     let engine = &reservation.engine;
-    let engine_key = engine.probe_key();
+    let engine_key = acp::probe_key(engine);
     let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat, engine).await?;
     let fs_read_only = read_only || chat.read_only();
@@ -857,10 +857,10 @@ pub async fn configure_model(
         .await
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
-        crate::model::select(&mut live.peer, wanted).await?;
+        infrastructure::engines::models::select(&mut live.peer, wanted).await?;
     }
     if let Some(effort) = effort {
-        crate::model::select_effort(&mut live.peer, effort).await?;
+        infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
     }
     let models = live.peer.models.response();
     keep_peer(&daemon, reservation, live);
@@ -1223,7 +1223,7 @@ async fn run_turn(
     store::save(&mut tx, &record).await?;
     if let (Some(amount), Some(native_id)) = (stats.cumulative_cost, stats.native_id) {
         sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
-            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(reservation.engine.probe_key()).bind(native_id)
+            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(acp::probe_key(&reservation.engine)).bind(native_id)
             .execute(&mut *tx).await?;
     }
     run_event(&mut tx, chat, &record).await?;
