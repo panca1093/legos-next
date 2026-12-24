@@ -47,6 +47,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | `access` is missing from the session in the API contract | yes |
 | Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
+| The journey `g11-ui` failed once on 2026-12-24 in a full run, waiting for the alert of a failed save of `SOUL.md`, and passed twice alone | yes |
 | The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
