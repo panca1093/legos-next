@@ -33,6 +33,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The local path of a repo check is in the query of `/node/doctor`, so it appears in the access log | no |
 | The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
+| Two tests in `server/crates/legacy/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
 | A repo whose `origin` names a user (`ssh://git@host/…`, `https://name@host/…`) cannot deliver: attaching stores the address without the user, so delivery says `remote_changed`; a clone also writes the shortened address into the repo, so ssh signs in with the wrong name. `git@host:path` works | yes |
 
 ## Sessions and chat
