@@ -109,7 +109,7 @@ async fn finish(
     publishing: bool,
     req: Request,
 ) -> Result<Response> {
-    let (device, _) = auth(req.headers()).await?;
+    let device = ::api::security::device(&req)?.id;
     let key = req
         .headers()
         .get("idempotency-key")
