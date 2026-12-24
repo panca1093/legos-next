@@ -498,114 +498,117 @@ try {
   pass('Studio Hire agent saves the selected runtime');
 
   // Section 5: macOS Desktop API key sign-in (Claude Code & Antigravity supported; Codex account-only).
-  writeFileSync(join(bin, 'claude.state'), 'out');
-  writeFileSync(join(bin, 'codex.state'), 'out');
-  writeFileSync(join(bin, 'agy.ok'), '');
-  try { unlinkSync(join(bin, 'agy.approve')); } catch { /* already absent */ }
-  const desktopApi = await browser.newPage();
-  // A real Tauri webview sends Origin tauri://localhost on its own; Chromium here cannot, so the daemon call is replayed with it.
-  await desktopApi.route('**/api/v1/engines/*/login/api-key', async (route) => {
-    const request = route.request();
-    const cors = { 'access-control-allow-origin': request.headers().origin, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'POST, DELETE' };
-    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const res = await fetch(request.url(), { method: request.method(), headers: { origin: 'tauri://localhost', authorization: request.headers().authorization, ...(request.postData() ? { 'content-type': 'application/json' } : {}) }, body: request.postData() ?? undefined });
-    return route.fulfill({ status: res.status, headers: { ...cors, 'content-type': res.headers.get('content-type') ?? 'application/json' }, body: Buffer.from(await res.arrayBuffer()) });
-  });
-  await desktopApi.addInitScript(({ origin, tok, devId }) => {
-    window.isTauri = true;
-    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
-    const pairing = JSON.stringify({ activeId: 'local', nodes: [{ id: 'local', name: 'Local', kind: 'local', origin, token: tok, deviceId: devId }] });
-    window.__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
-      transformCallback: () => 1,
-      invoke: async (cmd, args) => {
-        if (cmd === 'load_pairing') return pairing;
-        if (cmd === 'save_pairing' || cmd === 'clear_pairing') return null;
-        return null;
-      },
-    };
-  }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
-  await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
-  await desktopApi.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await desktopApi.getByRole('button', { name: 'Open organization' }).click();
-  await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
-  const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });
-  const deskSetup = (name) => deskHire.getByLabel(`${name} setup`);
+  if (process.platform !== 'darwin') console.log('SKIP desktop API keys: they are kept in the macOS Keychain');
+  else {
+    writeFileSync(join(bin, 'claude.state'), 'out');
+    writeFileSync(join(bin, 'codex.state'), 'out');
+    writeFileSync(join(bin, 'agy.ok'), '');
+    try { unlinkSync(join(bin, 'agy.approve')); } catch { /* already absent */ }
+    const desktopApi = await browser.newPage();
+    // A real Tauri webview sends Origin tauri://localhost on its own; Chromium here cannot, so the daemon call is replayed with it.
+    await desktopApi.route('**/api/v1/engines/*/login/api-key', async (route) => {
+      const request = route.request();
+      const cors = { 'access-control-allow-origin': request.headers().origin, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'POST, DELETE' };
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const res = await fetch(request.url(), { method: request.method(), headers: { origin: 'tauri://localhost', authorization: request.headers().authorization, ...(request.postData() ? { 'content-type': 'application/json' } : {}) }, body: request.postData() ?? undefined });
+      return route.fulfill({ status: res.status, headers: { ...cors, 'content-type': res.headers.get('content-type') ?? 'application/json' }, body: Buffer.from(await res.arrayBuffer()) });
+    });
+    await desktopApi.addInitScript(({ origin, tok, devId }) => {
+      window.isTauri = true;
+      Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+      const pairing = JSON.stringify({ activeId: 'local', nodes: [{ id: 'local', name: 'Local', kind: 'local', origin, token: tok, deviceId: devId }] });
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+        transformCallback: () => 1,
+        invoke: async (cmd, args) => {
+          if (cmd === 'load_pairing') return pairing;
+          if (cmd === 'save_pairing' || cmd === 'clear_pairing') return null;
+          return null;
+        },
+      };
+    }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
+    await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
+    await desktopApi.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    await desktopApi.getByRole('button', { name: 'Open organization' }).click();
+    await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
+    const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });
+    const deskSetup = (name) => deskHire.getByLabel(`${name} setup`);
 
-  // Codex does NOT offer API key option (per D33).
-  await deskHire.getByRole('button', { name: /^Codex/ }).click();
-  await deskSetup('Codex').getByRole('button', { name: 'Sign in' }).waitFor();
-  assert.equal(await deskSetup('Codex').getByRole('button', { name: 'Use API key' }).count(), 0);
-  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+    // Codex does NOT offer API key option (per D33).
+    await deskHire.getByRole('button', { name: /^Codex/ }).click();
+    await deskSetup('Codex').getByRole('button', { name: 'Sign in' }).waitFor();
+    assert.equal(await deskSetup('Codex').getByRole('button', { name: 'Use API key' }).count(), 0);
+    await deskHire.getByRole('button', { name: 'Change engine' }).click();
 
-  // Claude Code offers Sign in with account + Use API key; captures empty-field light/dark screenshots.
-  await deskHire.getByRole('button', { name: /^Claude Code/ }).click();
-  await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account' }).waitFor();
-  await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).click();
-  const keyInput = deskSetup('Claude Code').getByLabel(/API key/);
-  await keyInput.waitFor();
-  assert.equal(await keyInput.getAttribute('type'), 'password');
-  assert.equal(await keyInput.inputValue(), '');
-  await deskSetup('Claude Code').getByRole('button', { name: /^Sign in with account instead/ }).scrollIntoViewIfNeeded();
-  await shotBoth(desktopApi, 'web-api-key');
+    // Claude Code offers Sign in with account + Use API key; captures empty-field light/dark screenshots.
+    await deskHire.getByRole('button', { name: /^Claude Code/ }).click();
+    await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account' }).waitFor();
+    await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).click();
+    const keyInput = deskSetup('Claude Code').getByLabel(/API key/);
+    await keyInput.waitFor();
+    assert.equal(await keyInput.getAttribute('type'), 'password');
+    assert.equal(await keyInput.inputValue(), '');
+    await deskSetup('Claude Code').getByRole('button', { name: /^Sign in with account instead/ }).scrollIntoViewIfNeeded();
+    await shotBoth(desktopApi, 'web-api-key');
 
-  // Rejected key shows retryable error and clears input.
-  await keyInput.fill('sk-ant-e2e-bad-999');
-  await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
-  await deskSetup('Claude Code').getByText(/rejected/i).waitFor();
-  assert.equal(await keyInput.inputValue(), '');
+    // Rejected key shows retryable error and clears input.
+    await keyInput.fill('sk-ant-e2e-bad-999');
+    await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
+    await deskSetup('Claude Code').getByText(/rejected/i).waitFor();
+    assert.equal(await keyInput.inputValue(), '');
 
-  // Valid key connects Claude Code without OAuth.
-  await keyInput.fill('sk-ant-e2e-good-001');
-  await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
-  await deskSetup('Claude Code').getByText('Claude Code is signed in.').waitFor();
-  await deskSetup('Claude Code').getByText('Using your API key for Studio agents.').waitFor();
-  await deskSetup('Claude Code').getByRole('button', { name: 'Remove API key' }).click();
-  await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).waitFor();
-  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+    // Valid key connects Claude Code without OAuth.
+    await keyInput.fill('sk-ant-e2e-good-001');
+    await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
+    await deskSetup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+    await deskSetup('Claude Code').getByText('Using your API key for Studio agents.').waitFor();
+    await deskSetup('Claude Code').getByRole('button', { name: 'Remove API key' }).click();
+    await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).waitFor();
+    await deskHire.getByRole('button', { name: 'Change engine' }).click();
 
-  // Antigravity connects with API key alone.
-  await deskHire.getByRole('button', { name: /^Antigravity/ }).click();
-  await deskSetup('Antigravity').getByRole('button', { name: 'Use API key' }).click();
-  await deskSetup('Antigravity').getByLabel(/API key/).fill('AIzaE2eGood002');
-  await deskSetup('Antigravity').getByRole('button', { name: 'Connect' }).click();
-  await deskSetup('Antigravity').getByText('Antigravity is signed in.').waitFor();
-  await deskSetup('Antigravity').getByText('Using your API key for Studio agents.').waitFor();
-  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+    // Antigravity connects with API key alone.
+    await deskHire.getByRole('button', { name: /^Antigravity/ }).click();
+    await deskSetup('Antigravity').getByRole('button', { name: 'Use API key' }).click();
+    await deskSetup('Antigravity').getByLabel(/API key/).fill('AIzaE2eGood002');
+    await deskSetup('Antigravity').getByRole('button', { name: 'Connect' }).click();
+    await deskSetup('Antigravity').getByText('Antigravity is signed in.').waitFor();
+    await deskSetup('Antigravity').getByText('Using your API key for Studio agents.').waitFor();
+    await deskHire.getByRole('button', { name: 'Change engine' }).click();
 
-  // Wave-1: Gemini CLI and OpenCode support API keys; Kimi Code and GitHub Copilot remain account-only.
-  for (const key of ['gemini', 'opencode', 'kimi', 'copilot']) {
-    try { unlinkSync(join(bin, key + '.ok')); } catch { /* already absent */ }
+    // Wave-1: Gemini CLI and OpenCode support API keys; Kimi Code and GitHub Copilot remain account-only.
+    for (const key of ['gemini', 'opencode', 'kimi', 'copilot']) {
+      try { unlinkSync(join(bin, key + '.ok')); } catch { /* already absent */ }
+    }
+    await deskHire.getByRole('button', { name: /^Kimi Code/ }).click();
+    await deskSetup('Kimi Code').getByRole('button', { name: 'Sign in' }).waitFor();
+    assert.equal(await deskSetup('Kimi Code').getByRole('button', { name: 'Use API key' }).count(), 0);
+    await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+    await deskHire.getByRole('button', { name: /^GitHub Copilot/ }).click();
+    await deskSetup('GitHub Copilot').getByRole('button', { name: 'Sign in' }).waitFor();
+    assert.equal(await deskSetup('GitHub Copilot').getByRole('button', { name: 'Use API key' }).count(), 0);
+    await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+    await deskHire.getByRole('button', { name: /^OpenCode/ }).click();
+    await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).click();
+    await deskSetup('OpenCode').getByLabel('OpenAI API key').fill('sk-openai-e2e-good-003');
+    await deskSetup('OpenCode').getByRole('button', { name: 'Connect' }).click();
+    await deskSetup('OpenCode').getByText('OpenCode is signed in.').waitFor();
+    await deskSetup('OpenCode').getByText('Using your API key for Studio agents.').waitFor();
+    await deskSetup('OpenCode').getByRole('button', { name: 'Remove API key' }).click();
+    await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).waitFor();
+
+    // Verify zero secret leaks in browser storage and SQLite DB.
+    const storageDump = await desktopApi.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }));
+    const dbDump = readFileSync(join(home, '.legos/legos-rs.db')).toString('latin1')
+      + (existsSync(join(home, '.legos/legos-rs.db-wal')) ? readFileSync(join(home, '.legos/legos-rs.db-wal')).toString('latin1') : '');
+    for (const secret of ['sk-ant-e2e-bad-999', 'sk-ant-e2e-good-001', 'AIzaE2eGood002', 'sk-openai-e2e-good-003']) {
+      assert.ok(!storageDump.includes(secret), `secret leaked in browser storage`);
+      assert.ok(!dbDump.includes(secret), `secret leaked in studio.db`);
+    }
+    await desktopApi.close();
+    pass('macOS desktop API key flow for Claude Code, Antigravity, Gemini CLI & OpenCode (Codex, Kimi & Copilot account-only, zero leaks)');
   }
-  await deskHire.getByRole('button', { name: /^Kimi Code/ }).click();
-  await deskSetup('Kimi Code').getByRole('button', { name: 'Sign in' }).waitFor();
-  assert.equal(await deskSetup('Kimi Code').getByRole('button', { name: 'Use API key' }).count(), 0);
-  await deskHire.getByRole('button', { name: 'Change engine' }).click();
-
-  await deskHire.getByRole('button', { name: /^GitHub Copilot/ }).click();
-  await deskSetup('GitHub Copilot').getByRole('button', { name: 'Sign in' }).waitFor();
-  assert.equal(await deskSetup('GitHub Copilot').getByRole('button', { name: 'Use API key' }).count(), 0);
-  await deskHire.getByRole('button', { name: 'Change engine' }).click();
-
-  await deskHire.getByRole('button', { name: /^OpenCode/ }).click();
-  await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).click();
-  await deskSetup('OpenCode').getByLabel('OpenAI API key').fill('sk-openai-e2e-good-003');
-  await deskSetup('OpenCode').getByRole('button', { name: 'Connect' }).click();
-  await deskSetup('OpenCode').getByText('OpenCode is signed in.').waitFor();
-  await deskSetup('OpenCode').getByText('Using your API key for Studio agents.').waitFor();
-  await deskSetup('OpenCode').getByRole('button', { name: 'Remove API key' }).click();
-  await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).waitFor();
-
-  // Verify zero secret leaks in browser storage and SQLite DB.
-  const storageDump = await desktopApi.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }));
-  const dbDump = readFileSync(join(home, '.legos/legos-rs.db')).toString('latin1')
-    + (existsSync(join(home, '.legos/legos-rs.db-wal')) ? readFileSync(join(home, '.legos/legos-rs.db-wal')).toString('latin1') : '');
-  for (const secret of ['sk-ant-e2e-bad-999', 'sk-ant-e2e-good-001', 'AIzaE2eGood002', 'sk-openai-e2e-good-003']) {
-    assert.ok(!storageDump.includes(secret), `secret leaked in browser storage`);
-    assert.ok(!dbDump.includes(secret), `secret leaked in studio.db`);
-  }
-  await desktopApi.close();
-  pass('macOS desktop API key flow for Claude Code, Antigravity, Gemini CLI & OpenCode (Codex, Kimi & Copilot account-only, zero leaks)');
 } catch (error) {
   failed = true;
   console.error(error);

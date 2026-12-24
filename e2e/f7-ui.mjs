@@ -45,6 +45,7 @@ execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
 
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 const scriptPath = join(dir, 'turns.json');
+const changeRequested = join(dir, 'change-requested');
 writeFileSync(scriptPath, JSON.stringify({
   Rhea: [[{ mcp: 'issue_report', args: { status: 'done', summary: 'ok' } }]],
 }));
@@ -202,7 +203,8 @@ try {
       args: {
         title: 'Add /healthz endpoint',
         type: 'code',
-        checks: [{ kind: 'command', spec: { run: "grep -q '^ok$' health.txt" } }],
+        // The check waits, or its automatic fix races with the CHANGE_REQUEST below and still uses Kai's first script.
+        checks: [{ kind: 'command', spec: { run: `while [ ! -e '${changeRequested}' ]; do sleep 0.05; done; grep -q '^ok$' health.txt` } }],
         issues: [{
           key: 'impl',
           agent: 'Kai',
@@ -282,6 +284,7 @@ try {
     },
     expect: 201,
   });
+  writeFileSync(changeRequested, '');
   await waitFor(
     async () => (await request(`/goals/${goal1.id}`)).data,
     (g) => g.status === 'review',

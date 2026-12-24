@@ -1,6 +1,6 @@
 # Plan: Safety net, CI and clean-up
 
-Status: step 1 done, step 4 done, step 7 done, step 2 started, the rest can start now that PR #74 and PR #77 are merged · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4), [#78](https://github.com/panca1093/legos-next/pull/78) (flaky tests of step 2), [#82](https://github.com/panca1093/legos-next/pull/82) (step 1)
+Status: done 2026-12-24, except one release run by hand (part 4.4) · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4), [#78](https://github.com/panca1093/legos-next/pull/78) (steps 2, 3, 5 and 6), [#82](https://github.com/panca1093/legos-next/pull/82) (step 1)
 
 ## Progress of step 4
 
@@ -49,6 +49,23 @@ Status: step 1 done, step 4 done, step 7 done, step 2 started, the rest can star
 | `g1_6_cancel_queued_message_prevents_dispatch` | It took the second message for the reply. When the agent starts late, the withdrawn message is second | 6 of 6 failed | 0 of 6 |
 | The same test, a second cause found in review | The first turn lasted only 0.4 seconds, so a slow machine withdrew the message too late. It now waits for the test | 3 of 3 failed with a pause of 1 second | 0 of 12, with pauses up to 2 seconds |
 
-Still open in step 2: the browser journeys `g4` and `g11`.
+**2026-12-24, steps 2 and 3, browser journeys:** all 33 that can run without real tokens, a packaged app or the memory model pass on the Mac.
+
+| Journey | First run | Cause |
+|---|---|---|
+| 11 journeys | Failed when run side by side | Vite allows one server per folder. Every journey now starts it with `--bypass-lock` |
+| `g11-ui` | Failed | It needs a list of fake models that had to be set by hand. `scripts/journeys.mjs` sets it |
+| `g4-ui` | Passed on the Mac, failed on Ubuntu | The page tests the engine again when its live connection opens; the test faked only one failure. It also read a log once instead of waiting |
+| `access-ui`, `chat-render-ui`, `g12-ui`, `install.sh` | Passed on the Mac, failed on Ubuntu | A label read too early, the Mac key in shortcuts, a config folder that GitHub sets, and a style hint of `shellcheck` |
+| `f2-ui` | Passed on the Mac, failed on Ubuntu | GitHub's machine has no `zsh` |
+| `f7-ui` | Failed in 1 of 2 runs on Ubuntu | The same race as in the server test `f7_review_request_and_change_request_flow`, repaired the same way |
+
+The last part of `g4-ui`, sign-in with an API key on the desktop, needs the Keychain and is skipped on Linux.
+
+They run as one job in CI, three at a time, instead of several jobs: one build is enough. The four web unit test files run in the web check.
+
+**2026-12-24, step 5:** `spikes/`, the three spike scripts, their `.env.example` and all committed screenshots are gone.
+
+**2026-12-24, step 6:** the six operations are out of the contract; no screen used them. `daemon/src/tests/api_contract.rs` fails when contract and routes name different operations.
 
 **2026-12-24, experiment for step 4:** all checks of today, run at the same time on the owner's Mac, took 108 seconds. All 312 server tests passed, with the Keychain tests that Ubuntu cannot run. A debug build of the Mac app from nothing took 41 seconds. The prototype check failed only because its packages were out of date.
