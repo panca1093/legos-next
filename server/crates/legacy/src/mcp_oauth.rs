@@ -703,6 +703,7 @@ mod tests {
         expires_in: i64,
         bad_issuer: bool,
         fail_refresh: bool,
+        broken: bool,
         registrations: u32,
         grants: Vec<String>,
         revoked: Vec<String>,
@@ -789,6 +790,7 @@ mod tests {
                                 axum::Json(json!({"access_token": "AT1", "refresh_token": "RT1", "token_type": "Bearer", "expires_in": f.expires_in})),
                             )
                         }
+                        "refresh_token" if f.broken => bad("server_error"),
                         "refresh_token" if f.fail_refresh => bad("invalid_grant"),
                         "refresh_token" if pick(&p, "refresh_token") == "RT1" => (
                             StatusCode::OK,
@@ -931,6 +933,49 @@ mod tests {
             assert_eq!(
                 sign_in_state(&load("mcs_t").await.unwrap()),
                 "sign_in_again"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_token_that_cannot_be_renewed_now_is_used_until_it_expires() {
+        store::in_app(async || {
+            let (base, fake) = serve().await;
+            let dir = data_dir();
+            let data = dir.path();
+            add_server(&base).await;
+            for (expires_in, wanted) in [(30, Some("AT1")), (-1, None)] {
+                fake.lock().unwrap().expires_in = expires_in;
+                fake.lock().unwrap().broken = false;
+                let (state, _) = begin(data, &fake).await;
+                complete(data, "mcs_t", &state, "code1").await.unwrap();
+                fake.lock().unwrap().broken = true;
+                assert_eq!(bearer(data, "mcs_t").await.as_deref(), wanted);
+                assert_eq!(sign_in_state(&load("mcs_t").await.unwrap()), "signed_in");
+            }
+            fake.lock().unwrap().broken = false;
+            assert_eq!(bearer(data, "mcs_t").await.as_deref(), Some("AT2"));
+            assert_eq!(fake.lock().unwrap().registrations, 1, "the client is kept");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn two_requests_renew_a_token_once() {
+        store::in_app(async || {
+            let (base, fake) = serve().await;
+            let dir = data_dir();
+            let data = dir.path();
+            add_server(&base).await;
+            fake.lock().unwrap().expires_in = 5;
+            let (state, _) = begin(data, &fake).await;
+            complete(data, "mcs_t", &state, "code1").await.unwrap();
+            let both = tokio::join!(bearer(data, "mcs_t"), bearer(data, "mcs_t"));
+            assert_eq!(both, (Some("AT2".into()), Some("AT2".into())));
+            assert_eq!(
+                fake.lock().unwrap().grants,
+                ["authorization_code", "refresh_token"]
             );
         })
         .await;
