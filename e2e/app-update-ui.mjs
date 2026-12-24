@@ -33,7 +33,7 @@ try {
   await page.clock.install();
   await page.addInitScript((origin) => {
     window.isTauri = true;
-    window.feed = { next: null, fail: true, checks: 0 };
+    window.feed = { next: null, fail: true, checks: 0, downloading: false };
     const pairing = JSON.stringify({ activeId: 'local', nodes: [{ id: 'local', name: 'Local', kind: 'local', origin, token: 'fixture', deviceId: 'test' }] });
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
@@ -43,7 +43,10 @@ try {
         if (cmd === 'current_version') return '1.0.0';
         if (cmd === 'load_pairing') return pairing;
         if (cmd === 'read_local_token') return 'fixture';
-        if (cmd === 'install_update') throw 'signature did not verify';
+        if (cmd === 'install_update') {
+          if (window.feed.downloading) return new Promise(() => {});
+          throw 'signature did not verify';
+        }
         if (cmd !== 'check_update') return null;
         window.feed.checks++;
         if (window.feed.fail) throw 'error sending request (test feed)';
@@ -129,6 +132,19 @@ try {
   await run(5 * 60 * MIN);
   await row.getByText('1.3.0 is available').waitFor();
   pass('a newer version replaces the failed one');
+
+  await feed({ downloading: true });
+  await card.getByRole('button', { name: /update/i }).first().click();
+  await row.getByText('Updating to 1.3.0').waitFor();
+  await feed({ next: '1.4.0' });
+  before = await checks();
+  await run(5 * 60 * MIN);
+  await focus();
+  await row.getByText('Updating to 1.3.0').waitFor();
+  assert.equal(await row.getByRole('button').count(), 0);
+  // Checks did run during the download; their answers were ignored.
+  assert((await checks()) > before);
+  pass('a check does not interrupt a download');
 } finally {
   await browser.close();
   web.kill();
