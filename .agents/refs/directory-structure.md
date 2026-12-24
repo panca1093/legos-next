@@ -22,10 +22,10 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Folder | Holds |
 |---|---|
 | `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
-| `crates/domain/` | Data and rules, standard library only: errors, `Device` |
-| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`) |
-| `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program |
-| `crates/api/` | HTTP: error answers, the login check of the private routes |
+| `crates/domain/` | Data and rules, standard library only: errors, `Device`, memory notes (`memory.rs`) |
+| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/` |
+| `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model |
+| `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`) |
 | `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
 | `database/migrations/` | SQLite schema |
 | `testdata/` | The fake engine (Go) and test data |
@@ -42,7 +42,7 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Engines | `acp.rs`, `install.rs`, `login.rs`, `model.rs`, `usage.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
-| Memory | `memory.rs`, `embed.rs`, `vecmem.rs` |
+| Memory, where it meets old code | `memory.rs` |
 | Terminal | `term.rs`, `term/` |
 | Budgets, activity | `budget.rs`, `observability.rs`, `activity.rs` |
 | Tests | Beside the code, `tests.rs`, `tests/` |

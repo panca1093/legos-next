@@ -9,7 +9,7 @@ Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-
 - Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [x] 1 Understand
 - [x] Phase 1: [PR 84](https://github.com/panca1093/legos-next/pull/84)
-- [ ] Phase 2: branch `claude/server-arch-2-base`
+- [x] Phase 2: [PR 86](https://github.com/panca1093/legos-next/pull/86)
 - [ ] Phase 3
 - [ ] Stop: the owner looks at the result
 
@@ -144,3 +144,26 @@ Measured on one Mac that was also doing other work, so treat the times as rough.
 
 - One difference a caller could see: a request without a valid token is now refused before its handler reads anything, so it gets 401 where it may have got an error about the request.
 - Checks: `scripts/check.sh server` pass (333 + 1 + 2 + 2 + 3 tests, `login_required.rs` unchanged). All 33 browser journeys pass, one at a time. `verify-legos` launch, doctor and cleanup pass. The app was not built again.
+
+### Phase 3
+
+| Step | Result |
+|---|---|
+| 3.1 | `Note` in `domain`, `NoteRecord` in `infrastructure`, `NoteResponse` in `api`. A test reads seven kinds of old notes, saves them again and finds every field, unknown ones too. A test compares the answer with `MemoryNote` of `openapi.yaml` |
+| 3.2 | Use cases in `application`, SQL and the search model in `infrastructure`, routes and memory tools in `api` |
+| 3.3 | `vecmem.rs` is gone, `embed.rs` moved. `legacy/src/memory.rs` only connects: the questions about agents, spaces, goals and repositories, and calls from old code |
+
+The old memory tests make the same checks. The tests inside `memory.rs` call the new functions, and two of them moved to `domain`.
+
+What a client can see:
+
+- An answer now holds only the fields of the contract. A field stored by a newer version stays in the database but is not sent.
+- A stored note with a `state` or `review` that this version does not know now makes the list fail. Before, it was passed through.
+
+### What the owner asked to compare
+
+| Measure | Before | After |
+|---|---|---|
+| Lines of memory code, without tests and the search model | 1,061 in 2 files | about 2,330 in 10 files |
+| Files to add one field to a note that clients see | 1 and `openapi.yaml` | 3 (`domain`, record, DTO) and `openapi.yaml` |
+
