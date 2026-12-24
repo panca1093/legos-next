@@ -100,7 +100,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: journeys
-          path: /tmp/legos-journeys
+          path: /tmp/legos-journeys-*
 
   # Always runs: deleting any file can break a link in a document.
   docs:
