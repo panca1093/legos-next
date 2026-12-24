@@ -295,12 +295,12 @@ where
         delete(self.conn(), id).await
     }
 
-    async fn worktree(&mut self, id: &str) -> Result<Worktree<Value>> {
+    async fn worktree(&mut self, id: &str) -> Result<Worktree> {
         let (data, _) = one(self.conn(), "worktree", id).await?;
         Ok(record::worktree(parse(&data)?))
     }
 
-    async fn worktrees(&mut self, source: &str) -> Result<Vec<Worktree<Value>>> {
+    async fn worktrees(&mut self, source: &str) -> Result<Vec<Worktree>> {
         let rows = records(self.conn(), "worktree", Some(source)).await?;
         Ok(rows.into_iter().map(record::worktree).collect())
     }

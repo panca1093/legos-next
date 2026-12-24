@@ -3,11 +3,11 @@
 use domain::agents::Name;
 use domain::engines::Engine;
 use domain::ops::{Spend, Whose};
-use domain::spaces::{Agent, Given, check_character, circle, names};
+use domain::spaces::{Agent, Given, both, check_character, circle, names};
 use domain::{Error, Kind, Result};
 
 use super::ports::{Adapters, Event, Kept, Neighbours, Node, Records, SpaceStore};
-use super::space::{find_lead, get, linked};
+use super::space::{find_lead, get};
 use super::{Snapshot, Spaces, conflict, invalid, no_record};
 use crate::agents::{
     self as identity, Refusal,
@@ -128,7 +128,8 @@ pub async fn link<S: SpaceStore>(
     if agent.space_ids.is_none() {
         return Err(invalid("space_ids must be an array"));
     }
-    for id in linked(agent, before) {
+    let old = before.and_then(|agent| agent.space_ids.clone());
+    for id in both(&agent.space_ids, &old) {
         let (mut space, _) = tx.space(id).await?;
         let listed = names(&agent.space_ids, id);
         if let Some(ids) = space.agent_ids.as_mut() {

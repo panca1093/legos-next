@@ -246,7 +246,7 @@ pub struct Source<R> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Worktree<R> {
+pub struct Worktree {
     pub id: String,
     pub source_id: String,
     pub goal_id: Option<String>,
@@ -257,7 +257,6 @@ pub struct Worktree<R> {
     pub external: bool,
     pub created_branch: bool,
     pub active: bool,
-    pub raw: R,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

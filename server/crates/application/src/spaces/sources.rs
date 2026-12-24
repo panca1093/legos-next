@@ -44,7 +44,7 @@ pub async fn save<S: SpaceStore>(tx: &mut S, space: &str, source: &S::Raw) -> Re
     tx.publish(&event).await
 }
 
-fn live<R>(repos: &impl Repos, tree: &Worktree<R>) -> bool {
+fn live(repos: &impl Repos, tree: &Worktree) -> bool {
     tree.external || repos.is_dir(&tree.path)
 }
 
@@ -266,7 +266,7 @@ impl<A: Adapters> Spaces<A> {
 
     async fn remove_checkout(
         &self,
-        tree: &Worktree<Raw<A>>,
+        tree: &Worktree,
         source: &Source<Raw<A>>,
         force: bool,
     ) -> Result<()> {
@@ -300,7 +300,7 @@ impl<A: Adapters> Spaces<A> {
         &self,
         id: &str,
         candidate: Option<&str>,
-    ) -> Result<(Worktree<Raw<A>>, Option<String>, i64)> {
+    ) -> Result<(Worktree, Option<String>, i64)> {
         let (tree, sha, head) = {
             let mut tx = self.db.read().await?;
             let head = tx.head().await?;

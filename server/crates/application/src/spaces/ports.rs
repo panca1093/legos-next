@@ -85,11 +85,8 @@ pub trait Records: Send {
     ) -> impl Future<Output = Result<()>> + Send;
     fn delete_source(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
 
-    fn worktree(&mut self, id: &str) -> impl Future<Output = Result<Worktree<Self::Raw>>> + Send;
-    fn worktrees(
-        &mut self,
-        source: &str,
-    ) -> impl Future<Output = Result<Vec<Worktree<Self::Raw>>>> + Send;
+    fn worktree(&mut self, id: &str) -> impl Future<Output = Result<Worktree>> + Send;
+    fn worktrees(&mut self, source: &str) -> impl Future<Output = Result<Vec<Worktree>>> + Send;
     fn delete_worktree(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
 
     fn identity_of(agent: &Agent<Self::Raw>) -> domain::agents::Identity;

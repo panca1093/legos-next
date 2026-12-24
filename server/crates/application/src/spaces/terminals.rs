@@ -118,9 +118,12 @@ impl<A: Adapters> Spaces<A> {
         } else {
             shell.rsplit('/').next().unwrap_or_default().to_owned()
         };
-        let mut tx = self.db.begin().await?;
+        let (id, created_at) = {
+            let tx = self.db.read().await?;
+            (tx.new_id("trm"), tx.now())
+        };
         let terminal = Terminal {
-            id: tx.new_id("trm"),
+            id,
             space_id,
             worktree_id,
             source_id,
@@ -131,11 +134,12 @@ impl<A: Adapters> Spaces<A> {
             rows,
             state: "running",
             exit_code: None,
-            created_at: tx.now(),
+            created_at,
         };
         let shell = self.shells.spawn(terminal.clone(), &device.id)?;
         let created = Event::<Raw<A>>::TerminalCreated(terminal.clone());
         let saved = async {
+            let mut tx = self.db.begin().await?;
             tx.publish(&created).await?;
             tx.commit().await
         };

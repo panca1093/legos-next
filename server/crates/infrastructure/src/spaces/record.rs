@@ -244,7 +244,7 @@ pub fn new_source(space: &str, name: &str, what: &What) -> Value {
     data
 }
 
-pub fn worktree(raw: Value) -> Worktree<Value> {
+pub fn worktree(raw: Value) -> Worktree {
     Worktree {
         id: plain(&raw, "id"),
         source_id: plain(&raw, "source_id"),
@@ -255,7 +255,6 @@ pub fn worktree(raw: Value) -> Worktree<Value> {
         external: raw["external"] == true,
         created_branch: raw["created_branch"] == true,
         active: raw["state"] == "active",
-        raw,
     }
 }
 

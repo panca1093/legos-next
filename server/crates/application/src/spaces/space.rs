@@ -1,7 +1,7 @@
 //! Spaces and who is in them.
 
 use domain::ops::{Spend, Whose};
-use domain::spaces::{Agent, Ids, Space, both, names, pick_lead};
+use domain::spaces::{Ids, Space, both, names, pick_lead};
 use domain::{Error, Kind, Result};
 
 use super::ports::{Adapters, Event, Kept, Neighbours, Node, Records, SpaceStore};
@@ -193,11 +193,4 @@ impl<A: Adapters> Spaces<A> {
         self.node.notify();
         Ok(())
     }
-}
-
-/// Used by the agent rules: every space of these two lists, once.
-pub(super) fn linked<'a, R>(agent: &'a Agent<R>, before: Option<&'a Agent<R>>) -> Vec<&'a str> {
-    static NONE: Ids = None;
-    let old = before.map_or(&NONE, |agent| &agent.space_ids);
-    both(&agent.space_ids, old).into_iter().collect()
 }

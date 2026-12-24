@@ -1,0 +1,28 @@
+# Spaces, repositories and terminals
+
+Users make spaces and agents, attach repositories and folders, read the files and changes of a worktree, and open terminals in them.
+
+## Sub-features
+
+- `SPC-1` Agents and spaces are created, changed, archived, restored and deleted, and each knows the other; a space has a lead when a member may lead.
+- `SPC-2` A source is attached from a folder, a repository, a clone or a new repository; an address never shows its password.
+- `SPC-3` A worktree's files and diff are read only inside it; a worktree in use is not removed.
+- `SPC-4` A terminal opens only with the switch on and the device permitted, and shows nothing of it after it is closed or revoked.
+
+## How to get to it (user POV)
+
+- `Sessions & code` in the navigation rail, then a space: its settings, its repositories, the Files panel of a session, and `Terminal`.
+- `Add space or repository`, and the agents screen.
+
+## Driving it with cargo test and e2e/f3-ui.mjs
+
+Preconditions: `server/target/fakeengine` is built.
+
+- **Answers, errors, records and events (`SPC-1` to `SPC-4`)**: `cargo test --locked --manifest-path server/Cargo.toml -p legacy --lib -- tests::spaces:: tests::sources:: tests::terminal::` -> all pass.
+- **Files and diff of a worktree (`SPC-3`)**: `scripts/check.sh journeys f3-ui` -> passes.
+- **Terminal screen (`SPC-4`)**: `scripts/check.sh journeys g10-ui` -> passes.
+
+## Gotchas
+
+- A terminal that still ends counts against the limit of 16; wait for it before counting.
+- A test that clones needs a server of its own; `git` hides a password in its own messages, so look at its trace to prove that Studio hides it.

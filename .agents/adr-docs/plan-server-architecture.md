@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -16,7 +16,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight are
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
-- [ ] Phase 4, area 6: `spaces`. Way: direct. Steps 1 and 2 done, in "test: lock what spaces, sources, worktrees and terminals answer, store and announce"
+- [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, areas 5, 7 and 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
@@ -216,77 +216,25 @@ What a client can see:
 - **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
 - **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but does not miss one, except when saving breaks off at the commit itself. The old test of this passes with the new code.
 
-### Phase 4: spaces, being built
+### Phase 4: spaces
 
-Steps 1 and 2 are done: the tests lock today's behaviour and the split is decided. Nothing has moved yet.
-
-**What it covers.** 31 routes: agents without their files (7), `/engines/{id}/agent`, spaces (5), `/spaces/{id}/tree`, sources, branches and `/fs/dirs` (5), worktrees (4), terminals (7) and the two routes that stay or wait, below. Records `agent`, `archived_agent`, `space`, `source`, `worktree`. Events `agent.created`, `agent.updated`, `agent.deleted`, `space.*`, `source.*`, `worktree.updated`, `terminal.*`.
-
-**Moves whole, with `git mv` where a file goes as one:**
-
-| From | To |
+| What | Where it is now |
 |---|---|
-| `http/worktree.rs`: listing, reading, diff | `infrastructure/src/spaces/files.rs` |
-| `http/workspace.rs`: git, the queue for worktrees, clone, new repo, hiding credentials, listing folders | `infrastructure/src/spaces/git.rs` and `folders.rs` |
-| `term.rs`: the running shells, their output and their end | `infrastructure/src/spaces/terminals.rs` |
-| `term/stream.rs` | `api/src/spaces/stream.rs`, over the interface `View` |
+| Agents, spaces, sources, worktrees, terminals and their rules | `domain/src/spaces.rs` |
+| Use cases and the interfaces | `application/src/spaces/` |
+| Records and SQL, git and clone, worktree files and diff, the running shells | `infrastructure/src/spaces/` |
+| The 31 routes, with the terminal socket behind the interface `View` | `api/src/spaces.rs`, `api/src/spaces/stream.rs` |
+| What chat and work answer, `/engines/{id}/test`, `/spaces/{id}/tree`, and the old names that other code calls | `legacy/src/spaces.rs`, `legacy/src/http/workspace.rs` |
 
-**Rewritten:** agents, spaces, their links and managers, attaching and detaching, when a worktree may go, when a terminal may open. Rules in `domain/src/spaces.rs`, use cases in `application/src/spaces/`.
+- **Moved as they were:** git, the queue for worktree commands, clone, new repository, hiding credentials, listing folders, reading files and diffs, and the running shells. **Rewritten:** agents, spaces, their links and managers, attaching and detaching, when a worktree may go, and when a terminal may open.
+- **Answers and events are the stored record, unchanged.** This differs from the other areas, which answer only the fields of the contract: a change here would have been a change of behaviour. Each model carries its record, and only the fields a use case changed are written.
+- Fields of any type that are stored today (`icon`, `description`, `color`, `skills`, the budget) are still stored as sent. A wrong type is not refused.
+- `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner was asked and has not answered.
+- `TicketQuery` and `close` of the socket moved from `legacy/src/hub.rs` to `api/src/http.rs`.
+- The level names of chat access stand in `api/src/spaces.rs` and in `legacy/src/access.rs`; `chat` takes over its own.
+- Tests on the old code: 31, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`, pass unchanged except one added import. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
 
-**Stays or waits:** `/engines/{id}/test` moves with `chat`. Proposed: `/spaces/{id}/tree` too, because half of its answer is the summaries of chats, the same reason as `/runs`.
-
-**Outline.** Types in `domain`:
-
-```rust
-struct Space  { id, name, icon, description, color, agent_ids, lead_agent_id: Option<String>, budget: Option<Dollars>, archived }
-struct Agent  { id, name, role, title, reports_to: Manager, archived_managers: Vec<String>, access, engine_id, implicit_engine: Option<String>,
-                space_ids, can_lead, can_delegate: Option<bool>, can_receive, memory_on, skills, color, character, budget, created_at, archived }
-enum   Manager { Human, Agent(String) }
-struct Source { id, space_id, name, what: What }
-enum   What   { Repo { path, base_branch, remote_url: Option<String> }, Folder { path }, Doc { path }, Link { url } }
-struct Worktree { id, source_id, goal_id: Option<String>, branch, path, base_sha, external, created_branch, active }
-
-fn pick_lead(members: &[(String, bool)], wanted: Option<&str>) -> Result<Option<String>>;
-fn follows(agent: &str, manager: &Manager, managers: &HashMap<String, Manager>) -> Result<()>;   // unknown manager, circle
-fn valid_path(path: &str) -> bool;
-```
-
-`domain::Kind` gets five kinds, for codes that exist today: 422 `outside_space`, 422 `validation_failed` (managers), 422 `file_unavailable`, 422 `unsupported_preview`, 503 `shutting_down`.
-
-Interfaces in `application/src/spaces/ports.rs`:
-
-| Interface | Functions | Answered by |
-|---|---|---|
-| `Store`, in the transaction | read, list, add, save and remove the five records; archive and restore change the kind of an agent | `infrastructure` |
-| `Repos` | `attach(path)`, `clone(url, to)`, `create(to, name, branch)`, `branches(repo)`, `remove(tree, force)`, `list`, `read`, `diff` | `infrastructure` |
-| `Terminals` | `open`, `list`, `rename`, `resize`, `close`, `holds(worktree)`, `view(id, device) -> View` | `infrastructure` |
-| `View` | `size`, `replay`, `next() -> Bytes, Exit or Closed(code)`, `closed() -> code`, `write`, `resize` | `infrastructure` |
-| `Neighbours`, in the transaction | `needed(agent) -> Home or Sessions`, `has_routines(agent)`, `uses(worktree)` (sessions not in the history, and a goal that runs), `candidate(goal) -> worktree, sha, delivered`, `start_with(agent, access)`, `use_model(agent, choice)` | `legacy`, later `chat` and `work` |
-| `Node` | `engines`, `status(agent)`, `is_busy(chat)`, `check_model(engine, wanted) -> choice`, `restart_engines`, `resume_waiting`, `hold_paths`, `is_stopping` | `legacy` |
-
-Areas to the left are called directly: `memory::remove`, `ops::spend` and `reconcile`, `security` for the device and the switch, `agents` for files and the clean-up, `engines` for "installed" and "tested". `security::ports::Node` still asks for terminals; `legacy/src/security.rs` keeps answering it, from the moved registry.
-
-`legacy` keeps thin functions with today's names and `serde_json::Value`: the list in `http/workspace.rs` that `session`, `turn`, `chat`, `draft`, `routines`, `a2a`, `memory` and `goal` call, `cleanup_delivered`, and `term::record_closed` for `http/node.rs`.
-
-**What to watch in the move:**
-
-- `infrastructure::db::over` writes fields over the stored ones and cannot take one away. Today `archived_managers` is removed when it is empty: store null.
-- The order of locks is `terminal_paths`, then the settings, then the database. Opening a terminal reads the device again after both.
-- A link writes the other side without an event, but raises its version, so an old `If-Match` of an agent fails after a change of its space.
-- In the stream, "revoked" wins over "closed", and both win over output that still waits. A send or a write that takes a second closes with 4008.
-- `git` errors reach the client as text. Only a clone can have credentials in it, and it hides them.
-- `scripts/check-layers.mjs`: the place of the clone in the list of files that may hand on tokens.
-
-**Tests on the old code:** 31, in `tests/spaces.rs` (13), `tests/sources.rs` (15) and `tests/terminal.rs` (3 new). Before, reading files and diffs of a worktree was covered only by the journey `f3-ui`, and most refusals by nothing. 31 rules were broken on purpose, one at a time: 26 were noticed, one more by an older test, and the other four got a test: a manager that returns ends the wait for those above it, the reason of a failed clone hides the password, a cloned repo does not keep it, and no link inside a worktree is followed.
-
-`scripts/check.sh server` passes with them on the old code (345 tests in `legacy`). The journeys were not run yet.
-
-**Open, for the owner:**
-
-1. May `/spaces/{id}/tree` move with `chat`?
-2. Some fields are stored today whatever type they have: `icon`, `description`, `color` and `skills`. With a model they get one. Proposed: a wrong type is refused with 400, as the contract says. The tests do not lock this.
-
-As in the areas before, an answer will hold only the fields of the contract; `archived_managers` is sent today and is not one. The tests allow both.
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
 
 ### Independent review of the four areas
 
