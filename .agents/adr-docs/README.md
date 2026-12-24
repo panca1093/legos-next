@@ -20,32 +20,35 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Planned |
 | Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | CI built, the rest planned |
 | One web source | - | [plan](plan-one-web-source.md) | Planned |
-| Work records | - | [plan](plan-work-records.md) | Part 1 done |
+| Work records | - | [plan](plan-work-records.md) | Parts 1 and 2 done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |
 | Agents for any work | [spec](spec-agents-for-any-work.md) | - | Brainstorm |
 
 The order is in [plan-refactor.md](plan-refactor.md).
 
-## Built or in review
+## Built
 
-The status of each is in [plan.md](../../docs/v0.3.0/plan.md) until that file is split.
+Everything here is released. The plan says in which version, and what was left is in the [backlog](backlog.md).
 
 | Feature | Spec | Plan |
 |---|---|---|
 | Onboarding | [spec](spec-onboarding.md) | [plan](plan-first-teammate.md) |
 | Managed engines | [spec](spec-managed-engines.md) | [plan](plan-managed-engines.md) |
 | Opening chat | [spec](spec-opening-chat.md) | [plan](plan-opening-chat.md) |
-| Sessions and chat | [spec](spec-sessions-and-chat.md) | - |
-| Goals | [spec](spec-goals.md) | - |
+| Sessions and chat | [spec](spec-sessions-and-chat.md) | [plan](plan-sessions-and-chat.md) |
+| Goals | [spec](spec-goals.md) | [plan](plan-goals.md) |
 | Agent turns and wakes | [spec](spec-agent-turns.md) | - |
 | Agent coordination | [spec](spec-agent-coordination.md) | - |
 | Agent handoff | [spec](spec-agent-handoff.md) | [plan](plan-agent-handoff.md) |
 | Agent manager | [spec](spec-agent-manager.md) | [plan](plan-agent-manager.md) |
 | Skills and MCP | [spec](spec-skills-and-mcp.md) | [plan](plan-skills-and-mcp.md) |
+| Studio settings | [spec](spec-studio-settings.md) | [plan](plan-studio-settings.md) |
+| Desktop app, installer and releases | - | [plan](plan-desktop-app.md) |
+| Design system and prototype | [design system](../../design/system/README.md) | [plan](plan-design-system.md) |
 | Home and activity | [spec](spec-home-and-activity.md) | - |
 | Budgets | [spec](spec-budgets.md) | - |
-| Usage in the status bar | [spec](spec-usage-status-bar.md) | - |
+| Usage in the status bar | [spec](spec-usage-status-bar.md) | [plan](plan-managed-engines.md#subscription-usage) |
 | Terminal | [spec](spec-terminal.md) | - |
 | Devices, pairing and stream tickets | [spec](spec-devices-and-pairing.md) | - |
 | v0.2.0 UI audit | - | [plan](plan-ui-audit.md) |
@@ -71,4 +74,19 @@ Older text and code mention decisions such as D21 and sections such as §3.15.
 | [spec-budgets.md](spec-budgets.md) | D15 | §3.13 | - |
 | [spec-agent-handoff.md](spec-agent-handoff.md) | D20, D21 | §3.15 | - |
 | [spec-agent-manager.md](spec-agent-manager.md) | D39, D40 to D47 | - | - |
-| [07-spec.md](../../docs/v0.2.0/07-spec.md) | D8, D9, D17 | §1.1, §2, §4 | - |
+| [Decisions for the whole app](../../docs/wiki/decisions.md) | D8, D9, D17 | §1.1, §2, §4 | - |
+
+Rows of the old plans:
+
+| Row | File |
+|---|---|
+| G0, G9 | [plan-desktop-app.md](plan-desktop-app.md) |
+| G1, G1.5, G2, G3, G7, G8 | [plan-managed-engines.md](plan-managed-engines.md) |
+| G1.6, G10, G14, G16 | [plan-sessions-and-chat.md](plan-sessions-and-chat.md) |
+| G4 | [plan-first-teammate.md](plan-first-teammate.md) |
+| G5 | [plan-opening-chat.md](plan-opening-chat.md) |
+| G6 | [plan-goals.md](plan-goals.md) |
+| G11, G12, G13, G15 | [Agent manager](plan-agent-manager.md), [skills and MCP](plan-skills-and-mcp.md), [Studio settings](plan-studio-settings.md), [agent handoff](plan-agent-handoff.md) |
+| F0 to F13, R0 | Only in git: `git show 474004d:docs/v0.2.0/08-plan.md` |
+
+Labels such as "PRD SE-1" or "architecture §5" point to `docs/v0.2.0/` in git, at commit `474004d`.

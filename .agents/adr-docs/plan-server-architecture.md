@@ -84,7 +84,7 @@ A move PR changes no behaviour. A bug found on the way gets a test and its own P
 
 ## Phase 5: Finish
 
-Remove `legacy`. Add a CI check that `domain` and `application` depend on nothing outside a short list. Update `AGENTS.md` and `docs/v0.2.0/04-skeleton.md`.
+Remove `legacy`. Add a CI check that `domain` and `application` depend on nothing outside a short list. Update `AGENTS.md` and `docs/wiki/standards/app-rules.md`.
 
 ## Risks
 

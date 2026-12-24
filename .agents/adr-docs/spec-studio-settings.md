@@ -1,6 +1,8 @@
-# G13 · Settings design and behavior
+# Spec: Studio settings, agent access and harness sync
 
-**[Prototype](../../prototype/screenshots/g13-settings/) approved · 22 December 2026** · [Delivery plan](g13-plan.md) · [Open the interactive example](g13-design/sync.html)
+Status: built and released in v0.5.0 ([#74](https://github.com/panca1093/legos-next/pull/74), [#77](https://github.com/panca1093/legos-next/pull/77)) · Plan: [plan-studio-settings.md](plan-studio-settings.md)
+
+**[Prototype](../../prototype/screenshots/g13-settings/) approved · 22 December 2026** · [Delivery plan](plan-studio-settings.md) · [Open the interactive example](studio-settings/sync.html)
 
 Open the HTML file locally. Try **Linear → Copy → Confirm copy → Test connection → Agent access → Search only → View Rhea’s tools**. Return through Review, install in Claude, simulate drift and re-sync. Reset the preview to try Move instead. The example uses sample data and never touches real accounts or files. It illustrates the principal paths. The rules below cover production states the example omits.
 
@@ -36,7 +38,7 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 
 ## 3. Agent settings
 
-![Agent overview concept with current values and shortcuts](g13-design/overview.png)
+![Agent overview concept with current values and shortcuts](studio-settings/overview.png)
 
 | Section | What the user can do |
 |---|---|
@@ -74,7 +76,7 @@ Discovery covers Claude, Codex, Gemini, pi, Antigravity, OpenCode, Kimi and Copi
 - **Agent access** shows the default harness scope, per-agent overrides and effective Studio grant. A new import starts scoped to its source harness. A manually registered MCP server defaults to all harnesses unless narrowed. Catalog grants are explicit. Show these different defaults before saving. Agent overrides take precedence. Offer Restore default separately from Exclude.
 - **Harness sync** shows the desired installation and observed status per supported harness. Installing is optional and writes a shared proxy. Show the destination and effect before confirmation. Avoid recommending a second entry where a native original already exists.
 
-![Harness installations with a changed Claude entry](g13-design/drift.png)
+![Harness installations with a changed Claude entry](studio-settings/drift.png)
 
 ## 5. Skills
 
@@ -82,7 +84,7 @@ Use the same discovery and ownership rules. The Studio library shows version, tr
 
 Choose a skill → review instructions and trigger → assign agents → inspect harness scope → approve executable content for the selected agent and exact version when required. Show a changed content hash as requiring fresh approval. Assignment alone cannot imply availability. Keep private skills scoped to their owner. Only enabled text skills can be installed into a harness. Explain when an engine needs explicit installation or session skill support is unknown.
 
-![Version-specific skill approval concept](g13-design/approve.png)
+![Version-specific skill approval concept](studio-settings/approve.png)
 
 ## 6. Access reporting and daemon contract
 

@@ -22,16 +22,12 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | Doc | What it answers |
 |---|---|
 | [Work records](.agents/adr-docs/README.md) | Spec and plan of each feature: decisions, behaviour, acceptance, progress |
-| [docs/v0.3.0/plan.md](docs/v0.3.0/plan.md) | Status of each row |
-| [Wiki](docs/wiki/index.md) | Our standards: workflow, review and merge, Rust, testing |
-| [docs/v0.2.0/01-prd.md](docs/v0.2.0/01-prd.md) | Problem, concepts, requirements, flows, risks |
-| [docs/v0.2.0/02-architecture.md](docs/v0.2.0/02-architecture.md) | Decisions, components, state machines, engines and ACP, data model |
-| [docs/v0.2.0/03-api-spec.md](docs/v0.2.0/03-api-spec.md) | Conventions, endpoints, message and card model, WebSocket events, Studio MCP tools |
-| [docs/v0.2.0/04-skeleton.md](docs/v0.2.0/04-skeleton.md) | Repo layout, daemon and client patterns |
-| [docs/v0.2.0/05-design-system.md](docs/v0.2.0/05-design-system.md) | Tokens, layout, components, chat cards |
-| [docs/v0.2.0/07-spec.md](docs/v0.2.0/07-spec.md) | Decisions and words for the whole app |
+| [Backlog](.agents/adr-docs/backlog.md) | What is still open |
+| [Wiki](docs/wiki/index.md) | All of our knowledge about the app, and our standards |
+| [What it is](docs/wiki/product.md) | The problem, the idea, who it is for, and the words we use |
+| [Decisions](docs/wiki/decisions.md) | Why the app is built this way |
+| [API and stream](docs/wiki/api.md) | Conventions, WebSocket stream, tools of an agent. Routes are in [openapi.yaml](api/openapi.yaml) |
 | [AGENTS.md](AGENTS.md) | How coding agents work in this repo |
-| [App diagram](docs/v0.2.0/legos-app.png) · [Editable Excalidraw](docs/v0.2.0/legos-app.excalidraw) | Desktop and phone, goal lifecycle, daemon boundaries |
 
 ## Install
 

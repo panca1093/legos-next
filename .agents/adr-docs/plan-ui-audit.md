@@ -7,7 +7,7 @@ Branch `claude/v020-ui-audit-83e2e6`, 2026-12-10. Daemon built from `main` (ec65
 | Check | Result |
 |---|---|
 | `python3 e2e/live_goal.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine` | **PASS**, 11 scenarios: propose, `go`, review, failed then retried PR create (#42), auto-fix round, decline, cancel mid-run, restart mid-run, double publish (one PR), hang-up mid-delivery, error after claim, restart survival. Nothing merges |
-| `node e2e/f1-ui.mjs ...` | **PASS**, 4 steps: proposal card, start to `review` with both checks, accept to `done` with PR #42, Board Needs you to Done. Shots in `ui-audit-shots/f1/` (light and dark) |
+| `node e2e/f1-ui.mjs ...` | **PASS**, 4 steps: proposal card, start to `review` with both checks, accept to `done` with PR #42, Board Needs you to Done. Shots in `prototype/screenshots/v0.2.0-ui-audit/f1/` (light and dark) |
 
 Conclusion: goal execution works end to end on the fakeengine. The pipeline is exercised by the e2e scripts; it is **not** exercised with a real engine (not run, tokens), and not through a real Anthropic/Codex session in the owner's Studio. Gap: the owner's real sessions (Claude Code lead, "Exploration") are plain sessions, not goals, so the goal path was never seen by the owner.
 
@@ -38,10 +38,10 @@ Severity: H = blocks reading or trust, M = clear defect, L = polish. "Fixed" = c
 - The branch list (#3) was reproduced from the code and the owner's screenshot; the fixture repo has only `main`, so I did not rebuild a 20-branch repo.
 - Home, Agents, Settings, Terminal, phone layout and the Tauri shell were not walked screen by screen against `prototype/`; only the goals chat, Board and inspector (via `e2e/f1-ui.mjs`).
 - Focus rings, keyboard reach and 4.5:1 contrast were not measured; only judged by eye from the f1 shots.
-- Owner screenshots are only in the conversation, not saved to `ui-audit-shots/owner/` (empty dir).
+- Owner screenshots are only in the conversation, not saved to `prototype/screenshots/v0.2.0-ui-audit/owner/` (empty dir).
 
 ## Added on this branch: start a session on an existing branch
 
 `POST /spaces/{id}/sessions` gets `mode: "existing"` (`branch` required): `git worktree add -- <path> <branch>` on a local branch that has no worktree and is not checked out; the branch is never deleted on failure or cleanup. The new-session form defaults to it when "+" is clicked on a branch row without a worktree (previously it opened "New isolated worktree", a new `legos/ses_*` branch based on that branch), and has an "Existing branch" tab. `api/openapi.yaml` and `web/src/lib/schema.ts` updated; `e2e/f0.py` covers it. Spec question for the owner: `docs/07-spec.md` §3.10 and the PRD SE-1 text only describe branch, reuse and checkout; add `existing` when the spec is next touched.
 
-Screenshots of the fixes (light and dark), produced by `node e2e/ui-audit-ui.mjs`: `ui-audit-shots/fixes/` (`markdown-reply`, `tree-collapsed`, `tree-expanded`, `new-session-existing-branch`, `new-session-form-existing-branch`). Known limit: markdown sub-bullets are not nested under their numbered item.
+Screenshots of the fixes (light and dark), produced by `node e2e/ui-audit-ui.mjs`: `prototype/screenshots/v0.2.0-ui-audit/fixes/` (`markdown-reply`, `tree-collapsed`, `tree-expanded`, `new-session-existing-branch`, `new-session-form-existing-branch`). Known limit: markdown sub-bullets are not nested under their numbered item.

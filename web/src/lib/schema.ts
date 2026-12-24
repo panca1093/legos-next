@@ -2042,7 +2042,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description WebSocket event stream with seq resume. See docs/v0.2.0/03-api-spec.md section 4 for frames. */
+        /** @description WebSocket event stream with seq resume. See docs/wiki/api.md for frames. */
         get: operations["streamEvents"];
         put?: never;
         post?: never;

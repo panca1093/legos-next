@@ -12,3 +12,14 @@ Start from main with the isolated teammate prototype as the G4 visual reference.
 ## Differences from the original G4 reference
 
 The reviewed prototype combines identity and model selection. Readiness appears in place with Start together instead of a separate Ready screen. Character choice is available at setup. Retain the existing engine-backed identity, permission model and shared CLI login. Confirm these presentation changes in review before changing the ADR.
+
+## Built
+
+### Create your first agent, Connect a model, Ready (old row G4)
+
+**Status:** built and released in v0.3.0 ([#51](https://github.com/panca1093/legos-next/pull/51))
+
+**Merged ([#51](https://github.com/panca1093/legos-next/pull/51)).** D26, D32, D34, D36, spec §1–§2. Welcome pairs locally on desktop. Browser and remote clients use a code or device approval. One screen combines name, character, engine, sign-in and model. Start saves the teammate and model together and opens chat without creating a space. Additional devices skip first-agent setup. `e2e/g4-ui.mjs`
+
+- **Depends on:** G2, G3; prototype v0.3.0 (done)
+- **Verify:** Spec §1 and §2 acceptance; light and dark screenshots

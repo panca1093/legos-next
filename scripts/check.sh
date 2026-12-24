@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # bash, because the sh of Ubuntu cannot stop or clean up everything after Ctrl-C.
 # The checks of this repo, the same on your computer and on GitHub.
-# Usage: scripts/check.sh          server and web together
-#        scripts/check.sh server|web
+# Usage: scripts/check.sh          server, web and documents together
+#        scripts/check.sh server|web|docs
 #        scripts/check.sh app      trial build of the app for this system, thrown away afterwards
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,8 +23,12 @@ server() {
   cargo test --locked
 }
 
+docs() {
+  node scripts/check-docs.mjs
+}
+
 web() {
-  node --test scripts/ci.test.mjs
+  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs
   packages web
   npm --prefix web run lint
   npm --prefix web run api:lint
@@ -78,6 +82,7 @@ app_mac() {
 case "${1:-all}" in
   server) server ;;
   web) web ;;
+  docs) docs ;;
   app) app ;;
   all)
     log=$(mktemp)
@@ -91,11 +96,12 @@ case "${1:-all}" in
     set +m
     failed=
     "$ROOT/scripts/check.sh" web || failed="web"
+    "$ROOT/scripts/check.sh" docs || failed="$failed docs"
     wait "$server" || failed="$failed server"
     server=
     cat "$log"
-    [ -z "$failed" ] || { echo "failed: $failed" >&2; exit 1; }
-    echo "server and web: ok"
+    [ -z "$failed" ] || { echo "failed: ${failed# }" >&2; exit 1; }
+    echo "documents, server and web: ok"
     ;;
-  *) echo "usage: scripts/check.sh [server|web|app]" >&2; exit 2 ;;
+  *) echo "usage: scripts/check.sh [server|web|docs|app]" >&2; exit 2 ;;
 esac

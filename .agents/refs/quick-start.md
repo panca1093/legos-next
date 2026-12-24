@@ -34,6 +34,7 @@ While working, run only what you touch:
 
 ```bash
 (cd daemon && cargo test --locked budget)
+scripts/check.sh docs   # after you change a document: links and wiki headers
 ```
 
 Before a PR, everything GitHub runs, plus the Keychain tests on a Mac:

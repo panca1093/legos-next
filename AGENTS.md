@@ -6,9 +6,9 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`), where things are (`directory-structure.md`), how we test (`tdd.md`), how work gets to `main` (`development-workflow.md`) and what to write down where (`work-records.md`).
 
-1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path. `docs/v0.3.0/plan.md` still holds the status of each row.
-2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (decisions and words for the whole app), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
-3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/v0.2.0/05-design-system.md`.
+1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path.
+2. `docs/wiki/decisions.md` (decisions for the whole app), `docs/wiki/standards/app-rules.md` (what every change must keep), `docs/wiki/product.md` (words), `api/openapi.yaml` and `docs/wiki/api.md` (contract and stream).
+3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/wiki/standards/design.md`.
 
 ## State of the code
 
@@ -30,14 +30,14 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 - The PR body has: the feature and phase, what you built, the plan's checks with their real output (pass or fail), and screenshots for UI.
 - **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
-- Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and your row in `docs/v0.3.0/plan.md` §1 until that file is split. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
+- Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and `.agents/adr-docs/backlog.md` for what stays open. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
 - Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition under "Who merges?" in `.agents/refs/development-workflow.md` is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
-- Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
+- Tests that call real engines spend real tokens: run them only when the plan or the owner asks. Use the fakeengine otherwise.
 
 ## Code layout and no redundancy
 
-The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
+The code is organized by module as in `.agents/refs/directory-structure.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
 
 - Search before you write. If a helper, type, hook, component, query or error already exists, use or extend it. Two functions doing the same job is a bug.
 - One source per concept: one API client (types generated from `api/openapi.yaml`), one stream client, one store per entity, one git/`gh` wrapper, one token stylesheet, one icon set.
@@ -47,7 +47,7 @@ The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by fea
 
 ## Rust rules (`daemon/`)
 
-How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
+How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `daemon/SPIKE.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
@@ -98,4 +98,4 @@ The design system is the one standard; every new look goes into it, not only int
 
 - Commit secrets, `.env` files or tokens.
 - Merge code inside Legos' own logic (code goals end in a PR; Legos never merges).
-- Change a decision in `docs/v0.2.0/02-architecture.md` §1 or a `spec-<feature>.md` in `.agents/adr-docs/` without the owner.
+- Change a decision in `docs/wiki/decisions.md` or a `spec-<feature>.md` in `.agents/adr-docs/` without the owner.

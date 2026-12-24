@@ -4,7 +4,7 @@ Behaviour and decisions: [spec-managed-engines.md](spec-managed-engines.md)
 
 ## Status (2026-12-14)
 
-The sections below are the implementation handoff written before the review. Where they differ from this status, this status wins. The plan row is in [plan.md](../../docs/v0.3.0/plan.md) (G7).
+The sections below are the implementation handoff written before the review. Where they differ from this status, this status wins. The rows of the old plan are at the end of this file.
 
 **Merged ([PR #54](https://github.com/panca1093/legos-next/pull/54)); the open items below still stand.** What it contains: Gemini CLI 0.73.0, Kimi Code 2.10.0, GitHub Copilot 1.0.125 and OpenCode 2.4.3 as managed npm registry entries; Pi readiness; local browser sign-in with code fallbacks; three square onboarding cards and all eight engines in Hire agent; macOS Keychain API key sign-in for Claude Code, Antigravity, Gemini CLI and OpenCode (§5 asked for the three onboarding engines; Codex is left out and Gemini and OpenCode were added).
 
@@ -104,3 +104,82 @@ Use isolated homes, fake secrets and stub endpoints. Record binary and adapter v
 - [Orca CLI setup commands](https://github.com/stablyai/orca/blob/f7619e00a3051af1094a127e0f8a18d4a5f04640/src/shared/agent-session/lifecycle/launch/agent-session-setup-commands.ts#L15-L52) distinguishes local and remote Codex and Copilot commands.
 - [Orca OpenCode detection](https://github.com/stablyai/orca/blob/f7619e00a3051af1094a127e0f8a18d4a5f04640/src/cli/accounts/opencode-account-login-command.ts#L20-L50) checks aliases and standalone capability. [Orca integration selection](https://github.com/stablyai/orca/blob/f7619e00a3051af1094a127e0f8a18d4a5f04640/src/cli/accounts/data-account-commands.ts#L80-L103) passes the integration to the CLI.
 - [Paperclip login lifecycle](https://github.com/paperclipai/paperclip/blob/f5ed6c430eaae358e0312eaaebfc5c9ea036c9d7/server/src/services/local-ai-browser-login.ts#L58-L105) illustrates provider-specific handling. [Copilot verification](https://github.com/paperclipai/paperclip/blob/f5ed6c430eaae358e0312eaaebfc5c9ea036c9d7/doc/connections/github-copilot.md#L26-L31) separates model discovery and authentication. Keep Legos’ own credential policy.
+
+## Built and next, by row
+
+### Engine install hints
+
+**Status:** built and released in v0.2.6
+
+Updated and released in `v0.2.6`: `install_hint()` in `daemon/src/acp.rs` names `@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp` and "the Antigravity CLI (agy)"
+
+### Engine registry as data (old row G1)
+
+**Status:** built and released in v0.3.0 ([#43](https://github.com/panca1093/legos-next/pull/43))
+
+D30, spec §3: registry entries replace `presets()`, `install_hint()` and inline engine `if` branches in `daemon/src/acp.rs`; no behaviour change. **Merged (#43)** (`REGISTRY` + `RegistryEntry` in `daemon/src/acp.rs`)
+
+- **Verify:** Existing engine tests and `e2e/f9-ui.mjs`, `f13-ui.mjs` pass unchanged; adding a test engine is one registry entry
+
+### Engine bridge: token efficiency, hardening & task effectiveness (old row G1.5)
+
+**Status:** built and released in v0.3.0 ([#44](https://github.com/panca1093/legos-next/pull/44))
+
+Token efficiency: preamble-hash delta prompts + mid-turn `usage_update` budget cutoff; hardening: pre-eviction redacted `stderr_tail` ring buffer, tool-aware inactivity heartbeat timeout (paused during permission waits and active `tool_call`s), graceful `SIGTERM`→`SIGKILL` process-group cleanup; task effectiveness: real JSON-RPC `-32000` errors on denied `fs/*` calls, read/review-only bounded transient failure auto-retry with `issue.retried` events in `goal/drive.rs`; project verification skill `.agents/skills/verify-legos/`. **Merged (#44)**
+
+- **Depends on:** G1
+- **Verify:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (152/152), `e2e/f13-ui.mjs`, and `verify-legos` end-to-end proof pass
+
+### Invisible install (old row G2)
+
+**Status:** built and released in v0.3.0 ([#49](https://github.com/panca1093/legos-next/pull/49))
+
+**Merged (#49).** D31, spec §2–§3: `POST /engines/{id}/prepare`, `engine.prepare` events, `~/.legos/engines/<key>`, pinned npm and tarball installs with checksum, `PATH` first, atomic swap; `studio doctor` reports missing Node
+
+- **Depends on:** G1.5
+- **Verify:** Spec §3 acceptance; with nothing installed, Codex and Antigravity become ready from the panel; a checksum mismatch leaves no files
+
+### Sign-in through Studio (old row G3)
+
+**Status:** built and released in v0.3.0 ([#49](https://github.com/panca1093/legos-next/pull/49))
+
+D33, spec §4: login checks and PTY sign-in for Claude Code, Codex and Antigravity into the real home; "Use a different account". **Merged (#49): daemon + API; web UI lands with G4.** Seam for G2: `login_binary` in `daemon/src/login.rs`
+
+- **Depends on:** G1.5
+- **Verify:** Spec §4 acceptance on this Mac with real accounts (backs up and restores each home byte-identical); first resolve spec §7.1 and §7.2
+
+### Engines wave 1 & API key sign-in (old row G7)
+
+**Status:** built and released in v0.3.0 ([#54](https://github.com/panca1093/legos-next/pull/54))
+
+**Merged ([#54](https://github.com/panca1093/legos-next/pull/54)); the owner-run real-account checks are still open.** D35: Gemini CLI, Kimi Code, GitHub Copilot and OpenCode as registry entries with install, login and probe; icons. Plus optional macOS desktop Keychain API key sign-in for Claude Code, Antigravity, Gemini CLI and OpenCode (new product decision — listed under PR #54 Spec questions for owner approval before ADR entry)
+
+- **Depends on:** G2, G3
+- **Verify:** Each engine reaches *Signed in* and answers one chat turn on a real account or API key (spends tokens: owner runs it). Scope detail, review status and open owner decisions: this file
+
+### Engines wave 1 (G7)
+
+Onboarding offers Claude Code, Codex and Antigravity as square cards. These CLIs open the local browser and use codes on remote nodes or by request. Studio’s Hire agent drawer also offers Gemini CLI, Kimi Code, GitHub Copilot and OpenCode v2.4.3 with managed installs, sign-in and ACP probes. Pi checks its existing provider setup. Adds optional macOS desktop API key sign-in (stored in macOS Keychain, process-scoped, non-generating provider verification) for Claude Code, Antigravity, Gemini CLI and OpenCode; Codex, Kimi Code, GitHub Copilot and Pi stay account/existing-credentials-only under D33 (listed under PR #54 Spec questions for explicit owner approval). Real-account and live API-key chat turns pending owner verification.
+
+### Subscription usage
+
+One probe per engine key in `daemon/src/usage.rs`, polled concurrently: Codex (`codex app-server`), Claude (Claude Code login from the macOS keychain, then `~/.claude/.credentials.json`, read per poll and sent only to Anthropic's usage endpoint), Antigravity (`agy -p /usage`, `agy` 1.1.11 or newer, no credentials read by Studio). An engine without a probe, or without a login, stays "not reported"
+
+### Engines wave 2 (old row G8)
+
+**Status:** not built
+
+D35: Cursor (installer script) and Grok. **Not built; not in v0.3.0**
+
+- **Depends on:** G7
+- **Verify:** As G7
+
+### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Studio writes logins into the user's real engine homes | Login check first; "Use a different account" warns; real-account tests back up and restore each home byte-identical |
+| Engine CLIs change their login output | Parse only the URL and code; a parse failure is a "sign-in failed" sentence with Try again, never a hang; pins change only in a PR |
+| Silent installs run third-party code | Exact version pins, checksums for tarballs, official installer only for Cursor; nothing runs before the user chooses that engine |
+| Node.js is missing on the user's machine | `studio doctor` and the detail panel name it in one sentence |
+| Large first downloads look stuck (agy about 86 MB) | The 5-second "takes a minute the first time" line (spec §2) |
