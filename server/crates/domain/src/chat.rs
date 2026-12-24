@@ -79,18 +79,6 @@ impl ChatInfo {
     }
 }
 
-/// The level a client sends.
-pub fn parse_level(value: Option<&str>) -> Result<Level> {
-    value
-        .and_then(|value| Level::named(value).ok())
-        .ok_or_else(|| {
-            Error::new(
-                Kind::Validation,
-                "level must be plan, accept-edits or full-access",
-            )
-        })
-}
-
 /// What applies in a chat, and whether it or the workspace says so.
 #[derive(Debug, Clone, Copy)]
 pub struct Access {

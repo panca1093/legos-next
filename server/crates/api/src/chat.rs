@@ -4,9 +4,8 @@ use application::chat::Chats;
 use application::chat::ports::Adapters;
 use application::chat::sessions::{Draft, Listed, Patch};
 use axum::http::StatusCode;
-use domain::chat::{
-    Access, ChatKind, ExternalFilter, Permission, RunFilter, Summary, WorktreeAsk, parse_level,
-};
+use domain::chat::{Access, ChatKind, ExternalFilter, Permission, RunFilter, Summary, WorktreeAsk};
+use domain::ops::parse_level;
 use domain::{Error, Kind};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Params, Request, Router};

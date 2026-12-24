@@ -10,7 +10,7 @@ use application::spaces::terminals::{Open, Opened};
 use application::spaces::{Snapshot, Spaces};
 use axum::http::StatusCode;
 use domain::agents::Name;
-use domain::chat::parse_level;
+use domain::ops::parse_level;
 use domain::spaces::{Given, dimension};
 use domain::{Error, Kind, Result};
 use laravel::http::Response;
