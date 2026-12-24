@@ -11,7 +11,11 @@ const CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
 process.chdir(git('rev-parse', '--show-toplevel').trim());
-const files = git('ls-files', '-z', '--', ...PLACES).split('\0').filter((file) => file.endsWith('.md') && existsSync(file));
+const listed = (...places) => git('ls-files', '-z', '--', ...places).split('\0').filter((file) => file && existsSync(file));
+const files = listed(...PLACES).filter((file) => file.endsWith('.md'));
+// Git's own list of files and folders: a Mac also finds a path in the wrong case, GitHub does not.
+const targets = new Set(['.']);
+for (const file of listed()) for (let path = file; path !== '.'; path = posix.dirname(path)) targets.add(path);
 
 // The lines outside the header and fenced code blocks; the others stay as empty lines, to keep the numbers.
 function prose(file) {
@@ -94,7 +98,7 @@ for (const file of files) {
     if (!to) continue;
     count++;
     if (posix.basename(file) === 'index.md') linked.add(`${file}\n${to.target}`);
-    if (to.target.split('/')[0] === '..' || !existsSync(to.target)) problems.push(`${file}:${line}: broken link: ${url}`);
+    if (!targets.has(to.target.replace(/\/$/, ''))) problems.push(`${file}:${line}: broken link: ${url}`);
     else if (to.anchor && to.target.endsWith('.md') && !headings(to.target).has(to.anchor)) problems.push(`${file}:${line}: broken heading: ${url}`);
   }
 }

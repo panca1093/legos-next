@@ -35,6 +35,8 @@ const cases = [
   { name: 'a broken link', files: { 'AGENTS.md': 'text\n[gone](docs/gone.md)' }, want: ['AGENTS.md:2: broken link: docs/gone.md'] },
   { name: 'a link out of the repo', files: { 'AGENTS.md': '[up](../x.md)' }, want: ['AGENTS.md:1: broken link: ../x.md'] },
   { name: 'a broken definition', files: { 'AGENTS.md': '[ref]: gone.md' }, want: ['AGENTS.md:1: broken link: gone.md'] },
+  // Works on a Mac, breaks on GitHub.
+  { name: 'wrong upper case', files: { 'docs/a.md': '[page](WIKI/page.md)' }, want: ['docs/a.md:1: broken link: WIKI/page.md'] },
   { name: 'a missing image', files: { 'docs/a.md': '![shot](shot.png)' }, want: ['docs/a.md:1: broken link: shot.png'] },
   { name: 'a broken heading in the same file', files: { '.agents/a.md': '# One\n[two](#two)' }, want: ['.agents/a.md:2: broken heading: #two'] },
   {
