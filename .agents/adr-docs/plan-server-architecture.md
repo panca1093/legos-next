@@ -16,7 +16,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight are
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
-- [ ] Phase 4, area 5: `connections`. Understood, and today's behaviour locked by tests; [outline](#phase-4-connections-outline). Next: PR 1 of 2
+- [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings, without finding what a harness has) is built; see [results](#phase-4-connections-settings). Left: that part, then PR 2 (delivery)
 - [ ] Phase 4, areas 6 to 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
@@ -295,6 +295,18 @@ trait Node     // the one of `engines`: tells clients, and restarts running engi
 - A program skill that is limited to one harness can never be confirmed: `POST /agents/{id}/skills/{slug}/confirm` answers 404, and the skill is missing in the agent's list. Taking over a skill from a harness limits it in exactly this way.
 - *Test connection* shows the text of an upstream error, except when the server has an `Authorization` value. With only secret headers, an environment or a sign-in, an upstream that repeats a secret in its error would show it. Read in the code, not tried.
 - The framework trims text in requests, so a skill file that is edited in Studio loses the line break at its end.
+
+### Phase 4: connections, settings
+
+Built on 2026-12-24. Moved into the layers: MCP servers (add, change, confirm, test, delete, install in a harness), sealed secrets, sign-in, the catalog, Composio, the skill library with its test inputs and confirmations, installs of skills and the gateway status. MCP transport, secrets, harness files, skill files, the sign-in server and Composio moved to `infrastructure`.
+
+**Left for a PR of its own:** finding what a harness has and taking it over (`/harness/found*`, comparisons, reconcile at start). It is still in `legacy/src/harness.rs` and uses the new use cases for servers and skills. Its tests use internal functions of `legacy` and need their own move. `spaces` and `chat` do not need it.
+
+**Different inside:** signing in and out, and allowing an agent on the Composio server, are saved in one transaction with their event. A stored server or skill in a form this version does not know is read with defaults; a server that cannot be read at all allows nothing.
+
+**What a client can see:** an answer about a server holds only the fields of the contract. An unknown stored field stays in the database but is not sent.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. No real engine and no real sign-in server was used.
 
 ### Clean-up after four areas
 
