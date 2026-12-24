@@ -8,7 +8,7 @@
 
 ### 3.8 Terminal (D13) — architecture §3 Terminal service
 
-A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar (there is no separate bottom dock). Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [API and stream](../../docs/wiki/api.md).
+A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar (there is no separate bottom dock). Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: `/terminals/{terminal_id}/stream` in [openapi.yaml](../../api/openapi.yaml).
 
 | Rule | Decision |
 |---|---|

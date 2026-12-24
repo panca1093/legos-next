@@ -25,7 +25,7 @@ The text was moved word for word. A script compared every line; only old titles 
 
 Owner, 2026-12-24: from `docs/v0.2.0/`, keep only what is important, was a first decision and has not been replaced. Everything was compared with the code before it moved.
 
-**From `docs/v0.3.0/`:** the text of every row moved word for word to the plan of its feature, open points to the [backlog](backlog.md). Statuses such as "in review" were replaced by the release a feature is in.
+**From `docs/v0.3.0/`:** the text of every row moved word for word to the plan of its feature, open points to the [backlog](backlog.md). Statuses such as "in review" were replaced by the release a feature is in. Dropped: the mirror of the Studio V2 design (the design system has been published again since) and the full-width approval card (the card was redrawn with the settings).
 
 **From `docs/v0.2.0/`:**
 

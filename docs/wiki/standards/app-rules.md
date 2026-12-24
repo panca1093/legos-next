@@ -10,15 +10,15 @@ generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T12:00:00+07:00"}
 
 # Rules the app must keep
 
-Each rule was found in the code on 2026-12-24.[^old-docs] When code moves, the rule moves with it. How we write the code itself is in [Rust](rust.md).
+Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code does not keep it everywhere yet, the rule says so. When code moves, the rule moves with it. How we write the code itself is in [Rust](rust.md).
 
 ## Data and events
 
 - **A change and its event are saved together,** in one transaction. The app hears about it after that, never before.
 - **States move only along the allowed steps.** Anything else is an error, not a silent change.
-- **A client that was away gets every event once, in order.** The rules are in [API and stream](../api.md).
+- **A client that was away gets the events it missed once, in order.** The rules are in [API and stream](../api.md).
 - **One writer.** Start a writing transaction with `BEGIN IMMEDIATE`, keep it short, and do no slow work inside.
-- **Never hold a lock for the whole server** while git, an engine or the network is working.
+- **Never hold a lock for the whole server** while git, an engine or the network is working. One place still does: removing a worktree ([backlog](../../../.agents/adr-docs/backlog.md)).
 
 ## Security
 
@@ -27,13 +27,13 @@ Each rule was found in the code on 2026-12-24.[^old-docs] When code moves, the r
 - **Push goes only to the address stored when the repo was attached.** If git says something else, delivery stops with `remote_changed`.
 - **Engines, checks and agent commands never see GitHub credentials.** They run with `GH_TOKEN`, `GITHUB_TOKEN` and the `gh` settings removed.
 - **What a terminal prints is never stored.** Both switches, on the server and per device, are checked at every open and attach ([terminal](../../../.agents/adr-docs/spec-terminal.md)).
-- **An engine reads and writes files only inside its folder.** In a read-only chat, writing is refused.
+- **Files that an engine reads or writes through Studio stay inside its folder.** In a read-only chat, writing is refused. An engine's own tools are not held back this way: there is no sandbox ([decisions](../decisions.md#boundaries)).
 - **Adding something that runs a command needs a yes from the owner:** a local MCP server or a skill with scripts.
 - **An agent's tool token works for its own chat only,** and ends with it.
 
 ## Engines
 
-- **Messages of one session are handled in order.** A permission question waits by itself, so it does not hold up the rest.
+- **Messages of one session are handled in order.**
 - **ACP messages keep their own spelling** (camelCase). Our API uses snake_case.
 - **A permission question without an answer is refused after 5 minutes,** and the agent goes on.
 - **Two running turns per engine.** An idle engine process is closed after 10 minutes.

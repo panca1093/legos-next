@@ -44,7 +44,7 @@ Taken by the owner on 2026-12-07 unless another date is given, and compared with
 |---|---|
 | **One owner per server.** No teams, roles or invitations. The org chart is about agents | Keeps permissions simple |
 | **Servers do not talk to each other.** One app can use many servers ([devices](../../.agents/adr-docs/spec-devices-and-pairing.md)) | No trust between servers needed |
-| **Engines run next to the server.** Only the app connects over the network, and an address outside the private network is refused without TLS | The engine protocol never crosses a network |
+| **Engines run next to the server.** Only the app connects over the network, and the server refuses to listen on an address outside a private network. It has no TLS of its own | The engine protocol never crosses a network |
 | **Studio does not lock an engine in.** It sets the folder, the permissions and a clean environment, but there is no sandbox of the operating system. So: trusted repos, and a server only its owner uses | Said openly. A sandbox comes before anyone else may use a server ([backlog](../../.agents/adr-docs/backlog.md)) |
 | **Home is the only place for numbers.** No separate pages for metrics, activity or runs | One calm surface |
 | **No marketplace** for agents, skills or memory | Outside our goal |

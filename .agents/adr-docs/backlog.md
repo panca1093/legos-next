@@ -9,7 +9,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Point | Feature | Checked |
 |---|---|---|
 | Real-account and API key checks of Gemini CLI, Kimi Code, GitHub Copilot and OpenCode, one chat turn each. Spends tokens | [Managed engines](plan-managed-engines.md) | no |
-| Confirm decisions D40 to D58 as decided. Their features are released, but the specs still call them proposed | [Agent manager](spec-agent-manager.md), [Skills and MCP](spec-skills-and-mcp.md) | yes |
+| Confirm decisions D40 to D58 as decided, except D50's default and D56, which D60 and D63 replaced. Their features are released, but the specs still call them proposed | [Agent manager](spec-agent-manager.md), [Skills and MCP](spec-skills-and-mcp.md) | yes |
+| Approve sign-in with an API key as a product decision. It was built with the engines of the first wave | [Managed engines](plan-managed-engines.md) | no |
 | Real Codex and Claude Code check of the gateway (CP-9). Small token cost | [Skills and MCP](plan-skills-and-mcp.md) | no |
 | Live provider and real engine checks of the settings | [Studio settings](plan-studio-settings.md) | no |
 | Headless `agy --print` allow rule for Studio MCP tools | [Skills and MCP](plan-skills-and-mcp.md) | no |
@@ -38,9 +39,12 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | A handoff in a space without a git source makes a `read` issue that fails with `422 engine_unsupported` on ask-mode engines. Written before the [agent handoff](spec-agent-handoff.md) was built | no |
 | Changing the lead of a session does not check Plan again | no |
+| A handoff from an agent chat without a space goes to the agent's first space | yes |
+| While a permission question waits, other messages of that engine are not read | yes |
+| A permission question is not announced to a screen reader | yes |
 | `access` is missing from the session in the API contract | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
-| The access level saved on an agent is not used; the engine's own mode does not follow the chat's level | no |
+| The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
 
@@ -61,7 +65,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |
 | The installer checks integrity but not who made the file; no Homebrew formula | no |
-| Not verified: real Tailscale, the web app over HTTPS, a real phone install, loading the service file on macOS and Linux | no |
+| Removing a large worktree holds up opening a terminal or starting a session, because all wait for one lock | yes |
+| Not verified: real Tailscale, the web app over HTTPS, its service worker, a real phone install, loading the service file on macOS and Linux | no |
 | IPv6 addresses are refused; `studio doctor` checks the port on 127.0.0.1 only | no |
 | Phone: the account menu is hidden, and checkboxes in Settings are smaller than 44 px | no |
 | Push notifications | yes |

@@ -82,7 +82,7 @@ From the old architecture, compared with the code on 2026-12-24.
 | One repo | A goal edits at most one repo. A plan with two is refused with `plan_invalid`: split it into two goals |
 | One editor at a time | Edit issues run one after another on the same candidate, so a repair builds on the commit before it |
 | The commit counts | Before checking, the server commits the candidate and records its commit. A later edit makes a new commit, and the checks run again |
-| Checks | They run in the goal's worktree with a time limit (120 seconds unless the check says otherwise, at most one hour) and without GitHub credentials |
+| Checks | A command runs in the goal's worktree with a time limit (120 seconds unless the check says otherwise, at most one hour) and without GitHub credentials. A web address is asked once, with a limit of 30 seconds |
 | Push | Only the recorded commit, only to the address stored when the repo was attached, never forced and never to the base branch |
 | After the pull request | The worktree is removed once nothing uses it. With no remote it stays |
 
