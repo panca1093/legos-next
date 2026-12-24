@@ -1,6 +1,6 @@
 # Plan: Safety net, CI and clean-up
 
-Status: step 1 done, step 4 done, step 7 done, step 2 started, the rest can start now that PR #74 and PR #77 are merged · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4), [#78](https://github.com/panca1093/legos-next/pull/78) (flaky tests of step 2)
+Status: step 1 done, step 4 done, step 7 done, step 2 started, the rest can start now that PR #74 and PR #77 are merged · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4), [#78](https://github.com/panca1093/legos-next/pull/78) (flaky tests of step 2), [#82](https://github.com/panca1093/legos-next/pull/82) (step 1)
 
 ## Progress of step 4
 

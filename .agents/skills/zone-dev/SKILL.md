@@ -38,7 +38,7 @@ Write "approved" only after the owner said so in the chat.
 
 ## Always
 
-- **Skills:** only those in `.agents/skills/`. This skill uses `verify-legos` and `pr-review`. Tell subagents the same.
+- **Skills:** only those in `.agents/skills/`, or one the owner asked for. This skill uses `verify-legos` and `pr-review`. Tell subagents the same.
 - **Permission:** the owner starting this skill allows pushing the feature branch and opening its PR. It does not allow a push to `main`, a force-push to someone else's branch, a release or a tag.
 - **Real engines** spend tokens. Use the fake engine unless the owner approved it for this work.
 - **Never** weaken, skip or delete a test or a check to get green.
