@@ -2,6 +2,7 @@
 
 use std::pin::pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use super::*;
@@ -20,7 +21,12 @@ struct Fake {
     /// Agents whose turn runs.
     running: Mutex<Vec<String>>,
     queue: Mutex<Vec<Item>>,
-    stored: Option<(String, String, String)>,
+    stored: Mutex<Option<(String, String, String)>>,
+    /// The same request arrives once more while the running turn is being stopped.
+    repeated_at_stop: bool,
+    /// The running turn ends while the message is being stored.
+    ends_while_stored: bool,
+    commits: std::sync::Arc<AtomicU32>,
     permission: Option<&'static str>,
     question: Option<&'static str>,
     goal: Option<bool>,
@@ -38,21 +44,23 @@ struct Item {
     files: bool,
 }
 
-struct Db;
-struct Tx;
+#[derive(Default)]
+struct Db(std::sync::Arc<AtomicU32>);
+struct Tx(std::sync::Arc<AtomicU32>);
 
 impl Database for Db {
     type Tx = Tx;
     async fn begin(&self) -> Result<Tx> {
-        Ok(Tx)
+        Ok(Tx(self.0.clone()))
     }
     async fn read(&self) -> Result<Tx> {
-        Ok(Tx)
+        Ok(Tx(self.0.clone()))
     }
 }
 
 impl Transaction for Tx {
     async fn commit(self) -> Result<()> {
+        self.0.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -150,10 +158,13 @@ impl Desk<Tx> for Fake {
         _: &str,
         _: &str,
     ) -> Result<Option<(String, String, String)>> {
-        Ok(self.stored.clone())
+        Ok(self.stored.lock().unwrap().clone())
     }
     async fn keep(&self, _: &mut Tx, _: &str, key: &str, _: &str, _: &str, _: &str) -> Result<()> {
         self.add(format!("keep {key}"));
+        if self.ends_while_stored {
+            self.running.lock().unwrap().clear();
+        }
         Ok(())
     }
     fn fingerprint(&self, request: &str) -> String {
@@ -307,6 +318,10 @@ impl Desk<Tx> for Fake {
     }
     fn stop(&self, _: &str) {
         self.add("stop");
+        if self.repeated_at_stop {
+            *self.stored.lock().unwrap() =
+                Some(("session:ses".into(), "now".into(), "first".into()));
+        }
     }
     async fn pause(&self) {
         // The stopped turn lets go after the first wait.
@@ -356,8 +371,12 @@ fn render(sent: &Sent) -> String {
     )
 }
 
+fn db(desk: &Fake) -> Db {
+    Db(desk.commits.clone())
+}
+
 fn say(desk: &Fake, incoming: Incoming) -> std::result::Result<String, Kind> {
-    now(send(&Db, desk, incoming, render)).map_err(|error| error.kind)
+    now(send(&db(desk), desk, incoming, render)).map_err(|error| error.kind)
 }
 
 fn busy() -> Fake {
@@ -503,9 +522,31 @@ fn a_busy_chat_refuses_queues_or_stops() {
 }
 
 #[test]
+fn a_turn_that_ended_meanwhile_leaves_no_message_behind() {
+    let desk = Fake {
+        ends_while_stored: true,
+        ..busy()
+    };
+    let got = say(&desk, message("hi", Delivery::Queue));
+    assert_eq!(got.as_deref(), Ok("[\"kai\"] None true"));
+    assert_eq!(desk.take()[3..], ["tell", "enqueue hi", "drain kai"]);
+}
+
+#[test]
+fn an_interrupt_that_was_answered_meanwhile_sends_nothing() {
+    let desk = Fake {
+        repeated_at_stop: true,
+        ..busy()
+    };
+    let got = say(&desk, message("now", Delivery::Interrupt));
+    assert_eq!(got.as_deref(), Ok("first"));
+    assert_eq!(desk.take(), ["stop"]);
+}
+
+#[test]
 fn one_key_means_one_message() {
     let stored = |request: &str| Fake {
-        stored: Some(("session:ses".into(), request.into(), "first".into())),
+        stored: Mutex::new(Some(("session:ses".into(), request.into(), "first".into()))),
         ..Fake::default()
     };
     let desk = stored("hi");
@@ -560,6 +601,9 @@ fn a_turn_needs_money_a_level_the_engine_can_keep_and_its_program() {
         // A limit of the engine is not waited for, unlike a chat that is busy.
         assert_eq!(say(&desk, message("hi", Delivery::Queue)), Err(kind));
         assert_eq!(desk.take(), log, "{kind:?}");
+        // What the limits decided about a refused turn is kept, nothing else of the message.
+        let kept = u32::from(kind == Kind::Forbidden);
+        assert_eq!(desk.commits.load(Ordering::Relaxed), kept, "{kind:?}");
     }
 }
 
@@ -590,7 +634,7 @@ fn the_queue_becomes_one_turn_that_ends_with_the_first_file() {
         ];
         desk
     };
-    let drain = |desk: &Fake| now(next(&Db, desk, &ChatKind::Session, "kai"));
+    let drain = |desk: &Fake| now(next(&db(desk), desk, &ChatKind::Session, "kai"));
     let left = |desk: &Fake| {
         desk.queue
             .lock()
@@ -643,7 +687,7 @@ fn only_a_message_that_still_waits_is_taken_back() {
     let desk = Fake::default();
     *desk.queue.lock().unwrap() = vec![Fake::item("kai", "a", false)];
     let take_back = |id: &str| {
-        now(cancel(&Db, &desk, ChatKind::Session, "ses", id)).map_err(|error| error.kind)
+        now(cancel(&db(&desk), &desk, ChatKind::Session, "ses", id)).map_err(|error| error.kind)
     };
     assert_eq!(take_back("msg_a"), Ok("msg_a".into()));
     assert_eq!(take_back("msg_a"), Err(Kind::NotFound));
