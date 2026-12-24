@@ -6,7 +6,7 @@ Behaviour and decisions: [spec-skills-and-mcp.md](spec-skills-and-mcp.md)
 
 **Revised 2026-12-19 (owner): Studio manages connectors like Orca.** One "Add apps" catalog, the same in Settings and in the agent drawer; Studio is the OAuth client for catalog apps in this row; connectors are Studio-wide and assigned to agents. See §1.1 and D59–D63, which replace D50 and D56 where they disagree. Branch `codex/g12-mcp-skills` keeps the contract (`api/openapi.yaml`), discovery (`daemon/src/harness.rs`) and the Settings prototype; the catalog, sign-in and drawer flow are added on top.
 
-**Proposed. Gateway, delivery and install are not built.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](README.md) and [spec.md](README.md) only when accepted. The plan row is in [plan.md](../../docs/v0.3.0/plan.md) (G12). The agent page that shows an agent's tools is [G11](plan-agent-manager.md).
+**Written as a proposal; built since, see below.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](README.md) and [spec.md](README.md) only when accepted. The agent page that shows an agent's tools is [G11](plan-agent-manager.md).
 
 **Prototype (2026-12-17):** `prototype/` → `?view=settings`, then MCP Connections: **Found in your harnesses** (Copy or Inherited) and, on each server, the harness scope, per-agent exceptions, the per-tool allow-list and Install in a harness; Plugin Skills shows the skills found. The agent page's Tools tab (G11) shows the read-only result. Code: `prototype/src/components/CapabilitiesSettings.tsx` (wired in `SettingsView.tsx`), mock data in `prototype/src/data/agentHome.ts`. Screenshots: `prototype/screenshots/g11-g12/`. Not done yet: the design system artifact and `design/system/` mirror for these patterns.
 
@@ -43,3 +43,14 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 - **Pi** has no session MCP; Pi agents get no MCP servers unless Pi itself supports them (not verified).
 - **Kimi** http support and session skills, and **Copilot** session skills, are not verified.
 - **Plugins**: treated as inherited; whether individual plugin skills can be addressed inside each plugin cache is not verified.
+
+## Built
+
+### MCP and skills manager (old row G12)
+
+**Status:** built and released in v0.4.0 ([#64](https://github.com/panca1093/legos-next/pull/64), [#66](https://github.com/panca1093/legos-next/pull/66))
+
+**Revised 2026-12-19: one Orca-style Add apps catalog shared by Settings and the agent drawer, Studio OAuth sign-in, Composio, connectors Studio-wide and allowed per agent (D59–D64); chat channels out of scope. Built: contract, gateway and per-tool allow-list, OAuth and Composio, discovery with Copy and per-source Move, install ledger, shared Add apps catalog in Settings and the agent Tools tab. Verified by `cargo test` (CP-1–CP-7, CP-10, CP-12), `e2e/g12-ui.mjs` (CP-8, CP-11; [entry](../../.agents/skills/verify-legos/features/mcp-connectors.md)) and screenshots `prototype/screenshots/g11-g12/web-*`; CP-9 (real Codex and Claude Code) is owner-run and pending. Prototype in `prototype/` (`?view=settings` → MCP Connections), screenshots in `prototype/screenshots/g11-g12/`.** Follows Orca: servers and skills are handed to each session at launch, never written into the harness's config for a Studio run, and reach the engine through a Studio gateway on 127.0.0.1 that adds secrets server-side, so no token reaches the engine. Adds per-agent scope and a per-tool allow-list at the gateway, read-only discovery of the local harnesses (servers, claude.ai connectors, skills, plugins) with Copy, explicit Install in a harness through a ledger with absolute paths and reconcile, and one owner per thing (Settings owns definitions; the agent page's Tools tab shows them read-only). Fixes today's gaps: every server reaches every agent, `env` and `headers` are sent empty, sync runs only on clicks, `studio` is not on `PATH` for app installs. Proposed decisions D48–D58 await the owner
+
+- **Depends on:** G11 recommended, not required
+- **Verify:** `cargo test` (CP-1–CP-7), `e2e/g12-ui.mjs` (CP-8), owner-run real-engine check (CP-9, small token cost)

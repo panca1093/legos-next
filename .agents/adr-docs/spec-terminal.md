@@ -8,7 +8,7 @@
 
 ### 3.8 Terminal (D13) — architecture §3 Terminal service
 
-A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar (there is no separate bottom dock). Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [03-api-spec.md](../../docs/v0.2.0/03-api-spec.md).
+A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar (there is no separate bottom dock). Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [API and stream](../../docs/wiki/api.md).
 
 | Rule | Decision |
 |---|---|
@@ -20,7 +20,7 @@ A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar
 | Output | Never stored: not in the event log, run rows or frames. Only open, close and the denied-open attempt (no content) are activity rows |
 | Auth | Terminal WebSocket uses a stream ticket bound to `terminal:<id>` (§3.12) |
 | Panes | Split row or column, resize, maximize, close; layout is client state |
-| Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [03-api-spec.md](../../docs/v0.2.0/03-api-spec.md) |
+| Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [API and stream](../../docs/wiki/api.md) |
 | Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
 | Toggle | ⌘J and the status bar toggle the Terminal tab |
 

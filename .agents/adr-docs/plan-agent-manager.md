@@ -4,7 +4,7 @@ Behaviour and decisions: [spec-agent-manager.md](spec-agent-manager.md)
 
 ## Status (2026-12-18)
 
-**Planning only.** The owner confirmed role-specific souls, universal editable instructions, approval for agent-proposed instruction changes, role-based access suggestions with individual overrides, relevance-based retrieval, embedded reflection, move-only manual promotion and the three-state lifecycle in D47. G11 covers both Agent Memory and Space Memory. The implementation boundary is below. Formal ADR and spec updates are pending owner review. G12 owns MCP and skills management. G13 owns conversation continuity and heartbeat execution.
+**Written before the build; the result is under *Built*.** The owner confirmed role-specific souls, universal editable instructions, approval for agent-proposed instruction changes, role-based access suggestions with individual overrides, relevance-based retrieval, embedded reflection, move-only manual promotion and the three-state lifecycle in D47. G11 covers both Agent Memory and Space Memory. The implementation boundary is below. Formal ADR and spec updates are pending owner review. G12 owns MCP and skills management. G13 owns conversation continuity and heartbeat execution.
 
 **Prototype (2026-12-17):** `prototype/` → `?view=agents&agent=rhea` opens the agent page (Home, Chats, Tools, Files; the gear opens Settings with the harness, model and effort picker); **Open** on an agent card in the Agents view does the same; **Edit** opens the Edit panel, which renders the same `AgentSettings` component. Code: `prototype/src/components/AgentPage.tsx`, `AgentSettings.tsx`, `HarnessModelPicker.tsx`, mock data in `prototype/src/data/agentHome.ts`. Screenshots in light and dark: `prototype/screenshots/g11-g12/`. Not done yet: the new patterns (settings rows, harness picker) are not in the design system artifact or `design/system/`; the implementation PR adds them, as AGENTS.md "Design changes" requires.
 
@@ -33,3 +33,13 @@ One branch and one PR (AGENTS.md), with checkpoint commits. No step spends engin
 - **Model discretion.** A completed task may produce no durable lesson. Test the save and recall path separately from the model’s choice to save.
 - **Remote nodes**: the folder lives on the node; remote clients edit through the API.
 - Current agent deletion leaves agent notes behind. D47 requires explicit private data cleanup. The cause of the empty Space Memory in the screenshot remains unverified.
+
+## Built
+
+### Agents and the agent manager (old row G11)
+
+**Status:** built and released in v0.4.0 ([#62](https://github.com/panca1093/legos-next/pull/62), [#63](https://github.com/panca1093/legos-next/pull/63))
+
+**Prototype in `prototype/` (`?view=agents&agent=rhea`), screenshots in `prototype/screenshots/g11-g12/`.** Copies Orca's bot manager as an agent manager. Each agent has a folder `~/.legos/agents/<agent id>/` (`SOUL.md`, `AGENTS.md`, its own `skills/`, daemon-written `agent.json`; files authoritative, injected by the daemon, never written by agents or given to engines) and its memory in the database (`agent:<id>`, shown, not filed). The Edit panel stays (entry for MCP, skills and changing harness); the standing chat gains an agent inspector with Home (this agent's needs-you and work), Chats, Tools (from G12), Files (editors, memory list) and a Settings view, which renders the same settings component as the Edit panel, with an Orca-style harness and model picker. Proposed decisions D40–D47 await the owner
+
+- **Verify:** [Isolated verification](../../.agents/skills/verify-legos/features/agent-manager.md) (AF-1–AF-15)

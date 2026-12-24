@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | D3 | Work model | **Goal → issues → sub-issues**; **checks stay** as the goal's done-when; the old job state machine becomes the **run** state of an agent turn | Issues with status, single assignee, parent/sub-issues, blockers, comments; done is a review stage, not an executed check | Task-manager feel and delegation need issues; verified done is Legos' edge, so checks must not be dropped |
 | D10 | Code goal close-out | Code goals end in a **pull request**. The daemon pushes the candidate branch to the repo's remote and opens a PR with the node's git/GitHub credentials (e.g. `gh` auth). Review and merge happen on GitHub. **Legos never merges.** A repo with no remote ends with the branch ready and its diff. The worktree manager does not merge (it may push). Prototype `mergeMode` is legacy | — | Review stays where teams already review; no merge logic to own |
-| D16 | Goal types and statuses | Types `code`, `doc`, `research`, `decision`, `ops`, `data`. Statuses `proposed | running | review | done | discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them (one table in [03-api-spec.md](../../docs/v0.2.0/03-api-spec.md)) | — | One vocabulary for UI, API and docs |
+| D16 | Goal types and statuses | Types `code`, `doc`, `research`, `decision`, `ops`, `data`. Statuses `proposed | running | review | done | discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them | — | One vocabulary for UI, API and docs |
 
 ### 3.3 Goal, issue, sub-issue (D3, D16) — PRD GO-1–GO-9
 
@@ -14,7 +14,7 @@ A goal defines an outcome and the evidence that shows it was achieved. For code 
 
 | Object | Owns | States |
 |---|---|---|
-| **Goal** | Type, outcome, checks, limits, evidence, optional candidate, close-out | `proposed → running → review → done`, or `discarded` (mapping from the Go daemon's names in [03-api-spec.md](../../docs/v0.2.0/03-api-spec.md)) |
+| **Goal** | Type, outcome, checks, limits, evidence, optional candidate, close-out | `proposed → running → review → done`, or `discarded` |
 | **Issue** | One unit of agent work: title, brief, `kind` (edit / review / read), assignee, `parent_id`, `blocked_by`, comments, report | `todo → in_progress → in_review → done`, plus `blocked`, `cancelled` |
 | **Run** | One agent turn on an issue | `queued → starting → running ⇄ awaiting_permission → ended` (`end_turn`, `cancelled`, `failed`); `cancelling` |
 
@@ -71,6 +71,20 @@ A goal's `type` is `code`, `doc`, `research`, `decision`, `ops` or `data`. The t
 - A `code` goal's `goal_result` card shows its PR number only after you accept and the push succeeds.
 
 **Accept:** each type renders its deliverable; changing a goal's type does not change its status transitions; a goal card shows an icon for its type and the five statuses use the names in §3.3.
+
+#### Candidate and worktree rules
+
+From the old architecture, compared with the code on 2026-12-24.
+
+| Topic | Rule |
+|---|---|
+| One worktree per goal | Every edit of a goal happens in its own worktree, never in your checkout. Worktrees are in Studio's data folder, not inside the repo |
+| One repo | A goal edits at most one repo. A plan with two is refused with `plan_invalid`: split it into two goals |
+| One editor at a time | Edit issues run one after another on the same candidate, so a repair builds on the commit before it |
+| The commit counts | Before checking, the server commits the candidate and records its commit. A later edit makes a new commit, and the checks run again |
+| Checks | They run in the goal's worktree with a time limit (120 seconds unless the check says otherwise, at most one hour) and without GitHub credentials |
+| Push | Only the recorded commit, only to the address stored when the repo was attached, never forced and never to the base branch |
+| After the pull request | The worktree is removed once nothing uses it. With no remote it stays |
 
 ## Changes in v0.3.0
 

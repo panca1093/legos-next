@@ -38,6 +38,6 @@ small work:  plan -> wiki, only if the way it works or a standard changed
 
 All features and their status: [adr-docs](../adr-docs/README.md).
 
-## Until the move
+## Open points
 
-The wiki has only the [standards](../../docs/wiki/standards/index.md) so far. Until [the move](../adr-docs/plan-work-records.md) is done, how the app works is still in `docs/v0.2.0/`; update it there. `docs/architecture/` starts with the first new big idea.
+What is left after a feature is done goes to the [backlog](../adr-docs/backlog.md), one line each. `docs/architecture/` starts with the first new big idea.

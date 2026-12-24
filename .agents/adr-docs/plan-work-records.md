@@ -1,6 +1,6 @@
 # Plan: Work records
 
-Status: part 1 done, wiki started with the standards, parts 2 and 3 can start now that PR #74 and PR #77 are merged · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1)
+Status: parts 1 and 2 done, part 3 open · Started 2026-12-23 · PRs: [#78](https://github.com/panca1093/legos-next/pull/78) (part 1)
 
 ## Decisions
 
@@ -21,41 +21,33 @@ Status: part 1 done, wiki started with the standards, parts 2 and 3 can start no
 
 The text was moved word for word. A script compared every line; only old titles and status headers were left out, and git still has them.
 
-## Part 2: after PR #74 and PR #77
+## Part 2: no version folders
 
-That PR changes `docs/v0.3.0/plan.md` and adds the `g13` files, so these wait.
+Owner, 2026-12-24: from `docs/v0.2.0/`, keep only what is important, was a first decision and has not been replaced. Everything was compared with the code before it moved.
+
+**From `docs/v0.3.0/`:** the text of every row moved word for word to the plan of its feature, open points to the [backlog](backlog.md). Statuses such as "in review" were replaced by the release a feature is in.
+
+**From `docs/v0.2.0/`:**
+
+| Old file | Kept | Dropped, because |
+|---|---|---|
+| `01-prd.md` | Problem, idea, users and words in [product.md](../../docs/wiki/product.md); limits in [decisions.md](../../docs/wiki/decisions.md) | Requirements with numbers: the specs have them. Flows, targets and milestones: done, or never measured |
+| `02-architecture.md` | Decisions in [decisions.md](../../docs/wiki/decisions.md); security and data rules in [app-rules.md](../../docs/wiki/standards/app-rules.md); candidate rules in [spec-goals.md](spec-goals.md) | State diagrams and tables of the database: the code has moved on, and the planned refactor changes them again. Telemetry with spans and frames: never built |
+| `03-api-spec.md` | Conventions, stream, tools and turn endings in [api.md](../../docs/wiki/api.md) | Routes: `openapi.yaml` has them. Events: the list no longer matched the code |
+| `04-skeleton.md` | Rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Code examples from before the build, build order, first experiments |
+| `05-design-system.md` | What the design system does not say, in [design.md](../../docs/wiki/standards/design.md) | Values, sizes and components: `design/system/` is newer |
+| `06-alignment-audit.md` | One open question, in the backlog | A record of changes that are done |
+| `07-spec.md` | D8, D9, the list about Paperclip and the words | D17, the old navigation |
+| `08-plan.md` | Open points came along earlier through the v0.3.0 plan | Finished rows |
+| `laravel-rust-notes.md` | Five rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Notes about parts of the framework we do not use. The proof is in `daemon/SPIKE.md` |
+| `legos-app.png` and `.excalidraw` | Nothing | They show the Go server, local merging and a Metrics page. All are gone |
+
+The old files stay in git: `git show 474004d:docs/v0.2.0/<file>`. The screenshots of the v0.2.0 audit moved to `prototype/screenshots/v0.2.0-ui-audit/`.
+
+## Part 3: what is left
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | Bring this branch up to date. Expect a small conflict in `plan.md`, where only links changed | No conflict left |
-| 2 | `g13-design.md` becomes `spec-studio-settings.md`; `g13-plan.md` and `g13-phase-a.md` become `plan-studio-settings.md`; its example page moves along | Links work |
-| 3 | Split `plan.md`: each row and "as merged" part goes to its feature, open items to a backlog in the README | Same line-by-line check |
-| 4 | Point `AGENTS.md`, `README.md` and the skills to the new files, delete `plan.md` | No link to an old file |
-| 5 | Remove the committed screenshots (527 files, 51 MB, plus those of PR #74), **if the owner agrees**. Test scripts save outside the repo. Change the screenshot rules in `AGENTS.md` and the `pr-review` skill. Keep images the app and docs use | No screenshot in git, all links work |
-
-## Part 3: `docs/` without versions
-
-After part 2, in its own PR with only documentation. The targets below come from the headings of the old files; read each file before moving it.
-
-| Now | Goes to |
-|---|---|
-| `01-prd.md` | `wiki/product.md`; milestones only if still open, then to the backlog |
-| `02-architecture.md` | `wiki/architecture/`, one page per topic; §1 becomes `wiki/decisions.md` |
-| `03-api-spec.md` | `wiki/api.md` with the conventions, stream and MCP tools. The list of routes is dropped where `api/openapi.yaml` already has it |
-| `04-skeleton.md` | `wiki/standards/server.md` and `client.md` |
-| `05-design-system.md` | `wiki/standards/design-system.md`, without what `design/system/` already says |
-| `07-spec.md` | Decisions to `wiki/decisions.md`, words to `wiki/vocabulary.md` |
-| `06-alignment-audit.md`, `08-plan.md` | Open items to the backlog, then deleted |
-| `rust-spike/laravel-rust-notes.md` | `wiki/standards/server.md` |
-| `legos-app.excalidraw` | Next to the wiki page that uses it, or deleted if none does |
-| `spec-agents-for-any-work.md` | `architecture/agents-for-any-work.md`, because it is a brainstorm |
-
-| Step | Work | Done when |
-|---|---|---|
-| 1 | Create `architecture/` with an index. `wiki/` exists since 2026-12-24, with the standards | Both open from `README.md` |
-| 2 | Move the files as in the table. Compare each statement with the code; what is no longer true is corrected or left out | Every old section is listed in the PR as moved, merged or dropped, with the reason |
-| 3 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken | A broken test link turns CI red |
-| 4 | Change every link to the old folders: `AGENTS.md`, `README.md`, `design/`, `prototype/`, `spikes/`, `api/openapi.yaml` (then regenerate `schema.ts`), the `verify-legos` skill, `e2e/` and the work records | A search for `docs/v0.2.0` and `docs/v0.3.0` finds only the history in this file |
-| 5 | Remove "Until the move" from [work-records.md](../refs/work-records.md), and delete both version folders | The folders are gone |
-
-`AGENTS.md` protects the decisions in `02-architecture.md` §1. They move without a change in meaning, and the rule then names `wiki/decisions.md`.
+| 1 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken. It must also run for a PR with only documents | A broken test link turns CI red |
+| 2 | Move `spec-agents-for-any-work.md` to `docs/architecture/`, because it is a brainstorm | Its links work |
+| 3 | Remove the committed screenshots (633 files, 61 MB, and the 52 of the old audit), **if the owner agrees**. Test scripts save outside the repo. Change the screenshot rules in `AGENTS.md` and the `pr-review` skill. Keep images the app and docs use | No screenshot in git, all links work |

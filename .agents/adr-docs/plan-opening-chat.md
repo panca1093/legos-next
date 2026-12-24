@@ -2,7 +2,7 @@
 
 Behaviour and decisions: [spec-opening-chat.md](spec-opening-chat.md)
 
-**Handoff for implementation.** Start from merged G4 (#51, `5dfba67`). One branch `codex/g5-opening-chat`, one draft PR. This file is a plan only. Read `AGENTS.md`, `docs/v0.3.0/plan.md` G5, ADR D27/D28/D37 and spec §5. D37 updates the entry choices. Keep G4 pairing, identity, model selection and existing permission rules intact.
+**Handoff for implementation, written before the build.** The result is under *Built*. Start from merged G4 (#51, `5dfba67`). One branch `codex/g5-opening-chat`, one draft PR. This file is a plan only. Read `AGENTS.md`, row G5, ADR D27/D28/D37 and spec §5. D37 updates the entry choices. Keep G4 pairing, identity, model selection and existing permission rules intact.
 
 ## Product and boundaries
 
@@ -35,3 +35,35 @@ Agree on the draft/action contract first. Then split daemon persistence and exec
 ## Decisions to confirm during implementation
 
 Check existing node user state and identity fields before adding storage. If no reliable display name exists, leave the name editable and blank. Confirm the home-agent migration rule for multiple personalized G4 agents and how sessionless results should open. Keep these assumptions explicit in the PR.
+
+## Built
+
+### Opening chat and user onboarding (old row G5)
+
+**Status:** built and released in v0.3.0 ([#52](https://github.com/panca1093/legos-next/pull/52))
+
+**Merged ([#52](https://github.com/panca1093/legos-next/pull/52), `ba16eb7`).** D27, D28, D37, spec §5: introduction and the user's name, the three entries (plan with me → a plan of goals, task or brainstorm, studio tour), suggest → accept, suggest-a-new-agent card, progress through to the result card with next options, *Your work* for returning users, into the studio on the goal's space. Delivered with it: the new-thread landing, a new chat from an agent, the workspace dialog and space description and emblem color (see *Opening chat, as merged* below). `e2e/g5-ui.mjs` 30 PASS; daemon 194 tests
+
+- **Depends on:** G4
+- **Verify:** Spec §5 acceptance on the fakeengine; zero tokens before the first user message
+
+### Opening chat, what it does
+
+The home chat is the first teammate's standing chat: fixed introduction and name question without an engine turn, then *Plan with me*, *Got a task in mind?* and *Show me around*, or *Your work* for returning users. Work is created only by accepting a draft card (`draft_propose`, one guarded accept transaction, replay-safe). A plan starts only its first goal; later steps start only through *Continue plan* (`409 plan_step_locked` from the generic start). Quick replies are typing shortcuts that never accept or approve. *Go to studio* opens a new session in the goal's space with the goal's worktree selected, or a new worktree from `main`
+
+### Opening chat, as merged (2026-12-14)
+
+Decisions taken while building it, and where the merged code differs from the spec. The ADR and spec are not edited here; the owner decides which become D39+ or spec edits.
+
+| Topic | What is merged | Spec / ADR text that differs |
+|---|---|---|
+| Go to studio | A draft goal has no session. The button opens a new session in the goal's space: the goal's repo with its worktree selected, a new worktree from `main` when it has none yet, or just the space for a goal without code. Never the Goals chat | §5 "the goal's own session open" |
+| Plan order | A later plan step starts only through *Continue plan*; the generic start answers `409 plan_step_locked` and a typed "go" ignores it | §5 says only that the first goal starts |
+| Agent proposal | No model. An accepted agent starts on its engine's default and the model is chosen in its chat (applying one needs an engine session outside the accept transaction) | §5 "purpose, engine, model" |
+| Brainstorm | Reached from the UI by *Brainstorm first* after *Got a task in mind?* / *New task* (and by typing through the entry endpoint); it proposes nothing until asked | §5 lists three entries only |
+| Quick replies | Two to four after a step-ending turn, never repeating an answered question, none after the fixed greeting or an entry choice, none that accepts or approves | — |
+| New chat from an agent | A session in one of the agent's spaces led by that agent (`mode: none`); there is still one standing Home Chat per agent and no chat without a space | — |
+| Space look | `description` and `color` on `Space`; colors are named palette tokens, never hex | — |
+| Left for G10 | Goals chat removal; *Clone from URL* and *Create new repo* in the daemon; `f1` | done in G10 (#55) |
+
+Verification of record: `cargo test` 194 passed, web lint, build and `api:lint` clean, `e2e` journeys pass except `f1` (fails the same on `main`) and `f4` (needs the embedding model), `g5-ui` 30 PASS twice, one verify-legos launch, doctor, drive and cleanup run with evidence.
