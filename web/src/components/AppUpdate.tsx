@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { AlertCircle, ArrowDownToLine, Blocks, CheckCircle2, Loader2 } from 'lucide-react';
 import { Button, UpdateCard } from 'virtual:legos-design-system';
+import { checkDue } from '../lib/updateSchedule';
 import { SettingsRow } from './SettingsControls';
 
 export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'restarting' | 'failed';
@@ -52,6 +53,40 @@ export function useAppUpdate(): AppUpdate {
   phaseRef.current = phase;
   const latestRef = useRef(latest);
   latestRef.current = latest;
+  const failedKindRef = useRef(failedKind);
+  failedKindRef.current = failedKind;
+  const lastCheck = useRef(0);
+  const checkFailed = useRef(false);
+
+  // `asked` is the button; the other checks run by themselves and stay quiet unless there is news.
+  const runCheck = useCallback((asked: boolean) => {
+    const busy = () => phaseRef.current === 'installing' || phaseRef.current === 'restarting';
+    lastCheck.current = Date.now();
+    if (asked) {
+      setFailedKind(null);
+      setError(null);
+      setPhase('checking');
+    }
+    invoke<string | null>('check_update')
+      .then((version) => {
+        checkFailed.current = false;
+        if (busy()) return;
+        // Keep the reason an update did not install until there is a different one to offer.
+        if (!asked && failedKindRef.current === 'install' && version === latestRef.current) return;
+        setFailedKind(null);
+        setError(null);
+        setLatest(version);
+        setPhase(version ? 'available' : 'current');
+      })
+      .catch((cause) => {
+        checkFailed.current = true;
+        // A check nobody asked for never hides an update that was already found.
+        if (busy() || (!asked && latestRef.current)) return;
+        setFailedKind('check');
+        setError(errorText(cause));
+        setPhase('failed');
+      });
+  }, []);
 
   useEffect(() => {
     if (!supported) return;
@@ -61,50 +96,26 @@ export function useAppUpdate(): AppUpdate {
         if (alive && version) setInstalled(version);
       })
       .catch(() => {});
-    // A failed check at launch (offline, GitHub down) stays silent; the next launch checks again.
-    invoke<string | null>('check_update')
-      .then((version) => {
-        if (!alive) return;
-        setFailedKind(null);
-        setError(null);
-        if (version) {
-          setLatest(version);
-          setPhase('available');
-        } else {
-          setLatest(null);
-          setPhase('current');
-        }
-      })
-      .catch(() => {});
+    runCheck(false);
+    const checkIfDue = (focused: boolean) => {
+      if (checkDue({ now: Date.now(), last: lastCheck.current, failed: checkFailed.current, focused })) runCheck(false);
+    };
+    // A short tick against the clock, so a timer that slept with the Mac still catches up.
+    const timer = window.setInterval(() => checkIfDue(false), 60_000);
+    const onFocus = () => checkIfDue(true);
+    window.addEventListener('focus', onFocus);
     return () => {
       alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [supported]);
+  }, [supported, runCheck]);
 
   const check = useCallback(() => {
     if (!supported) return;
     if (phaseRef.current === 'checking' || phaseRef.current === 'installing' || phaseRef.current === 'restarting') return;
-    setFailedKind(null);
-    setError(null);
-    setPhase('checking');
-    invoke<string | null>('check_update')
-      .then((version) => {
-        setFailedKind(null);
-        setError(null);
-        if (version) {
-          setLatest(version);
-          setPhase('available');
-        } else {
-          setLatest(null);
-          setPhase('current');
-        }
-      })
-      .catch((cause) => {
-        setFailedKind('check');
-        setError(errorText(cause));
-        setPhase('failed');
-      });
-  }, [supported]);
+    runCheck(true);
+  }, [supported, runCheck]);
 
   const install = useCallback(() => {
     if (!supported) return;

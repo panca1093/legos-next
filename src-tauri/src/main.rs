@@ -213,10 +213,26 @@ fn current_version(app: AppHandle) -> String {
 
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
-    let update = app.updater().map_err(|e| e.to_string())?.check().await;
+    // A check that hangs would neither fail nor be tried again.
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(30))
+        .build();
+    let update = updater.map_err(|e| e.to_string())?.check().await;
     Ok(update
         .map_err(|e| e.to_string())?
         .map(|update| update.version))
+}
+
+// Tauri's `app.restart()` reopens with `open -g`, which leaves the new window behind other apps.
+fn reopen_command(exe: &std::path::Path) -> Option<Command> {
+    let bundle = exe.ancestors().nth(3)?;
+    if bundle.extension()? != "app" {
+        return None;
+    }
+    let mut command = Command::new("/usr/bin/open");
+    command.arg("-n").arg(bundle);
+    Some(command)
 }
 
 #[tauri::command]
@@ -254,7 +270,15 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     if let Some(child) = app.state::<Node>().0.lock().unwrap().take() {
         stop_node(child);
     }
-    app.restart();
+    let reopened = tauri::process::current_binary(&app.env())
+        .ok()
+        .and_then(|exe| reopen_command(&exe))
+        .is_some_and(|mut open| open.status().is_ok_and(|status| status.success()));
+    if !reopened {
+        app.restart();
+    }
+    app.exit(0);
+    Ok(())
 }
 
 fn main() {
@@ -308,6 +332,21 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn an_updated_app_is_reopened_in_front() {
+        let command = reopen_command(std::path::Path::new(
+            "/a/Legos Studio.app/Contents/MacOS/legos-studio",
+        ))
+        .unwrap();
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        // `-g`, which Tauri's own restart passes, leaves the new window behind other apps.
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["-n", "/a/Legos Studio.app"]
+        );
+        assert!(reopen_command(std::path::Path::new("/a/target/debug/legos-studio")).is_none());
+    }
 
     #[test]
     fn data_dir_is_created_private() {
