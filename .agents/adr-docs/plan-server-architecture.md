@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 being built: `ops` moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -15,7 +15,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: `ops` moved · Sp
 - [x] Phase 4, area 1: `ops`
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
-- [ ] Phase 4, area 4: `engines`. The programs around an engine have moved. Left in `legacy`: the use cases and routes of sign-in (`login.rs`), usage (`usage.rs`), preparing (`engines.rs`) and the engine routes in `http/workspace.rs`
+- [x] Phase 4, area 4: `engines`
 - [ ] Phase 4, areas 5 to 8
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
@@ -73,7 +73,7 @@ The order follows who needs whom, measured on `main` at `14ab53e`. An area moves
 | 1 | `ops`, **moved** | budget, activity, and observability without `/runs` | 1,150 | Limits of spaces and agents, issues, goal status |
 | 2 | `security`, **moved** | http/device without the node itself, http/pairing | 800 | Closing terminals |
 | 3 | `agents`, **moved** | identity, http/identity | 1,000 | A chat note when a file changes |
-| 4 | `engines` | acp, install, login, apikey, model, usage | 4,100 | The chat behind a model choice |
+| 4 | `engines`, **moved** | acp, install, login, apikey, usage, and what an engine offers of model | 4,100 | Nothing |
 | 5 | `connections` | mcp and its 4 helpers, connectors, composio, harness, skills | 7,800 | Chat and goal tools |
 | 6 | `spaces` | http/workspace, http/worktree, term | 3,500 | Creating a space's chats |
 | 7 | `chat` | chat, turn, runs, http/session, permission, access, attachments, external_history | 4,500 | Goal prompts |
@@ -207,12 +207,17 @@ What a client can see:
 - A refused change can carry the file as it is now. `Refusal` holds it, because an ordinary error has only a kind and a text.
 - Four tests were written first, on the old code. Before, only a journey covered these routes.
 
-### Phase 4: engines, part 1
+### Phase 4: engines
 
-- Most of this area is not rules but programs: starting an engine and talking to it, installing it, the keychain, reading what it prints. These files moved whole, with `git mv`, so the code did not grow.
-- The table of engines, with how each one signs in, is in `domain/src/engines.rs`. Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`.
-- `scripts/check-layers.mjs` names the new places of the two files that may hand on tokens. The rule is the same.
-- 372 tests before and after; each moved with its code.
+- Most of this area is not rules but programs: starting an engine and talking to it, installing it, the keychain, reading what it prints. These files moved whole, with `git mv`. With tests the area went from about 5,100 to 5,800 lines, not to twice as many.
+- The table of engines, with how each one signs in, is in `domain/src/engines.rs`, and so is the rule that decides what came of a sign-in.
+- Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`. `scripts/check-layers.mjs` names the new places of the files that may hand on tokens; the rule is the same.
+- **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
+- **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but never misses one. The old test of this passes with the new code.
+
+### Clean-up after four areas
+
+A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.
 
 ### What the owner asked to compare
 
