@@ -342,5 +342,9 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &soul).unwrap();
         assert!(folders.read("agt_sample", Name::Soul).await.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "Private");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = folders.root().unwrap().join("agt_link");
+        std::os::unix::fs::symlink(elsewhere.path(), link).unwrap();
+        assert!(folders.path("agt_link").is_err());
     }
 }

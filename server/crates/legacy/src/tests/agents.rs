@@ -282,10 +282,10 @@ async fn a_proposal_waits_for_the_owner_and_is_decided_once() {
     other["text"] = json!("Other rules");
     let second = propose(&env, &id, other).await.unwrap();
     let list = format!("/agents/{id}/instruction-proposals");
-    assert_eq!(
-        env.call(Method::GET, &list, None, 200).await,
-        json!([first, second])
-    );
+    let listed = env.call(Method::GET, &list, None, 200).await;
+    let listed = listed.as_array().unwrap();
+    // Two ids of the same millisecond have no order.
+    assert!(listed.len() == 2 && listed.contains(&first) && listed.contains(&second));
     let requested = events(&env, "instruction_proposal.requested").await;
     let topics: Vec<_> = requested.iter().map(|(topic, ..)| topic.as_str()).collect();
     assert_eq!(topics, ["needs", "node", "needs", "node"]);

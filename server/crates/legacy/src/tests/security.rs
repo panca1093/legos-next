@@ -437,6 +437,17 @@ async fn a_pairing_request_is_announced_answered_and_collected_once() {
     };
     let done = poll().await;
     let device = &done["device"];
+    let kept: i64 = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query_scalar("SELECT count(*) FROM pair_requests WHERE token IS NOT NULL")
+                .fetch_one(&mut *db)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert_eq!(kept, 0, "a token that was given out is not kept");
     assert_eq!(
         done,
         json!({"state":"approved","token":done["token"],"device":{"id":device["id"],"name":"Tablet",
@@ -511,5 +522,56 @@ async fn a_stream_ticket_lives_thirty_seconds() {
             &json!("invalid_ticket"),
             &json!("A fresh stream ticket is required")
         )
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_is_revoked_while_it_waits_is_refused() {
+    let env = server().await;
+    clear_limits(&env).await;
+    let (id, token) = pair(&env, "Waiting").await;
+    let (other, _) = pair(&env, "Other").await;
+    env.call(
+        Method::PUT,
+        &format!("/devices/{id}/permissions"),
+        Some(json!({"terminal":true})),
+        200,
+    )
+    .await;
+    let held = env.daemon.settings.lock().await;
+    let revoke = format!("/devices/{other}");
+    let permit = format!("/devices/{other}/permissions");
+    let ticket = json!({"target":"terminal","terminal_id":"trm_1"});
+    let requests = async {
+        tokio::join!(
+            send(&env, &token, Method::DELETE, &revoke, json!({})),
+            send(&env, &token, Method::PUT, &permit, json!({"terminal":true})),
+            send(&env, &token, Method::POST, "/stream-tickets", ticket),
+        )
+    };
+    let meanwhile = async {
+        // Long enough for all three to pass the login and wait for the lock.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ?")
+                    .bind(store::now())
+                    .bind(&id)
+                    .execute(&mut *db)
+                    .await
+                    .unwrap();
+            })
+            .await;
+        drop(held);
+    };
+    let ((a, b, c), ()) = tokio::join!(requests, meanwhile);
+    assert_eq!([a.0, b.0, c.0], [401, 401, 401]);
+    let devices = env.call(Method::GET, "/devices", None, 200).await;
+    let items = devices["items"].as_array().unwrap();
+    let other = items.iter().find(|item| item["id"] == *other).unwrap();
+    assert_eq!(
+        (&other["revoked_at"], &other["permissions"]),
+        (&Value::Null, &json!([]))
     );
 }
