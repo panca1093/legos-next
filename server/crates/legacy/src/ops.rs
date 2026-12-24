@@ -109,15 +109,23 @@ impl Host for ActivityLog {
             .collect())
     }
 
-    async fn issues(&self, db: &mut SqliteConnection) -> Result<Vec<Issue>> {
-        let issues = store::list(db, "issue", None).await.map_err(failed)?;
-        Ok(issues
-            .iter()
-            .map(|issue| Issue {
-                agent_id: text(issue, "agent_id"),
-                space_id: text(issue, "space_id"),
-                status: text(issue, "status"),
-                updated_at: text(issue, "updated_at"),
+    async fn issues(&self, db: &mut SqliteConnection, from: &str) -> Result<Vec<Issue>> {
+        let rows = sqlx::query_as(
+            "SELECT coalesce(json_extract(data,'$.agent_id'),''), coalesce(json_extract(data,'$.space_id'),''),
+             coalesce(json_extract(data,'$.status'),''), json_extract(data,'$.updated_at')
+             FROM entities WHERE kind='issue' AND json_extract(data,'$.updated_at')>=?",
+        )
+        .bind(from)
+        .fetch_all(db)
+        .await
+        .map_err(|_| Error::internal())?;
+        Ok(rows
+            .into_iter()
+            .map(|(agent_id, space_id, status, updated_at)| Issue {
+                agent_id,
+                space_id,
+                status,
+                updated_at,
             })
             .collect())
     }
@@ -208,14 +216,13 @@ pub async fn queue(
     issue: &Value,
     agent: &Value,
 ) -> Result<()> {
-    within(db)
-        .wait(&Waiting {
-            goal_id: text(goal, "id"),
-            issue_id: text(issue, "id"),
-            space_id: text(goal, "space_id"),
-            agent_id: text(agent, "id"),
-        })
-        .await
+    let waiting = Waiting {
+        goal_id: text(goal, "id"),
+        issue_id: text(issue, "id"),
+        space_id: text(goal, "space_id"),
+        agent_id: text(agent, "id"),
+    };
+    infrastructure::ops::wait(db, &waiting).await
 }
 
 pub async fn unqueue(db: &mut SqliteConnection, issue: &str) -> Result<()> {

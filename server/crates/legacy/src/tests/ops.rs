@@ -151,12 +151,31 @@ async fn an_old_settings_record_is_read_and_keeps_unknown_fields() {
     let (_, answer, etag) = env.call_raw(Method::GET, path, None, &[]).await;
     assert_eq!(etag.as_deref(), Some("\"1\""));
     assert_eq!(answer["default_policy"], "plan");
+    assert!(answer.get("later").is_none(), "{answer}");
     let (status, ..) = change(&env, path, json!({"token_budget":null}), "\"1\"").await;
     assert_eq!(status, 200);
     let mut want = old;
     want["token_budget"] = Value::Null;
     want["default_policy"] = json!("plan");
     assert_eq!(stored(&env, "workspace_settings").await, [want]);
+}
+
+#[tokio::test]
+async fn records_of_other_versions_do_not_stop_settings_and_limits() {
+    let env = server().await;
+    seed(&env, "workspace_settings", "", &[json!({"id":"workspace"})]).await;
+    let path = "/workspace/settings";
+    let answer = env.call(Method::GET, path, None, 200).await;
+    assert_eq!(
+        (&answer["auto_memory"], &answer["auto_clean_worktrees"]),
+        (&json!(true), &json!(false))
+    );
+    let card = json!({"id":"bgt_new","kind":"budget","scope":"workspace","scope_id":"workspace",
+        "name":"Workspace","unit":"credits","limit":1,"spent":2,"state":"pending","question":"",
+        "resets_at":"2999-01-01T00:00:00.000Z","created_at":"2026-12-24T00:00:00.000Z"});
+    seed(&env, "budget", "", &[card]).await;
+    let (status, answer, _) = change(&env, path, json!({"token_budget":5}), "\"1\"").await;
+    assert_eq!(status, 200, "{answer}");
 }
 
 #[tokio::test]

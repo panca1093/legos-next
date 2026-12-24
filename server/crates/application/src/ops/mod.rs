@@ -311,12 +311,8 @@ impl<A: Adapters> Ops<A> {
             agent: Some(id),
         };
         let runs = tx.samples(&from, whose).await?;
-        let issues = tx.issues().await?;
-        let (issues, success_rate) = outcome(
-            issues
-                .iter()
-                .filter(|issue| issue.agent_id == id && issue.updated_at >= from),
-        );
+        let issues = tx.issues(&from).await?;
+        let (issues, success_rate) = outcome(issues.iter().filter(|issue| issue.agent_id == id));
         let ttft = || runs.iter().filter_map(|run| run.ttft);
         let stats = AgentStats {
             window_days: STATS_DAYS,
@@ -340,7 +336,7 @@ impl<A: Adapters> Ops<A> {
         let from = self.calendar.hours_ago(hours);
         let mut tx = self.db.read().await?;
         let all_runs = tx.samples(&from, Whose { space, agent: None }).await?;
-        let all_issues = tx.issues().await?;
+        let all_issues = tx.issues(&from).await?;
         let mut metrics = vec![];
         for agent in tx.agents().await? {
             if space.is_some_and(|space| !agent.space_ids.iter().any(|id| id == space)) {
@@ -352,9 +348,7 @@ impl<A: Adapters> Ops<A> {
                 .collect();
             let errors = runs.iter().filter(|run| run.failed).count();
             let (issues, success) = outcome(all_issues.iter().filter(|issue| {
-                issue.agent_id == agent.id
-                    && space.is_none_or(|space| issue.space_id == space)
-                    && issue.updated_at >= from
+                issue.agent_id == agent.id && space.is_none_or(|space| issue.space_id == space)
             }));
             metrics.push(AgentMetrics {
                 agent_id: agent.id,
@@ -382,12 +376,11 @@ impl<A: Adapters> Ops<A> {
         let mut tx = self.db.read().await?;
         let runs = tx.samples(&from, whose).await?;
         let done: Vec<String> = tx
-            .issues()
+            .issues(&from)
             .await?
             .into_iter()
             .filter(|issue| {
                 issue.status == "done"
-                    && issue.updated_at >= from
                     && whose.space.is_none_or(|space| issue.space_id == space)
                     && whose.agent.is_none_or(|agent| issue.agent_id == agent)
             })

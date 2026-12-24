@@ -24,7 +24,11 @@ pub trait Host: Send + Sync {
         id: &str,
     ) -> impl Future<Output = Result<Option<Cap>>> + Send;
     fn agents(&self, db: &mut SqliteConnection) -> impl Future<Output = Result<Vec<Agent>>> + Send;
-    fn issues(&self, db: &mut SqliteConnection) -> impl Future<Output = Result<Vec<Issue>>> + Send;
+    fn issues(
+        &self,
+        db: &mut SqliteConnection,
+        from: &str,
+    ) -> impl Future<Output = Result<Vec<Issue>>> + Send;
     fn goals_done(
         &self,
         db: &mut SqliteConnection,
@@ -49,8 +53,8 @@ where
     async fn agents(&mut self) -> Result<Vec<Agent>> {
         self.activity.agents(&mut self.conn).await
     }
-    async fn issues(&mut self) -> Result<Vec<Issue>> {
-        self.activity.issues(&mut self.conn).await
+    async fn issues(&mut self, from: &str) -> Result<Vec<Issue>> {
+        self.activity.issues(&mut self.conn, from).await
     }
     async fn goals_done(&mut self, from: &str, space: Option<&str>) -> Result<i64> {
         self.activity.goals_done(&mut self.conn, from, space).await
@@ -341,22 +345,6 @@ where
             .collect()
     }
 
-    async fn wait(&mut self, waiting: &Waiting) -> Result<()> {
-        let mut data = json!(waiting);
-        let id = format!("bw_{}", waiting.issue_id);
-        data["id"] = json!(id);
-        sqlx::query(
-            "INSERT OR IGNORE INTO entities (id,kind,parent,data) VALUES (?,'budget_wait',?,?)",
-        )
-        .bind(id)
-        .bind(&waiting.goal_id)
-        .bind(data.to_string())
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        Ok(())
-    }
-
     async fn stop_waiting(&mut self, issue: &str) -> Result<()> {
         sqlx::query("DELETE FROM entities WHERE kind='budget_wait' AND id=?")
             .bind(format!("bw_{issue}"))
@@ -365,6 +353,23 @@ where
             .map_err(internal)?;
         Ok(())
     }
+}
+
+/// Remembers an issue that waits for budget; once is enough.
+pub async fn wait(db: &mut SqliteConnection, waiting: &Waiting) -> Result<()> {
+    let id = format!("bw_{}", waiting.issue_id);
+    let mut data = json!(waiting);
+    data["id"] = json!(id);
+    sqlx::query(
+        "INSERT OR IGNORE INTO entities (id,kind,parent,data) VALUES (?,'budget_wait',?,?)",
+    )
+    .bind(id)
+    .bind(&waiting.goal_id)
+    .bind(data.to_string())
+    .execute(db)
+    .await
+    .map_err(internal)?;
+    Ok(())
 }
 
 impl Stored for Event {

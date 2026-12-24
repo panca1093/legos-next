@@ -7,4 +7,4 @@ mod sqlite;
 
 pub use activity::{append, metrics_changed, record};
 pub use calendar::LocalCalendar;
-pub use sqlite::Host;
+pub use sqlite::{Host, wait};

@@ -44,7 +44,6 @@ pub trait Limits: Send {
     fn cards(&mut self) -> impl Future<Output = Result<Vec<Card>>> + Send;
     fn save_card(&mut self, card: &Card) -> impl Future<Output = Result<()>> + Send;
     fn waiting(&mut self) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
-    fn wait(&mut self, waiting: &Waiting) -> impl Future<Output = Result<()>> + Send;
     fn stop_waiting(&mut self, issue: &str) -> impl Future<Output = Result<()>> + Send;
 }
 
@@ -67,7 +66,8 @@ pub trait Neighbours: Send {
     /// The limit of a space or agent that is there, not archived, and has one.
     fn cap(&mut self, scope: Scope, id: &str) -> impl Future<Output = Result<Option<Cap>>> + Send;
     fn agents(&mut self) -> impl Future<Output = Result<Vec<Agent>>> + Send;
-    fn issues(&mut self) -> impl Future<Output = Result<Vec<Issue>>> + Send;
+    /// Issues that changed since then.
+    fn issues(&mut self, from: &str) -> impl Future<Output = Result<Vec<Issue>>> + Send;
     fn goals_done(
         &mut self,
         from: &str,

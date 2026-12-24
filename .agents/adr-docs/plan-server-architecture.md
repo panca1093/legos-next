@@ -176,12 +176,12 @@ What a client can see:
 - **`/runs` moves with `chat`, not here.** `turn.rs` writes the record of a run, and `/issues/{id}/runs` answers a field, `wake`, that only goals know. Until then it is `legacy/src/runs.rs`. Ops only counts runs.
 - The number of the newest event, "tell the clients" and the version check are shared by memory and ops now.
 - `store::record_activity` and the log of events used two copies of the same SQL. Now there is one.
-- Seven tests of the routes, the stored data and the events were written first, on the old code, and pass unchanged.
+- Seven tests of the routes, the stored data and the events were written first, on the old code, and pass unchanged. An eighth covers records of other versions.
 
 What a client can see:
 
 - Settings answer and send only the fields of the contract. An unknown stored field stays in the database. A switch that an old record does not have is answered with its default.
-- A stored budget card that this version cannot read is left out when limits are checked, instead of stopping every turn.
+- A stored budget card in a form this version does not know stays open until its month ends. Before, it was closed when its limit was no longer reached. No released version writes such a card.
 
 | Measure | Before | After |
 |---|---|---|
