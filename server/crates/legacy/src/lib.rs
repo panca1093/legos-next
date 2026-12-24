@@ -225,6 +225,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,

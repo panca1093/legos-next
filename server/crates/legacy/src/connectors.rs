@@ -505,7 +505,10 @@ fn catalog_input(input: &Value) -> Result<(Value, Value)> {
 }
 
 /// POST /mcp-servers with `catalog_id` routes here. Catalog servers start unscoped to agents.
-pub(crate) async fn add_from_catalog(daemon: &Daemon, input: &Value) -> Result<Value> {
+pub(crate) async fn add_from_catalog(
+    daemon: &std::sync::Arc<Daemon>,
+    input: &Value,
+) -> Result<Value> {
     let (mut server, scope) = catalog_input(input)?;
     let catalog_id = field(input, "catalog_id");
     let mut db = store::connection().await?;

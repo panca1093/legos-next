@@ -260,7 +260,7 @@ pub(crate) async fn session_upstream(data: &Path) -> Option<(String, Vec<(String
 }
 
 /// The single Studio-wide Composio server record; agents are allowed per agent like any other server.
-pub(crate) async fn ensure_server(daemon: &Daemon) -> Result<String> {
+pub(crate) async fn ensure_server(daemon: &std::sync::Arc<Daemon>) -> Result<String> {
     let mut db = store::connection().await?;
     let existing = store::list(&mut db, "mcp_server", None)
         .await?
@@ -280,7 +280,10 @@ pub(crate) async fn ensure_server(daemon: &Daemon) -> Result<String> {
 }
 
 /// POST /mcp-servers with `catalog_id: composio:<slug>`: ensure the Studio Composio server and allow the agent.
-pub(crate) async fn add(daemon: &Daemon, allow_agent: Option<&str>) -> Result<Value> {
+pub(crate) async fn add(
+    daemon: &std::sync::Arc<Daemon>,
+    allow_agent: Option<&str>,
+) -> Result<Value> {
     let id = ensure_server(daemon).await?;
     if let Some(agent) = allow_agent.filter(|agent| !agent.is_empty()) {
         let mut db = store::connection().await?;
@@ -308,6 +311,7 @@ pub(crate) fn decorate(items: &mut [Value], rows: &[Value], data: &Path, agent: 
 }
 
 async fn set_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    let daemon: std::sync::Arc<Daemon> = daemon.into();
     let payload = body(&req)?;
     let key = payload["key"].as_str().unwrap_or_default();
     let saved = set_key(&daemon.config.data, base(), key).await?;
@@ -342,6 +346,7 @@ async fn connect_route(
     Params(slug): Params<String>,
     _req: Request,
 ) -> Result<Response> {
+    let daemon: std::sync::Arc<Daemon> = daemon.into();
     let slug = slug.strip_prefix("composio:").unwrap_or(&slug);
     let linked = connect(&daemon.config.data, base(), slug).await?;
     ensure_server(&daemon).await?;

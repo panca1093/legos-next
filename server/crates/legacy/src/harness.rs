@@ -1,4 +1,5 @@
 pub use infrastructure::connections::harness::*;
+use infrastructure::connections::sqlite;
 use std::collections::BTreeMap;
 use std::path::Path;
 #[cfg(test)]
@@ -283,7 +284,7 @@ fn problem(status: StatusCode, code: &'static str, detail: &str) -> HttpError {
 
 /// The one verified import path for Copy and Move: persists, then re-reads the Studio side before reporting success.
 pub(crate) async fn import_verified(
-    daemon: &Daemon,
+    daemon: &std::sync::Arc<Daemon>,
     home: &Path,
     source_id_in: &str,
     action: &str,
@@ -401,6 +402,7 @@ async fn found(daemon: Inject<Daemon>, _req: Request) -> HttpResult<Response> {
 }
 
 async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
+    let daemon: std::sync::Arc<Daemon> = daemon.into();
     let input = http::body(&req)?;
     let id = http::required(&input, "source_id", 128)?;
     let home = default_home().map_err(|_| HttpError::internal())?;
@@ -465,7 +467,11 @@ async fn check_destination(item: &DiscoveredItem, id: &str) -> HttpResult<()> {
     Ok(())
 }
 
-async fn credentials_match(daemon: &Daemon, id: &str, input: &Value) -> HttpResult<bool> {
+async fn credentials_match(
+    daemon: &std::sync::Arc<Daemon>,
+    id: &str,
+    input: &Value,
+) -> HttpResult<bool> {
     let mut db = store::connection().await?;
     let (server, _) = store::get(&mut db, "mcp_server", id).await?;
     Ok(
@@ -478,7 +484,7 @@ async fn credentials_match(daemon: &Daemon, id: &str, input: &Value) -> HttpResu
 }
 
 pub(crate) async fn move_source(
-    daemon: &Daemon,
+    daemon: &std::sync::Arc<Daemon>,
     home: &Path,
     id: &str,
     confirmation: &str,
@@ -519,6 +525,7 @@ pub(crate) async fn move_source(
 }
 
 async fn move_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
+    let daemon: std::sync::Arc<Daemon> = daemon.into();
     let input = http::body(&req)?;
     let id = http::required(&input, "source_id", 128)?;
     let confirmation = http::required(&input, "confirmation", 128)?;
@@ -537,15 +544,7 @@ pub(crate) async fn ledger_get(
     id: &str,
     harness: &str,
 ) -> Result<Option<Owned>> {
-    let row: Option<(String, String, String)> = laravel::db::sqlx::query_as(
-        "SELECT file,key,hash FROM harness_ledger WHERE kind=? AND id=? AND harness=?",
-    )
-    .bind(kind)
-    .bind(id)
-    .bind(harness)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.map(|(file, key, hash)| Owned { file, key, hash }))
+    Ok(sqlite::owned(db, kind, id, harness).await?)
 }
 
 pub(crate) async fn ledger_put(
@@ -555,29 +554,11 @@ pub(crate) async fn ledger_put(
     harness: &str,
     owned: &Owned,
 ) -> Result<()> {
-    laravel::db::sqlx::query(
-        "INSERT INTO harness_ledger(kind,id,harness,file,key,hash) VALUES(?,?,?,?,?,?)
-         ON CONFLICT(kind,id,harness) DO UPDATE SET file=excluded.file, key=excluded.key, hash=excluded.hash",
-    )
-    .bind(kind)
-    .bind(id)
-    .bind(harness)
-    .bind(&owned.file)
-    .bind(&owned.key)
-    .bind(&owned.hash)
-    .execute(db)
-    .await?;
-    Ok(())
+    Ok(sqlite::remember(db, kind, id, harness, owned).await?)
 }
 
 pub(crate) async fn ledger_drop(db: &mut Db, kind: &str, id: &str, harness: &str) -> Result<()> {
-    laravel::db::sqlx::query("DELETE FROM harness_ledger WHERE kind=? AND id=? AND harness=?")
-        .bind(kind)
-        .bind(id)
-        .bind(harness)
-        .execute(db)
-        .await?;
-    Ok(())
+    Ok(sqlite::forget(db, kind, id, harness).await?)
 }
 
 async fn settle(

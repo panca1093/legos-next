@@ -43,3 +43,21 @@ pub fn open(data: &Path, bound_to: &str, sealed: &str) -> Result<String> {
         .map_err(|_| Error::internal())?;
     String::from_utf8(plaintext.to_vec()).map_err(|_| Error::internal())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_are_authenticated_and_bound_to_server() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("secret.key"), [4_u8; 32]).unwrap();
+        let sealed = seal(data.path(), "mcs_a", "Bearer example").unwrap();
+        assert!(!sealed.contains("example"));
+        assert_eq!(
+            open(data.path(), "mcs_a", &sealed).unwrap(),
+            "Bearer example"
+        );
+        assert!(open(data.path(), "mcs_b", &sealed).is_err());
+    }
+}

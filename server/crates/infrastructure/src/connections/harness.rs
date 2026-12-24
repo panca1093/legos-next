@@ -224,13 +224,7 @@ pub fn entry_hash(entry: &Value) -> String {
     digest(&[&canonical(entry)])
 }
 
-/// What Studio recorded for one harness file entry.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Owned {
-    pub file: String,
-    pub key: String,
-    pub hash: String,
-}
+pub use domain::connections::Owned;
 
 #[derive(Clone, Copy)]
 pub enum WriteGuard<'a> {
@@ -238,7 +232,11 @@ pub enum WriteGuard<'a> {
     ExpectedHash(&'a str),
 }
 
-impl Owned {
+trait Recorded {
+    fn check_destination(&self, path: &Path, key: &str) -> Result<()>;
+}
+
+impl Recorded for Owned {
     fn check_destination(&self, path: &Path, key: &str) -> Result<()> {
         ensure!(
             path.to_str() == Some(self.file.as_str()) && self.key == key,

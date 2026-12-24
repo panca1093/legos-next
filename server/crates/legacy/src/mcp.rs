@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Weak;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
@@ -9,33 +10,96 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use infrastructure::connections::secrets;
+use application::connections::ports::{Adapters, Node, Upstreams};
+use application::connections::{Connections, New};
+use domain::connections::Scope as Grants;
+use domain::connections::servers::{Provenance, Server};
+use infrastructure::connections::record::{self, Record};
+use infrastructure::connections::{HarnessConfigs, NodeSecrets, secrets};
+use infrastructure::db::SqliteDatabase;
 
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     harness,
-    http::{self, Error, Result, assert_etag, body, json_response, required, snapshot},
-    hub, mcp_gateway,
+    http::{self, Error, Result, body, json_response, snapshot},
+    hub,
+    hub::{ActivityLog, Running},
+    mcp_gateway,
     mcp_transport::Upstream,
     security,
     store::{self, field},
 };
 
+pub struct Legacy;
+
+impl Adapters for Legacy {
+    type Db = SqliteDatabase<ActivityLog>;
+    type Secrets = NodeSecrets;
+    type Harness = HarnessConfigs;
+    type Upstreams = Reach;
+    type Node = Running;
+}
+
+/// Asks servers on the way that the gateway takes, and signs out, until sign-in has moved.
+pub struct Reach(std::path::PathBuf);
+
+impl Upstreams for Reach {
+    fn is_web_address(&self, address: &str) -> bool {
+        infrastructure::connections::is_web_address(address)
+    }
+    fn is_header_name(&self, name: &str) -> bool {
+        infrastructure::connections::is_header_name(name)
+    }
+    fn is_header_value(&self, value: &str) -> bool {
+        infrastructure::connections::is_header_value(value)
+    }
+    async fn probe(&self, server: &Server) -> std::result::Result<Vec<String>, String> {
+        let stored = json!(Record::of(server, None));
+        tokio::time::timeout(Duration::from_secs(10), probe(&self.0, &stored))
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("MCP server timed out")))
+            .map_err(|error| error.to_string())
+    }
+    async fn sign_out(&self, id: &str) {
+        let _ = crate::mcp_oauth::sign_out(&self.0, id).await;
+    }
+}
+
+impl Node for Running {
+    fn restart_engines(&self) {
+        self.0.invalidate_peers();
+    }
+}
+
+pub fn cases(daemon: Arc<Daemon>) -> Connections<Legacy> {
+    let data = daemon.config.data.clone();
+    Connections {
+        db: SqliteDatabase {
+            activity: ActivityLog,
+        },
+        secrets: NodeSecrets(data.clone()),
+        harness: HarnessConfigs {
+            data: data.clone(),
+            port: daemon.config.port,
+        },
+        upstreams: Reach(data),
+        node: Running(daemon),
+        clock: now,
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
 pub fn routes(route: &mut Router) {
     route.get("/gateway", gateway_status);
     route.get("/agents/{agent_id}/capabilities", agent_capabilities);
-    route.put("/mcp-servers/{id}/install/{harness}", sync_server);
     route.put("/skills/{slug}/install/{harness}", sync_skill);
-    route.put("/mcp-servers/{id}/sync/{harness}", sync_server);
     route.put("/skills/{slug}/sync/{harness}", sync_skill);
-    route.get("/mcp-servers", list_servers);
     route.post("/mcp-servers", create_server);
-    route.get("/mcp-servers/{id}", get_server);
-    route.patch("/mcp-servers/{id}", update_server);
-    route.delete("/mcp-servers/{id}", delete_server);
-    route.post("/mcp-servers/{id}/confirm", confirm_server);
-    route.post("/mcp-servers/{id}/test", test_server);
+    api::connections::routes::<Legacy>(route);
 }
 
 #[derive(Clone)]
@@ -366,119 +430,7 @@ pub async fn questions(req: Request) -> Result<Response> {
 }
 
 fn split_command(input: &str) -> Result<(String, Vec<String>)> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut chars = input.chars().peekable();
-    let mut quote: Option<char> = None;
-    let mut in_token = false;
-    while let Some(c) = chars.next() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some('"') if c == '\\' => {
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                } else {
-                    return Err(Error::invalid("Unterminated escape in stdio command"));
-                }
-            }
-            Some(_) => current.push(c),
-            None => match c {
-                '\'' | '"' => {
-                    quote = Some(c);
-                    in_token = true;
-                }
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                        in_token = true;
-                    } else {
-                        return Err(Error::invalid("Unterminated escape in stdio command"));
-                    }
-                }
-                c if c.is_whitespace() => {
-                    if in_token {
-                        parts.push(std::mem::take(&mut current));
-                        in_token = false;
-                    }
-                }
-                _ => {
-                    current.push(c);
-                    in_token = true;
-                }
-            },
-        }
-    }
-    if quote.is_some() {
-        return Err(Error::invalid("Unterminated quote in stdio command"));
-    }
-    if in_token {
-        parts.push(current);
-    }
-    if parts.is_empty() || parts[0].is_empty() {
-        return Err(Error::invalid("Stdio endpoint must specify a command"));
-    }
-    let cmd = parts.remove(0);
-    Ok((cmd, parts))
-}
-
-fn validate_endpoint(transport: &str, endpoint: &str) -> Result<()> {
-    match transport {
-        "http" | "sse" => {
-            if !url::Url::parse(endpoint).is_ok_and(|u| {
-                matches!(u.scheme(), "http" | "https")
-                    && u.host_str().is_some()
-                    && u.username().is_empty()
-                    && u.password().is_none()
-            }) {
-                return Err(Error::invalid(
-                    "HTTP/SSE endpoint must be a valid HTTP(S) URL",
-                ));
-            }
-        }
-        "stdio" => {
-            split_command(endpoint)?;
-        }
-        _ => return Err(Error::invalid("transport must be stdio, http, or sse")),
-    }
-    Ok(())
-}
-
-fn compute_status(data: &Value) -> &'static str {
-    if data["confirmed"] != true {
-        "unconfirmed"
-    } else if data["enabled"] != true {
-        "paused"
-    } else if data["last_error"].as_bool() == Some(true) {
-        "error"
-    } else {
-        "connected"
-    }
-}
-
-fn server_view(mut data: Value) -> Value {
-    let status = compute_status(&data);
-    data["status"] = json!(status);
-    let sign_in = data["oauth"]
-        .is_object()
-        .then(|| crate::mcp_oauth::sign_in_state(&data));
-    if let Some(obj) = data.as_object_mut() {
-        obj.remove("oauth");
-        if let Some(sign_in) = sign_in {
-            obj.insert("sign_in".into(), json!(sign_in));
-        }
-        obj.remove("last_error");
-        obj.remove("confirmed_at");
-        obj.remove("harness_sync");
-        for (sealed, flag) in [
-            ("sealed_authorization", "has_authorization"),
-            ("sealed_headers", "has_headers"),
-            ("sealed_env", "has_env"),
-        ] {
-            let present = obj.remove(sealed).is_some_and(|value| value.is_string());
-            obj.insert(flag.into(), json!(present));
-        }
-    }
-    data
+    Ok(domain::connections::servers::split_command(input)?)
 }
 
 #[derive(Clone, Copy)]
@@ -909,27 +861,8 @@ async fn observe(
     Ok(())
 }
 
-async fn list_servers(_req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let rows = store::list(&mut tx, "mcp_server", None)
-        .await?
-        .into_iter()
-        .map(server_view)
-        .collect();
-    Ok(snapshot(store::items(rows), seq, None))
-}
-
-async fn get_server(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let (data, version) = store::get(&mut tx, "mcp_server", &id).await?;
-    Ok(snapshot(server_view(data), seq, Some(version)))
-}
-
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    let daemon: Arc<Daemon> = daemon.into();
     let input = body(&req)?;
     let view = match input["catalog_id"].as_str() {
         Some(id) if id.starts_with("composio:") => {
@@ -952,250 +885,66 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
 }
 
 pub(crate) fn default_scope() -> Value {
-    json!({"harnesses": "all", "agents": {}})
+    json!(Grants::default())
 }
 
 pub(crate) fn import_scope(harness: &str) -> Value {
-    json!({"harnesses": [harness], "agents": {}})
+    json!(Grants::of_harness(harness))
 }
 
 pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
-    let agents = allow_agent
-        .map(|agent| json!({ agent: "include" }))
-        .unwrap_or_else(|| json!({}));
-    json!({"harnesses": [], "agents": agents})
+    json!(Grants::of_agent(allow_agent))
 }
-
-const CAPABILITY_HARNESSES: [&str; 8] = [
-    "claude",
-    "codex",
-    "gemini",
-    "antigravity",
-    "pi",
-    "opencode",
-    "kimi",
-    "copilot",
-];
 
 pub(crate) fn validate_scope(scope: &Value) -> Result<Value> {
-    let invalid = || Error::invalid("scope needs harnesses (all or a list) and agents overrides");
-    let harnesses = match &scope["harnesses"] {
-        Value::String(all) if all == "all" => json!("all"),
-        Value::Array(list) => {
-            let mut seen = Vec::new();
-            for item in list {
-                let name = item.as_str().ok_or_else(invalid)?;
-                if !CAPABILITY_HARNESSES.contains(&name) || seen.contains(&name) {
-                    return Err(Error::invalid(format!(
-                        "Unknown or repeated harness: {name}"
-                    )));
-                }
-                seen.push(name);
-            }
-            json!(seen)
-        }
-        _ => return Err(invalid()),
-    };
-    let agents = scope["agents"].as_object().ok_or_else(invalid)?;
-    if agents
-        .iter()
-        .any(|(id, mode)| id.is_empty() || !matches!(mode.as_str(), Some("include" | "exclude")))
-    {
-        return Err(Error::invalid("agent overrides must be include or exclude"));
-    }
-    Ok(json!({"harnesses": harnesses, "agents": agents}))
-}
-
-pub(crate) fn validate_tools_allowed(policy: &Value) -> Result<Value> {
-    let invalid = || Error::invalid("tools_allowed maps agent IDs to all or a list of tool names");
-    let map = policy.as_object().ok_or_else(invalid)?;
-    for (agent, tools) in map {
-        let ok = !agent.is_empty()
-            && match tools {
-                Value::String(all) => all == "all",
-                Value::Array(list) => {
-                    let names: Vec<_> = list.iter().filter_map(Value::as_str).collect();
-                    names.len() == list.len()
-                        && names
-                            .iter()
-                            .all(|name| !name.is_empty() && name.len() <= 256)
-                        && names.iter().collect::<std::collections::HashSet<_>>().len()
-                            == names.len()
-                }
-                _ => false,
-            };
-        if !ok {
-            return Err(invalid());
-        }
-    }
-    Ok(policy.clone())
+    Ok(json!(api::connections::scope(scope)?))
 }
 
 /// An explicit agent override wins; otherwise the harness selection decides. Legacy items without a scope allow everything.
 pub(crate) fn scope_allows(scope: &Value, harness: Option<&str>, agent: &str) -> bool {
-    match scope["agents"][agent].as_str() {
-        Some("include") => return true,
-        Some("exclude") => return false,
-        _ => {}
-    }
-    match &scope["harnesses"] {
-        Value::Null => true,
-        Value::String(all) => all == "all",
-        Value::Array(list) => harness.is_some_and(|h| list.iter().any(|item| item == h)),
-        _ => false,
-    }
+    record::scope(scope).allows(harness, agent)
 }
 
 pub(crate) fn server_access(server: &Value, harness: Option<&str>, agent: &str) -> bool {
-    server["enabled"] == true
-        && server["confirmed"] == true
-        && scope_allows(&server["scope"], harness, agent)
+    Record::server(server).access(harness, agent)
 }
 
 /// `None` allows every tool; an empty list allows none.
 pub(crate) fn tool_policy(server: &Value, agent: &str) -> Option<Vec<String>> {
-    server["tools_allowed"][agent].as_array().map(|list| {
-        list.iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    })
+    Record::server(server).tools_of(agent).map(<[_]>::to_vec)
 }
 
 pub(crate) fn tool_permitted(server: &Value, agent: &str, tool: &str) -> bool {
-    tool_policy(server, agent).is_none_or(|list| list.iter().any(|name| name == tool))
-}
-
-fn secret_map(input: &Value, kind: &str) -> Result<String> {
-    let map = input
-        .as_object()
-        .filter(|map| !map.is_empty() && map.len() <= 64)
-        .ok_or_else(|| Error::invalid(format!("{kind} must be a non-empty object")))?;
-    for (key, value) in map {
-        let text = value.as_str().filter(|text| text.len() <= 8192);
-        let ok = text.is_some_and(|text| {
-            if kind == "headers" {
-                !key.eq_ignore_ascii_case("authorization")
-                    && reqwest::header::HeaderName::from_bytes(key.as_bytes()).is_ok()
-                    && reqwest::header::HeaderValue::from_str(text).is_ok()
-            } else {
-                !key.is_empty() && !key.contains(['=', '\0']) && !text.contains('\0')
-            }
-        });
-        if !ok {
-            return Err(Error::invalid(format!("Invalid {kind} entry: {key}")));
-        }
-    }
-    Ok(input.to_string())
-}
-
-fn apply_secret_map(
-    data: &Path,
-    input: &Value,
-    server: &mut Value,
-    kind: &str,
-    reset: bool,
-) -> Result<()> {
-    let field_name = format!("sealed_{kind}");
-    let allowed = (server["transport"] == "stdio") == (kind == "env");
-    match input.get(kind) {
-        Some(Value::Null) => server[&field_name] = Value::Null,
-        Some(value) if allowed => {
-            let sealed = seal_secret(data, kind, field(server, "id"), &secret_map(value, kind)?)?;
-            server[&field_name] = json!(sealed);
-        }
-        Some(_) => {
-            return Err(Error::invalid(format!(
-                "{kind} does not apply to this transport"
-            )));
-        }
-        None if reset => server[&field_name] = Value::Null,
-        None => {}
-    }
-    Ok(())
+    Record::server(server).permits(agent, tool)
 }
 
 /// Creates a Studio-wide server. `initial_scope` and `provenance` let imports and catalog adds start narrower than the manual default.
 pub(crate) async fn save_server(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     input: &Value,
     initial_scope: Option<Value>,
     provenance: Option<Value>,
 ) -> Result<Value> {
-    let name = required(input, "name", 128)?;
-    let transport = required(input, "transport", 16)?;
-    let endpoint = required(input, "endpoint", 4096)?;
-    validate_endpoint(transport, endpoint)?;
-    let description = input["description"].as_str().unwrap_or("").trim();
-    if description.chars().count() > 500 {
-        return Err(Error::invalid("description must be at most 500 characters"));
-    }
-    let enabled = input["enabled"].as_bool().unwrap_or(true);
-    if name.eq_ignore_ascii_case("legos") {
-        return Err(Error::invalid(
-            "The name 'legos' is reserved for the built-in Legos MCP server",
-        ));
-    }
-    let scope = match input.get("scope") {
-        Some(scope) => validate_scope(scope)?,
-        None => initial_scope.unwrap_or_else(default_scope),
-    };
-    let tools_allowed = match input.get("tools_allowed") {
-        Some(policy) => validate_tools_allowed(policy)?,
-        None => json!({}),
-    };
-    let confirmed = matches!(transport, "http" | "sse");
-    let id = store::id("mcs");
-    let mut data = json!({
-        "id": id,
-        "name": name,
-        "transport": transport,
-        "endpoint": endpoint,
-        "description": description,
-        "enabled": enabled,
-        "confirmed": confirmed,
-        "confirmed_at": if confirmed { json!(store::now()) } else { Value::Null },
-        "latency_ms": Value::Null,
-        "tools": [],
-        "last_error": false,
-        "scope": scope,
-        "tools_allowed": tools_allowed,
-        "created_at": store::now(),
+    let provenance = provenance.map(|p| Provenance {
+        source_id: field(&p, "source_id").into(),
+        harness: field(&p, "harness").into(),
+        path: field(&p, "path").into(),
+        key: p["key"].as_str().map(Into::into),
+        action: field(&p, "action").into(),
     });
-    if let Some(provenance) = provenance {
-        data["provenance"] = provenance;
-    }
-    if let Some(catalog_id) = input["catalog_id"].as_str() {
-        data["catalog_id"] = json!(catalog_id);
-    }
-    apply_authorization(&daemon.config.data, input, &mut data, false)?;
-    apply_secret_map(&daemon.config.data, input, &mut data, "headers", false)?;
-    apply_secret_map(&daemon.config.data, input, &mut data, "env", false)?;
-    let view = server_view(data.clone());
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    store::add(&mut tx, "mcp_server", "", &data).await?;
-    store::record_activity(
-        &mut tx,
-        "",
-        "you",
-        "mcp_server.created",
-        "mcp_server",
-        &id,
-        Some(&json!({"name": name, "transport": transport})),
-    )
-    .await?;
-    hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(daemon);
-    Ok(view)
+    let new = New {
+        change: api::connections::change(input),
+        scope: initial_scope.map(|scope| record::scope(&scope)),
+        provenance,
+        catalog_id: input["catalog_id"].as_str().map(Into::into),
+    };
+    Ok(json!(cases(daemon.clone()).create(new).await?))
 }
 
-/// Read-back for imports: the redacted view, so a caller can verify what was persisted.
 pub(crate) async fn read_server(id: &str) -> Result<Value> {
     let mut db = store::connection().await?;
-    Ok(server_view(store::get(&mut db, "mcp_server", id).await?.0))
+    let server = Record::server(&store::get(&mut db, "mcp_server", id).await?.0);
+    Ok(json!(server.view(now())))
 }
 
 /// True when every sealed credential on the stored server opens with this node's key.
@@ -1228,292 +977,6 @@ pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-async fn update_server(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let input = body(&req)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (before, version) = store::get(&mut tx, "mcp_server", &id).await?;
-    assert_etag(req.headers(), version)?;
-    let mut after = before.clone();
-    if input.get("name").is_some() {
-        let next_name = required(&input, "name", 128)?;
-        if next_name.eq_ignore_ascii_case("legos") {
-            return Err(Error::invalid(
-                "The name 'legos' is reserved for the built-in Legos MCP server",
-            ));
-        }
-        after["name"] = json!(next_name);
-    }
-    if input.get("transport").is_some() {
-        after["transport"] = json!(required(&input, "transport", 16)?);
-    }
-    if input.get("endpoint").is_some() {
-        after["endpoint"] = json!(required(&input, "endpoint", 4096)?);
-    }
-    if let Some(desc) = input.get("description") {
-        let s = desc
-            .as_str()
-            .ok_or_else(|| Error::invalid("description must be a string"))?
-            .trim();
-        if s.chars().count() > 500 {
-            return Err(Error::invalid("description must be at most 500 characters"));
-        }
-        after["description"] = json!(s);
-    }
-    if let Some(enabled) = input.get("enabled") {
-        if !enabled.is_boolean() {
-            return Err(Error::invalid("enabled must be a boolean"));
-        }
-        after["enabled"] = enabled.clone();
-    }
-    if let Some(scope) = input.get("scope") {
-        after["scope"] = validate_scope(scope)?;
-    }
-    if let Some(policy) = input.get("tools_allowed") {
-        after["tools_allowed"] = validate_tools_allowed(policy)?;
-    }
-    let transport = field(&after, "transport").to_owned();
-    let endpoint = field(&after, "endpoint").to_owned();
-    validate_endpoint(&transport, &endpoint)?;
-    let endpoint_changed = after["endpoint"] != before["endpoint"];
-    let transport_changed = after["transport"] != before["transport"];
-    apply_authorization(
-        &daemon.config.data,
-        &input,
-        &mut after,
-        endpoint_changed || transport_changed,
-    )?;
-    for kind in ["headers", "env"] {
-        apply_secret_map(
-            &daemon.config.data,
-            &input,
-            &mut after,
-            kind,
-            endpoint_changed || transport_changed,
-        )?;
-    }
-    if (endpoint_changed
-        || transport_changed
-        || after["sealed_authorization"] != before["sealed_authorization"]
-        || after["enabled"] != before["enabled"])
-        && let Some(sync) = after["harness_sync"].as_object_mut()
-    {
-        for revision in sync.values_mut().filter(|revision| revision.is_string()) {
-            *revision = json!(uuid::Uuid::new_v4().to_string());
-        }
-    }
-    if transport == "stdio" && (endpoint_changed || transport_changed) {
-        after["confirmed"] = json!(false);
-        after["confirmed_at"] = Value::Null;
-        after["latency_ms"] = Value::Null;
-        after["tools"] = json!([]);
-        after["last_error"] = json!(false);
-    } else if matches!(transport.as_str(), "http" | "sse")
-        && (endpoint_changed || transport_changed)
-    {
-        after["confirmed"] = json!(true);
-        after["confirmed_at"] = json!(store::now());
-        after["latency_ms"] = Value::Null;
-        after["tools"] = json!([]);
-        after["last_error"] = json!(false);
-    }
-    store::save(&mut tx, &after).await?;
-    let view = server_view(after);
-    store::record_activity(
-        &mut tx,
-        "",
-        "you",
-        "mcp_server.updated",
-        "mcp_server",
-        &id,
-        Some(&json!({"name": view["name"], "enabled": view["enabled"]})),
-    )
-    .await?;
-    hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
-    let seq = store::head(&mut tx).await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(&daemon);
-    Ok(snapshot(view, seq, Some(version + 1)))
-}
-
-async fn delete_server(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    if read_server(&id)
-        .await
-        .is_ok_and(|view| view["sign_in"] == "signed_in")
-    {
-        let _ = crate::mcp_oauth::sign_out(&daemon.config.data, &id).await;
-    }
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
-    let mut cleanup_error = None;
-    for name in harness::HARNESSES {
-        if server["harness_sync"].get(name).is_some() && harness::supported(name) {
-            let owned = harness::ledger_get(&mut tx, "server", &id, name)
-                .await
-                .map_err(sync_error)?;
-            if let Err(error) = write_harness_server(&daemon, name, &id, false, owned.as_ref()) {
-                cleanup_error = Some(error);
-                server["harness_sync"][name] = json!(false);
-            } else {
-                harness::ledger_drop(&mut tx, "server", &id, name)
-                    .await
-                    .map_err(sync_error)?;
-                if let Some(sync) = server["harness_sync"].as_object_mut() {
-                    sync.remove(name);
-                }
-            }
-        }
-    }
-    if let Some(error) = cleanup_error {
-        server["enabled"] = json!(false);
-        store::save(&mut tx, &server).await?;
-        hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
-        tx.commit().await?;
-        daemon.invalidate_peers();
-        hub::notify(&daemon);
-        return Err(Error::conflict(format!(
-            "Server disabled at the node. Config cleanup failed: {error}. Retry delete after repairing the harness config."
-        )));
-    }
-    sqlx::query("DELETE FROM entities WHERE id = ? AND kind = 'mcp_server'")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM import_baselines WHERE kind = 'server' AND id = ?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    store::record_activity(
-        &mut tx,
-        "",
-        "you",
-        "mcp_server.deleted",
-        "mcp_server",
-        &id,
-        None,
-    )
-    .await?;
-    hub::emit(
-        &mut tx,
-        "node",
-        "mcp_server.updated",
-        &json!({"server_id": id, "deleted": true}),
-    )
-    .await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(&daemon);
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-async fn confirm_server(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let input = body(&req)?;
-    let expected_endpoint = required(&input, "endpoint", 4096)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut data, version) = store::get(&mut tx, "mcp_server", &id).await?;
-    assert_etag(req.headers(), version)?;
-    if field(&data, "endpoint") != expected_endpoint {
-        return Err(Error::conflict(
-            "MCP server command changed since it was displayed; reload and confirm again",
-        ));
-    }
-    if let Some(expected_transport) = input["transport"].as_str()
-        && field(&data, "transport") != expected_transport
-    {
-        return Err(Error::conflict(
-            "MCP server transport changed since it was displayed; reload and confirm again",
-        ));
-    }
-    data["confirmed"] = json!(true);
-    data["confirmed_at"] = json!(store::now());
-    store::save(&mut tx, &data).await?;
-    let view = server_view(data);
-    store::record_activity(
-        &mut tx,
-        "",
-        "you",
-        "mcp_server.updated",
-        "mcp_server",
-        &id,
-        Some(&json!({"confirmed": true, "endpoint": expected_endpoint})),
-    )
-    .await?;
-    hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
-    let seq = store::head(&mut tx).await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(&daemon);
-    Ok(snapshot(view, seq, Some(version + 1)))
-}
-
-async fn test_server(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    let server = {
-        let mut db = store::connection().await?;
-        store::get(&mut db, "mcp_server", &id).await?.0
-    };
-    if server["transport"] == "stdio" && server["confirmed"] != true {
-        return Err(Error::new(
-            StatusCode::CONFLICT,
-            "confirmation_required",
-            "Confirm this stdio MCP server command before testing",
-        ));
-    }
-    let started = Instant::now();
-    let probe = tokio::time::timeout(Duration::from_secs(10), probe(&daemon.config.data, &server))
-        .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("MCP server timed out")));
-    let latency_ms = started.elapsed().as_millis() as i64;
-    let (ok, tools, error_text) = match probe {
-        Ok(tools) => (true, tools, None),
-        Err(err) => (false, vec![], Some(err.to_string())),
-    };
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut current, _) = store::get(&mut tx, "mcp_server", &id).await?;
-    current["latency_ms"] = json!(latency_ms);
-    current["tools"] = json!(tools);
-    current["last_error"] = json!(!ok);
-    store::save(&mut tx, &current).await?;
-    let view = server_view(current);
-    let status = field(&view, "status").to_owned();
-    hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
-    tx.commit().await?;
-    hub::notify(&daemon);
-    let mut reply = json!({
-        "ok": ok,
-        "status": status,
-        "latency_ms": latency_ms,
-        "tools": tools,
-    });
-    if let Some(err) = error_text {
-        reply["error"] = json!(err);
-    }
-    Ok(json_response(StatusCode::OK, reply))
-}
-
-fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
-    Ok(secrets::seal(data, server, plaintext)?)
-}
-
 pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
     Ok(secrets::open(data, server, sealed)?)
 }
@@ -1527,35 +990,6 @@ pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) ->
     Ok(secrets::open(data, &format!("{purpose}:{id}"), sealed)?)
 }
 
-fn apply_authorization(
-    data: &Path,
-    input: &Value,
-    server: &mut Value,
-    endpoint_changed: bool,
-) -> Result<()> {
-    match input.get("authorization") {
-        Some(Value::Null) => server["sealed_authorization"] = Value::Null,
-        Some(Value::String(value)) if server["transport"] != "stdio" => {
-            if value.is_empty()
-                || value.len() > 8192
-                || reqwest::header::HeaderValue::from_str(value).is_err()
-            {
-                return Err(Error::invalid("Invalid Authorization header"));
-            }
-            server["sealed_authorization"] =
-                json!(seal_authorization(data, field(server, "id"), value)?);
-        }
-        Some(_) => {
-            return Err(Error::invalid(
-                "Authorization requires an HTTP or SSE server",
-            ));
-        }
-        None if endpoint_changed => server["sealed_authorization"] = Value::Null,
-        None => {}
-    }
-    Ok(())
-}
-
 pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str> {
     if server["enabled"] == true && server["confirmed"] == true {
         server["harness_sync"][harness].as_str()
@@ -1566,31 +1000,6 @@ pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str>
 
 fn sync_error(error: anyhow::Error) -> Error {
     Error::conflict(error.to_string())
-}
-
-fn write_harness_server(
-    daemon: &Daemon,
-    name: &str,
-    id: &str,
-    enabled: bool,
-    owned: Option<&harness::Owned>,
-) -> Result<Option<harness::Owned>> {
-    let home = harness::default_home().map_err(sync_error)?;
-    let (port, data) = (daemon.config.port, &daemon.config.data);
-    harness::sync_server(
-        &home,
-        name,
-        id,
-        port,
-        data,
-        enabled,
-        owned.map(harness::WriteGuard::Ledger),
-    )
-    .map_err(sync_error)?;
-    enabled
-        .then(|| harness::owned_server(&home, name, id, port, data))
-        .transpose()
-        .map_err(sync_error)
 }
 
 fn harness_state(
@@ -1702,66 +1111,6 @@ fn sync_input(req: &Request, name: &str) -> Result<bool> {
     body(req)?["enabled"]
         .as_bool()
         .ok_or_else(|| Error::invalid("enabled must be a boolean"))
-}
-
-async fn sync_server(
-    daemon: Inject<Daemon>,
-    Params((id, name)): Params<(String, String)>,
-    req: Request,
-) -> Result<Response> {
-    let enabled = sync_input(&req, &name)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
-    if enabled && server["transport"] == "stdio" && server["confirmed"] != true {
-        return Err(Error::conflict(
-            "Confirm this stdio MCP server before syncing",
-        ));
-    }
-    let owned = harness::ledger_get(&mut tx, "server", &id, &name)
-        .await
-        .map_err(sync_error)?;
-    let cleanup_error = if enabled {
-        let next = write_harness_server(&daemon, &name, &id, true, owned.as_ref())?;
-        if let Some(next) = next {
-            harness::ledger_put(&mut tx, "server", &id, &name, &next)
-                .await
-                .map_err(sync_error)?;
-        }
-        if !server["harness_sync"][&name].is_string() {
-            server["harness_sync"][&name] = json!(uuid::Uuid::new_v4().to_string());
-        }
-        None
-    } else if server["harness_sync"].get(&name).is_some() {
-        match write_harness_server(&daemon, &name, &id, false, owned.as_ref()) {
-            Ok(_) => {
-                harness::ledger_drop(&mut tx, "server", &id, &name)
-                    .await
-                    .map_err(sync_error)?;
-                if let Some(sync) = server["harness_sync"].as_object_mut() {
-                    sync.remove(&name);
-                }
-                None
-            }
-            Err(error) => {
-                server["harness_sync"][&name] = json!(false);
-                Some(error)
-            }
-        }
-    } else {
-        None
-    };
-    store::save(&mut tx, &server).await?;
-    hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(&daemon);
-    if let Some(error) = cleanup_error {
-        return Err(Error::conflict(format!(
-            "Server disabled for this harness. Config cleanup failed: {error}"
-        )));
-    }
-    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn sync_skill(
@@ -1954,18 +1303,5 @@ mod gateway_tests {
         assert!(gateway_revision(&server, "codex").is_none());
         server["harness_sync"]["claude"] = Value::Null;
         assert!(gateway_revision(&server, "claude").is_none());
-    }
-
-    #[test]
-    fn credentials_are_authenticated_and_bound_to_server() {
-        let data = tempfile::tempdir().unwrap();
-        std::fs::write(data.path().join("secret.key"), [4_u8; 32]).unwrap();
-        let sealed = seal_authorization(data.path(), "mcs_a", "Bearer example").unwrap();
-        assert!(!sealed.contains("example"));
-        assert_eq!(
-            open_authorization(data.path(), "mcs_a", &sealed).unwrap(),
-            "Bearer example"
-        );
-        assert!(open_authorization(data.path(), "mcs_b", &sealed).is_err());
     }
 }
