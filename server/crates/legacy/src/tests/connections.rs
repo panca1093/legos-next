@@ -338,7 +338,7 @@ async fn a_stdio_command_is_split_like_a_shell_does() {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\" >> '{}'; done\n",
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n",
             args.display()
         ),
     )
