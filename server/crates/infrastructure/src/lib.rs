@@ -3,5 +3,6 @@
 pub mod db;
 pub mod events;
 pub mod memory;
+pub mod ops;
 pub mod process;
 pub mod security;

@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
-    Daemon, acp, budget,
+    Daemon, acp,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, workspace},
-    hub, mcp, node, observability as obs, permission,
+    hub, mcp, node, ops, permission, runs,
     store::{self, field},
 };
 
@@ -63,8 +63,7 @@ impl Turns {
         agent: &Value,
         engine: &acp::Engine,
     ) -> Result<Reservation> {
-        if let Some(card) =
-            budget::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
+        if let Some(card) = ops::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
         {
             return Err(Error::budget(&card));
         }
@@ -494,7 +493,7 @@ pub(crate) async fn next_queued(
         }
         Err(error) => {
             if error.1 == "budget_exhausted" {
-                let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
+                let _ = ops::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
             }
             mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
             let _ = crate::goal::handoff::on_turn(
@@ -1212,9 +1211,9 @@ async fn run_turn(
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     record["state"] = json!(if stop == "completed" { "ended" } else { stop });
     record["stop_reason"] = json!(stop_reason.as_deref().unwrap_or("error"));
-    record["usage"] = obs::usage(&usage.clone().unwrap_or(Value::Null));
+    record["usage"] = runs::usage(&usage.clone().unwrap_or(Value::Null));
     record["skills"] = json!(delivered_skills);
-    record["cost"] = json!(stats.turn_cost().map(budget::dollars));
+    record["cost"] = json!(stats.turn_cost().map(domain::ops::dollars));
     record["elapsed_ms"] = json!(started.elapsed().as_millis());
     record["ttft_ms"] = json!(stats.ttft_ms);
     record["permission_wait_ms"] = json!(stats.permission_wait_ms);
@@ -1228,8 +1227,8 @@ async fn run_turn(
             .execute(&mut *tx).await?;
     }
     run_event(&mut tx, chat, &record).await?;
-    budget::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
-    obs::dirty(&mut tx).await?;
+    ops::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
+    ops::metrics_changed(&mut tx).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(outcome)
@@ -1354,7 +1353,7 @@ async fn prompt(
     let state = tokio::sync::Mutex::new(msg.clone());
     let budget_headroom = {
         let mut db = store::connection().await?;
-        budget::headroom(&mut db, chat.space(), &reservation.agent).await?
+        ops::headroom(&mut db, chat.space(), &reservation.agent).await?
     };
     let (budget_stop, mut budget_rx) = watch::channel(false);
     {
@@ -1546,7 +1545,10 @@ impl FrameScope<'_> {
             "usage_update" => {
                 let cost = &update["cost"];
                 if cost["currency"] == "USD"
-                    && let Some(amount) = budget::usd(&cost["amount"])
+                    && let Some(amount) = api::ops::amount(cost, "amount")
+                        .ok()
+                        .flatten()
+                        .and_then(|amount| amount.micros())
                 {
                     let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
                     if stats

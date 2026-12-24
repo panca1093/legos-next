@@ -158,6 +158,7 @@ version = "0.5.3"
 dependencies = [
  "application",
  "axum",
+ "chrono",
  "domain",
  "laravel-rust",
  "serde",

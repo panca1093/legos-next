@@ -246,6 +246,9 @@ sys.exit(proc.wait())
                         app_config.data.join("models/multilingual-e5-small"),
                     );
                     app.instance(crate::memory::cases(embedder.clone(), changed.clone()));
+                    app.singleton(async |app| {
+                        Ok(crate::ops::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
@@ -2328,28 +2331,6 @@ async fn test_workspace_read_only_enforces_permissions_and_file_writes() {
     assert_eq!(exec_res["outcome"]["optionId"], "reject_once");
     assert_eq!(edit_res["outcome"]["optionId"], "reject_once");
     assert_eq!(read_res["outcome"]["optionId"], "allow_once");
-}
-
-#[test]
-fn old_policy_values_read_as_the_new_levels() {
-    use crate::budget::policy_level;
-    assert_eq!(
-        policy_level(&json!({"default_policy": "ask"})),
-        "accept-edits"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "allow-tests"})),
-        "accept-edits"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "read-only"})),
-        "plan"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "full-access"})),
-        "full-access"
-    );
-    assert_eq!(policy_level(&json!({})), "accept-edits");
 }
 
 #[tokio::test]

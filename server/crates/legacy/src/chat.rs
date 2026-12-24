@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::http::{Error, Result, body, json_response, page, snapshot, workspace};
 use crate::{
-    Daemon, budget, hub, permission,
+    Daemon, hub, ops, permission,
     store::{self, field},
     turn,
 };
@@ -456,8 +456,7 @@ async fn send_to(
             match daemon.turns.admit(&mut tx, &chat, agent, engine).await {
                 Ok(reservation) => reservations.push(reservation),
                 Err(error) if error.1 == "budget_exhausted" => {
-                    budget::reconcile(&mut tx, Some(chat.space()), Some(field(agent, "id")))
-                        .await?;
+                    ops::reconcile(&mut tx, Some(chat.space()), Some(field(agent, "id"))).await?;
                     tx.commit().await?;
                     hub::notify(&daemon);
                     return Err(error);
@@ -728,7 +727,7 @@ async fn ask_side_question(
         };
         let engine = daemon.engine(field(&agent, "engine_id"))?.clone();
         if let Some(card) =
-            budget::blocked(&mut db, &space_id, field(&agent, "id"), &engine.id()).await?
+            ops::blocked(&mut db, &space_id, field(&agent, "id"), &engine.id()).await?
         {
             return Err(Error::budget(&card));
         }
@@ -886,7 +885,7 @@ pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>
     let reservation = match daemon.turns.admit(&mut tx, &chat, &agent, engine).await {
         Ok(reservation) => reservation,
         Err(error) if error.1 == "budget_exhausted" => {
-            budget::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
+            ops::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
             tx.commit().await?;
             hub::notify(daemon);
             return Err(error);

@@ -3,8 +3,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use application::memory::ports::{Adapters, Changes, Proof};
+use application::memory::ports::{Adapters, Proof};
 use application::memory::{Caller, Memory, Turn};
+use application::ports::Changes;
 use domain::memory::{Draft, Note};
 use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};

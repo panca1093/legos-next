@@ -61,7 +61,7 @@ fn own(data: &Value) -> Option<&'static str> {
 }
 
 async fn reply(db: &mut SqliteConnection, data: &Value) -> Result<Value> {
-    let default = crate::budget::level(db).await?;
+    let default = crate::ops::level(db).await?;
     Ok(match own(data) {
         Some(level) => json!({"level":level,"source":"chat","default":default}),
         None => json!({"level":default,"source":"default","default":default}),
@@ -142,6 +142,6 @@ pub async fn level(db: &mut SqliteConnection, chat: &Chat) -> Result<&'static st
     }
     match own(&data) {
         Some(level) => Ok(level),
-        None => crate::budget::level(db).await,
+        None => Ok(crate::ops::level(db).await?),
     }
 }

@@ -26,7 +26,7 @@ pub async fn emit(
     Ok(infrastructure::events::emit(tx, &ActivityLog, topic, kind, data).await?)
 }
 
-/// What the new crates need from the activity area until it has moved.
+/// The activity log, and what the new crates ask areas that have not moved.
 #[derive(Clone, Copy)]
 pub struct ActivityLog;
 
@@ -38,9 +38,7 @@ impl infrastructure::events::Activity for ActivityLog {
         kind: &str,
         data: &Value,
     ) -> domain::Result<()> {
-        crate::activity::record(db, topic, kind, data)
-            .await
-            .map_err(|_| domain::Error::internal())
+        infrastructure::ops::record(db, topic, kind, data).await
     }
 }
 

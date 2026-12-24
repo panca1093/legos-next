@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, budget, chat, hub, identity, observability,
+    Daemon, acp, chat, hub, identity, ops,
     store::{self, field, items},
 };
 
@@ -253,7 +253,7 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
         "waiting" => "Waiting for permission",
         _ => "",
     });
-    data["spend"] = observability::spend(db, None, data["id"].as_str()).await?;
+    data["spend"] = ops::spend(db, None, data["id"].as_str()).await?;
     Ok(data)
 }
 
@@ -296,7 +296,7 @@ async fn validate_agent(
 ) -> Result<()> {
     required(data, "name", 40)?;
     validate_character(data)?;
-    budget::validate_usd(data, "budget_monthly_usd")?;
+    api::ops::amount(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
     if let Some(title) = data.get("title") {
         if !title.is_null() {
@@ -672,12 +672,12 @@ async fn update_agent(
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
     identity::announce(&mut tx, &after, &changed, None).await?;
-    budget::reconcile(&mut tx, None, Some(&id)).await?;
+    ops::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     if after["skills"] != before["skills"] {
         daemon.invalidate_peers();
     }
-    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
+    ops::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,
@@ -877,11 +877,11 @@ async fn delete_agent(
     .execute(&mut *tx)
     .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
-    budget::reconcile(&mut tx, None, Some(&id)).await?;
+    ops::reconcile(&mut tx, None, Some(&id)).await?;
     store::add(&mut tx, identity::PURGE_KIND, "", &json!({"id":id})).await?;
     tx.commit().await?;
     hub::notify(&daemon);
-    budget::wake_waiting(daemon.clone().into());
+    ops::wake_waiting(daemon.clone().into());
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
     tx.commit().await?;
@@ -962,7 +962,7 @@ async fn spaces(_req: Request) -> Result<Response> {
     let mut values = store::list(&mut tx, "space", None).await?;
     values.retain(|value| value["archived"] != true);
     for value in &mut values {
-        value["spend"] = observability::spend(&mut tx, value["id"].as_str(), None).await?;
+        value["spend"] = ops::spend(&mut tx, value["id"].as_str(), None).await?;
     }
     Ok(snapshot(items(values), seq, None))
 }
@@ -972,7 +972,7 @@ async fn space(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let (mut space, version) = get_space(&mut tx, &id).await?;
-    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
+    space["spend"] = ops::spend(&mut tx, Some(&id), None).await?;
     Ok(snapshot(space, seq, Some(version)))
 }
 
@@ -1018,7 +1018,7 @@ pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) ->
     pick(&mut value, input, SPACE_FIELDS);
     required(&value, "name", 64)?;
     validate_look(&value)?;
-    budget::validate_usd(&value, "budget_monthly_usd")?;
+    api::ops::amount(&value, "budget_monthly_usd")?;
     value["lead_agent_id"] = find_lead(tx, &value, value["lead_agent_id"].as_str()).await?;
     store::add(tx, "space", "", &value).await?;
     link_space(tx, &value, &json!({"agent_ids":[]})).await?;
@@ -1064,7 +1064,7 @@ async fn update_space(
     pick(&mut after, &input, SPACE_FIELDS);
     required(&after, "name", 64)?;
     validate_look(&after)?;
-    budget::validate_usd(&after, "budget_monthly_usd")?;
+    api::ops::amount(&after, "budget_monthly_usd")?;
     let explicit = input["lead_agent_id"].as_str().or_else(|| {
         let current = &before["lead_agent_id"];
         after["agent_ids"]
@@ -1076,9 +1076,9 @@ async fn update_space(
     store::save(&mut tx, &after).await?;
     link_space(&mut tx, &after, &before).await?;
     hub::emit(&mut tx, "node", "space.updated", &after).await?;
-    budget::reconcile(&mut tx, Some(&id), None).await?;
+    ops::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
-    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
+    ops::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(StatusCode::OK, after))
 }
@@ -1094,7 +1094,7 @@ async fn archive_space(
     data["archived"] = json!(true);
     store::save(&mut tx, &data).await?;
     hub::emit(&mut tx, "node", "space.archived", &json!({"id":id})).await?;
-    budget::reconcile(&mut tx, Some(&id), None).await?;
+    ops::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -1839,7 +1839,7 @@ async fn tree(
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let (mut space, _) = get_space(&mut tx, &id).await?;
-    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
+    space["spend"] = ops::spend(&mut tx, Some(&id), None).await?;
     let mut sessions = store::list(&mut tx, "session", Some(&id)).await?;
     for session in &mut sessions {
         *session = super::session::summary(&mut tx, &daemon, session.take()).await?;

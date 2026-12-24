@@ -131,7 +131,7 @@ async fn settings_keep_their_answers_record_and_event() {
             "default_policy":"accept-edits","auto_memory":false,"auto_clean_worktrees":false});
         assert_eq!(
             stored(&env, "workspace_settings").await,
-            [record.clone()],
+            std::slice::from_ref(&record),
             "{limit}"
         );
         assert_eq!(

@@ -190,22 +190,7 @@ pub async fn record_activity(
     entity_id: &str,
     data: Option<&Value>,
 ) -> Result<()> {
-    let encoded = data.map(ToString::to_string);
-    sqlx::query(
-        "INSERT INTO activity(id, space_id, actor, action, entity, entity_id, at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(id("act"))
-    .bind(space_id)
-    .bind(actor)
-    .bind(action)
-    .bind(entity)
-    .bind(entity_id)
-    .bind(now())
-    .bind(encoded)
-    .execute(db)
-    .await?;
-    Ok(())
+    Ok(infrastructure::ops::append(db, space_id, actor, action, entity, entity_id, data).await?)
 }
 
 #[allow(clippy::too_many_arguments)]

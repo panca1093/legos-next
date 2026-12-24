@@ -670,13 +670,13 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
                 })
                 .await?;
                 crate::a2a::on_issue_started(&mut tx, &started_issue).await?;
-                budget::unqueue(&mut tx, &id).await?;
+                ops::unqueue(&mut tx, &id).await?;
                 tx.commit().await?;
                 hub::notify(daemon);
                 break reservation;
             }
             Err(error) if error.1 == "budget_exhausted" => {
-                budget::queue(&mut tx, goal, issue, &agent).await?;
+                ops::queue(&mut tx, goal, issue, &agent).await?;
                 if let Some(check_id) = issue["review_check_id"].as_str() {
                     set_check_in(&mut tx, check_id, |check| {
                         check["state"] = json!("pending");
@@ -684,7 +684,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
                     })
                     .await?;
                 }
-                budget::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
+                ops::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
                 tx.commit().await?;
                 hub::notify(daemon);
                 return Ok(false);

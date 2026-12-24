@@ -5,13 +5,10 @@ use std::future::Future;
 use domain::Result;
 use domain::memory::{Draft, Event, Note};
 
-use crate::ports::{Database, Events, Transaction};
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 /// Notes and their search vectors, inside one transaction.
 pub trait Notes: Send {
-    /// The number of the newest event, so a client knows where to continue.
-    fn head(&mut self) -> impl Future<Output = Result<i64>> + Send;
-    fn now(&self) -> String;
     /// A note and its version.
     fn get(&mut self, id: &str) -> impl Future<Output = Result<(Note, i64)>> + Send;
     fn add(&mut self, draft: Draft) -> impl Future<Output = Result<Note>> + Send;
@@ -80,11 +77,6 @@ pub trait SearchModel: Send + Sync {
     fn loaded(&self) -> bool;
 }
 
-/// Tells live clients that there are new events.
-pub trait Changes: Send + Sync {
-    fn notify(&self);
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub scope_key: Option<String>,
@@ -94,8 +86,8 @@ pub struct Filter {
     pub saved_by: Option<String>,
 }
 
-pub trait MemoryTx: Transaction + Notes + Neighbours + Events<Event> {}
-impl<T: Transaction + Notes + Neighbours + Events<Event>> MemoryTx for T {}
+pub trait MemoryTx: Transaction + Moment + Notes + Neighbours + Events<Event> {}
+impl<T: Transaction + Moment + Notes + Neighbours + Events<Event>> MemoryTx for T {}
 
 /// The adapters that memory runs on, named once so that handlers carry one type.
 pub trait Adapters: Send + Sync + 'static {

@@ -1,10 +1,8 @@
 mod a2a;
 mod access;
 mod acp;
-mod activity;
 mod apikey;
 mod attachments;
-mod budget;
 mod chat;
 mod composio;
 mod connectors;
@@ -28,9 +26,10 @@ mod mcp_transport;
 mod memory;
 mod model;
 mod node;
-mod observability;
+mod ops;
 mod permission;
 mod routines;
+mod runs;
 mod service;
 mod skills;
 mod store;
@@ -134,9 +133,8 @@ fn private(route: &mut Router) {
     harness::routes(route);
     skills::routes(route);
     routines::routes(route);
-    budget::routes(route);
-    observability::routes(route);
-    route.get("/activity", activity::list);
+    ops::routes(route);
+    runs::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
     usage::routes(route);
@@ -226,6 +224,7 @@ pub async fn run() -> anyhow::Result<()> {
         .with_services(move |app| {
             let changed = watch::channel(()).0;
             app.instance(memory::cases(embedder.clone(), changed.clone()));
+            app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
@@ -336,8 +335,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || {
-                budget::start(daemon.clone().into());
-                observability::start(daemon.into());
+                ops::start(daemon.into());
                 external_history::start();
             })
             .await;

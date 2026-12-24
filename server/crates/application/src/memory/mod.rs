@@ -8,9 +8,10 @@ use domain::{Error, Kind, Result};
 
 pub mod ports;
 
-use ports::{Adapters, Changes, Filter, Neighbours, Notes, Proof, SearchModel};
+use ports::{Adapters, Filter, Neighbours, Notes, Proof, SearchModel};
 
-use crate::ports::{Database, Events, Transaction};
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use crate::require_version;
 
 /// The most notes one search returns beside the pinned ones.
 pub const TOP_K: usize = 8;
@@ -63,16 +64,6 @@ fn invalid(detail: &str) -> Error {
 
 fn conflict(detail: &str) -> Error {
     Error::new(Kind::InvalidTransition, detail)
-}
-
-fn require_version(expected: Option<i64>, version: i64) -> Result<()> {
-    if expected != Some(version) {
-        return Err(Error::new(
-            Kind::PreconditionFailed,
-            "If-Match must match the current ETag",
-        ));
-    }
-    Ok(())
 }
 
 async fn scope_key(tx: &mut impl Neighbours, scope: &ScopeRef<'_>, read: bool) -> Result<String> {

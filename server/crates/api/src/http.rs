@@ -36,6 +36,38 @@ pub fn query(req: &Request, key: &str) -> Option<String> {
         .find_map(|(name, value)| (name == key).then(|| value.into_owned()))
 }
 
+/// `after_seq`, `limit` and `latest` of a list.
+pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
+    let get_number = |key, default| {
+        query(req, key).map_or(Ok(default), |v| {
+            v.parse::<i64>()
+                .map_err(|_| invalid(format!("Invalid {key}")))
+        })
+    };
+    let after = get_number("after_seq", 0)?;
+    let limit = get_number("limit", 50)?;
+    let latest = query(req, "latest").unwrap_or_default();
+    if after < 0 || !(1..=200).contains(&limit) || !matches!(latest.as_str(), "" | "true" | "false")
+    {
+        return Err(invalid("Invalid after_seq, limit or latest"));
+    }
+    Ok((after, limit, latest == "true"))
+}
+
+/// A time in a query, written as times are stored.
+pub fn timestamp(req: &Request, key: &str) -> Result<Option<String>> {
+    query(req, key)
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(&value)
+                .map(|at| {
+                    at.to_utc()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                })
+                .map_err(|_| invalid(format!("{key} must be an RFC3339 timestamp")))
+        })
+        .transpose()
+}
+
 pub fn etag(version: i64) -> String {
     format!("\"{version}\"")
 }

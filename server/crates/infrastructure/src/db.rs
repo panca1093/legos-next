@@ -1,8 +1,10 @@
 use std::ops::DerefMut;
 
-use application::ports::{Database, Transaction};
+use application::ports::{Database, Moment, Transaction};
 use domain::{Error, Result};
 use laravel::db::{self, sqlx};
+use serde::Serialize;
+use serde_json::Value;
 use sqlx::pool::PoolConnection;
 use sqlx::{Sqlite, SqliteConnection};
 
@@ -30,6 +32,28 @@ pub(crate) fn internal<E>(_: E) -> Error {
     Error::internal()
 }
 
+/// A record as JSON, written over what is stored so that unknown fields survive.
+pub(crate) fn over(record: &impl Serialize, stored: Option<&str>) -> Result<String> {
+    let new = serde_json::to_value(record).map_err(internal)?;
+    let mut data = match stored {
+        Some(stored) => serde_json::from_str(stored).map_err(internal)?,
+        None => Value::Null,
+    };
+    merge(&mut data, new);
+    Ok(data.to_string())
+}
+
+fn merge(into: &mut Value, new: Value) {
+    match (into, new) {
+        (Value::Object(into), Value::Object(new)) => {
+            for (key, value) in new {
+                merge(into.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (into, new) => *into = new,
+    }
+}
+
 /// The stores and events of one connection: our own transaction, or one a caller has open.
 pub struct Session<C, A> {
     pub(crate) conn: C,
@@ -46,6 +70,25 @@ impl<'c, A> Session<&'c mut SqliteConnection, A> {
 impl<C: DerefMut<Target = SqliteConnection>, A> Session<C, A> {
     pub fn conn(&mut self) -> &mut SqliteConnection {
         &mut self.conn
+    }
+}
+
+impl<C, A> Moment for Session<C, A>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+    A: Send,
+{
+    async fn head(&mut self) -> Result<i64> {
+        sqlx::query_scalar(
+            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
+        )
+        .fetch_one(self.conn())
+        .await
+        .map_err(internal)
+    }
+
+    fn now(&self) -> String {
+        now()
     }
 }
 

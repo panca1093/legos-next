@@ -5,7 +5,6 @@ use laravel::prelude::{Inject, Params, Request, Router};
 
 use super::*;
 use crate::{
-    activity,
     http::{body, device, json_response, query, required},
     node,
     store::field,
@@ -50,7 +49,18 @@ async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         ));
     }
     if let Err(error) = gate(settings.terminal.enabled, allowed) {
-        activity::terminal_denied(&error.2).await?;
+        let mut db = store::connection().await?;
+        let detail = json!({"detail":error.2});
+        store::record_activity(
+            &mut db,
+            "",
+            "you",
+            "terminal.open_denied",
+            "terminal",
+            "",
+            Some(&detail),
+        )
+        .await?;
         return Err(error);
     }
     let data = body(&req)?;
