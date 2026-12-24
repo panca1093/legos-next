@@ -311,7 +311,7 @@ pub(crate) async fn make_agent(
     let engine = daemon
         .engine(field(spec, "engine_id"))
         .map_err(|_| space_error("invalid_engine", "engine does not exist"))?;
-    if !workspace::engine_installed(engine) {
+    if !crate::engines::is_installed(engine) {
         return Err(space_error("invalid_engine", "engine is not installed"));
     }
     let soul = format!("{}\n\n{}", field(spec, "purpose"), field(spec, "why"));

@@ -11,6 +11,10 @@ pub enum Kind {
     InvalidTicket,
     PreconditionRequired,
     IdentityUnavailable,
+    KeychainUnavailable,
+    EngineUnsupported,
+    KeyRejected,
+    Network,
     Internal,
 }
 

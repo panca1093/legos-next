@@ -9,7 +9,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha512};
 use tokio::io::AsyncWriteExt;
 
-use domain::engines::{Engine, Install};
+use domain::engines::{Engine, Failure, Install};
 
 use super::redact::redact_secrets;
 use crate::exec::executable;
@@ -20,10 +20,6 @@ static PATHS: OnceLock<(PathBuf, OsString)> = OnceLock::new();
 const NPM_SECONDS: u64 = 900;
 const TAR_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_TARBALL: u64 = 1 << 30;
-
-/// A failed preparation: a stable cause code for the client, and detail for the daemon log only.
-#[derive(Debug)]
-pub struct Failure(pub &'static str, pub String);
 
 pub fn fail<T>(code: &'static str, detail: impl ToString) -> Result<T, Failure> {
     Err(Failure(code, detail.to_string()))

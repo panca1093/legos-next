@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -180,9 +181,9 @@ impl NodeSubGuard {
             return;
         }
         if subscribed {
-            self.daemon.usage.add_node_subscriber();
+            self.daemon.node_subscribers.fetch_add(1, Ordering::Relaxed);
         } else {
-            self.daemon.usage.remove_node_subscriber();
+            self.daemon.node_subscribers.fetch_sub(1, Ordering::Relaxed);
         }
         self.active = subscribed;
     }
@@ -191,7 +192,7 @@ impl NodeSubGuard {
 impl Drop for NodeSubGuard {
     fn drop(&mut self) {
         if self.active {
-            self.daemon.usage.remove_node_subscriber();
+            self.daemon.node_subscribers.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -228,7 +229,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
                         return;
                     };
                     if kind == "engine.login" {
-                        crate::login::reveal(&daemon, &mut data);
+                        crate::engines::reveal(&daemon, &mut data);
                     }
                     if !send(
                         &mut socket,

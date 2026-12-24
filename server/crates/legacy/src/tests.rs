@@ -241,6 +241,7 @@ sys.exit(proc.wait())
                 })
                 .with_services(move |app| {
                     let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
+                    let apikeys = Arc::new(apikeys);
                     let changed = watch::channel(()).0;
                     let embedder = crate::embed::Embedder::new(
                         app_config.data.join("models/multilingual-e5-small"),
@@ -255,6 +256,9 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::security::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::engines::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
@@ -265,7 +269,7 @@ sys.exit(proc.wait())
                         drivers: Default::default(),
                         embedder,
                         settings: tokio::sync::Mutex::new(app_config),
-                        usage: Default::default(),
+                        node_subscribers: Default::default(),
                         terminals: Default::default(),
                         logins: Default::default(),
                         apikeys,
@@ -5228,6 +5232,7 @@ mod pairing_request;
 mod security;
 mod shared_base;
 mod terminal;
+mod usage;
 
 #[tokio::test]
 async fn fs_dirs_lists_subdirectories_and_flags_repos() {

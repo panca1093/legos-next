@@ -20,7 +20,9 @@ use crate::{
     term,
 };
 
-pub use api::security::{bearer, is_desktop_origin, is_local_peer, origin_allowed, same_machine};
+#[cfg(test)]
+pub use api::security::same_machine;
+pub use api::security::{bearer, is_local_peer, origin_allowed};
 pub use infrastructure::security::token_hash as hash;
 
 pub struct Legacy;

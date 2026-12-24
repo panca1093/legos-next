@@ -446,7 +446,7 @@ async fn managed_install_dir_is_found_for_status() {
     let recipe = domain::engines::recipe("codex").unwrap();
     assert_eq!(
         infrastructure::engines::sign_in::status(&engine, &recipe).await,
-        infrastructure::engines::sign_in::Status::In(None)
+        domain::engines::Status::In(None)
     );
     fs::remove_dir_all(engines.join("codex-key")).ok();
 }

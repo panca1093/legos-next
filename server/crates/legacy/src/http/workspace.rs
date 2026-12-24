@@ -12,15 +12,12 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, agents, chat, hub, ops,
+    Daemon, acp, agents, chat, engines, hub, ops,
     store::{self, field, items},
 };
 
 pub fn routes(route: &mut Router) {
-    route.get("/engines", engines);
-    route.get("/engines/{id}", engine);
     route.post("/engines/{id}/test", test_engine);
-    route.post("/engines/{id}/prepare", prepare_engine);
     route.post("/engines/{id}/agent", engine_agent);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
@@ -40,79 +37,6 @@ pub fn routes(route: &mut Router) {
     route.delete("/sources/{id}", detach_source);
     route.get("/fs/dirs", list_dirs);
     route.get("/sources/{id}/branches", branches);
-}
-
-pub(crate) fn installed(engine: &acp::Engine) -> bool {
-    crate::install::resolve(&engine.command).is_some()
-}
-
-pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<bool> {
-    Ok(installed(engine) && probe_result(db, engine).await?["ok"] != false)
-}
-
-async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
-    let probe = probe_result(db, engine).await?;
-    let exists = installed(engine);
-    let mut view = json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
-        "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
-        "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
-        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}});
-    if let Some(prepare) = crate::engines::last(&engine.key) {
-        view["prepare"] = prepare;
-    }
-    Ok(view)
-}
-
-async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
-    let data: Option<String> =
-        sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-            .bind(acp::probe_key(engine))
-            .fetch_optional(db)
-            .await?;
-    data.map_or(Ok(Value::Null), |data| store::parse(&data))
-}
-
-async fn engines(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let mut found = vec![];
-    for engine in &daemon.engines {
-        found.push(engine_view(&mut tx, engine).await?);
-    }
-    Ok(snapshot(items(found), seq, None))
-}
-
-async fn engine(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    let engine = daemon.engine(&id)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let data = engine_view(&mut tx, engine).await?;
-    let version = sqlx::query_scalar(
-        "SELECT coalesce((SELECT rowid FROM engine_probes WHERE engine_id = ?),0)",
-    )
-    .bind(acp::probe_key(engine))
-    .fetch_one(&mut *tx)
-    .await?;
-    Ok(snapshot(data, seq, Some(version)))
-}
-
-async fn prepare_engine(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    let engine = daemon.engine(&id)?.clone();
-    crate::engines::prepare(std::sync::Arc::from(daemon), engine);
-    Ok(json_response(
-        StatusCode::ACCEPTED,
-        json!({"state":"preparing"}),
-    ))
 }
 
 async fn test_engine(
@@ -188,11 +112,7 @@ async fn test_engine(
     };
     {
         let mut db = store::connection().await?;
-        sqlx::query("INSERT OR REPLACE INTO engine_probes VALUES (?,?)")
-            .bind(acp::probe_key(engine))
-            .bind(result.to_string())
-            .execute(&mut *db)
-            .await?;
+        engines::save_probe(&mut db, engine, &result).await?;
     }
     let mut result = run.map_err(|error| match error.downcast_ref::<acp::AuthRequired>() {
         Some(auth) => Error::new(StatusCode::BAD_GATEWAY, "auth_required", auth.to_string()),
@@ -211,7 +131,8 @@ async fn test_engine(
 
 async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value) -> Result<Value> {
     data["ready"] = json!(match daemon.engine(field(&data, "engine_id")) {
-        Ok(engine) => probe_result(db, engine).await?["ok"] == true && installed(engine),
+        Ok(engine) =>
+            engines::probe(db, engine).await?.ok == Some(true) && engines::is_installed(engine),
         Err(_) => false,
     });
     data["identity_folder"] = json!(
@@ -475,7 +396,7 @@ async fn engine_agent(
     req: Request,
 ) -> Result<Response> {
     let engine = daemon.engine(&id)?;
-    if !installed(engine) {
+    if !engines::is_installed(engine) {
         return Err(Error::conflict("Engine is not installed"));
     }
     let input = match req.header("content-length") {
@@ -550,10 +471,6 @@ async fn engine_agent(
         StatusCode::OK,
         agent_view(&mut db, &daemon, data).await?,
     ))
-}
-
-pub(crate) fn engine_installed(engine: &acp::Engine) -> bool {
-    installed(engine)
 }
 
 pub(crate) async fn link_agent(

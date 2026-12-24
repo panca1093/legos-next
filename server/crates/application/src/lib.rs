@@ -1,6 +1,7 @@
 //! Use cases, and the interfaces they call outward through.
 
 pub mod agents;
+pub mod engines;
 pub mod memory;
 pub mod ops;
 pub mod ports;

@@ -3,7 +3,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use domain::engines::{Engine, Recipe};
+use domain::engines::{Engine, Recipe, Status};
 use serde_json::Value;
 
 use super::keys::ApiKeys;
@@ -28,14 +28,6 @@ pub fn has_gui() -> bool {
         || ["DISPLAY", "WAYLAND_DISPLAY"]
             .iter()
             .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Status {
-    In(Option<String>),
-    ApiKey,
-    Out,
-    Unknown,
 }
 
 pub async fn status(engine: &Engine, recipe: &Recipe) -> Status {

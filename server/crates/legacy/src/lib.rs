@@ -16,7 +16,6 @@ mod harness;
 mod home;
 mod http;
 mod hub;
-mod login;
 mod mcp;
 mod mcp_gateway;
 mod mcp_oauth;
@@ -37,7 +36,6 @@ mod term;
 #[cfg(test)]
 mod tests;
 mod turn;
-mod usage;
 use infrastructure::memory::vectors as vecmem;
 mod web;
 
@@ -61,10 +59,11 @@ struct Daemon {
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
-    usage: usage::UsageService,
+    /// How many live clients follow the node.
+    node_subscribers: std::sync::atomic::AtomicUsize,
     terminals: term::Terminals,
-    logins: login::Logins,
-    apikeys: apikey::ApiKeys,
+    logins: std::sync::Arc<infrastructure::engines::session::SignIns>,
+    apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
     config_rev: AtomicU64,
@@ -136,9 +135,8 @@ fn private(route: &mut Router) {
     runs::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
-    usage::routes(route);
     term::routes(route);
-    login::routes(route);
+    engines::routes(route);
 }
 
 pub async fn run() -> anyhow::Result<()> {
@@ -225,6 +223,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.instance(memory::cases(embedder.clone(), changed.clone()));
             app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
@@ -236,10 +235,10 @@ pub async fn run() -> anyhow::Result<()> {
                 drivers: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
-                usage: Default::default(),
+                node_subscribers: Default::default(),
                 terminals: Default::default(),
                 logins: Default::default(),
-                apikeys: apikey::ApiKeys::new(String::new()),
+                apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
                 config_rev: AtomicU64::new(0),
@@ -340,7 +339,10 @@ pub async fn run() -> anyhow::Result<()> {
             .await;
             app.scope(async || serve_embedder.start()).await;
             let daemon = app.resolve::<Daemon>().await;
-            app.scope(async || usage::spawn_poller(daemon.clone().into()))
+            let engines = app
+                .resolve::<application::engines::Engines<engines::Legacy>>()
+                .await;
+            app.scope(async || engines::start(daemon.clone().into(), engines.into()))
                 .await;
             let daemon: std::sync::Arc<Daemon> = daemon.into();
             if let Ok(home) = harness::default_home() {

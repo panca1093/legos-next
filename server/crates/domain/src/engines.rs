@@ -433,9 +433,160 @@ pub fn apply_poll(
     }
 }
 
+/// Whether an engine is signed in, and how.
+#[derive(Debug, PartialEq)]
+pub enum Status {
+    In(Option<String>),
+    ApiKey,
+    Out,
+    Unknown,
+}
+
+impl Status {
+    pub fn is_in(&self) -> bool {
+        matches!(self, Self::In(_) | Self::ApiKey)
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::In(_) | Self::ApiKey => "signed_in",
+            Self::Out => "signed_out",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How a sign-in stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// The tool ended: without an error or not, and after a code was sent or not.
+    Exited {
+        clean: bool,
+        submitted: bool,
+    },
+    Cancelled,
+    TimedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The engine says so itself, perhaps with the name of the account.
+    Verified(Option<String>),
+    /// The tool ended well, but the engine could not be asked.
+    Assumed,
+    Cancelled,
+    Failed(&'static str),
+}
+
+/// What came of a sign-in, given what the engine says after it.
+pub fn outcome(recipe: &Recipe, ending: Ending, status: Status) -> Outcome {
+    let (clean, submitted) = match ending {
+        Ending::Exited { clean, submitted } => (clean, submitted),
+        Ending::Cancelled => return Outcome::Cancelled,
+        Ending::TimedOut => return Outcome::Failed("timeout"),
+    };
+    // Tools without a browser of their own may stay open after the sign-in, so they are not judged by how they end.
+    let native = recipe.native_browser();
+    match status {
+        Status::In(account) if clean || !native => Outcome::Verified(account),
+        Status::Unknown
+            if clean && !native && !recipe.uses_acp_status() && recipe.bin != "opencode" =>
+        {
+            Outcome::Assumed
+        }
+        _ if submitted => Outcome::Failed("code_rejected"),
+        _ => Outcome::Failed("exited"),
+    }
+}
+
+/// Plain data: announced as it is. It never holds the page or the code of a sign-in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SignInStep {
+    pub engine_id: String,
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<&'static str>,
+}
+
+/// Why an engine could not be prepared: a cause for clients, and a detail for our own log only.
+#[derive(Debug)]
+pub struct Failure(pub &'static str, pub String);
+
+/// Plain data: how far the preparation of an engine is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Prepared {
+    pub state: &'static str,
+    pub cause: Option<&'static str>,
+}
+
+/// What the last test of an engine found. Nothing is known before the first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub ok: Option<bool>,
+    pub detail: Option<String>,
+    pub mcp_http: Option<bool>,
+    pub load_session: Option<bool>,
+}
+
+/// What changed, for the event log.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Prepare {
+        engine_id: String,
+        prepared: Prepared,
+    },
+    SignIn(SignInStep),
+    Usage(UsageItem),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_is_judged_by_the_engine_and_not_by_the_tool_alone() {
+        let ended = |clean, submitted| Ending::Exited { clean, submitted };
+        let account = || Status::In(Some("a@b.c".into()));
+        let verified = Outcome::Verified(Some("a@b.c".into()));
+        for (key, ending, status, want) in [
+            ("claude", ended(true, true), account(), verified.clone()),
+            (
+                "claude",
+                ended(false, true),
+                account(),
+                Outcome::Failed("code_rejected"),
+            ),
+            ("gemini", ended(false, true), account(), verified),
+            (
+                "codex",
+                ended(true, false),
+                Status::Unknown,
+                Outcome::Failed("exited"),
+            ),
+            (
+                "kimi",
+                ended(true, false),
+                Status::Unknown,
+                Outcome::Failed("exited"),
+            ),
+            ("claude", Ending::Cancelled, account(), Outcome::Cancelled),
+            (
+                "claude",
+                Ending::TimedOut,
+                account(),
+                Outcome::Failed("timeout"),
+            ),
+        ] {
+            let recipe = recipe(key).unwrap();
+            assert_eq!(outcome(&recipe, ending, status), want, "{key} {ending:?}");
+        }
+    }
 
     fn sample_windows() -> Vec<UsageWindow> {
         vec![

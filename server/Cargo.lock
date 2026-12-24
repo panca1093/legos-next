@@ -1787,6 +1787,7 @@ dependencies = [
  "axum",
  "chrono",
  "domain",
+ "futures-util",
  "getrandom 0.4.3",
  "keyring",
  "laravel-rust",

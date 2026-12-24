@@ -3,6 +3,7 @@
 pub mod agents;
 #[cfg(test)]
 mod contract;
+pub mod engines;
 pub mod error;
 pub mod http;
 pub mod memory;
