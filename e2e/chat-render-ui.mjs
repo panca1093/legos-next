@@ -34,7 +34,9 @@ git('init', '-b', 'main'); git('add', '.'); git('commit', '-m', 'Initial');
 
 const reply = [
   'Done:', '',
-  '1. step one', '   - nested a', '   ```bash', '   ls -la', '   ```', '2. step two', '',
+  '1. step one', '   - nested a', '   ```bash', '   ls -la', `   echo ${'wide '.repeat(80)}`, '   ```', '2. step two', '',
+  `   | ${Array.from({ length: 12 }, (_, i) => `wide_column_${i}`).join(' | ')} |`, `   |${'---|'.repeat(12)}`, `   |${' x |'.repeat(12)}`, '',
+  '> ```bash', `> echo ${'wide '.repeat(80)}`, '> ```', '',
   '**Amf-prod already moved it to kubedns:** `http://svc:80/x` ([docs](https://example.com)).',
   'second line with `code`',
 ].join('\n');
@@ -149,6 +151,23 @@ try {
   assert.equal(await user.locator('ul > li').count(), 2);
   assert.equal(await user.locator('em').innerText(), 'y');
   step('agent reply renders nested list, fence inside a list item, bold, code and link; user message renders its list and inline markup');
+
+  const scrolls = (locator) => locator.evaluate((element) => element.scrollWidth > element.clientWidth);
+  const desktop = page.viewportSize();
+  for (const [name, size] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]]) {
+    await page.setViewportSize(size);
+    await agent.waitFor();
+    assert.deepEqual({
+      code: await scrolls(agent.locator('ol > li > figure pre')),
+      table: await scrolls(agent.locator('ol > li > .md-table')),
+      quote: await scrolls(agent.locator('blockquote pre')),
+      chat: await scrolls(page.locator('.chat-scroll')),
+    }, { code: true, table: true, quote: true, chat: false }, `${name}: wide content scrolls in its own box, the chat does not`);
+    await agent.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, `chat-wide-${name}.png`) });
+  }
+  await page.setViewportSize(desktop);
+  step('wide code and tables in a list, and code in a quote, scroll in their own box and do not widen the message, on desktop and phone');
 
   const before = await agent.innerText();
   for (let i = 0; i < 3; i++) await agent.getByText('already moved it to kubedns').dblclick();
