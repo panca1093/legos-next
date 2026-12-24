@@ -215,6 +215,8 @@ async fn run() -> anyhow::Result<()> {
     let app = Application::configure()
         .with_config(move |config, _| {
             config.database = store::configure(&db_path);
+            // The framework serves `public/` below this folder, by default the one studio was started in.
+            config.app.base_path = db_path.clone();
         })
         .with_services(move |app| {
             app.instance(Daemon {
