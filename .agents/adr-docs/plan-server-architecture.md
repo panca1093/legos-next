@@ -16,7 +16,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 2: `security`
 - [x] Phase 4, area 3: `agents`
 - [x] Phase 4, area 4: `engines`
-- [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings, without finding what a harness has) is built; see [results](#phase-4-connections-settings). Left: that part, then PR 2 (delivery)
+- [ ] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). PR 1 (settings) merged as [PR 92](https://github.com/panca1093/legos-next/pull/92) on 2026-12-24. PR 2 (delivery) is built, see [results](#phase-4-connections-delivery). Open: finding what a harness has and taking it over
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, areas 7 and 8
 
@@ -319,7 +319,7 @@ trait Node     // the one of `engines`: tells clients, and restarts running engi
 
 ### Phase 4: connections, settings
 
-Built on 2026-12-24. Moved into the layers: MCP servers (add, change, confirm, test, delete, install in a harness), sealed secrets, sign-in, the catalog, Composio, the skill library with its test inputs and confirmations, installs of skills and the gateway status. MCP transport, secrets, harness files, skill files, the sign-in server and Composio moved to `infrastructure`.
+Built on 2026-12-24, [PR 92](https://github.com/panca1093/legos-next/pull/92): review approved after three rounds, CI green, all 34 browser journeys passed, merged by the owner's word. Moved into the layers: MCP servers (add, change, confirm, test, delete, install in a harness), sealed secrets, sign-in, the catalog, Composio, the skill library with its test inputs and confirmations, installs of skills and the gateway status. MCP transport, secrets, harness files, skill files, the sign-in server and Composio moved to `infrastructure`.
 
 **Left for a PR of its own:** finding what a harness has and taking it over (`/harness/found*`, comparisons, reconcile at start). It is still in `legacy/src/harness.rs` and uses the new use cases for servers and skills. Its tests use internal functions of `legacy` and need their own move. `spaces` and `chat` do not need it.
 
@@ -328,6 +328,26 @@ Built on 2026-12-24. Moved into the layers: MCP servers (add, change, confirm, t
 **What a client can see:** an answer about a server holds only the fields of the contract. An unknown stored field stays in the database but is not sent.
 
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. No real engine and no real sign-in server was used.
+
+### Phase 4: connections, delivery
+
+Built on 2026-12-24. Moved into the layers: the choice of servers and skills for a session, its tokens, `/mcp`, the gateway, the proxy (both sides) and the test of a skill.
+
+| What | Where |
+|---|---|
+| The rules of each server and skill, what the gateway passes on, how long a call may take | `domain/src/connections/delivery.rs` |
+| The choice, the tokens, gateway policy, the test of a skill | `application/src/connections/{delivery,leases,gateway,trial}.rs` |
+| The shared connections to servers, the proxy's command line, the turn of a test | `infrastructure/src/connections/{upstream,proxy,trial}.rs` |
+| The three endpoints and the two test routes | `api/src/connections/delivery.rs` |
+| Studio's own tools, the questions of an agent, runs of tests | `legacy/src/mcp.rs`, `skills.rs` |
+
+For `chat`: `select`, `remember_negotiated`, `negotiated` in `application/src/connections/delivery.rs`; `Leases::issue` in `leases.rs`, its ACP entries by `infrastructure::connections::acp_servers`.
+
+**Left in `legacy`, for the PR that takes over what a harness has:** finding and taking over, and the part of `/agents/{id}/capabilities` that reports what the harness itself holds, which rests on the same scan.
+
+**Different inside:** tokens and shared connections belong to one server process's state instead of the whole program.
+
+**Not proven.** No real engine, so no real agent used a gateway, the proxy or a skill test. The use cases have no tests of their own with stores in memory, apart from the audit line.
 
 ### Clean-up after four areas
 
