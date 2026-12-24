@@ -136,13 +136,6 @@ fn api(route: &mut Router) {
     login::routes(route);
 }
 
-fn outside_api(route: &mut Router) {
-    route.post("/mcp", mcp::handle);
-    route.get("/oauth/callback", mcp_oauth::callback);
-    route.post("/mcp/s/{id}", mcp_gateway::handle);
-    route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
     match run().await {
@@ -269,7 +262,12 @@ async fn run() -> anyhow::Result<()> {
         })
         .with_routing(|routing, _| {
             routing.api(api).api_prefix("/api/v1");
-            routing.routes(outside_api);
+            routing.routes(|route| {
+                route.post("/mcp", mcp::handle);
+                route.get("/oauth/callback", mcp_oauth::callback);
+                route.post("/mcp/s/{id}", mcp_gateway::handle);
+                route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
+            });
         })
         .try_create()?;
     app.boot()

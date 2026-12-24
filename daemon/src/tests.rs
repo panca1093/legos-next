@@ -277,7 +277,12 @@ sys.exit(proc.wait())
                 })
                 .with_routing(|routing, _| {
                     routing.api(api).api_prefix("/api/v1");
-                    routing.routes(crate::outside_api);
+                    routing.routes(|route| {
+                        route.post("/mcp", mcp::handle);
+                        route.get("/oauth/callback", crate::mcp_oauth::callback);
+                        route.post("/mcp/s/{id}", crate::mcp_gateway::handle);
+                        route.get("/mcp-proxy/{harness}/{id}", crate::mcp_proxy::proxy_upgrade);
+                    });
                 })
                 .try_create()
                 .expect("create app");
