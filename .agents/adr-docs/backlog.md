@@ -31,6 +31,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Remove the worktree of a discarded goal after some days | no |
 | A *Browse* button over the server's folders for a remote server | no |
 | The local path of a repo check is in the query of `/node/doctor`, so it appears in the access log | no |
+| The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
 | The journey `chat-render-ui` failed once on "line 60 is in the middle of the screen" in a full run and passed when run alone | no |
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 
