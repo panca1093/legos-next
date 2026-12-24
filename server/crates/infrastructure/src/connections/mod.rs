@@ -23,6 +23,14 @@ impl Secrets for NodeSecrets {
     fn seal(&self, bound_to: &str, plaintext: &str) -> Result<String> {
         secrets::seal(&self.0, bound_to, plaintext)
     }
+    fn seal_map(
+        &self,
+        bound_to: &str,
+        map: &std::collections::BTreeMap<&str, &str>,
+    ) -> Result<String> {
+        let text = serde_json::to_string(map).map_err(crate::db::internal)?;
+        self.seal(bound_to, &text)
+    }
     fn open(&self, bound_to: &str, sealed: &str) -> Result<String> {
         secrets::open(&self.0, bound_to, sealed)
     }

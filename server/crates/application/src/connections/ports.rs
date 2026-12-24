@@ -74,6 +74,12 @@ pub trait Ledger: Send {
 /// Secrets at rest. `bound_to` must be the same to open one again.
 pub trait Secrets: Send + Sync {
     fn seal(&self, bound_to: &str, plaintext: &str) -> Result<String>;
+    /// Headers and environment are sealed as one object of texts.
+    fn seal_map(
+        &self,
+        bound_to: &str,
+        map: &std::collections::BTreeMap<&str, &str>,
+    ) -> Result<String>;
     fn open(&self, bound_to: &str, sealed: &str) -> Result<String>;
 }
 

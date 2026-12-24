@@ -27,7 +27,8 @@ use ports::{
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 /// One credential field of a request: taken as it is, taken out, or left alone.
-#[derive(Debug, Clone, Default)]
+/// No `Debug`: it holds credentials as typed.
+#[derive(Clone, Default)]
 pub enum Given<T> {
     #[default]
     Nothing,
@@ -38,7 +39,7 @@ pub enum Given<T> {
 }
 
 /// What a request may set on a server.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Change {
     pub name: Option<String>,
     pub transport: Option<String>,
@@ -54,7 +55,7 @@ pub struct Change {
 }
 
 /// A new server: the request, and what an import or the catalog adds to it.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct New {
     pub change: Change,
     pub scope: Option<Scope>,
@@ -203,7 +204,7 @@ impl<A: Adapters> Connections<A> {
                 }
                 let sealed = self
                     .secrets
-                    .seal(&format!("{kind}:{}", server.id), &json_object(&plain))?;
+                    .seal_map(&format!("{kind}:{}", server.id), &plain)?;
                 Ok(Some(sealed))
             }
         }
@@ -513,25 +514,4 @@ impl<A: Adapters> Connections<A> {
         }
         Ok(())
     }
-}
-
-/// The sealed form of headers and environment is a JSON object of texts.
-fn json_object(map: &BTreeMap<&str, &str>) -> String {
-    let quoted = |text: &str| {
-        let mut out = String::from('"');
-        for c in text.chars() {
-            match c {
-                '"' | '\\' => out.extend(['\\', c]),
-                c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-        out
-    };
-    let pairs: Vec<_> = map
-        .iter()
-        .map(|(key, value)| format!("{}:{}", quoted(key), quoted(value)))
-        .collect();
-    format!("{{{}}}", pairs.join(","))
 }
