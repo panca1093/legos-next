@@ -105,6 +105,19 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await context.addInitScript(([value]) => sessionStorage.setItem('legos.pairing', value), [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
   const page = await context.newPage();
+  let streamLag = 0;
+  await page.routeWebSocket(/\/stream/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) => { if (streamLag) setTimeout(() => socket.send(frame), streamLag); else socket.send(frame); });
+  });
+  // The first diff is what the changed-files card compares with; here it arrives only after the first turn.
+  let releaseFirstDiff;
+  const firstTurnDone = new Promise((done) => { releaseFirstDiff = done; });
+  await page.route(/\/worktrees\/[^/]+\/diff$/, async (route) => {
+    const response = await route.fetch();
+    await firstTurnDone;
+    await route.fulfill({ response });
+  }, { times: 1 });
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Render check').first().click();
@@ -182,16 +195,21 @@ try {
   step('cd to the session worktree is hidden in tool steps; any other cd stays visible');
 
   const card = page.getByRole('region', { name: 'Changed files' });
+  releaseFirstDiff();
   await card.getByText('1 changed file this turn').waitFor({ timeout: 15000 });
   await card.getByRole('button', { name: /notes\.md/ }).click();
   await card.getByText('hello').first().waitFor();
   step('changed-files card lists notes.md and expands its diff');
 
+  // The page hears late that the agent works, when the file is already written.
+  streamLag = 800;
   await put('Now one more file: src/*.ts and 2*3*4\n>= 5 fails\n\n- p\n\n- q');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Second turn done.').waitFor({ timeout: 30000 });
   await card.getByRole('button', { name: /second\.md/ }).waitFor({ timeout: 15000 });
   await card.getByText('1 changed file this turn').waitFor();
+  await sleep(streamLag);
+  streamLag = 0;
   assert.equal(await card.getByRole('button', { name: /notes\.md/ }).count(), 0, 'the card shows only what the last turn changed');
   const second = page.locator('.user-message .markdown').last();
   assert.equal(await second.locator('em, blockquote').count(), 0, 'globs and >= are plain text');
