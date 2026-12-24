@@ -1285,6 +1285,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     else setError('The source is no longer available.');
   }
 
+  // A sent message is no reply yet: a diff asked for then could already hold what the agent writes.
+  const lastReply = messages.filter((message) => message.author.kind === 'agent').at(-1);
   const chatAgents = inspectedAgent?.archived ? [...agents, inspectedAgent] : agents;
   const chatThread = conversation && <ChatThread archived={inspectedAgent?.archived} onOpenMemory={showMemory} key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
                   kind={conversation.kind} spaceName={conversation.kind === 'session' ? spaces.find(space => space.id === activeSpaceId)?.name : undefined} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
@@ -1294,7 +1296,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
                       : `/sessions/${conversation.id}/access`} />}
-                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} busy={busy} turn={messages.at(-1)?.id} refresh={`${messages.at(-1)?.id}:${messages.at(-1)?.state}:${busy}`} /></Suspense>}
+                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} busy={busy} turn={lastReply?.id} refresh={`${lastReply?.id}:${lastReply?.state}:${busy}`} /></Suspense>}
                   onSend={send} onCancelQueued={cancelQueued}
                   onFork={conversation.kind === 'session' ? (messageId) => void forkSession(conversation.id, messageId) : undefined}
                   onSideQuestion={askSideQuestion}

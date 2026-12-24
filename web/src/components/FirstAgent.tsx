@@ -143,6 +143,8 @@ export function EngineSetup({ api, onboarding = false, initial, onReady }: {
     if (current !== before && !(current?.s === 'preparing' && before?.s === 'preparing')) return false;
     const active = login?.state === 'in_progress' ? login.active : undefined;
     if (!slotsRef.current[id] && !(adopt && active)) return false;
+    // `active_only` never checks the sign-in: its `unknown` is no answer.
+    if (adopt && !active) return resync(id);
     if (active) {
       loadingModels.current.delete(id);
       if (!engineRef.current) { engineRef.current = id; setEngineId(id); }

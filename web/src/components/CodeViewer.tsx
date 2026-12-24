@@ -117,6 +117,7 @@ function FileDiff({ file }: { file: DiffFile }) {
 }
 
 export function ChangesCard({ api, worktreeId, refresh, busy, turn }: { api: Client; worktreeId: string; refresh?: string; busy: boolean; turn?: string }) {
+  const first = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'))?.data;
   const fetched = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'), refresh)?.data;
   const last = useRef<{ before?: WorktreeDiff; now?: WorktreeDiff; turn?: string }>({ turn });
   const [seen, setSeen] = useState(last.current);
@@ -126,7 +127,11 @@ export function ChangesCard({ api, worktreeId, refresh, busy, turn }: { api: Cli
     last.current = { before: last.current.turn !== turn ? last.current.now : last.current.before, now: fetched, turn };
     setSeen(last.current);
   }, [busy, fetched, turn]);
-  const { before, now } = seen;
+  const [worked, setWorked] = useState(false);
+  useEffect(() => { if (busy) setWorked(true); }, [busy]);
+  const { now } = seen;
+  // A new message cancels the running request, so the diff from the start is asked for on its own.
+  const before = seen.before ?? (worked ? first : undefined);
   const files = useMemo(() => {
     if (!now) return [];
     if (!before) return now.files;

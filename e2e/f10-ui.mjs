@@ -79,13 +79,34 @@ try {
     await page.getByRole('button', { name: 'I have a pairing code' }).click();
     await page.getByLabel('Server address').fill(d.origin);
     await page.getByLabel('Code character 1').fill(d.code);
+    // Codex is ready and picked first. After connecting, the page asks for the engine and whether a sign-in is running;
+    // that answer comes when the engine is ready, just before the real check.
+    await page.route(/\/api\/v1\/engines$/, async (route) => {
+      const response = await route.fetch();
+      const list = await response.json();
+      for (const engine of list.items) if (engine.id === 'eng_codex') engine.prepare = { state: 'ready', cause: null };
+      list.items.sort((a, b) => (b.id === 'eng_codex') - (a.id === 'eng_codex'));
+      await route.fulfill({ response, json: list });
+    });
+    let connecting = false;
+    await page.route(/\/engines\/eng_codex(\/login)?(\?|$)/, async (route) => {
+      const url = route.request().url();
+      const active = url.includes('active_only');
+      const wait = active && connecting ? 1000 : url.endsWith('/login') ? 2000 : 0;
+      connecting = url.endsWith('/eng_codex');
+      if (connecting) await new Promise((done) => setTimeout(done, 700));
+      const response = await route.fetch();
+      await new Promise((done) => setTimeout(done, wait));
+      await route.fulfill({ response });
+    });
     await page.getByRole('button', { name: /^Pair/ }).click();
     await startCodex(page);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
     await page.getByRole('button', { name: 'Send message' }).click();
     await page.getByText('Welcome to your first chat!').first().waitFor();
     await shot('onboarding-welcome');
-    pass('fresh HOME: first message gets a streamed reply');
+    pass('fresh HOME: a late answer about a running sign-in does not block Start, and the first message gets a streamed reply');
     await context.close();
   }
 
