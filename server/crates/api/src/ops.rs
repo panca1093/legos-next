@@ -233,30 +233,10 @@ async fn throughput<A: Adapters>(ops: Inject<Ops<A>>, req: Request) -> Answer {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use domain::ops::{AgentMetrics, AgentStats, MonthSpent, Point, Settings, Spent, Summary};
 
     use super::*;
-
-    /// The names of the first `properties:` after these places in the contract, read by indentation.
-    fn listed(places: &[&str]) -> BTreeSet<String> {
-        let mut text = include_str!("../../../../api/openapi.yaml");
-        for place in places.iter().chain(&["properties:\n"]) {
-            text = text.split_once(place).expect(place).1;
-        }
-        let depth = |line: &str| line.len() - line.trim_start().len();
-        let own = text.lines().next().map(depth).expect("a property");
-        text.lines()
-            .take_while(|line| depth(line) >= own)
-            .filter(|line| depth(line) == own)
-            .map(|line| line.trim().split(':').next().unwrap().to_owned())
-            .collect()
-    }
-
-    fn keys(answer: impl Serialize) -> BTreeSet<String> {
-        json!(answer).as_object().unwrap().keys().cloned().collect()
-    }
+    use crate::contract::{keys, listed};
 
     #[test]
     fn every_answer_has_the_fields_of_the_contract() {

@@ -281,3 +281,33 @@ async fn deny<A: Adapters>(
     security.deny(&device(&req)?, &id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use domain::security::PairRequest;
+
+    use super::*;
+    use crate::contract::{keys, listed};
+
+    #[test]
+    fn devices_and_requests_have_the_fields_of_the_contract() {
+        let device = Paired {
+            id: String::new(),
+            name: String::new(),
+            platform: String::new(),
+            terminal: true,
+            last_seen_at: None,
+            revoked_at: None,
+        };
+        let request = PairRequest {
+            id: String::new(),
+            device_name: String::new(),
+            platform: String::new(),
+            code: String::new(),
+            requested_at: String::new(),
+            expires_at: String::new(),
+        };
+        assert_eq!(keys(shown(&device)), listed(&["\n    Device:\n"]));
+        assert_eq!(keys(request), listed(&["\n    PairRequest:\n"]));
+    }
+}
