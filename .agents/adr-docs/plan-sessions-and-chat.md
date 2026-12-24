@@ -86,7 +86,7 @@ One composer button that morphs between Send and Stop; a queued message sits at 
 
 ### Wide content in a chat message
 
-**Status:** built, not released
+**Status:** built, not released ([#90](https://github.com/panca1093/legos-next/pull/90))
 
 Bug: a long code line or a wide table inside a list or a quote made the whole message as wide as that line, so its text no longer wrapped. The grid of `.markdown` had a column that grows with its content; it is now `minmax(0, 1fr)`, so wide content scrolls in its own box. Way: direct, because it is a bug and a red test showed it (`code`, `table` and `quote` did not scroll, the chat did).
 
