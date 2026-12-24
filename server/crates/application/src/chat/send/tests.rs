@@ -318,6 +318,10 @@ impl Desk<Tx> for Fake {
     }
     fn stop(&self, _: &str) {
         self.add("stop");
+        // The stopped turn wakes the queue, which takes whatever still waits.
+        for item in self.queue.lock().unwrap().drain(..) {
+            self.add(format!("drained {}", item.text));
+        }
         if self.repeated_at_stop {
             *self.stored.lock().unwrap() =
                 Some(("session:ses".into(), "now".into(), "first".into()));
