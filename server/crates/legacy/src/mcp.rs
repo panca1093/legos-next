@@ -972,6 +972,7 @@ pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Res
 }
 
 /// Seals a per-server secret (headers, env, OAuth tokens, Composio key); the purpose binds it to its use.
+#[cfg(test)]
 pub(crate) fn seal_secret(data: &Path, purpose: &str, id: &str, plaintext: &str) -> Result<String> {
     Ok(secrets::seal(data, &format!("{purpose}:{id}"), plaintext)?)
 }
