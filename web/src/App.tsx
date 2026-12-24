@@ -808,8 +808,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const scope = scopeOf(next);
     if (scope) setTabScope(scope);
     if (next.key === active) return;
-    const moved = next.kind === 'file' && next.line;
-    setTabs((items) => items.some((item) => item.key === next.key) ? moved ? items.map((item) => item.key === next.key ? next : item) : items : [...items, next]);
+    setTabs((items) => items.some((item) => item.key === next.key) ? next.kind === 'file' ? items.map((item) => item.key === next.key ? next : item) : items : [...items, next]);
     if (active) setBack((items) => [...items, active]);
     setForward([]);
     setActive(next.key);

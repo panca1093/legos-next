@@ -27,6 +27,8 @@ mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin')); mkdirSync(repo);
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 writeFileSync(join(repo, 'README.md'), '# Payments API\n');
 writeFileSync(join(repo, 'config.uat.yaml'), Array.from({ length: 80 }, (_, i) => `key_${i + 1}: value`).join('\n') + '\n');
+mkdirSync(join(repo, 'app/(auth)'), { recursive: true });
+writeFileSync(join(repo, 'app/(auth)/page.tsx'), 'one\ntwo\nthree\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: repo, encoding: 'utf8' });
 git('init', '-b', 'main'); git('add', '.'); git('commit', '-m', 'Initial');
 
@@ -90,7 +92,9 @@ const turns = JSON.parse(readFileSync(join(dir, 'turns.json'), 'utf8'));
 turns.Rhea[2][0].text = ['Third turn done.', '', '| File | host | port | db_name |', '|---|---|---|---|',
   `| [config.uat.yaml](file://${tree.path}/config.uat.yaml#L60-L65) | \`a-uat-pgbouncer.uat.example.com\` | \`6432\` | \`loan_state_machine\` |`,
   `| [README.md:1](${tree.path}/README.md:1) | \`""\` | \`""\` | \`""\` |`,
-  '| [other.yaml](file:///elsewhere/other.yaml#L3) | `""` | `""` | `""` |'].join('\n');
+  '| [other.yaml](file:///elsewhere/other.yaml#L3) | `""` | `""` | `""` |', '',
+  `Sign-in is in [page.tsx](${tree.path}/app/(auth)/page.tsx:3), setup in [README](${tree.path}/README.md#setup), keys in [${tree.path}/config.uat.yaml](${tree.path}/config.uat.yaml).`, '',
+  'The route is [GET](/api/users).'].join('\n');
 writeFileSync(join(dir, 'turns.json'), JSON.stringify(turns));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -234,6 +238,25 @@ try {
   await page.screenshot({ path: join(shots, 'chat-file-open-light.png') });
   await page.getByRole('button', { name: 'Back to session thread' }).click();
   await files.waitFor();
+  const prose = page.locator('.agent-message .markdown').last().locator('p');
+  assert.equal(await prose.nth(1).innerText(), 'Sign-in is in page.tsx:3, setup in README, keys in config.uat.yaml.');
+  assert.equal(await prose.nth(2).innerText(), 'The route is [GET](/api/users).', 'a route is not taken for a file');
+  const opened = async (name, tab, line) => {
+    const link = prose.nth(1).getByRole('button', { name, exact: true });
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('tab', { name: tab, selected: true }).waitFor();
+    await page.locator('.cm-activeLine', { hasText: line }).waitFor();
+    await page.getByRole('button', { name: 'Back to session thread' }).click();
+    await files.waitFor();
+  };
+  await opened('page.tsx:3', 'page.tsx', /^three$/);
+  await opened('README', 'README.md', '# Payments API');
+  await opened('config.uat.yaml', 'config.uat.yaml', /^key_1: value$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const link = prose.nth(1).getByRole('button').first();
+  assert(await link.evaluate((el) => el.getClientRects()[0].height < 30), 'a link inside text keeps the line height on a phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
   step('file links show the name and lines and open the file at that line; a file outside the workspace is plain text');
 
   await put('slow turn');

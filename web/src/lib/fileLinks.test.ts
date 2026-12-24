@@ -10,6 +10,12 @@ describe('parseFileLink', () => {
     assert.deepEqual(parseFileLink('/w/a/main.go:4-9'), { path: '/w/a/main.go', line: 4, range: ':4-9' });
     assert.deepEqual(parseFileLink('file:///w/my%20file.md'), { path: '/w/my file.md', line: undefined, range: '' });
     assert.equal(parseFileLink('/w/100%.md')?.path, '/w/100%.md');
+    assert.deepEqual(parseFileLink('/w/app/(auth)/page.tsx:3'), { path: '/w/app/(auth)/page.tsx', line: 3, range: ':3' });
+  });
+  it('drops a heading but keeps a # in the name', () => {
+    for (const href of ['file:///w/README.md#setup', '/w/README.md#setup']) assert.deepEqual(parseFileLink(href), { path: '/w/README.md', line: undefined, range: '' });
+    assert.equal(parseFileLink('/w/a#b.md')?.path, '/w/a#b.md');
+    assert.equal(parseFileLink('file:///w/a%23b.md#L2')?.path, '/w/a#b.md');
   });
   it('rejects what is not a file on this machine', () => {
     for (const href of ['https://example.com/a', '//host/a', 'file://host/a', '/w/../etc/passwd', '/w/folder/', 'src/a.ts']) assert.equal(parseFileLink(href), undefined, href);
