@@ -86,6 +86,12 @@ async fn kinds(env: &Env) -> Vec<String> {
     all.into_iter().map(|(_, kind, _)| kind).collect()
 }
 
+/// Without the field of a later version: it must stay in the record, an answer may leave it out.
+fn known(mut data: Value) -> Value {
+    data.as_object_mut().unwrap().remove("from_later");
+    data
+}
+
 /// An answer without the fields that are worked out for it.
 fn plain(mut answer: Value, computed: &[&str]) -> Value {
     for key in computed {
@@ -149,14 +155,13 @@ async fn a_space_is_created_read_changed_and_archived() {
         .call_raw(Method::PATCH, &path, Some(change), &[("If-Match", "\"1\"")])
         .await;
     assert_eq!((status, etag), (200, None));
-    assert_eq!(
-        after,
-        json!({"id":id,"name":"Bills","icon":"B","description":"Repos","color":"slate",
-            "agent_ids":[],"lead_agent_id":null,"budget_monthly_usd":"12.50","from_later":"kept"})
-    );
-    assert_eq!(stored(&env, "space", &id).await, after);
-    let told = events(&env, "space.updated").await;
-    assert_eq!(told, [("node".into(), "space.updated".into(), after)]);
+    let mut record = json!({"id":id,"name":"Bills","icon":"B","description":"Repos","color":"slate",
+        "agent_ids":[],"lead_agent_id":null,"budget_monthly_usd":"12.50"});
+    assert_eq!(known(after), record);
+    let (_, _, told) = events(&env, "space.updated").await.pop().unwrap();
+    assert_eq!(known(told), record);
+    record["from_later"] = json!("kept");
+    assert_eq!(stored(&env, "space", &id).await, record);
     let cleared = patched(&env, &path, json!({"budget_monthly_usd":null})).await;
     assert_eq!(cleared["budget_monthly_usd"], Value::Null);
 
@@ -405,18 +410,20 @@ async fn an_agent_is_created_changed_and_keeps_what_it_does_not_know() {
         "new skills need a new start"
     );
     let record = stored(&env, "agent", &id).await;
-    assert_eq!(plain(after, &COMPUTED), record);
+    assert_eq!(record["from_later"], "kept");
+    let record = known(record);
+    assert_eq!(known(plain(after, &COMPUTED)), record);
     assert_eq!(
         plain(record.clone(), &files),
         json!({"id":id,"name":"Rhea","role":"Finance","title":"","reports_to":"human","access":"none",
             "skills":["notes"],"memory_on":false,"can_lead":true,"can_delegate":true,"can_receive":false,
             "space_ids":[],"engine_id":"eng_fake","color":"#0fa3a8","character":"maker",
-            "budget_monthly_usd":3,"from_later":"kept"})
+            "budget_monthly_usd":3})
     );
-    assert_eq!(
-        events(&env, "%").await,
-        [("node".into(), "agent.updated".into(), record)]
-    );
+    let mut told = events(&env, "%").await;
+    let (topic, kind, data) = told.pop().unwrap();
+    assert_eq!((topic.as_str(), kind.as_str()), ("node", "agent.updated"));
+    assert_eq!((known(data), told.len()), (record, 0));
     let revision = env.daemon.config_rev();
     let cleared = json!({"character":null,"budget_monthly_usd":null});
     let after = patched(&env, &path, cleared).await;
@@ -743,7 +750,7 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
         let agent = stored(&env, kind, id).await;
         (
             agent["reports_to"].clone(),
-            agent.get("archived_managers").cloned(),
+            agent["archived_managers"].as_array().cloned(),
         )
     };
     forget_events(&env).await;
@@ -758,7 +765,7 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
     assert!(env.daemon.config_rev() > revision);
     assert_eq!(
         managers("agent", &low).await,
-        (json!(top), Some(json!([middle])))
+        (json!(top), Some(vec![json!(middle)]))
     );
     assert_eq!(managers("agent", &other).await, (json!(top), None));
     let told: Vec<_> = events(&env, "%")
@@ -774,11 +781,11 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
         .await;
     assert_eq!(
         managers("agent", &low).await,
-        (json!("human"), Some(json!([middle, top])))
+        (json!("human"), Some(vec![json!(middle), json!(top)]))
     );
     assert_eq!(
         managers("archived_agent", &middle).await,
-        (json!("human"), Some(json!([top])))
+        (json!("human"), Some(vec![json!(top)]))
     );
 
     // A manager that is deleted is no longer waited for.
@@ -792,7 +799,7 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
     .await;
     assert_eq!(
         managers("agent", &low).await,
-        (json!("human"), Some(json!([middle])))
+        (json!("human"), Some(vec![json!(middle)]))
     );
     assert_eq!(
         managers("archived_agent", &middle).await,
@@ -816,7 +823,7 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
     env.call(Method::POST, &format!("{path}/archive"), None, 200)
         .await;
     patched(&env, &format!("/agents/{low}"), json!({"title":"Same"})).await;
-    assert_eq!(managers("agent", &low).await.1, Some(json!([middle])));
+    assert_eq!(managers("agent", &low).await.1, Some(vec![json!(middle)]));
     patched(
         &env,
         &format!("/agents/{low}"),
@@ -838,6 +845,28 @@ async fn archiving_moves_reports_to_the_next_manager_and_tells_every_change() {
         stored(&env, "archived_agent", &middle).await["archived"],
         true
     );
+}
+
+#[tokio::test]
+async fn a_manager_that_returns_ends_the_wait_for_those_above_it() {
+    let env = server().await;
+    let top = agent(&env, "Top", json!({})).await;
+    let middle = agent(&env, "Middle", json!({"reports_to":top})).await;
+    let low = agent(&env, "Low", json!({"reports_to":middle})).await;
+    for (id, step) in [
+        (&middle, "archive"),
+        (&top, "archive"),
+        (&middle, "restore"),
+        (&top, "restore"),
+    ] {
+        env.call(Method::POST, &format!("/agents/{id}/{step}"), None, 200)
+            .await;
+    }
+    for (id, manager) in [(&low, &middle), (&middle, &top)] {
+        let agent = stored(&env, "agent", id).await;
+        assert_eq!(agent["reports_to"], json!(manager));
+        assert!(agent["archived_managers"].is_null(), "{agent}");
+    }
 }
 
 #[tokio::test]

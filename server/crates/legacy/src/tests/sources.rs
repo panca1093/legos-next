@@ -399,10 +399,13 @@ async fn a_failed_clone_shows_no_password_and_leaves_nothing() {
     let to = dir.path().join("copy");
     let url = format!("http://user:tok_secret@127.0.0.1:{port}/org/app.git");
     let body = json!({"kind":"repo","mode":"clone","name":"x","url":url,"path":to});
+    // Git hides the password itself, except in its trace.
+    unsafe { std::env::set_var("GIT_TRACE", "1") };
     let (status, answer) = send(&env, Method::POST, &path, Some(body)).await;
+    unsafe { std::env::remove_var("GIT_TRACE") };
     assert_eq!((status, &answer["code"]), (400, &json!(INVALID)));
     let text = answer.to_string();
-    assert!(text.contains("127.0.0.1"), "the reason of git: {text}");
+    assert!(text.contains("[REDACTED]@127.0.0.1"), "{text}");
     assert!(!text.contains("tok_secret"), "{text}");
     assert!(!to.exists());
     assert_eq!(get(&env, &path).await["items"], json!([]));
@@ -575,6 +578,13 @@ async fn files_of_a_worktree_are_read_only_inside_it() {
         let answer = send(&env, Method::GET, &file(path), None).await;
         refused(answer, 422, "file_unavailable", regular, path);
     }
+    // Not even to another place inside.
+    fs::create_dir(work.path.join("kept")).unwrap();
+    fs::write(work.path.join("kept/main.rs"), "inside").unwrap();
+    fs::remove_file(work.path.join("src")).unwrap();
+    link(Path::new("kept"), "src");
+    let answer = send(&env, Method::GET, &file("src/main.rs"), None).await;
+    refused(answer, 422, "file_unavailable", regular, "a link inside");
 }
 
 #[tokio::test]
