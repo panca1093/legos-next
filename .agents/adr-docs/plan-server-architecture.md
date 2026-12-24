@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 not started · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 being built: `ops` moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -11,7 +11,9 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 not started · Spec: [spec-ser
 - [x] Phase 1: workspace
 - [x] Phase 2: shared base
 - [x] Phase 3: memory. The three phases are one PR, [PR 87](https://github.com/panca1093/legos-next/pull/87), as the owner asked on 2026-12-24
-- [ ] Stop: the owner looks at the result
+- [x] Stop: the owner looked at the result and asked for phase 4 on 2026-12-24, starting with `ops`
+- [x] Phase 4, area 1: `ops`
+- [ ] Phase 4, areas 2 to 8
 
 ## Tried first
 
@@ -63,13 +65,13 @@ The order follows who needs whom, measured on `main` at `14ab53e`. An area moves
 
 | # | Area | Today's modules | Lines | Still needs from old code |
 |---|---|---|---:|---|
-| 1 | `ops` | budget, observability, activity | 1,200 | Goal status |
+| 1 | `ops`, **moved** | budget, activity, and observability without `/runs` | 1,150 | Limits of spaces and agents, issues, goal status |
 | 2 | `security` | http/device, http/pairing | 900 | Closing terminals |
 | 3 | `agents` | identity, http/identity | 1,000 | A chat note when a file changes |
 | 4 | `engines` | acp, install, login, apikey, model, usage | 4,100 | The chat behind a model choice |
 | 5 | `connections` | mcp and its 4 helpers, connectors, composio, harness, skills | 7,800 | Chat and goal tools |
 | 6 | `spaces` | http/workspace, http/worktree, term | 3,500 | Creating a space's chats |
-| 7 | `chat` | chat, turn, http/session, permission, access, attachments, external_history | 4,400 | Goal prompts |
+| 7 | `chat` | chat, turn, runs, http/session, permission, access, attachments, external_history | 4,500 | Goal prompts |
 | 8 | `work` | goal, draft, a2a, routines, home | 6,600 | Nothing |
 | | Shared or `studio` | store, hub, exec, http, node, service, web, main | 2,500 | |
 
@@ -160,6 +162,32 @@ What a client can see:
 
 - An answer now holds only the fields of the contract. A field stored by a newer version stays in the database but is not sent.
 - A stored note with a `state` or `review` that this version does not know is left out of lists, search and recall, and reading or changing it by id fails. It can still be deleted. Before, it was passed through.
+
+### Phase 4: ops
+
+| What | Where it is now |
+|---|---|
+| Amounts, settings, budget cards, percentiles, who did what | `domain/src/ops.rs` |
+| Settings, budgets, metrics, waiting work | `application/src/ops/` |
+| SQL, stored forms, hours and days in local time, writing the log | `infrastructure/src/ops/` |
+| `/workspace/settings`, `/metrics/*`, `/activity`, `/agents/{id}/stats` | `api/src/ops.rs` |
+| What the areas to the right answer, and calls from old code | `legacy/src/ops.rs` |
+
+- **`/runs` moves with `chat`, not here.** `turn.rs` writes the record of a run, and `/issues/{id}/runs` answers a field, `wake`, that only goals know. Until then it is `legacy/src/runs.rs`. Ops only counts runs.
+- The number of the newest event, "tell the clients" and the version check are shared by memory and ops now.
+- `store::record_activity` and the log of events used two copies of the same SQL. Now there is one.
+- Seven tests of the routes, the stored data and the events were written first, on the old code, and pass unchanged.
+
+What a client can see:
+
+- Settings answer and send only the fields of the contract. An unknown stored field stays in the database. A switch that an old record does not have is answered with its default.
+- A stored budget card that this version cannot read is left out when limits are checked, instead of stopping every turn.
+
+| Measure | Before | After |
+|---|---|---|
+| Lines in the area, without tests | 1,150 in 3 files | about 2,400 in 11 files |
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. The change of the clock in autumn and spring is moved code without a test, as before.
 
 ### What the owner asked to compare
 

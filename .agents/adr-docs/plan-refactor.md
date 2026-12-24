@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Next is the stop: the owner looks at the new structure.**
+Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Row 7 has started before row 5, as the owner asked on 2026-12-24.**
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -18,7 +18,7 @@ Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Next is the st
 | | **Stop: the owner looks at the new structure** | | | |
 | 5 | Automatic memory, phase 1 | [plan-auto-memory.md](plan-auto-memory.md) | 4 | Repair |
 | 6 | App and server apart | [plan-app-server-split.md](plan-app-server-split.md) | 3 | Repair |
-| 7 | Server: the other eight areas | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
+| 7 | Server: the other eight areas. **`ops` moved** | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
 | 8 | One web source, smaller screens | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
 | 9 | Automatic memory, phases 2 to 4 | [plan-auto-memory.md](plan-auto-memory.md) | 5 and its gate | Feature |
 | 10 | Scheduler | [spec-scheduler.md](spec-scheduler.md) | 6, 7 | Feature |
