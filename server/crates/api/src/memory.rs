@@ -5,7 +5,7 @@ use application::memory::{
     Caller, Edit, ListQuery, Memory, NewNote, Recalled, ScopeRef, TOP_K, Turn, Versioned, Write,
 };
 use axum::http::StatusCode;
-use domain::memory::{Included, Note};
+use domain::memory::{Evidence, Included, Note, Source};
 use domain::{Error, Kind, Result};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Params, Request, Router};
@@ -35,32 +35,15 @@ pub struct NoteResponse<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<SourceResponse<'a>>,
+    pub source: Option<&'a Source>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<EvidenceResponse<'a>>,
+    pub evidence: Option<&'a Evidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promoted_from: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promoted_at: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct SourceResponse<'a> {
-    pub chat_id: &'a str,
-    pub chat_kind: &'a str,
-    pub turn_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub goal_id: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct EvidenceResponse<'a> {
-    pub kind: &'a str,
-    pub reference: &'a str,
 }
 
 impl<'a> From<&'a Note> for NoteResponse<'a> {
@@ -79,21 +62,8 @@ impl<'a> From<&'a Note> for NoteResponse<'a> {
             state: note.state.name(),
             created_at: &note.created_at,
             goal_id: note.goal_id.as_deref().filter(|_| private),
-            source: note
-                .source
-                .as_ref()
-                .filter(|_| private)
-                .map(|source| SourceResponse {
-                    chat_id: &source.chat_id,
-                    chat_kind: &source.chat_kind,
-                    turn_id: &source.turn_id,
-                    agent_id: source.agent_id.as_deref(),
-                    goal_id: source.goal_id.as_deref(),
-                }),
-            evidence: note.evidence.as_ref().map(|evidence| EvidenceResponse {
-                kind: &evidence.kind,
-                reference: &evidence.reference,
-            }),
+            source: note.source.as_ref().filter(|_| private),
+            evidence: note.evidence.as_ref(),
             review: note.review.map(|review| review.name()),
             promoted_from: note.promotion.as_ref().map(|p| p.from.as_str()),
             promoted_at: note.promotion.as_ref().map(|p| p.at.as_str()),
@@ -313,7 +283,7 @@ fn found_notes(found: Recalled) -> Value {
 mod tests {
     use std::collections::BTreeSet;
 
-    use domain::memory::{Evidence, Promotion, Review, Source, State};
+    use domain::memory::{Promotion, Review, State};
 
     use super::*;
 

@@ -1034,6 +1034,9 @@ dependencies = [
 [[package]]
 name = "domain"
 version = "0.5.3"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "dotenvy"

@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: building phases 1 to 3, then a stop for the owner · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 not started · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -84,10 +84,11 @@ Improvements that belong to a move, without changing behaviour:
 
 1. List its routes, events, records and callers. Every use of an area to its right becomes an interface.
 2. Add a missing test first, on the old code.
-3. Move in this order: model, use cases with their interfaces, records and SQL, DTOs and routes.
-4. Delete the old version in the same PR.
-5. Run format, clippy, all server tests, the API lint and the e2e journeys that touch it.
-6. Update this file: PR, results, what is left.
+3. Sort the data first: plain data gets [one type](spec-server-architecture.md#when-one-type-is-enough), the rest gets model, record and DTO.
+4. Move in this order: model, use cases with their interfaces, records and SQL, DTOs and routes.
+5. Delete the old version in the same PR.
+6. Run format, clippy, all server tests, the API lint and the e2e journeys that touch it.
+7. Update this file: PR, results, what is left.
 
 A move PR changes no behaviour. A bug found on the way gets a test and its own PR.
 
@@ -139,7 +140,7 @@ Measured on one Mac that was also doing other work, so treat the times as rough.
 | 2.2 | `domain` has the error kinds; `api` turns a kind into status and code. The old `http::Error` uses the same mapping, so there is one |
 | 2.3 | `Database`, `Transaction` and `Events` in `application`, done by `infrastructure`. The activity log is still old code, behind the `Activity` interface |
 | 2.4 | One check on the group of private routes. About 150 calls in handlers are gone. Six decisions that are taken after waiting for a lock still read the device again. The 401 test passes unchanged |
-| 2.5 | `infrastructure::process`: `command` removes tokens, `without_tokens` and `with_tokens` keep what each call had before. A test shows that a token does not reach the program |
+| 2.5 | `infrastructure::process`: `command` removes tokens. Since 2026-12-24 only `git` and `gh` that sign in to a forge use `with_tokens`. A test shows that a token does not reach the program |
 | 2.6 | `scripts/check-layers.mjs`, run by `scripts/check.sh server`: areas in the new crates, and no `Command::new` outside `process.rs`. Its test shows both fail |
 
 - One difference a caller could see: a request without a valid token is now refused before its handler reads anything, so it gets 401 where it may have got an error about the request.
@@ -181,5 +182,5 @@ Times are from one Mac that was also doing other work.
 
 - It pays off where there are rules: `domain` holds them in about 300 lines that need no database, and `application` shows each use case with its transaction. The compiler and the CI check hold the borders.
 - It costs about twice the lines, mostly the interfaces and the model, record and DTO of one thing. At this rate the 33,000 lines of the old server become 50,000 to 65,000.
-- The change to decide: give an area with no rules (plain reading and writing) one type for record and answer until it has a rule. This changes the spec, so only the owner can decide it.
+- The change to decide: give an area with no rules (plain reading and writing) one type for record and answer until it has a rule. This changes the spec, so only the owner can decide it. **Decided on 2026-12-24: yes,** see [when one type is enough](spec-server-architecture.md#when-one-type-is-enough). In memory this fits the source and the evidence of a note, 60 lines less; the note keeps its three types.
 

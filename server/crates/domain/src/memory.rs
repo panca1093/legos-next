@@ -1,5 +1,7 @@
 //! A memory note and its rules.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Error, Kind, Result};
 
 pub const TITLE_BYTES: usize = 128;
@@ -61,19 +63,28 @@ impl Review {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Plain data: stored and answered as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
+    #[serde(default)]
     pub chat_id: String,
+    #[serde(default)]
     pub chat_kind: String,
+    #[serde(default)]
     pub turn_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub goal_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Plain data: stored and answered as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
     /// `project`, `owner` or `unverified`.
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
     pub reference: String,
 }
 

@@ -30,9 +30,9 @@ struct NoteRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     goal_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<SourceRecord>,
+    source: Option<Source>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    evidence: Option<EvidenceRecord>,
+    evidence: Option<Evidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,28 +41,6 @@ struct NoteRecord {
     promoted_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     promoted_at: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SourceRecord {
-    #[serde(default)]
-    chat_id: String,
-    #[serde(default)]
-    chat_kind: String,
-    #[serde(default)]
-    turn_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agent_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    goal_id: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct EvidenceRecord {
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    reference: String,
 }
 
 fn named<T: Copy>(all: &[T], name_of: fn(T) -> &'static str, name: &str) -> Result<T> {
@@ -87,17 +65,8 @@ impl TryFrom<NoteRecord> for Note {
             state: named(&State::ALL, State::name, &r.state)?,
             created_at: r.created_at,
             goal_id: r.goal_id,
-            source: r.source.map(|s| Source {
-                chat_id: s.chat_id,
-                chat_kind: s.chat_kind,
-                turn_id: s.turn_id,
-                agent_id: s.agent_id,
-                goal_id: s.goal_id,
-            }),
-            evidence: r.evidence.map(|e| Evidence {
-                kind: e.kind,
-                reference: e.reference,
-            }),
+            source: r.source,
+            evidence: r.evidence,
             review: r
                 .review
                 .map(|review| named(&Review::ALL, Review::name, &review))
@@ -126,17 +95,8 @@ impl From<&Note> for NoteRecord {
             state: note.state.name().into(),
             created_at: note.created_at.clone(),
             goal_id: note.goal_id.clone(),
-            source: note.source.clone().map(|s| SourceRecord {
-                chat_id: s.chat_id,
-                chat_kind: s.chat_kind,
-                turn_id: s.turn_id,
-                agent_id: s.agent_id,
-                goal_id: s.goal_id,
-            }),
-            evidence: note.evidence.clone().map(|e| EvidenceRecord {
-                kind: e.kind,
-                reference: e.reference,
-            }),
+            source: note.source.clone(),
+            evidence: note.evidence.clone(),
             review: note.review.map(|review| review.name().into()),
             promoted_version: promotion.as_ref().and_then(|p| p.version),
             promoted_from: promotion.as_ref().map(|p| p.from.clone()),

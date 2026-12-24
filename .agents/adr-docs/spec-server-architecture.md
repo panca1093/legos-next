@@ -37,7 +37,7 @@ studio (main.rs) knows all of them and connects them
 
 | Crate | In Go terms | May use | Never |
 |---|---|---|---|
-| `domain` | `internal/domain` | Only the standard library | HTTP, SQL, files, processes |
+| `domain` | `internal/domain` | The standard library, and `serde` for [plain data](#when-one-type-is-enough) | HTTP, SQL, files, processes |
 | `application` | `internal/usecase`, with its interfaces | `domain` | Knowing which database or engine is used |
 | `infrastructure` | `internal/repository`, `internal/gateway` | `application`, `domain` | Deciding business rules |
 | `api` | `internal/handler` | `application`, `domain` | SQL, processes |
@@ -115,11 +115,11 @@ The example is shortened: the real functions are async, return errors and work i
 
 ## Models and DTOs
 
-One thing, such as a note, has a separate type for each border. Today there is almost none: 15 typed structures and 915 places that build raw JSON by hand.
+A thing with rules, such as a note, has a separate type for each border. Today there is almost none: 15 typed structures and 915 places that build raw JSON by hand.
 
 | Type | Crate | Example | Purpose |
 |---|---|---|---|
-| **Model** | `domain` | `Note` | Data with its rules. An invalid note cannot be created. Knows no JSON |
+| **Model** | `domain` | `Note` | Data with its rules. An invalid note cannot be created |
 | **DTO** | `api` | `RenameNoteRequest`, `NoteResponse` | Exactly what `api/openapi.yaml` says |
 | **Record** | `infrastructure` | `NoteRecord` | Exactly what is stored in SQLite |
 | **External message** | `infrastructure` | ACP, MCP and provider messages | The other side's format, never used outside its adapter |
@@ -129,7 +129,7 @@ request JSON -> DTO -> model -> record -> SQLite
 answer JSON  <- DTO <- model <- record <- SQLite
 ```
 
-- Conversions are explicit (`From`, or `TryFrom` when it can fail) and live next to the DTO or record. `domain` knows neither.
+- Conversions are explicit (`From`, or `TryFrom` when it can fail) and live next to the DTO or record. The model knows neither.
 - A use case receives and returns models or its own small input type, never a DTO or raw JSON.
 - States are an `enum`, such as `Pending` or `Saved`, not text.
 - **Saving merges the record into the stored JSON,** in the same transaction, so a field this version does not know is kept.
@@ -139,6 +139,18 @@ answer JSON  <- DTO <- model <- record <- SQLite
 
 This costs three types for one thing. In return, a database change does not change the API by accident, and an internal field does not leak to a client.
 
+### When one type is enough
+
+Decided by the owner on 2026-12-24, after the memory example took about twice the lines. **Plain data has one type,** in `domain`, which is stored and answered as it is. It is plain when all of this holds:
+
+- it has no rule and no state that changes;
+- the database and the API hold the same fields with the same names;
+- nothing in it must stay hidden from a client.
+
+As soon as one of these stops being true, it gets its own record and DTO. *Example: the source and the evidence of a note are plain. The note itself is not: it has states, and an answer hides where a promoted note came from.*
+
+`domain` uses `serde` only to derive this. It never reads or builds JSON itself, so it does not use `serde_json`. The test against the contract covers plain types too.
+
 ## Rules
 
 1. **Handlers are thin:** read the request, call one use case, return the answer.
@@ -147,7 +159,7 @@ This costs three types for one thing. In return, a database change does not chan
 4. **Errors have a kind, not an HTTP status.** `api` turns the kind into the status. Codes and texts stay as they are.
 5. **Unknown fields survive a save.** Old data and data from a newer version are never cut.
 6. **One login check for all routes,** with a short list of public ones. A new route is closed by default.
-7. **One place starts processes,** and it removes tokens unless told otherwise.
+7. **One place starts processes,** and it removes tokens. Only `git` and `gh` that sign in to a forge get them; `scripts/check-layers.mjs` holds the list of files that may ask.
 8. **Background work** still uses `laravel::task::spawn`.
 9. **New crates never use `legacy`.** What they need from it is an interface that `legacy` implements until that area has moved.
 
