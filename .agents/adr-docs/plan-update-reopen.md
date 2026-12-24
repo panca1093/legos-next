@@ -33,7 +33,7 @@ A third cause showed up in the first test build: while the window is covered, ma
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: when to check for updates, and reopening in front after one"
 - [x] 3 Build: [#85](https://github.com/panca1093/legos-next/pull/85)
-- [ ] 4 Review: results and merge are in the PR
+- [x] 4 Review: merged 2026-12-24
 
 ## Results (2026-12-24)
 

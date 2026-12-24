@@ -66,6 +66,6 @@ They run as one job in CI after a merge to `main`, not on a PR (owner, 2026-12-2
 
 **2026-12-24, step 5:** `spikes/`, the three spike scripts, their `.env.example` and all committed screenshots are gone.
 
-**2026-12-24, step 6:** the six operations are out of the contract; no screen used them. `daemon/src/tests/api_contract.rs` fails when contract and routes name different operations.
+**2026-12-24, step 6:** the six operations are out of the contract; no screen used them. `server/crates/legacy/src/tests/api_contract.rs` fails when contract and routes name different operations.
 
 **2026-12-24, experiment for step 4:** all checks of today, run at the same time on the owner's Mac, took 108 seconds. All 312 server tests passed, with the Keychain tests that Ubuntu cannot run. A debug build of the Mac app from nothing took 41 seconds. The prototype check failed only because its packages were out of date.

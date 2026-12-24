@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: planning · Started 2026-12-23 · **Rows 0 to 2 are done. Rows 3 and 4 are being built in their own pull requests.**
+Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Next is the stop: the owner looks at the new structure.**
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -111,7 +111,7 @@ The first three rows were removed on 2026-12-24.
 | Item | Why |
 |---|---|
 | `spikes/` | Go and Compose experiments. Both stacks were replaced |
-| `server/scripts/run.sh`, `smoke.sh`, `spike2.py` | Written for the spike; `smoke.sh` calls the API without a token |
+| `daemon/scripts/run.sh`, `smoke.sh`, `spike2.py` | Written for the spike; `smoke.sh` calls the API without a token |
 | Six operations in `api/openapi.yaml` | No daemon route: goal cost, goal timeline, issue frames, list and create source worktrees, get one worktree |
 | Screens that exist only in the prototype | Command palette, metrics view, deliverable view. Each needs a port-or-drop decision |
 

@@ -154,7 +154,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "application",
  "axum",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "application"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "domain",
 ]
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "dotenvy"
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "application",
  "chrono",
@@ -2639,7 +2639,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "legacy"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "api",
@@ -4162,7 +4162,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "studio"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "legacy",
  "tempfile",
