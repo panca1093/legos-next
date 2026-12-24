@@ -29,7 +29,7 @@ const good = {
   'docs/wiki/log.md': '# Log',
   'docs/wiki/page.md': page("## The **goal**: `api_key` & v2\n## Same\n## Same\n## See [the guide](index.md) ##"),
   // Not one of the checked places.
-  'daemon/notes.md': '[gone](gone.md)',
+  'server/notes.md': '[gone](gone.md)',
 };
 
 const cases = [

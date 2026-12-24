@@ -24,7 +24,7 @@ Porting those buys nothing the Go daemon doesn't already do, while the framework
   - one live engine per session, reused across turns
   - a broadcast channel that relays `session/update` to SSE
   - a `system` message on a failed turn, with the stderr tail logged
-- `scripts/build-fakeengine.sh` builds `daemon/testdata/fakeengine` (a standalone Go module) with a `go build -overlay` shim, so `./daemon` stays untouched.
+- `scripts/build-fakeengine.sh` builds `server/testdata/fakeengine` (a standalone Go module) with a `go build -overlay` shim, so `./daemon` stays untouched.
 - `scripts/smoke.sh` is a trimmed curl port of `TestHeadlessApproval`.
 
 ## Port-compat results
@@ -79,7 +79,7 @@ Lifetimes were not a problem: the `impl FnMut(&Message)` callback capturing `&mu
 
 | | Go daemon | daemon (this slice) |
 |---|---|---|
-| Source lines | 11,982 (non-test, all of `daemon/`) | 349 Rust + 64 script |
+| Source lines | 11,982 (non-test, all of `server/`) | 349 Rust + 64 script |
 | ACP peer | `acp.go` 312 + `engines.go` 104 | `acp.rs` 166 |
 | Session, message and stream handling | `sessions.go` 342 + `turn.go` 443 + `hub.go` 327 | `main.rs` 183, with far fewer features |
 | Clean debug build incl. ~360 crates (sources already downloaded) | not measured | 43 s wall |

@@ -8,8 +8,8 @@ All commands run from the repo root.
 
 ```bash
 npm ci --prefix web
-cargo build --locked --manifest-path daemon/Cargo.toml
-daemon/scripts/build-fakeengine.sh
+cargo build --locked --manifest-path server/Cargo.toml
+server/scripts/build-fakeengine.sh
 ```
 
 "Cannot find module" after a pull or rebase means the packages changed: run `npm ci --prefix web` again.
@@ -26,14 +26,14 @@ node .agents/skills/verify-legos/scripts/verify-env.mjs cleanup --run-id my-run
 
 `launch` prints the address to open. More in the [verify-legos skill](../skills/verify-legos/SKILL.md).
 
-To start the server by hand, give it a folder: `daemon/target/debug/studio init --data <folder>`.
+To start the server by hand, give it a folder: `server/target/debug/studio init --data <folder>`.
 
 ## Check your work
 
 While working, run only what you touch:
 
 ```bash
-(cd daemon && cargo test --locked budget)
+(cd server && cargo test --locked budget)
 scripts/check.sh docs   # after you change a document: links and wiki headers
 ```
 

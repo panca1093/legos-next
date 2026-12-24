@@ -373,7 +373,7 @@ async fn upgrading_remembers_the_sessions_legos_already_had() {
     .await
     .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../database/migrations/0010_external_sessions.sql"
+        "../../../../database/migrations/0010_external_sessions.sql"
     ))
     .execute(&mut db)
     .await

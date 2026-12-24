@@ -36,43 +36,49 @@ pub async fn migrate(config: &Config) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     for (version, migration) in [
-        (1, include_str!("../database/migrations/0001_workspace.sql")),
+        (
+            1,
+            include_str!("../../../database/migrations/0001_workspace.sql"),
+        ),
         (
             2,
-            include_str!("../database/migrations/0002_mcp_skills_routines.sql"),
+            include_str!("../../../database/migrations/0002_mcp_skills_routines.sql"),
         ),
         (
             3,
-            include_str!("../database/migrations/0003_observability.sql"),
+            include_str!("../../../database/migrations/0003_observability.sql"),
         ),
-        (4, include_str!("../database/migrations/0004_packets.sql")),
+        (
+            4,
+            include_str!("../../../database/migrations/0004_packets.sql"),
+        ),
         (
             5,
-            include_str!("../database/migrations/0005_pair_requests.sql"),
+            include_str!("../../../database/migrations/0005_pair_requests.sql"),
         ),
         (
             6,
-            include_str!("../database/migrations/0006_pair_request_peer.sql"),
+            include_str!("../../../database/migrations/0006_pair_request_peer.sql"),
         ),
         (
             7,
-            include_str!("../database/migrations/0007_harness_sync.sql"),
+            include_str!("../../../database/migrations/0007_harness_sync.sql"),
         ),
         (
             8,
-            include_str!("../database/migrations/0008_capability_scope.sql"),
+            include_str!("../../../database/migrations/0008_capability_scope.sql"),
         ),
         (
             9,
-            include_str!("../database/migrations/0009_harness_ledger.sql"),
+            include_str!("../../../database/migrations/0009_harness_ledger.sql"),
         ),
         (
             10,
-            include_str!("../database/migrations/0010_external_sessions.sql"),
+            include_str!("../../../database/migrations/0010_external_sessions.sql"),
         ),
         (
             11,
-            include_str!("../database/migrations/0011_import_baselines.sql"),
+            include_str!("../../../database/migrations/0011_import_baselines.sql"),
         ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(

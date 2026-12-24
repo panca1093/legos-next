@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // G5 opening-chat UI verification (spec §5): fresh isolated daemons, fakeengine as codex-acp, no real tokens or engines.
-// Usage: node e2e/g5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--only opening|drafts|approval]
+// Usage: node e2e/g5-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots dir] [--only opening|drafts|approval]
 // Counts prompts from the fakeengine prompt log and usage from /runs, so "no model call" is checked, not assumed.
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -14,8 +14,8 @@ import { startCodex } from './onboarding.mjs';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
-const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const studio = resolve(arg('studio', 'server/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const only = arg('only', '');
 const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g5'));
 mkdirSync(shots, { recursive: true });

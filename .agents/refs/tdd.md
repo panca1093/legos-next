@@ -31,7 +31,7 @@ A test that never failed proves nothing. For a fix, check that it fails without 
 | A route | HTTP request against the test server | Medium |
 | A whole user journey | `e2e/`, only the important ones | Slow |
 
-Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`daemon/src/tests.rs`). Use cases with fakes come with the [new architecture](../adr-docs/spec-server-architecture.md); until then, put a new rule in a plain function so it can be tested without the server.
+Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`server/crates/legacy/src/tests.rs`). Use cases with fakes come with the [new architecture](../adr-docs/spec-server-architecture.md); until then, put a new rule in a plain function so it can be tested without the server.
 
 ## Habits
 

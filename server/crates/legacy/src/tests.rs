@@ -28,11 +28,11 @@ static SERVER: OnceCell<Mutex<Env>> = OnceCell::const_new();
 
 fn fakeengine_path() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
+        .join("../../target")
         .join("fakeengine");
     assert!(
         path.is_file(),
-        "fakeengine binary missing at {}; run daemon/scripts/build-fakeengine.sh first",
+        "fakeengine binary missing at {}; run server/scripts/build-fakeengine.sh first",
         path.display()
     );
     path
@@ -366,7 +366,7 @@ impl Env {
                 let mut db = store::connection().await.expect("db");
                 // Re-create runs table if a test dropped it.
                 let _ = sqlx::raw_sql(include_str!(
-                    "../database/migrations/0002_mcp_skills_routines.sql"
+                    "../../../database/migrations/0002_mcp_skills_routines.sql"
                 ))
                 .execute(&mut *db)
                 .await;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Ask-mode check on real Antigravity: an approved edit writes the file, a denied edit does not.
-Spends a few tokens. Needs `agy` signed in and daemon/target/debug/studio built.
+Spends a few tokens. Needs `agy` signed in and server/target/debug/studio built.
 Usage: python3 e2e/f10-ask-mode.py --yes-spend-tokens"""
 import importlib.util
 import pathlib
@@ -15,7 +15,7 @@ if "--yes-spend-tokens" not in sys.argv:
 spec = importlib.util.spec_from_file_location("smoke", pathlib.Path(__file__).with_name("f10-smoke.py"))
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
-BINARY = pathlib.Path(__file__).resolve().parents[1] / "daemon/target/debug/studio"
+BINARY = pathlib.Path(__file__).resolve().parents[1] / "server/target/debug/studio"
 BUSY = ("queued", "starting", "running", "awaiting_permission", "cancelling")
 
 

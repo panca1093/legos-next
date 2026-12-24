@@ -10,7 +10,7 @@ Status: everything below is built. Open points are in the [backlog](backlog.md).
 
 **Status:** built and released in v0.3.0 ([#46](https://github.com/panca1093/legos-next/pull/46))
 
-Owner-requested interactive chat controls: queue follow-up messages while an agent is mid-turn (FIFO drain + coalescing) or interrupt/steer cleanly (`session/cancel` → next turn on the same warm session) instead of `409 Conflict`; text-selection popover in `ChatThread` with **Quote (`⌘L`)** (structured quote chip into composer) and **Side Question (`⌘E`)** (isolated ephemeral read-only side thread that does not mutate the main session's ACP history or interrupt a running turn). **Implemented** (`api/openapi.yaml`, `daemon/`, `web/`, `.agents/skills/verify-legos/features/sessions-and-chat.md`)
+Owner-requested interactive chat controls: queue follow-up messages while an agent is mid-turn (FIFO drain + coalescing) or interrupt/steer cleanly (`session/cancel` → next turn on the same warm session) instead of `409 Conflict`; text-selection popover in `ChatThread` with **Quote (`⌘L`)** (structured quote chip into composer) and **Side Question (`⌘E`)** (isolated ephemeral read-only side thread that does not mutate the main session's ACP history or interrupt a running turn). **Implemented** (`api/openapi.yaml`, `server/`, `web/`, `.agents/skills/verify-legos/features/sessions-and-chat.md`)
 
 - **Depends on:** G1.5
 - **Verify:** Daemon tests for queue/interrupt/side-question isolation, `verify-legos` + Playwright E2E, `ui-inventory.mjs`, `ui-render-diff.mjs`, light and dark screenshots

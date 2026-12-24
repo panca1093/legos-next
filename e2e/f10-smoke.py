@@ -141,7 +141,7 @@ def smoke_engine(d, key):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--studio", type=Path, default=Path(__file__).resolve().parent.parent / "daemon/target/debug/studio")
+    ap.add_argument("--studio", type=Path, default=Path(__file__).resolve().parent.parent / "server/target/debug/studio")
     ap.add_argument("--engine", choices=ENGINES, action="append", help="Only this engine (repeatable)")
     ap.add_argument("--dry-run", action="store_true", help="Check args, imports and engine detection; send nothing")
     ap.add_argument("--yes-spend-tokens", action="store_true", help="Required to send real prompts")

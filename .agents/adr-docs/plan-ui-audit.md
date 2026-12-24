@@ -6,7 +6,7 @@ Branch `claude/v020-ui-audit-83e2e6`, 2026-12-10. Daemon built from `main` (ec65
 
 | Check | Result |
 |---|---|
-| `python3 e2e/live_goal.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine` | **PASS**, 11 scenarios: propose, `go`, review, failed then retried PR create (#42), auto-fix round, decline, cancel mid-run, restart mid-run, double publish (one PR), hang-up mid-delivery, error after claim, restart survival. Nothing merges |
+| `python3 e2e/live_goal.py --studio server/target/debug/studio --fakeengine server/target/fakeengine` | **PASS**, 11 scenarios: propose, `go`, review, failed then retried PR create (#42), auto-fix round, decline, cancel mid-run, restart mid-run, double publish (one PR), hang-up mid-delivery, error after claim, restart survival. Nothing merges |
 | `node e2e/f1-ui.mjs ...` | **PASS**, 4 steps: proposal card, start to `review` with both checks, accept to `done` with PR #42, Board Needs you to Done. Shots in `prototype/screenshots/v0.2.0-ui-audit/f1/` (light and dark) |
 
 Conclusion: goal execution works end to end on the fakeengine. The pipeline is exercised by the e2e scripts; it is **not** exercised with a real engine (not run, tokens), and not through a real Anthropic/Codex session in the owner's Studio. Gap: the owner's real sessions (Claude Code lead, "Exploration") are plain sessions, not goals, so the goal path was never seen by the owner.

@@ -5,11 +5,11 @@ use std::process::Command;
 
 fn fakeengine_path() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
+        .join("../../target")
         .join("fakeengine");
     assert!(
         path.is_file(),
-        "fakeengine binary missing at {}; run daemon/scripts/build-fakeengine.sh first",
+        "fakeengine binary missing at {}; run server/scripts/build-fakeengine.sh first",
         path.display()
     );
     path

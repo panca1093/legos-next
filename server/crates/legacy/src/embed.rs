@@ -602,7 +602,7 @@ mod tests {
         let Some(dir) = model_dir() else { return };
         in_app(|| async move {
             let corpus: serde_json::Value =
-                serde_json::from_str(include_str!("../testdata/memory-corpus.json")).unwrap();
+                serde_json::from_str(include_str!("../../../testdata/memory-corpus.json")).unwrap();
             let embedder = Embedder::with(
                 dir,
                 MODEL_URL.into(),

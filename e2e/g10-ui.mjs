@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // G10 UI acceptance in system Chrome: no Goals chat, tabs per space, close moves to Session history & reopen restores,
 // and Workspace dialog Create new repo + Clone from URL, in light and dark.
-// Usage: node e2e/g10-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/g10-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -14,8 +14,8 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
-const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const studio = resolve(arg('studio', 'server/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const shots = resolve(arg('shots', 'e2e/screenshots'));
 mkdirSync(shots, { recursive: true });
 

@@ -5,6 +5,6 @@ __pycache__/
 # local artifacts
 .claude/worktrees/
 client/
-daemon/.factory/
-daemon/factory
+server/.factory/
+server/factory
 design/agent-lineup/references/

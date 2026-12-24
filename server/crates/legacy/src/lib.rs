@@ -1,5 +1,3 @@
-#![deny(clippy::disallowed_methods)]
-
 mod a2a;
 mod access;
 mod acp;
@@ -45,7 +43,6 @@ mod vecmem;
 mod web;
 
 use std::collections::HashMap;
-use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -136,18 +133,7 @@ fn api(route: &mut Router) {
     login::routes(route);
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run().await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error:#}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-async fn run() -> anyhow::Result<()> {
+pub async fn run() -> anyhow::Result<()> {
     let mut command_line = std::env::args().skip(1).peekable();
     if command_line.peek().map(String::as_str) == Some("mcp-proxy") {
         command_line.next();

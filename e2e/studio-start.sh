@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: e2e/studio-start.sh [dist-dir]
-# Installs the packaged release (dist/studio-<target>.tar.gz, made by daemon/scripts/package.sh) into an empty HOME with install.sh, then starts `studio` with no arguments.
+# Installs the packaged release (dist/studio-<target>.tar.gz, made by server/scripts/package.sh) into an empty HOME with install.sh, then starts `studio` with no arguments.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +27,7 @@ pass() { echo "PASS $*"; }
 case "$(uname -s)" in Darwin) os=apple-darwin ;; Linux) os=unknown-linux-gnu ;; *) fail "unsupported host OS" ;; esac
 case "$(uname -m)" in arm64 | aarch64) arch=aarch64 ;; x86_64 | amd64) arch=x86_64 ;; *) fail "unsupported host arch" ;; esac
 asset="studio-$arch-$os.tar.gz"
-[ -f "$dist/$asset" ] && [ -f "$dist/$asset.sha256" ] || fail "missing $dist/$asset(.sha256); run daemon/scripts/package.sh first"
+[ -f "$dist/$asset" ] && [ -f "$dist/$asset.sha256" ] || fail "missing $dist/$asset(.sha256); run server/scripts/package.sh first"
 
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'; }
 wait_for() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // G4 first-teammate UI verification: fresh isolated daemon, fakeengine engines, fake login CLIs, no real tokens.
-// Usage: node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--reuse] [--proto-url http://127.0.0.1:PORT]
+// Usage: node e2e/g4-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine [--shots dir] [--reuse] [--proto-url http://127.0.0.1:PORT]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -13,8 +13,8 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
-const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const studio = resolve(arg('studio', 'server/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'server/target/fakeengine'));
 const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g4'));
 const protoUrl = arg('proto-url', '');
 mkdirSync(shots, { recursive: true });
@@ -45,7 +45,7 @@ async function shotBoth(page, name) {
   await sleep(200);
 }
 
-// The login CLIs mirror daemon/src/tests/login.rs: state files decide status, codex waits for an approve file.
+// The login CLIs mirror server/crates/legacy/src/tests/login.rs: state files decide status, codex waits for an approve file.
 const LOGIN_CLI = (n) => `#!/bin/sh
 d=$(dirname "$0"); n=${n}
 st=$(cat "$d/$n.state" 2>/dev/null || echo out)

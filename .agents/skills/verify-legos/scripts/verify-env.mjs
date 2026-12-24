@@ -59,10 +59,10 @@ function pidAlive(pid) {
 
 async function launch() {
   assert(!existsSync(stateFile), `Run ${runId} already exists at ${stateFile}`);
-  const studio = resolve(root, arg('studio', 'daemon/target/debug/studio'));
-  const fakeengine = resolve(root, arg('fakeengine', 'daemon/target/fakeengine'));
-  assert(existsSync(studio), `Missing studio binary: ${studio} (run: cargo build --manifest-path daemon/Cargo.toml)`);
-  assert(existsSync(fakeengine), `Missing fakeengine binary: ${fakeengine} (run: daemon/scripts/build-fakeengine.sh)`);
+  const studio = resolve(root, arg('studio', 'server/target/debug/studio'));
+  const fakeengine = resolve(root, arg('fakeengine', 'server/target/fakeengine'));
+  assert(existsSync(studio), `Missing studio binary: ${studio} (run: cargo build --manifest-path server/Cargo.toml)`);
+  assert(existsSync(fakeengine), `Missing fakeengine binary: ${fakeengine} (run: server/scripts/build-fakeengine.sh)`);
 
   mkdirSync(join(stateDir, 'home'), { recursive: true });
   mkdirSync(join(stateDir, 'bin'), { recursive: true });

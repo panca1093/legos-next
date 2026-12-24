@@ -14,7 +14,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 | Path | Status |
 |---|---|
-| `daemon/` | The Rust daemon (Laravel Rust), the default. All new daemon work goes here |
+| `server/` | The Rust daemon (Laravel Rust), a Cargo workspace: `crates/studio` starts it, `crates/legacy` holds the code not yet moved. All new daemon work goes here |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |
@@ -45,9 +45,9 @@ The code is organized by module as in `.agents/refs/directory-structure.md`, **n
 - Files stay flat until about 500 lines; split by responsibility, not by feature.
 - Match the surrounding style. No new dependency for something a few lines or an existing dependency can do.
 
-## Rust rules (`daemon/`)
+## Rust rules (`server/`)
 
-How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `daemon/SPIKE.md`:
+How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `server/SPIKE.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
@@ -63,7 +63,7 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 - Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
 - Checks before a PR: `scripts/check.sh`, and `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
-- UI audit before a UI PR (from the repo root): `node scripts/ui-inventory.mjs` (components rebuilt by hand instead of using the design system) and `node scripts/ui-render-diff.mjs` (where `web/` differs from `prototype/`; build `daemon/target/debug/studio` and `daemon/target/fakeengine` first). Fix the differences you caused and paste the output in the PR.
+- UI audit before a UI PR (from the repo root): `node scripts/ui-inventory.mjs` (components rebuilt by hand instead of using the design system) and `node scripts/ui-render-diff.mjs` (where `web/` differs from `prototype/`; build `server/target/debug/studio` and `server/target/fakeengine` first). Fix the differences you caused and paste the output in the PR.
 
 ### Design-system enforcement (`web/` and `prototype/`)
 

@@ -9,8 +9,8 @@ aarch64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
 *) echo "unsupported target: $TARGET" >&2; exit 1 ;;
 esac
 if [ -z "${BIN:-}" ]; then
-  BIN=$ROOT/daemon/target/$TARGET/release/studio
-  [ -f "$BIN" ] || BIN=$ROOT/daemon/target/release/studio
+  BIN=$ROOT/server/target/$TARGET/release/studio
+  [ -f "$BIN" ] || BIN=$ROOT/server/target/release/studio
 fi
 [ -f "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
 [ -f "$ROOT/web/dist/index.html" ] || { echo "missing web/dist/index.html (run npm run build in web/)" >&2; exit 1; }

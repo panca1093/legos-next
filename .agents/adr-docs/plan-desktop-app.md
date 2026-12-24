@@ -10,7 +10,7 @@ Status: everything below is built. Open points are in the [backlog](backlog.md).
 
 ~~Commit the ATS fix and the install hints; release a patch with the rebuilt app~~ **Done (`v0.2.6`)**
 
-- **Verify:** Shipped in `v0.2.6` (`src-tauri/Info.plist` + `daemon/src/acp.rs`)
+- **Verify:** Shipped in `v0.2.6` (`src-tauri/Info.plist` + `server/crates/legacy/src/acp.rs`)
 
 ### Native app "Load failed"
 
@@ -42,6 +42,6 @@ The macOS app is edge to edge: overlay title bar with the traffic lights inside 
 | Release | What is in it |
 |---|---|
 | v0.2.0 | Released (`v0.2.0` tag). Rows F0–F13, R0, access level per chat (#29), installer and the native macOS app (#30) are merged; details and evidence are in git: `git show 474004d:docs/v0.2.0/08-plan.md` |
-| v0.3.0 | Released on 2026-12-14. Version 0.3.0 in `daemon/`, `src-tauri/` and `tauri.conf.json`; the `v0.3.0` tag makes `release.yml` publish the build and `latest.json`. Rows G0–G7, G9 and G10 are in it; G8 is not built and is not in v0.3.0. Audit on `main` (55410fd), 2026-12-14: `cargo fmt`, `clippy -D warnings`, `cargo test` 215 passed; web lint, `api:lint`, type check and build, prototype lint clean; e2e `g4` 29, `g5` 30, `g10` 9, `f13` 4, `f9` 7 PASS on the fakeengine; one verify-legos launch, doctor and cleanup. `g5` needed a fake signed-in `codex` CLI because the first-agent screen checks `codex login status` since G7. The app and its `studio` sidecar are signed with a fixed self-signed identity (`MACOS_CODESIGN_P12` secret, `LEGOS_CODESIGN_IDENTITY` in `scripts/build-app.sh`) instead of ad hoc, so macOS keeps the Documents, Desktop and Downloads grants across builds and updates; users on 0.2.x are asked once more after updating |
+| v0.3.0 | Released on 2026-12-14. Version 0.3.0 in `server/`, `src-tauri/` and `tauri.conf.json`; the `v0.3.0` tag makes `release.yml` publish the build and `latest.json`. Rows G0–G7, G9 and G10 are in it; G8 is not built and is not in v0.3.0. Audit on `main` (55410fd), 2026-12-14: `cargo fmt`, `clippy -D warnings`, `cargo test` 215 passed; web lint, `api:lint`, type check and build, prototype lint clean; e2e `g4` 29, `g5` 30, `g10` 9, `f13` 4, `f9` 7 PASS on the fakeengine; one verify-legos launch, doctor and cleanup. `g5` needed a fake signed-in `codex` CLI because the first-agent screen checks `codex login status` since G7. The app and its `studio` sidecar are signed with a fixed self-signed identity (`MACOS_CODESIGN_P12` secret, `LEGOS_CODESIGN_IDENTITY` in `scripts/build-app.sh`) instead of ad hoc, so macOS keeps the Documents, Desktop and Downloads grants across builds and updates; users on 0.2.x are asked once more after updating |
 
 Later releases: [GitHub Releases](https://github.com/panca1093/legos-next/releases).

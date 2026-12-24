@@ -4,7 +4,7 @@ What is where **today**. The planned server layout is in [spec-server-architectu
 
 ```
 api/openapi.yaml     the contract between app and server
-daemon/              the server (Rust)
+server/              the server (Rust)
 web/                 the app's screens (React, TypeScript)
 src-tauri/           the app's window and updater
 prototype/           screens with sample data
@@ -15,12 +15,24 @@ docs/                about the product; docs/wiki/ is the knowledge base
 .agents/             about the work
 ```
 
-## Server: `daemon/src/`
+## Server: `server/`
+
+A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architecture.md) one area at a time.
+
+| Folder | Holds |
+|---|---|
+| `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
+| `crates/legacy/` | All code that has not moved yet. It only shrinks |
+| `database/migrations/` | SQLite schema |
+| `testdata/` | The fake engine (Go) and test data |
+| `scripts/` | Build the fake engine, package a release |
+
+### Not moved yet: `server/crates/legacy/src/`
 
 | Looking for | Start at |
 |---|---|
-| Start-up, routes, command line | `main.rs`, `node.rs`, `service.rs` |
-| Database, events | `store.rs`, `hub.rs`, `../database/migrations/` |
+| Start-up, routes, command line | `lib.rs`, `node.rs`, `service.rs` |
+| Database, events | `store.rs`, `hub.rs` |
 | Login, devices, spaces, sessions | `http/` |
 | Chat and agent turns | `chat.rs`, `turn.rs`, `permission.rs`, `access.rs` |
 | Engines | `acp.rs`, `install.rs`, `login.rs`, `model.rs`, `usage.rs` |
