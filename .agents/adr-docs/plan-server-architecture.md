@@ -166,4 +166,20 @@ What a client can see:
 |---|---|---|
 | Lines of memory code, without tests and the search model | 1,061 in 2 files | about 2,330 in 10 files |
 | Files to add one field to a note that clients see | 1 and `openapi.yaml` | 3 (`domain`, record, DTO) and `openapi.yaml` |
+| `cargo build` from nothing | 77 s | 84 s |
+| `cargo build` after touching a memory file | 3 s | 3 s (`domain`, `application`), 4 to 5 s (`api`, `legacy`) |
+
+Times are from one Mac that was also doing other work.
+
+**Does the store type clutter the handlers?** Little. One trait, `Adapters`, names the four things memory runs on, so a handler carries one type `<A>`, seven times in `api/memory.rs`. Without it each handler would carry four.
+
+**Checks.** `scripts/check.sh server` pass. Browser journeys, one at a time: 32 of 33; `chat-render-ui` failed once and passed alone (backlog). `scripts/check.sh web` pass. `verify-legos` launch, doctor and cleanup pass. The app was not built in this phase.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes and the tools. Semantic search was not run with the real model.
+
+**Opinion: continue, with one change.**
+
+- It pays off where there are rules: `domain` holds them in about 300 lines that need no database, and `application` shows each use case with its transaction. The compiler and the CI check hold the borders.
+- It costs about twice the lines, mostly the interfaces and the model, record and DTO of one thing. At this rate the 33,000 lines of the old server become 50,000 to 65,000.
+- The change to decide: give an area with no rules (plain reading and writing) one type for record and answer until it has a rule. This changes the spec, so only the owner can decide it.
 
