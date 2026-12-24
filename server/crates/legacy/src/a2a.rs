@@ -21,7 +21,6 @@ use crate::{
     store::{self, field},
 };
 
-pub use domain::work::packet::TYPES as PACKET_TYPES;
 use domain::work::{packet as rules_of_packet, plan::can_review};
 
 pub fn routes(route: &mut Router) {
@@ -39,7 +38,7 @@ pub fn tools(kind: Kind) -> Vec<Value> {
             "type": "object",
             "required": ["type", "summary"],
             "properties": {
-                "type": {"enum": PACKET_TYPES},
+                "type": {"enum": rules_of_packet::TYPES},
                 "to": {"type": "string", "description": "Recipient agent name or ID (ignored for ESCALATE_APPROVAL, which routes along reports_to)"},
                 "goal_id": {"type": "string", "description": "Goal ID (defaults to current issue's goal)"},
                 "summary": {"type": "string"},

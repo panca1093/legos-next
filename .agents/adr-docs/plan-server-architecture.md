@@ -19,7 +19,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, area 7: `chat`
-- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and tests on the old code are done (steps 1 and 2). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests. Nothing is moved yet
+- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is built; see [results](#phase-4-work-rules). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -494,7 +494,7 @@ Pushing goes on through `infrastructure::exec`, so the list of files that may ha
 
 | Crate | What |
 |---|---|
-| `domain/src/work/` | `goal.rs`: states of goal and issue, limits, tokens, "may it be edited, accepted, delivered", the next step of a goal from its issues and checks. `plan.rs`: checking a plan. `packet.rs`: who may send what to whom. `cron.rs` moves unchanged. `handoff.rs`: who may take work. `draft.rs`: payloads and states |
+| `domain/src/work/` | `goal.rs`: states of goal and issue, limits, tokens, "may it be edited, accepted, delivered", the next step of a goal from its issues and checks. `plan.rs`: checking a plan. `packet.rs`: who may send what to whom. `cron.rs` keeps the parsing and takes the parts of a time, because `domain` has no clock library. `handoff.rs`: who may take work. `draft.rs`: payloads and states |
 | `application/src/work/` | `create.rs`, `goals.rs`, `drive.rs`, `prompt.rs` (what an issue is told), `deliver.rs`, `packets.rs`, `escalate.rs`, `handoffs.rs`, `drafts.rs`, `routines.rs`, `home.rs`, `ports.rs`, `tests.rs` with stores in memory, as in `engines` |
 | `infrastructure/src/work/` | `sqlite.rs`, `record.rs`, and the files above |
 | `api/src/work/` | Routes and tools |
@@ -551,7 +551,7 @@ The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `w
 
 | # | What | Lines today | When |
 |---|---|---:|---|
-| 1, rules | `domain/src/work/` whole, with its tests. `legacy` calls it in place of its own functions: state tables, checking a plan, limits, tokens, retry, cron, payloads of drafts. No route moves | 1,000 | **Now.** Needs nothing of chat, touches no file of chat |
+| 1, rules | **Built.** `domain/src/work/` with its tests. `legacy` calls it in place of its own functions: state tables, checking a plan, limits, tokens, retry, how a turn ends, accepting a goal, cron, payloads of drafts. No route moves | 1,000 | Needed nothing of chat |
 | 2, records | The stores of goals, issues, checks, comments, packets and routines, the reading routes, comments, routines with their clock, and `create.rs`. Git and `gh` move | 1,900 | **Now,** chat 1 is merged. Messages, a start of the driver and stopping a turn go through `Chats` and `Drivers`, answered by `legacy` |
 | 3, around the driver | Propose, start, cancel, limits, reopen, notes, deliver, packets and escalation, drafts, home, handoffs, the tools | 2,900 | After chat 2 |
 | 4, the driver | `drive.rs`, the prompt of an issue, the repair after a restart, the questions of other areas. Then `legacy/src/{goal,a2a,draft,routines,home}` are gone | 900 | After chat 3 |
@@ -580,6 +580,24 @@ Not locked: two drivers for one goal at the same moment, a client that hangs up 
 - The two repairs are counted for the life of a goal. After *Reopen* the first failed check stops it at once.
 - `/issues/{id}/cancel` and `/retry` answer the internal field `n`; the other routes leave it out.
 - A routine is made, changed and fired without an event, so another open window does not see it. Its title is measured in bytes, so 128 letters with accents are too many.
+
+### Phase 4: work, rules
+
+PR 1 of 4. Built on 2026-12-25 with `ponytail`; no route, record, event or table moved.
+
+| Rules | Where it is now |
+|---|---|
+| States of goal and issue, delivery, accepting, limits, tokens, packet budgets, retry, how a turn ends, repair rounds | `domain/src/work/goal.rs` |
+| Checking a plan and naming its agents and repository | `plan.rs` |
+| Packet types, token budget, who may delegate and receive | `packet.rs` |
+| Who may take a handoff | `handoff.rs` |
+| Bounds of a draft | `draft.rs` |
+| Cron, and what a routine may be | `cron.rs` |
+
+- **Different inside:** two kinds of error are new, `PlanInvalid` and `DraftInvalid`, so `domain` can answer with the codes clients know. Checking a plan reads the agents once, not once for every issue and check.
+- **What a client can see:** nothing.
+- **Not moved, though the outline lists it:** what comes next for a goal from its issues and checks, and the rules of a draft's state. Both need the typed records of PR 2 and 3. States are still text for the same reason.
+- The unit tests of these rules moved with them; 43 rules were broken on purpose in `domain`, 42 were noticed, and the last one has a case now.
 
 ### Clean-up after four areas
 

@@ -252,6 +252,7 @@ fn transient_failure_classification() {
         "engine_unsupported: ask mode",
         "rate limit: auth failed",
         "HTTP 429 budget exceeded",
+        "permission denied: request timed out",
         "issue 5030 failed",
         "id_429 error",
         "port 5020 refused",
