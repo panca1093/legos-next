@@ -174,10 +174,6 @@ fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityL
     Session::within(db, ActivityLog)
 }
 
-pub async fn level(db: &mut SqliteConnection) -> Result<&'static str> {
-    Ok(ops::default_level(&mut within(db)).await?.name())
-}
-
 pub async fn spend(
     db: &mut SqliteConnection,
     space: Option<&str>,

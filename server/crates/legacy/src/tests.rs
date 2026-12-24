@@ -278,6 +278,9 @@ sys.exit(proc.wait())
                             daemon.config.port,
                         ))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::chat_area::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
@@ -5236,6 +5239,7 @@ mod access;
 mod agents;
 mod api_contract;
 mod askmode;
+mod chat;
 mod connections;
 mod cutover;
 mod engine_files;
@@ -5249,12 +5253,14 @@ mod network;
 mod onboarding;
 mod ops;
 mod pairing_request;
+mod permission;
 mod security;
 mod shared_base;
 mod skill_library;
 mod sources;
 mod spaces;
 mod terminal;
+mod turn;
 mod usage;
 
 #[tokio::test]

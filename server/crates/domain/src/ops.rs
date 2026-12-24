@@ -35,6 +35,18 @@ impl Dollars {
     }
 }
 
+/// The level a client sends.
+pub fn parse_level(value: Option<&str>) -> Result<Level> {
+    value
+        .and_then(|value| Level::named(value).ok())
+        .ok_or_else(|| {
+            Error::new(
+                Kind::Validation,
+                "level must be plan, accept-edits or full-access",
+            )
+        })
+}
+
 /// What agents may do in a chat that does not say it itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {

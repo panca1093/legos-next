@@ -34,6 +34,9 @@ ring = "0.17"
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

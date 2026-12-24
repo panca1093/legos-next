@@ -13,6 +13,7 @@ pub enum Kind {
     IdentityUnavailable,
     KeychainUnavailable,
     EngineUnsupported,
+    AlreadyAnswered,
     KeyRejected,
     Network,
     OutsideSpace,

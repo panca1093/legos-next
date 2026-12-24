@@ -136,6 +136,7 @@ answer JSON  <- DTO <- model <- record <- SQLite
 - The web types stay generated from `api/openapi.yaml`. A test compares each response DTO with that contract.
 - **Exception: events.** The stored payload is already what clients receive, so `infrastructure` writes it once and `api` sends it unchanged. The payload has a type too.
 - Free-form content, such as tool arguments from an agent, may stay JSON.
+- **Exception for now: session and run records** (owner, 2026-12-24). Use cases hand them on as the stored JSON text, because several areas write fields into them that the contract does not list, such as `wake`, `model` and `derived_title`, and a typed answer would drop them. They get types once the owner has decided which of those fields the contract lists.
 
 This costs three types for one thing. In return, a database change does not change the API by accident, and an internal field does not leak to a client.
 

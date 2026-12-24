@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use application::chat::ports::Transcripts;
+use domain::chat::{ExternalFilter, ExternalSession};
+use domain::{Error, Kind, Result};
 use laravel::db::sqlx::{self, Connection};
-use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::Daemon;
-use crate::http::{Error, Result, json_response, page, query};
-use crate::store::{self, field};
+use super::field;
+use crate::db::{connection, internal};
 
 const TITLE_MAX: usize = 120;
 const SNIPPET_MAX: usize = 240;
@@ -20,16 +21,13 @@ const RESCAN: Duration = Duration::from_secs(120);
 static SCANNING: AtomicBool = AtomicBool::new(false);
 static LAST_SCAN: AtomicI64 = AtomicI64::new(0);
 
-pub fn routes(route: &mut Router) {
-    route.get("/history/external", list);
-}
-
 pub async fn remember(native_id: &str) -> Result<()> {
-    let mut db = store::connection().await?;
+    let mut db = connection().await?;
     sqlx::query("INSERT OR IGNORE INTO started_native_ids (native_id) VALUES (?)")
         .bind(native_id)
         .execute(&mut *db)
-        .await?;
+        .await
+        .map_err(internal)?;
     Ok(())
 }
 
@@ -294,15 +292,20 @@ pub async fn scan(claude: PathBuf, codex: PathBuf) -> Result<usize> {
     result
 }
 
+fn invalid(error: impl std::fmt::Display) -> Error {
+    Error::new(Kind::Validation, error.to_string())
+}
+
 async fn scan_inner(claude: PathBuf, codex: PathBuf) -> Result<usize> {
     let files = tokio::task::spawn_blocking(move || discover(&claude, &codex))
         .await
-        .map_err(|error| Error::invalid(error.to_string()))?;
-    let mut db = store::connection().await?;
+        .map_err(invalid)?;
+    let mut db = connection().await?;
     let cached: HashMap<String, (i64, i64)> =
         sqlx::query_as::<_, (String, i64, i64)>("SELECT path, mtime, size FROM external_sessions")
             .fetch_all(&mut *db)
-            .await?
+            .await
+            .map_err(internal)?
             .into_iter()
             .map(|(path, mtime, size)| (path, (mtime, size)))
             .collect();
@@ -336,22 +339,23 @@ async fn scan_inner(claude: PathBuf, codex: PathBuf) -> Result<usize> {
             }
         })
         .await
-        .map_err(|error| Error::invalid(error.to_string()))?;
-        let mut tx = db.begin().await?;
+        .map_err(invalid)?;
+        let mut tx = db.begin().await.map_err(internal)?;
         for (path, mtime, size, meta) in rows {
             sqlx::query("INSERT OR REPLACE INTO external_sessions (path,mtime,size,id,engine,title,snippet,cwd,messages,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
                 .bind(path).bind(mtime).bind(size).bind(meta.id).bind(meta.engine).bind(meta.title)
                 .bind(meta.snippet).bind(meta.cwd).bind(meta.messages).bind(meta.created_at).bind(meta.updated_at)
-                .execute(&mut *tx).await?;
+                .execute(&mut *tx).await.map_err(internal)?;
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(internal)?;
     }
     let gone: Vec<&String> = cached.keys().filter(|path| !live.contains(*path)).collect();
     for path in gone {
         sqlx::query("DELETE FROM external_sessions WHERE path = ?")
             .bind(path)
             .execute(&mut *db)
-            .await?;
+            .await
+            .map_err(internal)?;
     }
     Ok(parsed)
 }
@@ -403,28 +407,21 @@ fn owner<'a>(cwd: &Path, roots: &'a [(PathBuf, Value)]) -> Option<&'a Value> {
         .map(|(_, scope)| scope)
 }
 
-async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let data = normal(&daemon.config.data.to_string_lossy());
-    let terminal = api::security::device(&req)?.terminal;
-    if !terminal {
-        return Err(Error::new(
-            axum::http::StatusCode::FORBIDDEN,
-            "forbidden",
-            "terminal_forbidden",
-        ));
-    }
-    if chrono::Utc::now().timestamp() - LAST_SCAN.load(Ordering::Acquire) > 10 {
-        spawn_scan();
-    }
-    let (_, limit, _) = page(&req)?;
-    let offset = query(&req, "cursor")
-        .map_or(Ok(0), |cursor| cursor.parse::<usize>())
-        .map_err(|_| Error::invalid("Invalid cursor"))?;
-    let space = query(&req, "space_id");
-    let worktree = query(&req, "worktree_id");
-    let q = query(&req, "q").unwrap_or_default().to_lowercase();
-    let mut db = store::connection().await?;
-    let places: Vec<(String, String, String, String)> = sqlx::query_as(
+/// The sessions found on this machine, for the history of chats.
+pub struct LocalTranscripts {
+    /// Studio's own folder: what ran in there is not someone else's session.
+    pub data: PathBuf,
+}
+
+impl Transcripts for LocalTranscripts {
+    async fn list(&self, filter: &ExternalFilter) -> Result<Vec<ExternalSession>> {
+        if chrono::Utc::now().timestamp() - LAST_SCAN.load(Ordering::Acquire) > 10 {
+            spawn_scan();
+        }
+        let data = normal(&self.data.to_string_lossy());
+        let q = filter.text.to_lowercase();
+        let mut db = connection().await?;
+        let places: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT e.kind, e.id, e.parent, COALESCE(json_extract(e.data,'$.path'),'') FROM entities e
         WHERE (e.kind = 'source' AND json_extract(e.data,'$.kind') IN ('repo','folder')
             AND NOT EXISTS (SELECT 1 FROM entities s WHERE s.id = e.parent AND json_extract(s.data,'$.archived') IS 1))
@@ -432,86 +429,94 @@ async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             WHERE r.id = e.parent AND json_extract(s.data,'$.archived') IS NOT 1))",
     )
     .fetch_all(&mut *db)
-    .await?;
-    let space_of: HashMap<&str, &str> = places
-        .iter()
-        .filter(|(kind, ..)| kind == "source")
-        .map(|(_, id, parent, _)| (id.as_str(), parent.as_str()))
-        .collect();
-    let roots: Vec<(PathBuf, Value)> = places
-        .iter()
-        .filter(|(.., path)| !path.is_empty())
-        .map(|(kind, id, parent, path)| {
-            let (space_id, worktree_id) = if kind == "source" {
-                (parent.as_str(), Value::Null)
-            } else {
+    .await
+    .map_err(internal)?;
+        let space_of: HashMap<&str, &str> = places
+            .iter()
+            .filter(|(kind, ..)| kind == "source")
+            .map(|(_, id, parent, _)| (id.as_str(), parent.as_str()))
+            .collect();
+        let roots: Vec<(PathBuf, Value)> = places
+            .iter()
+            .filter(|(.., path)| !path.is_empty())
+            .map(|(kind, id, parent, path)| {
+                let (space_id, worktree_id) = if kind == "source" {
+                    (parent.as_str(), Value::Null)
+                } else {
+                    (
+                        space_of.get(parent.as_str()).copied().unwrap_or_default(),
+                        json!(id),
+                    )
+                };
                 (
-                    space_of.get(parent.as_str()).copied().unwrap_or_default(),
-                    json!(id),
+                    normal(path),
+                    json!({"space_id":space_id,"worktree_id":worktree_id}),
                 )
-            };
-            (
-                normal(path),
-                json!({"space_id":space_id,"worktree_id":worktree_id}),
-            )
-        })
-        .collect();
-    let rows = sqlx::query(
+            })
+            .collect();
+        let rows = sqlx::query(
         "SELECT id,engine,title,snippet,cwd,messages,created_at,updated_at FROM external_sessions
         WHERE id <> '' AND id NOT IN (SELECT native_id FROM engine_sessions)
         AND id NOT IN (SELECT native_id FROM started_native_ids)
         ORDER BY updated_at DESC, path",
     )
     .fetch_all(&mut *db)
-    .await?;
-    let mut cwds: HashMap<String, PathBuf> = HashMap::new();
-    let mut items = Vec::new();
-    for row in rows {
-        use sqlx::Row;
-        let (id, engine, cwd): (String, String, String) =
-            (row.get("id"), row.get("engine"), row.get("cwd"));
-        let normalized = cwds.entry(cwd.clone()).or_insert_with(|| normal(&cwd));
-        if legos_owned(normalized, &data) {
-            continue;
+    .await
+    .map_err(internal)?;
+        let mut cwds: HashMap<String, PathBuf> = HashMap::new();
+        let mut items = Vec::new();
+        for row in rows {
+            use sqlx::Row;
+            let (id, engine, cwd): (String, String, String) =
+                (row.get("id"), row.get("engine"), row.get("cwd"));
+            let normalized = cwds.entry(cwd.clone()).or_insert_with(|| normal(&cwd));
+            if legos_owned(normalized, &data) {
+                continue;
+            }
+            let (title, snippet) = (
+                row.get::<String, _>("title"),
+                row.get::<String, _>("snippet"),
+            );
+            if !q.is_empty()
+                && !format!("{title} {snippet} {cwd}")
+                    .to_lowercase()
+                    .contains(&q)
+            {
+                continue;
+            }
+            let scope = owner(normalized, &roots);
+            let matches = |key: &str, want: Option<&str>| {
+                want.is_none_or(|want| scope.is_some_and(|s| s[key] == want))
+            };
+            if !matches("space_id", filter.space_id.as_deref())
+                || !matches("worktree_id", filter.worktree_id.as_deref())
+            {
+                continue;
+            }
+            let resume = if engine == "codex" {
+                "codex resume"
+            } else {
+                "claude --resume"
+            };
+            let of = |key: &str| scope.and_then(|s| s[key].as_str().map(str::to_owned));
+            items.push(ExternalSession {
+                resume_command: format!("cd {} && {resume} {}", quote(&cwd), quote(&id)),
+                space_id: of("space_id"),
+                worktree_id: of("worktree_id"),
+                messages: row.get("messages"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+                id,
+                engine,
+                title,
+                snippet,
+                cwd,
+            });
         }
-        let (title, snippet) = (
-            row.get::<String, _>("title"),
-            row.get::<String, _>("snippet"),
-        );
-        if !q.is_empty()
-            && !format!("{title} {snippet} {cwd}")
-                .to_lowercase()
-                .contains(&q)
-        {
-            continue;
-        }
-        let scope = owner(normalized, &roots);
-        let matches = |key: &str, want: &Option<String>| {
-            want.as_deref()
-                .is_none_or(|want| scope.is_some_and(|s| s[key] == want))
-        };
-        if !matches("space_id", &space) || !matches("worktree_id", &worktree) {
-            continue;
-        }
-        let resume = if engine == "codex" {
-            "codex resume"
-        } else {
-            "claude --resume"
-        };
-        items.push(json!({
-            "id": id, "engine": engine, "title": title,
-            "snippet": snippet, "cwd": cwd,
-            "messages": row.get::<i64, _>("messages"),
-            "created_at": row.get::<String, _>("created_at"), "updated_at": row.get::<String, _>("updated_at"),
-            "space_id": scope.map(|s| s["space_id"].clone()), "worktree_id": scope.map(|s| s["worktree_id"].clone()),
-            "resume_command": format!("cd {} && {resume} {}", quote(&cwd), quote(&id)),
-        }));
+        Ok(items)
     }
-    let limit = limit as usize;
-    let next = (offset + limit < items.len()).then(|| (offset + limit).to_string());
-    let items: Vec<Value> = items.into_iter().skip(offset).take(limit).collect();
-    Ok(json_response(
-        axum::http::StatusCode::OK,
-        json!({"items":items,"next_cursor":next,"indexing":SCANNING.load(Ordering::Acquire)}),
-    ))
+
+    fn indexing(&self) -> bool {
+        SCANNING.load(Ordering::Acquire)
+    }
 }

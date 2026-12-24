@@ -125,23 +125,6 @@ pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i6
     Ok((space.raw, version))
 }
 
-/// Picking a lead from outside the space adds it to the space.
-pub(crate) async fn join_space(
-    db: &mut SqliteConnection,
-    space: &mut Value,
-    agent: &str,
-) -> Result<()> {
-    let mut session = within(db);
-    let (mut found, _) = session.space(field(space, "id")).await?;
-    application::spaces::space::join(&mut session, &mut found, agent).await?;
-    *space = Session::<&mut SqliteConnection, ActivityLog>::space_record(&found);
-    Ok(())
-}
-
-pub(crate) async fn ensure_can_lead(db: &mut SqliteConnection, agent: &str) -> Result<()> {
-    Ok(application::spaces::space::ensure_can_lead(&mut within(db), agent).await?)
-}
-
 pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) -> Result<Value> {
     Ok(application::spaces::space::create_in(&mut within(tx), input).await?)
 }
@@ -211,10 +194,6 @@ pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String>
 pub(crate) fn worktree_live(worktree: &Value) -> bool {
     repos::worktree_live(worktree["external"] == true, field(worktree, "path"))
 }
-
-pub(crate) use repos::{
-    parse_live_worktree_branches, prunable_worktree_paths, remove_stale_studio_worktree_entry,
-};
 
 #[cfg(test)]
 pub(crate) use repos::{
