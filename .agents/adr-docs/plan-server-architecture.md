@@ -215,6 +215,15 @@ What a client can see:
 - **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
 - **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but never misses one. The old test of this passes with the new code.
 
+### Independent review of the four areas
+
+2026-12-24, by agents that did not write the code. They compared old and new line by line, and broke rules on purpose to see whether a test notices.
+
+- One thing had become worse: when an event about usage could not be saved, clients never heard of that change. Repaired, with a test.
+- Two new tests failed at random: one expected an order that ids of the same millisecond do not have, one shared `PATH` with another test. Repaired.
+- Rules without a test were the main finding. They have one now: a revoked device loses its terminals, a request that waited is checked again, and the rules of `engines`, which run against stand-ins in `application/src/engines/tests.rs` in milliseconds. This is the pattern for the next areas.
+- Still without a test: local pairing refuses another computer. The test server has no second address.
+
 ### Clean-up after four areas
 
 A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.
