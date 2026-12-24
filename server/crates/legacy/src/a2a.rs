@@ -21,13 +21,7 @@ use crate::{
     store::{self, field},
 };
 
-pub const PACKET_TYPES: &[&str] = &[
-    "DELEGATE",
-    "REVIEW_REQUEST",
-    "CHANGE_REQUEST",
-    "ESCALATE_APPROVAL",
-    "MEMORY_SYNC",
-];
+use domain::work::{packet as rules_of_packet, plan::can_review};
 
 pub fn routes(route: &mut Router) {
     route.get("/packets", list_packets);
@@ -44,7 +38,7 @@ pub fn tools(kind: Kind) -> Vec<Value> {
             "type": "object",
             "required": ["type", "summary"],
             "properties": {
-                "type": {"enum": PACKET_TYPES},
+                "type": {"enum": rules_of_packet::TYPES},
                 "to": {"type": "string", "description": "Recipient agent name or ID (ignored for ESCALATE_APPROVAL, which routes along reports_to)"},
                 "goal_id": {"type": "string", "description": "Goal ID (defaults to current issue's goal)"},
                 "summary": {"type": "string"},
@@ -164,13 +158,14 @@ fn agent_allowed(space: &Value, agent: &Value) -> bool {
 }
 
 fn can_delegate(agent: &Value, goal: &Value) -> bool {
-    agent["can_delegate"]
-        .as_bool()
-        .unwrap_or_else(|| agent["id"] == goal["proposed_by"])
+    rules_of_packet::can_delegate(
+        agent["can_delegate"].as_bool(),
+        agent["id"] == goal["proposed_by"],
+    )
 }
 
 fn can_receive(agent: &Value) -> bool {
-    agent["can_receive"].as_bool().unwrap_or(true)
+    rules_of_packet::can_receive(agent["can_receive"].as_bool())
 }
 
 async fn resolve_agent_in_space(
@@ -252,13 +247,7 @@ async fn resolve_edit_source(
 fn validate_token_budget(args: &Value) -> Result<Option<i64>> {
     match args.get("token_budget") {
         None | Some(Value::Null) => Ok(None),
-        Some(value) => {
-            let n = value
-                .as_i64()
-                .filter(|&n| (1..=10_000_000).contains(&n))
-                .ok_or_else(|| Error::invalid("token_budget must be between 1 and 10000000"))?;
-            Ok(Some(n))
-        }
+        Some(value) => Ok(Some(rules_of_packet::token_budget(value.as_i64())?)),
     }
 }
 
@@ -341,10 +330,8 @@ async fn list_packets(req: Request) -> Result<Response> {
                 .map_err(|_| Error::invalid("Invalid cursor"))
         })
         .transpose()?;
-    if let Some(ref t) = kind
-        && !PACKET_TYPES.contains(&t.as_str())
-    {
-        return Err(Error::invalid("Unknown packet type"));
+    if let Some(ref t) = kind {
+        rules_of_packet::known(t)?;
     }
     if let Some(ref s) = status
         && !matches!(s.as_str(), "delivered" | "awaiting" | "completed")
@@ -413,9 +400,7 @@ async fn get_packet(Params(id): Params<String>, _req: Request) -> Result<Respons
 async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let input = http::body(&req)?;
     let kind = http::required(&input, "type", 32)?;
-    if !PACKET_TYPES.contains(&kind) {
-        return Err(Error::invalid("Unknown packet type"));
-    }
+    rules_of_packet::known(kind)?;
     let to_agent = http::required(&input, "to_agent_id", 64)?;
     let goal_id = http::required(&input, "goal_id", 64)?;
     let summary = http::required(&input, "summary", 4000)?;
@@ -487,7 +472,7 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
         }
         "DELEGATE" | "REVIEW_REQUEST" | "CHANGE_REQUEST" | "ESCALATE_APPROVAL" => {
             goal::editable(&goal)?;
-            if kind == "REVIEW_REQUEST" && field(&recipient, "engine_id") == "eng_pi" {
+            if kind == "REVIEW_REQUEST" && !can_review(field(&recipient, "engine_id")) {
                 return Err(Error::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "engine_unsupported",
@@ -780,9 +765,7 @@ async fn issue_create(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Resu
 
 async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<Value> {
     let kind = http::required(args, "type", 32)?;
-    if !PACKET_TYPES.contains(&kind) {
-        return Err(Error::invalid("Unknown packet type"));
-    }
+    rules_of_packet::known(kind)?;
     let summary = http::required(args, "summary", 4000)?;
     let token_budget = validate_token_budget(args)?;
     let supplied_goal = field(args, "goal_id").trim();
@@ -976,7 +959,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             }))
         }
         "REVIEW_REQUEST" => {
-            if field(&recipient, "engine_id") == "eng_pi" {
+            if !can_review(field(&recipient, "engine_id")) {
                 return Err(Error::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "engine_unsupported",

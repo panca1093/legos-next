@@ -37,6 +37,13 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The journey `g5-ui` failed once on 2026-12-25 in a full run, on "Continue plan starts exactly one more", and passed when run alone | no |
 | Two tests in `server/crates/legacy/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
 | A repo whose `origin` names a user (`ssh://git@host/…`, `https://name@host/…`) cannot deliver: attaching stores the address without the user, so delivery says `remote_changed`; a clone also writes the shortened address into the repo, so ssh signs in with the wrong name. `git@host:path` works | yes |
+| The text of a pull request lists no checks: `claim` in `deliver.rs` hands the goal over without them | yes |
+| An issue whose packet has no budget left stops its goal with "A todo issue cannot become blocked" | yes |
+| A question to the user stays open when its goal is accepted without a candidate | yes |
+| Resolving a review note moves its issue to the front of the goal, and may overwrite a change made at the same moment | first part |
+| The two automatic repairs are counted for the life of a goal: after *Reopen* the first failed check stops it | no |
+| `/issues/{id}/cancel` and `/retry` answer the internal field `n` | yes |
+| A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
 
 ## Sessions and chat
 

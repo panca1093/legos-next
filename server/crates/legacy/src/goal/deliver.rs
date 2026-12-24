@@ -1,63 +1,32 @@
 use super::{view, *};
 
-/// A pending delivery fences cancel, reopen, rerun and note fixes until the push and PR finish or fail.
-pub(super) fn busy(goal: &Value) -> Result<()> {
-    if goal["delivery"]["state"] == "pending" {
-        return Err(Error::conflict("Delivery is running"));
-    }
-    Ok(())
-}
-
 /// In one transaction: check the goal is reviewable and mark delivery pending (or close a goal without a candidate).
 async fn claim(daemon: &Daemon, id: &str, publishing: bool) -> Result<(Value, bool)> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (before, _) = store::get(&mut tx, "goal", id).await?;
     let goal = view(&mut tx, before.clone()).await?;
-    if goal["status"] != "review" {
-        return Err(Error::conflict("Only a goal in review can be accepted"));
-    }
-    if goal["issues"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|issue| {
-            matches!(
-                field(issue, "status"),
-                "todo" | "in_progress" | "in_review" | "blocked"
-            )
-        })
-    {
-        return Err(Error::conflict(
-            "Goal has outstanding issues and cannot be accepted",
-        ));
-    }
-    let failed = goal["delivery"]["state"] == "failed";
-    if goal["delivery"].is_object() && (!publishing || !failed) {
-        busy(&goal)?;
-        return Err(Error::conflict(if failed {
-            "Delivery failed; retry through publish"
-        } else {
-            "The goal was already delivered"
-        }));
-    }
-    if publishing && !failed {
-        return Err(Error::conflict("There is no failed delivery to retry"));
-    }
+    let listed = |key: &str| goal[key].as_array().into_iter().flatten();
+    let issues: Vec<&str> = listed("issues")
+        .map(|issue| field(issue, "status"))
+        .collect();
+    let checks: Vec<(&str, &str)> = listed("checks")
+        .map(|check| (field(check, "state"), field(check, "candidate_sha")))
+        .collect();
     let sha = field(&goal["candidate"], "sha");
     let candidate = goal["candidate"].is_object();
-    if goal["checks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|check| {
-            check["state"] != "passed" || (candidate && field(check, "candidate_sha") != sha)
-        })
-    {
-        return Err(Error::conflict(
-            "Every check must pass at the current candidate",
-        ));
-    }
+    rules::claim(
+        &rules::Review {
+            status: field(&goal, "status"),
+            issues: &issues,
+            delivery: goal["delivery"]
+                .is_object()
+                .then(|| field(&goal["delivery"], "state")),
+            candidate: candidate.then_some(sha),
+            checks: &checks,
+        },
+        publishing,
+    )?;
     let mut after = before.clone();
     if candidate {
         let source = store::get(&mut tx, "source", field(&goal["candidate"], "source_id"))

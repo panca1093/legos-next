@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use domain::work::goal as rules;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
@@ -28,7 +29,7 @@ mod plan;
 pub(crate) use drive::limit_reached;
 pub(crate) use plan::create_goal;
 pub use plan::{normalize, propose, report};
-use {deliver::busy, drive::*, plan::*};
+use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/goals", api::workspace_goals);
@@ -52,24 +53,6 @@ pub fn routes(route: &mut Router) {
     route.post("/issues/{id}/cancel", api::cancel_issue);
     route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);
-}
-
-pub(super) const GOAL: &[(&str, &[&str])] = &[
-    ("proposed", &["running", "discarded"]),
-    ("running", &["review", "discarded"]),
-    ("review", &["running", "done", "discarded"]),
-];
-pub(super) const ISSUE: &[(&str, &[&str])] = &[
-    ("todo", &["in_progress", "in_review", "cancelled"]),
-    ("in_progress", &["done", "blocked", "cancelled", "todo"]),
-    ("in_review", &["done", "blocked", "cancelled", "todo"]),
-    ("blocked", &["todo", "cancelled"]),
-];
-
-pub(super) fn allowed(table: &[(&str, &[&str])], from: &str, to: &str) -> bool {
-    table
-        .iter()
-        .any(|(state, next)| *state == from && next.contains(&to))
 }
 
 pub(super) fn text<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
@@ -236,14 +219,10 @@ pub(super) async fn update_goal(
         goal["status"] = json!(to);
     }
     change(&mut goal);
-    if before["delivery"]["state"] == "pending"
-        && !matches!(
-            field(&goal["delivery"], "state"),
-            "failed" | "pr_open" | "branch_ready"
-        )
-    {
-        return Err(Error::conflict("Delivery is running"));
-    }
+    rules::delivery_change(
+        field(&before["delivery"], "state"),
+        field(&goal["delivery"], "state"),
+    )?;
     store::save(&mut tx, &goal).await?;
     emit_changes(&mut tx, &before, &goal).await?;
     if matches!(to, Some("done" | "discarded")) {
@@ -258,22 +237,15 @@ pub(super) async fn update_goal(
 }
 
 pub(super) fn transition(goal: &Value, to: &str) -> Result<()> {
-    if allowed(GOAL, field(goal, "status"), to) {
-        Ok(())
-    } else {
-        Err(Error::conflict(format!(
-            "A {} goal cannot become {to}",
-            field(goal, "status")
-        )))
-    }
+    Ok(rules::goal_step(field(goal, "status"), to)?)
 }
 
 /// Rerun and note fixes only make sense while the goal still works or waits for review.
 pub(crate) fn editable(goal: &Value) -> Result<()> {
-    if !matches!(field(goal, "status"), "running" | "review") {
-        return Err(Error::conflict("The goal is not running or in review"));
-    }
-    busy(goal)
+    Ok(rules::editable(
+        field(goal, "status"),
+        field(&goal["delivery"], "state"),
+    )?)
 }
 
 pub(crate) fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
@@ -302,12 +274,7 @@ pub(crate) async fn set_issue_in(
     change: impl FnOnce(&mut Value),
 ) -> Result<Value> {
     let (mut issue, _) = store::get(db, "issue", id).await?;
-    if !allowed(ISSUE, field(&issue, "status"), to) {
-        return Err(Error::conflict(format!(
-            "A {} issue cannot become {to}",
-            field(&issue, "status")
-        )));
-    }
+    rules::issue_step(field(&issue, "status"), to)?;
     let from = field(&issue, "status").to_owned();
     issue["status"] = json!(to);
     change(&mut issue);
@@ -446,10 +413,10 @@ impl Drop for Release {
 
 /// A later plan step starts only through Continue plan, which checks the order and updates the plan.
 pub(crate) fn plan_locked(goal: &Value) -> bool {
-    goal["origin"]["draft_id"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty())
-        && goal["origin"]["step"].as_u64().unwrap_or(0) > 0
+    rules::plan_locked(
+        field(&goal["origin"], "draft_id"),
+        goal["origin"]["step"].as_u64().unwrap_or(0),
+    )
 }
 
 pub(crate) async fn begin(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
@@ -486,13 +453,7 @@ pub async fn answer_text(
     chat: &Chat,
     text: &str,
 ) -> Result<Option<AnswerText>> {
-    if !matches!(
-        text.trim()
-            .trim_end_matches(['.', '!'])
-            .to_ascii_lowercase()
-            .as_str(),
-        "go" | "start"
-    ) {
+    if !rules::says_go(text) {
         return Ok(None);
     }
     let mut open: Vec<Value> = store::list(db, "goal", Some(chat.space()))
@@ -554,46 +515,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn goal_transitions_follow_the_table() {
-        let states = ["proposed", "running", "review", "done", "discarded"];
-        let legal = [
-            ("proposed", "running"),
-            ("proposed", "discarded"),
-            ("running", "review"),
-            ("running", "discarded"),
-            ("review", "running"),
-            ("review", "done"),
-            ("review", "discarded"),
-        ];
-        for from in states {
-            for to in states {
-                assert_eq!(
-                    allowed(GOAL, from, to),
-                    legal.contains(&(from, to)),
-                    "{from}→{to}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn issue_transitions_follow_the_table() {
-        assert!(allowed(ISSUE, "todo", "in_progress"));
-        assert!(allowed(ISSUE, "blocked", "todo"));
-        assert!(!allowed(ISSUE, "done", "todo"));
-        assert!(!allowed(ISSUE, "cancelled", "in_progress"));
-    }
-
-    #[test]
-    fn cache_reads_count_at_ten_percent() {
-        assert_eq!(
-            tokens(&json!({"totalTokens":1000,"cachedReadTokens":500})),
-            550
-        );
-        assert_eq!(tokens(&json!({"inputTokens":10,"outputTokens":5})), 15);
-    }
-
-    #[test]
     fn pull_request_number_comes_from_the_url() {
         use super::deliver::pr_number;
         assert_eq!(pr_number("https://github.com/acme/api/pull/42\n"), Some(42));
@@ -611,14 +532,5 @@ mod tests {
         assert_eq!(data["pr_number"], 42);
         assert_eq!(data["candidate_sha"], "abc");
         assert!(data.get("goal_id").is_some());
-    }
-
-    #[test]
-    fn limits_block_when_used_up() {
-        let goal =
-            json!({"limits":{"minutes":30,"tokens":100},"used":{"minutes":1.0,"tokens":100}});
-        assert!(limit_reached(&goal).is_some());
-        let goal = json!({"limits":{"minutes":30,"tokens":100},"used":{"minutes":1.0,"tokens":10}});
-        assert!(limit_reached(&goal).is_none());
     }
 }

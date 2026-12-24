@@ -136,7 +136,7 @@ pub(super) async fn limits(
     let mut limits = goal["limits"].clone();
     for key in ["minutes", "tokens"] {
         if let Some(value) = input[key].as_i64() {
-            if !(1..=10_000_000).contains(&value) || (key == "minutes" && value > 24 * 60) {
+            if !rules::limit_in_range(key, value) {
                 return Err(Error::invalid(format!("{key} is out of range")));
             }
             limits[key] = json!(value);

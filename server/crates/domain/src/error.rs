@@ -27,6 +27,8 @@ pub enum Kind {
     SourceDrift,
     DestinationConflict,
     CopyVerificationFailed,
+    PlanInvalid,
+    DraftInvalid,
     Internal,
 }
 

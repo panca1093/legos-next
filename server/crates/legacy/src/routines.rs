@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use domain::work::cron;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
@@ -22,129 +23,34 @@ pub fn routes(route: &mut Router) {
     route.delete("/routines/{routine_id}", delete_routine);
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct CronSpec {
-    min: u64,
-    hour: u64,
-    dom: u64,
-    mon: u64,
-    dow: u64,
-    dom_star: bool,
-    dow_star: bool,
-}
-
-pub fn parse_cron(spec: &str) -> Result<CronSpec> {
-    let fields: Vec<&str> = spec.split_whitespace().collect();
-    if fields.len() != 5 {
-        return Err(Error::invalid(
-            "cron must have 5 fields: minute hour day-of-month month day-of-week",
-        ));
-    }
-    let (min, _) = parse_cron_field(fields[0], 0, 59)?;
-    let (hour, _) = parse_cron_field(fields[1], 0, 23)?;
-    let (dom, dom_star) = parse_cron_field(fields[2], 1, 31)?;
-    let (mon, _) = parse_cron_field(fields[3], 1, 12)?;
-    let (mut dow, dow_star) = parse_cron_field(fields[4], 0, 7)?;
-    if dow & (1 << 7) != 0 {
-        dow |= 1;
-    }
-    Ok(CronSpec {
-        min,
-        hour,
-        dom,
-        mon,
-        dow,
-        dom_star,
-        dow_star,
+fn matches<Tz: chrono::TimeZone>(spec: &cron::CronSpec, at: &DateTime<Tz>) -> bool {
+    spec.matches(cron::When {
+        minute: at.minute(),
+        hour: at.hour(),
+        day: at.day(),
+        month: at.month(),
+        weekday: at.weekday().num_days_from_sunday(),
     })
 }
 
-fn parse_cron_field(field: &str, lo: u64, hi: u64) -> Result<(u64, bool)> {
-    let mut mask = 0_u64;
-    let mut star = false;
-    for part in field.split(',') {
-        let (span, step_str) = match part.split_once('/') {
-            Some((s, st)) => (s, Some(st)),
-            None => (part, None),
-        };
-        let step: u64 = match step_str {
-            Some(st) => st
-                .parse::<u64>()
-                .ok()
-                .filter(|&n| n >= 1)
-                .ok_or_else(|| Error::invalid(format!("invalid cron field {field:?}")))?,
-            None => 1,
-        };
-        let (a, b) = if span == "*" {
-            star = star || step_str.is_none();
-            (lo, hi)
-        } else if let Some((from_s, to_s)) = span.split_once('-') {
-            let a = from_s
-                .parse::<u64>()
-                .map_err(|_| Error::invalid(format!("invalid cron field {field:?}")))?;
-            let b = to_s
-                .parse::<u64>()
-                .map_err(|_| Error::invalid(format!("invalid cron field {field:?}")))?;
-            (a, b)
-        } else {
-            let a = span
-                .parse::<u64>()
-                .map_err(|_| Error::invalid(format!("invalid cron field {field:?}")))?;
-            let b = if step_str.is_some() { hi } else { a };
-            (a, b)
-        };
-        if a < lo || b > hi || a > b {
-            return Err(Error::invalid(format!("invalid cron field {field:?}")));
-        }
-        let mut v = a;
-        while v <= b {
-            mask |= 1 << v;
-            if step > b - v {
-                break;
-            }
-            v += step;
-        }
-    }
-    Ok((mask, star))
-}
-
-impl CronSpec {
-    pub fn matches<Tz: chrono::TimeZone>(&self, dt: &DateTime<Tz>) -> bool {
-        let dom = (self.dom & (1 << dt.day())) != 0;
-        let dow = (self.dow & (1 << dt.weekday().num_days_from_sunday())) != 0;
-        let day = if self.dom_star || self.dow_star {
-            dom && dow
-        } else {
-            dom || dow
-        };
-        (self.min & (1 << dt.minute())) != 0
-            && (self.hour & (1 << dt.hour())) != 0
-            && (self.mon & (1 << dt.month())) != 0
-            && day
-    }
-}
-
 fn agent_allowed(space: &Value, agent: &Value) -> bool {
-    let space_id = field(space, "id");
-    let agent_spaces = agent["space_ids"].as_array();
-    let space_agents = space["agent_ids"].as_array();
-    // In Go daemon, empty agent.space_ids means allowed in any space; otherwise must include space_id.
-    match agent_spaces {
-        Some(ids) if !ids.is_empty() => ids.iter().any(|id| id == space_id),
-        _ => space_agents
-            .is_none_or(|ids| ids.is_empty() || ids.iter().any(|id| id == field(agent, "id"))),
+    fn ids(list: &Value) -> Option<Vec<&str>> {
+        list.as_array()
+            .map(|ids| ids.iter().filter_map(Value::as_str).collect())
     }
+    cron::routine_may_use(
+        field(space, "id"),
+        field(agent, "id"),
+        ids(&agent["space_ids"]).as_deref(),
+        ids(&space["agent_ids"]).as_deref(),
+    )
 }
 
 async fn validate_routine(db: &mut SqliteConnection, mut v: Value) -> Result<Value> {
     let title = field(&v, "title").trim().to_owned();
     let brief = field(&v, "brief").to_owned();
-    if title.is_empty() || title.len() > 128 || brief.len() > 8000 {
-        return Err(Error::invalid(
-            "title is required and title and brief must fit their size limits",
-        ));
-    }
-    parse_cron(field(&v, "cron"))?;
+    cron::routine_text(&title, &brief)?;
+    cron::parse(field(&v, "cron"))?;
     let agent_id = field(&v, "agent_id").to_owned();
     let (agent, _) = store::get(db, "agent", &agent_id)
         .await
@@ -308,10 +214,10 @@ pub async fn fire_routines<Tz: chrono::TimeZone>(
         if rt["enabled"] != true {
             continue;
         }
-        let Ok(spec) = parse_cron(field(&rt, "cron")) else {
+        let Ok(spec) = cron::parse(field(&rt, "cron")) else {
             continue;
         };
-        if !spec.matches(&occurrence) {
+        if !matches(&spec, &occurrence) {
             continue;
         }
         let _ = fire_routine(daemon, &rt, &at).await;

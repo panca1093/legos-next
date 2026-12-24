@@ -1,5 +1,6 @@
 use super::*;
 use crate::http::session;
+use domain::work::handoff as rules_of_handoff;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/handoffs", list);
@@ -232,36 +233,20 @@ fn eligible<'a>(
     level: &str,
 ) -> Result<&'a crate::acp::Engine> {
     if let Some(agent) = agent {
-        let name = field(agent, "name");
-        if field(agent, "id") == from_agent_id {
-            return Err(Error::invalid(
-                "An agent cannot hand off to itself. Pick another agent or engine",
-            ));
-        }
-        if agent["can_receive"] == false {
-            return Err(Error::invalid(format!(
-                "Agent {name} cannot receive work. Pick another agent"
-            )));
-        }
-        if agent["can_lead"] != true {
-            return Err(Error::invalid(format!(
-                "Agent {name} cannot lead a session. Pick an agent that can lead"
-            )));
-        }
+        rules_of_handoff::agent(&rules_of_handoff::Taker {
+            name: field(agent, "name"),
+            is_the_sender: field(agent, "id") == from_agent_id,
+            refuses_work: agent["can_receive"] == false,
+            can_lead: agent["can_lead"] == true,
+        })?;
     }
     let engine = daemon.engine(engine_id)?;
-    if !crate::engines::is_installed(engine) {
-        return Err(Error::conflict(format!(
-            "Engine {} is not installed. Pick an installed engine",
-            engine.name
-        )));
-    }
-    if level == "plan" && !engine.read_only() {
-        return Err(Error::invalid(format!(
-            "This chat is in plan mode and {} cannot enforce read-only. Pick another engine",
-            engine.name
-        )));
-    }
+    rules_of_handoff::engine(
+        &engine.name,
+        crate::engines::is_installed(engine),
+        level == "plan",
+        engine.read_only(),
+    )?;
     Ok(engine)
 }
 
