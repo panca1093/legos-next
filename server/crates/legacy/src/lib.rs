@@ -1,25 +1,21 @@
 mod a2a;
 mod access;
-mod acp;
-mod activity;
-mod apikey;
+mod agents;
 mod attachments;
-mod budget;
 mod chat;
 mod composio;
 mod connectors;
 mod draft;
+mod engines;
+use infrastructure::engines::{acp, install, keys as apikey};
+use infrastructure::exec;
 use infrastructure::memory::embed;
-mod exec;
 mod external_history;
 mod goal;
 mod harness;
 mod home;
 mod http;
 mod hub;
-mod identity;
-mod install;
-mod login;
 mod mcp;
 mod mcp_gateway;
 mod mcp_oauth;
@@ -28,9 +24,11 @@ mod mcp_transport;
 mod memory;
 mod model;
 mod node;
-mod observability;
+mod ops;
 mod permission;
 mod routines;
+mod runs;
+mod security;
 mod service;
 mod skills;
 mod store;
@@ -38,7 +36,6 @@ mod term;
 #[cfg(test)]
 mod tests;
 mod turn;
-mod usage;
 use infrastructure::memory::vectors as vecmem;
 mod web;
 
@@ -56,18 +53,17 @@ struct Daemon {
     config: node::Config,
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
-    pairing_attempts: Mutex<(std::time::Instant, u8)>,
-    local_pairing_attempts: Mutex<(std::time::Instant, u8)>,
     turns: turn::Turns,
     peers: turn::Peers,
     mcp: Mutex<HashMap<String, mcp::Scope>>,
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
-    usage: usage::UsageService,
+    /// How many live clients follow the node.
+    node_subscribers: std::sync::atomic::AtomicUsize,
     terminals: term::Terminals,
-    logins: login::Logins,
-    apikeys: apikey::ApiKeys,
+    logins: std::sync::Arc<infrastructure::engines::session::SignIns>,
+    apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
     config_rev: AtomicU64,
@@ -104,8 +100,8 @@ impl Daemon {
 }
 fn api(route: &mut Router) {
     // No device token: each gives nothing away, or checks a proof of its own.
-    http::device::public_routes(route);
-    http::pairing::public_routes(route);
+    http::node::public_routes(route);
+    security::public_routes(route);
     term::public_routes(route);
     route.get("/stream", hub::upgrade);
     // Everything else needs a login, so a new route belongs in `private`.
@@ -113,9 +109,10 @@ fn api(route: &mut Router) {
 }
 
 fn private(route: &mut Router) {
-    http::device::routes(route);
-    http::pairing::routes(route);
+    http::node::routes(route);
+    security::routes(route);
     http::workspace::routes(route);
+    agents::routes(route);
     http::session::routes(route);
     http::worktree::routes(route);
     access::routes(route);
@@ -134,14 +131,12 @@ fn private(route: &mut Router) {
     harness::routes(route);
     skills::routes(route);
     routines::routes(route);
-    budget::routes(route);
-    observability::routes(route);
-    route.get("/activity", activity::list);
+    ops::routes(route);
+    runs::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
-    usage::routes(route);
     term::routes(route);
-    login::routes(route);
+    engines::routes(route);
 }
 
 pub async fn run() -> anyhow::Result<()> {
@@ -193,7 +188,7 @@ pub async fn run() -> anyhow::Result<()> {
         node::init(&config).await?;
     }
     node::health_dir(&config)?;
-    let engines = acp::engines(&config, args.engines.as_deref())?;
+    let engines = acp::engines(&config.detected_paths(), args.engines.as_deref())?;
     let db_path = config.data.clone();
     let boot_config = config.clone();
     let app_config = config.clone();
@@ -226,22 +221,24 @@ pub async fn run() -> anyhow::Result<()> {
         .with_services(move |app| {
             let changed = watch::channel(()).0;
             app.instance(memory::cases(embedder.clone(), changed.clone()));
+            app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
                 changed,
-                pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
-                local_pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
                 turns: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),
                 drivers: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
-                usage: Default::default(),
+                node_subscribers: Default::default(),
                 terminals: Default::default(),
                 logins: Default::default(),
-                apikeys: apikey::ApiKeys::new(String::new()),
+                apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
                 config_rev: AtomicU64::new(0),
@@ -336,14 +333,16 @@ pub async fn run() -> anyhow::Result<()> {
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || {
-                budget::start(daemon.clone().into());
-                observability::start(daemon.into());
+                ops::start(daemon.into());
                 external_history::start();
             })
             .await;
             app.scope(async || serve_embedder.start()).await;
             let daemon = app.resolve::<Daemon>().await;
-            app.scope(async || usage::spawn_poller(daemon.clone().into()))
+            let engines = app
+                .resolve::<application::engines::Engines<engines::Legacy>>()
+                .await;
+            app.scope(async || engines::start(daemon.clone().into(), engines.into()))
                 .await;
             let daemon: std::sync::Arc<Daemon> = daemon.into();
             if let Ok(home) = harness::default_home() {

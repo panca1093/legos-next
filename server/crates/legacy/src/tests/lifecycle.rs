@@ -322,7 +322,7 @@ async fn g11_soul_template_follows_role_and_requires_auth() {
     let path = format!("/agents/{}/soul-template", store::field(&agent, "id"));
     let template = env.call(Method::GET, &path, None, 200).await;
     assert_eq!(template["role"], "reviewer");
-    assert_eq!(template["text"], crate::identity::default_soul("reviewer"));
+    assert_eq!(template["text"], domain::agents::default_soul("reviewer"));
     assert!(template["text"].as_str().unwrap().starts_with("# Reviewer"));
     env.call(Method::GET, "/agents/agt_missing/soul-template", None, 404)
         .await;

@@ -10,7 +10,7 @@ Status: everything below is built. Open points are in the [backlog](backlog.md).
 
 ~~Commit the ATS fix and the install hints; release a patch with the rebuilt app~~ **Done (`v0.2.6`)**
 
-- **Verify:** Shipped in `v0.2.6` (`src-tauri/Info.plist` + `server/crates/legacy/src/acp.rs`)
+- **Verify:** Shipped in `v0.2.6` (`src-tauri/Info.plist` + `server/crates/infrastructure/src/engines/acp.rs`)
 
 ### Native app "Load failed"
 

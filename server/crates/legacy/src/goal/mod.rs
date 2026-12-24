@@ -9,11 +9,12 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::{
-    Daemon, budget,
+    Daemon,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
+    ops,
     store::{self, field},
     turn,
 };

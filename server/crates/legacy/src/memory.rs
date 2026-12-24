@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use application::memory::ports::{Adapters, Changes, Proof};
+use application::memory::ports::{Adapters, Proof};
 use application::memory::{Caller, Memory, Turn};
 use domain::memory::{Draft, Note};
 use domain::{Error, Result};
@@ -14,7 +14,12 @@ use laravel::prelude::Router;
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::{Daemon, embed, http, hub::ActivityLog, mcp, store, store::field};
+use crate::{
+    Daemon, embed, http,
+    hub::{ActivityLog, Stream},
+    mcp, store,
+    store::field,
+};
 
 pub struct Legacy;
 
@@ -23,14 +28,6 @@ impl Adapters for Legacy {
     type Model = Model;
     type Proof = Repository;
     type Changes = Stream;
-}
-
-pub struct Stream(watch::Sender<()>);
-
-impl Changes for Stream {
-    fn notify(&self) {
-        self.0.send_replace(());
-    }
 }
 
 pub fn cases(embedder: Arc<embed::Embedder>, changed: watch::Sender<()>) -> Memory<Legacy> {

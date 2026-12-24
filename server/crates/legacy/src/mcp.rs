@@ -13,9 +13,10 @@ use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     harness,
-    http::{self, Error, Result, assert_etag, body, device, json_response, required, snapshot},
+    http::{self, Error, Result, assert_etag, body, json_response, required, snapshot},
     hub, mcp_gateway,
     mcp_transport::Upstream,
+    security,
     store::{self, field},
 };
 
@@ -58,8 +59,8 @@ impl Lease {
         let mut servers = Vec::new();
         let mut gateway = Vec::new();
         let digest = if include_legos_http {
-            let token = device::token()?;
-            let digest = device::hash(&token);
+            let token = security::token()?;
+            let digest = security::hash(&token);
             daemon
                 .mcp
                 .lock()
@@ -81,8 +82,8 @@ impl Lease {
                 servers.push(entry);
                 continue;
             };
-            let token = device::token()?;
-            let digest = device::hash(&token);
+            let token = security::token()?;
+            let digest = security::hash(&token);
             mcp_gateway::register(
                 digest.clone(),
                 mcp_gateway::Grant {
@@ -132,8 +133,8 @@ impl Drop for Lease {
 }
 
 pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let scope = device::bearer(req.headers())
-        .and_then(|token| daemon.mcp.lock().ok()?.get(&device::hash(token)).cloned())
+    let scope = security::bearer(req.headers())
+        .and_then(|token| daemon.mcp.lock().ok()?.get(&security::hash(token)).cloned())
         .ok_or_else(|| {
             Error::new(
                 StatusCode::UNAUTHORIZED,
@@ -159,7 +160,7 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     if !scope.chat.data["handoff_id"].is_null() {
         tools.retain(|tool| tool["name"] != "goal_propose");
     }
-    tools.push(http::identity::tool());
+    tools.push(api::agents::tool());
     let result = match field(&request, "method") {
         "initialize" => {
             json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
@@ -195,7 +196,7 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                     "instructions_propose"
                         if daemon.turns.agent_running(scope.chat.id(), &scope.agent) =>
                     {
-                        http::identity::propose(&daemon, &scope, args).await
+                        crate::agents::propose(&daemon, &scope, args).await
                     }
                     "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
                         crate::draft::propose(&daemon, &scope, args).await
@@ -654,7 +655,7 @@ pub(crate) async fn select(
             _ => Kind::Agent,
         })
     };
-    legos_tools.push(http::identity::tool());
+    legos_tools.push(api::agents::tool());
     if crate::memory::memory_on(db, agent).await {
         legos_tools.extend(api::memory::tools());
     }
@@ -670,7 +671,7 @@ pub(crate) async fn select(
         servers,
         skills,
         items,
-        revision: device::hash(&Value::Array(revision).to_string()),
+        revision: security::hash(&Value::Array(revision).to_string()),
     })
 }
 

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::http::StatusCode;
+use domain::agents::Name;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
@@ -11,17 +12,13 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, budget, chat, hub, identity, observability,
+    Daemon, acp, agents, chat, engines, hub, ops,
     store::{self, field, items},
 };
 
 pub fn routes(route: &mut Router) {
-    route.get("/engines", engines);
-    route.get("/engines/{id}", engine);
     route.post("/engines/{id}/test", test_engine);
-    route.post("/engines/{id}/prepare", prepare_engine);
     route.post("/engines/{id}/agent", engine_agent);
-    super::identity::routes(route);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
     route.get("/agents/{id}", agent);
@@ -40,110 +37,6 @@ pub fn routes(route: &mut Router) {
     route.delete("/sources/{id}", detach_source);
     route.get("/fs/dirs", list_dirs);
     route.get("/sources/{id}/branches", branches);
-}
-
-pub(crate) fn installed(engine: &acp::Engine) -> bool {
-    crate::install::resolve(&engine.command).is_some()
-}
-
-pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<bool> {
-    Ok(installed(engine) && probe_result(db, engine).await?["ok"] != false)
-}
-
-async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
-    let probe = probe_result(db, engine).await?;
-    let exists = installed(engine);
-    let mut view = json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
-        "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
-        "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
-        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}});
-    if let Some(prepare) = crate::install::last(&engine.key) {
-        view["prepare"] = prepare;
-    }
-    Ok(view)
-}
-
-async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
-    let data: Option<String> =
-        sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-            .bind(engine.probe_key())
-            .fetch_optional(db)
-            .await?;
-    data.map_or(Ok(Value::Null), |data| store::parse(&data))
-}
-
-async fn engines(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let mut found = vec![];
-    for engine in &daemon.engines {
-        found.push(engine_view(&mut tx, engine).await?);
-    }
-    Ok(snapshot(items(found), seq, None))
-}
-
-async fn engine(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    let engine = daemon.engine(&id)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let data = engine_view(&mut tx, engine).await?;
-    let version = sqlx::query_scalar(
-        "SELECT coalesce((SELECT rowid FROM engine_probes WHERE engine_id = ?),0)",
-    )
-    .bind(engine.probe_key())
-    .fetch_one(&mut *tx)
-    .await?;
-    Ok(snapshot(data, seq, Some(version)))
-}
-
-async fn prepare_engine(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    _req: Request,
-) -> Result<Response> {
-    let engine = daemon.engine(&id)?.clone();
-    crate::install::prepare(std::sync::Arc::from(daemon), engine);
-    Ok(json_response(
-        StatusCode::ACCEPTED,
-        json!({"state":"preparing"}),
-    ))
-}
-
-pub(crate) async fn probe_session(
-    engine: &acp::Engine,
-    path: &Path,
-    skill_dirs: &[PathBuf],
-) -> anyhow::Result<(acp::Peer, Value, Value)> {
-    probe_session_with_auth(engine, path, skill_dirs, None).await
-}
-
-pub(crate) async fn probe_session_with_auth(
-    engine: &acp::Engine,
-    path: &Path,
-    skill_dirs: &[PathBuf],
-    auth: Option<&acp::EngineAuth>,
-) -> anyhow::Result<(acp::Peer, Value, Value)> {
-    let at = Instant::now();
-    let mut peer = acp::Peer::spawn_with_auth(engine, path, false, auth)?;
-    let spawn = at.elapsed().as_millis();
-    let at = Instant::now();
-    let caps = peer.initialize(path, false).await?;
-    peer.authenticate(auth).await?;
-    let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
-    let dirs = if peer.supports_additional_directories() {
-        skill_dirs
-    } else {
-        &[]
-    };
-    peer.session(engine, path, false, json!([]), dirs, None)
-        .await?;
-    Ok((peer, caps, timings))
 }
 
 async fn test_engine(
@@ -190,7 +83,7 @@ async fn test_engine(
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
         let (mut peer, caps, timings) =
-            probe_session_with_auth(engine, tmp.path(), &skill_dirs, engine_auth.as_ref()).await?;
+            acp::probe_with_auth(engine, tmp.path(), &skill_dirs, engine_auth.as_ref()).await?;
         let supports_dirs = peer.supports_additional_directories();
         let commands = if supports_dirs && !skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
@@ -219,11 +112,7 @@ async fn test_engine(
     };
     {
         let mut db = store::connection().await?;
-        sqlx::query("INSERT OR REPLACE INTO engine_probes VALUES (?,?)")
-            .bind(engine.probe_key())
-            .bind(result.to_string())
-            .execute(&mut *db)
-            .await?;
+        engines::save_probe(&mut db, engine, &result).await?;
     }
     let mut result = run.map_err(|error| match error.downcast_ref::<acp::AuthRequired>() {
         Some(auth) => Error::new(StatusCode::BAD_GATEWAY, "auth_required", auth.to_string()),
@@ -242,10 +131,15 @@ async fn test_engine(
 
 async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value) -> Result<Value> {
     data["ready"] = json!(match daemon.engine(field(&data, "engine_id")) {
-        Ok(engine) => probe_result(db, engine).await?["ok"] == true && installed(engine),
+        Ok(engine) =>
+            engines::probe(db, engine).await?.ok == Some(true) && engines::is_installed(engine),
         Err(_) => false,
     });
-    data["identity_folder"] = json!(identity::root(&daemon.config.data)?.join(field(&data, "id")));
+    data["identity_folder"] = json!(
+        agents::folders(&daemon.config.data)
+            .root()?
+            .join(field(&data, "id"))
+    );
     let status = daemon.turns.status(field(&data, "id"));
     data["status"] = json!(status);
     data["doing"] = json!(match status {
@@ -253,7 +147,7 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
         "waiting" => "Waiting for permission",
         _ => "",
     });
-    data["spend"] = observability::spend(db, None, data["id"].as_str()).await?;
+    data["spend"] = ops::spend(db, None, data["id"].as_str()).await?;
     Ok(data)
 }
 
@@ -296,7 +190,7 @@ async fn validate_agent(
 ) -> Result<()> {
     required(data, "name", 40)?;
     validate_character(data)?;
-    budget::validate_usd(data, "budget_monthly_usd")?;
+    api::ops::amount(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
     if let Some(title) = data.get("title") {
         if !title.is_null() {
@@ -463,10 +357,10 @@ pub(crate) async fn create_agent_in(
         "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,"space_ids":[],"created_at":store::now()});
     pick(&mut data, input, AGENT_FIELDS);
     if let Some(soul) = input.get("soul") {
-        identity::Name::Soul.validate(soul)?;
+        Name::Soul.check(soul.as_str())?;
     }
     validate_agent(tx, daemon, &mut data).await?;
-    identity::provision(&daemon.config.data, &mut data).await?;
+    agents::provision(&daemon.config.data, &mut data).await?;
     store::add(tx, "agent", "", &data).await?;
     link_agent(tx, &data, None).await?;
     hub::emit(tx, "node", "agent.created", &data).await?;
@@ -490,7 +384,7 @@ pub(crate) async fn ensure_engine_agent(
     let mut data = json!({"id":store::id("agt"),"name":engine.name,"role":"lead","title":"","reports_to":"human",
         "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,
         "space_ids":[],"engine_id":engine.id(),"implicit_engine":engine.id(),"created_at":store::now()});
-    identity::provision(&daemon.config.data, &mut data).await?;
+    agents::provision(&daemon.config.data, &mut data).await?;
     store::add(db, "agent", "", &data).await?;
     hub::emit(db, "node", "agent.created", &data).await?;
     Ok(data)
@@ -502,7 +396,7 @@ async fn engine_agent(
     req: Request,
 ) -> Result<Response> {
     let engine = daemon.engine(&id)?;
-    if !installed(engine) {
+    if !engines::is_installed(engine) {
         return Err(Error::conflict("Engine is not installed"));
     }
     let input = match req.header("content-length") {
@@ -525,11 +419,10 @@ async fn engine_agent(
             )
         })?;
         let tmp = tempfile::tempdir_in(&daemon.config.data)?;
-        let (mut peer, _, _) =
-            probe_session_with_auth(engine, tmp.path(), &[], engine_auth.as_ref())
-                .await
-                .map_err(|err| Error::engine(err.to_string()))?;
-        crate::model::select(&mut peer, wanted).await?;
+        let (mut peer, _, _) = acp::probe_with_auth(engine, tmp.path(), &[], engine_auth.as_ref())
+            .await
+            .map_err(|err| Error::engine(err.to_string()))?;
+        infrastructure::engines::models::select(&mut peer, wanted).await?;
         Some((wanted, peer.models.response()))
     } else {
         None
@@ -578,10 +471,6 @@ async fn engine_agent(
         StatusCode::OK,
         agent_view(&mut db, &daemon, data).await?,
     ))
-}
-
-pub(crate) fn engine_installed(engine: &acp::Engine) -> bool {
-    installed(engine)
 }
 
 pub(crate) async fn link_agent(
@@ -637,8 +526,8 @@ async fn update_agent(
         .get("soul")
         .map(|text| {
             Ok::<_, Error>((
-                super::identity::precondition(req.headers())?,
-                identity::Name::Soul.validate(text)?,
+                api::agents::precondition(req.headers())?,
+                Name::Soul.check(text.as_str())?,
             ))
         })
         .transpose()?;
@@ -662,22 +551,19 @@ async fn update_agent(
     }
     validate_agent(&mut tx, &daemon, &mut after).await?;
     let changed = if let Some((expected, text)) = soul {
-        let folder = identity::folder(&daemon.config.data, &id)?;
-        identity::save(&folder, identity::Name::Soul, expected, text, &mut after)
-            .await?
-            .1
+        agents::save_soul(&daemon.config.data, &mut after, expected, text).await?
     } else {
         vec![]
     };
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
-    identity::announce(&mut tx, &after, &changed, None).await?;
-    budget::reconcile(&mut tx, None, Some(&id)).await?;
+    agents::announce(&mut tx, &after, &changed, None).await?;
+    ops::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     if after["skills"] != before["skills"] {
         daemon.invalidate_peers();
     }
-    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
+    ops::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,
@@ -838,14 +724,10 @@ async fn delete_agent(
             "Archive the agent and confirm permanent deletion",
         ));
     }
-    match store::get(&mut tx, identity::PURGE_KIND, &id).await {
-        Ok(_) => {
-            identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
-            tx.commit().await?;
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
-        Err(error) if error.1 == "not_found" => {}
-        Err(error) => return Err(error),
+    if agents::is_purged(&mut tx, &id).await? {
+        agents::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let (agent, _) = store::get(&mut tx, "archived_agent", &id).await?;
     check_removal(&mut tx, &daemon, &agent).await?;
@@ -860,7 +742,7 @@ async fn delete_agent(
             "Reassign this agent's routines before deleting it",
         ));
     }
-    identity::folder(&daemon.config.data, &id)?;
+    agents::check_folder(&daemon.config.data, &id)?;
     update_archived_manager_links(&mut tx, &id, false).await?;
     let notes: Vec<String> =
         sqlx::query_scalar("SELECT id FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
@@ -877,13 +759,13 @@ async fn delete_agent(
     .execute(&mut *tx)
     .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
-    budget::reconcile(&mut tx, None, Some(&id)).await?;
-    store::add(&mut tx, identity::PURGE_KIND, "", &json!({"id":id})).await?;
+    ops::reconcile(&mut tx, None, Some(&id)).await?;
+    agents::add_purge(&mut tx, &id).await?;
     tx.commit().await?;
     hub::notify(&daemon);
-    budget::wake_waiting(daemon.clone().into());
+    ops::wake_waiting(daemon.clone().into());
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+    agents::finish_purge(&mut tx, &daemon.config.data, &id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -962,7 +844,7 @@ async fn spaces(_req: Request) -> Result<Response> {
     let mut values = store::list(&mut tx, "space", None).await?;
     values.retain(|value| value["archived"] != true);
     for value in &mut values {
-        value["spend"] = observability::spend(&mut tx, value["id"].as_str(), None).await?;
+        value["spend"] = ops::spend(&mut tx, value["id"].as_str(), None).await?;
     }
     Ok(snapshot(items(values), seq, None))
 }
@@ -972,7 +854,7 @@ async fn space(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let (mut space, version) = get_space(&mut tx, &id).await?;
-    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
+    space["spend"] = ops::spend(&mut tx, Some(&id), None).await?;
     Ok(snapshot(space, seq, Some(version)))
 }
 
@@ -1018,7 +900,7 @@ pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) ->
     pick(&mut value, input, SPACE_FIELDS);
     required(&value, "name", 64)?;
     validate_look(&value)?;
-    budget::validate_usd(&value, "budget_monthly_usd")?;
+    api::ops::amount(&value, "budget_monthly_usd")?;
     value["lead_agent_id"] = find_lead(tx, &value, value["lead_agent_id"].as_str()).await?;
     store::add(tx, "space", "", &value).await?;
     link_space(tx, &value, &json!({"agent_ids":[]})).await?;
@@ -1064,7 +946,7 @@ async fn update_space(
     pick(&mut after, &input, SPACE_FIELDS);
     required(&after, "name", 64)?;
     validate_look(&after)?;
-    budget::validate_usd(&after, "budget_monthly_usd")?;
+    api::ops::amount(&after, "budget_monthly_usd")?;
     let explicit = input["lead_agent_id"].as_str().or_else(|| {
         let current = &before["lead_agent_id"];
         after["agent_ids"]
@@ -1076,9 +958,9 @@ async fn update_space(
     store::save(&mut tx, &after).await?;
     link_space(&mut tx, &after, &before).await?;
     hub::emit(&mut tx, "node", "space.updated", &after).await?;
-    budget::reconcile(&mut tx, Some(&id), None).await?;
+    ops::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
-    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
+    ops::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(StatusCode::OK, after))
 }
@@ -1094,7 +976,7 @@ async fn archive_space(
     data["archived"] = json!(true);
     store::save(&mut tx, &data).await?;
     hub::emit(&mut tx, "node", "space.archived", &json!({"id":id})).await?;
-    budget::reconcile(&mut tx, Some(&id), None).await?;
+    ops::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -1839,7 +1721,7 @@ async fn tree(
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let (mut space, _) = get_space(&mut tx, &id).await?;
-    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
+    space["spend"] = ops::spend(&mut tx, Some(&id), None).await?;
     let mut sessions = store::list(&mut tx, "session", Some(&id)).await?;
     for session in &mut sessions {
         *session = super::session::summary(&mut tx, &daemon, session.take()).await?;

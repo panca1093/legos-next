@@ -250,7 +250,7 @@ fn eligible<'a>(
         }
     }
     let engine = daemon.engine(engine_id)?;
-    if !workspace::engine_installed(engine) {
+    if !crate::engines::is_installed(engine) {
         return Err(Error::conflict(format!(
             "Engine {} is not installed. Pick an installed engine",
             engine.name

@@ -103,7 +103,7 @@ pub(super) async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params:
         .mcp
         .lock()
         .unwrap()
-        .insert(crate::http::device::hash(&token), scope);
+        .insert(crate::security::hash(&token), scope);
     let reply: Value = env
         .client
         .post(format!("{}/mcp", env.base.trim_end_matches("/api/v1")))

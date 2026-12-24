@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use laravel::db::sqlx;
+use laravel::db::sqlx::Connection;
 
-use crate::{acp, http::device, store};
+use crate::{acp, security, store};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -28,6 +28,16 @@ pub struct Config {
     pub terminal: Terminal,
     #[serde(default, rename = "engine")]
     pub detected: Vec<Detected>,
+}
+
+impl Config {
+    /// The commands that were found at the last start, and where.
+    pub fn detected_paths(&self) -> Vec<(String, PathBuf)> {
+        self.detected
+            .iter()
+            .map(|found| (found.command.clone(), found.path.clone()))
+            .collect()
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -299,7 +309,7 @@ pub fn trusted_hosts(config: &Config, ip: IpAddr) -> Vec<String> {
 }
 
 pub fn origin_ok(config: &Config, ip: IpAddr, origin: &str) -> bool {
-    if device::origin_allowed(origin) {
+    if security::origin_allowed(origin) {
         return true;
     }
     let Ok(url) = url::Url::parse(origin) else {
@@ -342,24 +352,10 @@ pub fn cors(config: Config, ip: IpAddr) -> tower_http::cors::CorsLayer {
         .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")])
 }
 
-pub fn executable(command: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let usable = |path: &Path| {
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if command.is_absolute() {
-        return usable(command).then(|| command.to_path_buf());
-    }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|p| p.join(command))
-        .find(|p| p.is_absolute() && usable(p))
-}
-
 async fn detect() -> Vec<Detected> {
     let mut found = Vec::new();
     for engine in acp::presets() {
-        let Some(path) = executable(Path::new(&engine.command)) else {
+        let Some(path) = crate::exec::executable(Path::new(&engine.command)) else {
             println!(
                 "engine {} missing ({})",
                 engine.command,
@@ -439,7 +435,8 @@ pub async fn sync_terminal_config(daemon: std::sync::Arc<crate::Daemon>) {
                 .and_then(|text| toml::from_str::<Config>(&text).ok())
                 .map_or(config.terminal.enabled, |latest| latest.terminal.enabled);
             if enabled != settings.terminal.enabled {
-                let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+                let _ = crate::http::node::apply_terminal_setting(&daemon, &mut settings, enabled)
+                    .await;
             }
         }
     }
@@ -513,13 +510,10 @@ pub fn health_dir(config: &Config) -> Result<()> {
 
 pub async fn pair(config: &Config, ip: IpAddr) -> Result<()> {
     let mut db = store::connection().await?;
-    let result = device::new_pair_code(&mut db, config.port).await?;
-    let payload = store::field(&result, "qr_payload").replacen("127.0.0.1", &ip.to_string(), 1);
+    let code = security::new_pair_code(&mut db, config.port).await?;
+    let payload = code.qr_payload.replacen("127.0.0.1", &ip.to_string(), 1);
     let qr = qrcode::QrCode::new(payload.as_bytes())?;
-    println!(
-        "Pairing code (10 minutes): {}",
-        result["code"].as_str().unwrap_or_default()
-    );
+    println!("Pairing code (10 minutes): {}", code.code);
     println!(
         "{}",
         qr.render::<qrcode::render::unicode::Dense1x2>().build()
@@ -529,20 +523,11 @@ pub async fn pair(config: &Config, ip: IpAddr) -> Result<()> {
 
 pub async fn revoke(id: &str) -> Result<()> {
     let mut db = store::connection().await?;
-    let changed =
-        sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-            .bind(store::now())
-            .bind(id)
-            .execute(&mut *db)
-            .await?
-            .rows_affected();
-    if changed == 0 {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    if !security::forget(&mut tx, id).await? {
         bail!("device {id} not found or already revoked");
     }
-    sqlx::query("DELETE FROM stream_tickets WHERE device_id = ?")
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
+    tx.commit().await?;
     println!(
         "Revoked device {id}. A running daemon refuses it on its next request; open terminals stay until restart."
     );
@@ -648,7 +633,7 @@ async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String
 }
 
 async fn check_gh_auth(cwd: PathBuf) -> DoctorCheck {
-    if executable(Path::new("gh")).is_none() {
+    if crate::exec::executable(Path::new("gh")).is_none() {
         return DoctorCheck {
             id: "gh_auth".into(),
             status: "fail",
@@ -781,7 +766,7 @@ pub async fn diagnose(
         } else {
             let probe: Option<String> =
                 sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-                    .bind(engine.probe_key())
+                    .bind(acp::probe_key(engine))
                     .fetch_optional(&mut *db)
                     .await?;
             let parsed = probe

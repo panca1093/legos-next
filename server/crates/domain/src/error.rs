@@ -7,6 +7,14 @@ pub enum Kind {
     Engine,
     Forbidden,
     PreconditionFailed,
+    RateLimited,
+    InvalidTicket,
+    PreconditionRequired,
+    IdentityUnavailable,
+    KeychainUnavailable,
+    EngineUnsupported,
+    KeyRejected,
+    Network,
     Internal,
 }
 

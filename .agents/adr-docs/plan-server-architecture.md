@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 not started · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: phases 1 to 3 released in v0.5.3, phase 4 being built: four of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -11,7 +11,14 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 not started · Spec: [spec-ser
 - [x] Phase 1: workspace
 - [x] Phase 2: shared base
 - [x] Phase 3: memory. The three phases are one PR, [PR 87](https://github.com/panca1093/legos-next/pull/87), as the owner asked on 2026-12-24
-- [ ] Stop: the owner looks at the result
+- [x] Stop: the owner looked at the result and asked for phase 4 on 2026-12-24, starting with `ops`
+- [x] Phase 4, area 1: `ops`
+- [x] Phase 4, area 2: `security`
+- [x] Phase 4, area 3: `agents`
+- [x] Phase 4, area 4: `engines`
+- [ ] Phase 4, areas 5 to 8
+
+The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
 ## Tried first
 
@@ -63,13 +70,13 @@ The order follows who needs whom, measured on `main` at `14ab53e`. An area moves
 
 | # | Area | Today's modules | Lines | Still needs from old code |
 |---|---|---|---:|---|
-| 1 | `ops` | budget, observability, activity | 1,200 | Goal status |
-| 2 | `security` | http/device, http/pairing | 900 | Closing terminals |
-| 3 | `agents` | identity, http/identity | 1,000 | A chat note when a file changes |
-| 4 | `engines` | acp, install, login, apikey, model, usage | 4,100 | The chat behind a model choice |
+| 1 | `ops`, **moved** | budget, activity, and observability without `/runs` | 1,150 | Limits of spaces and agents, issues, goal status |
+| 2 | `security`, **moved** | http/device without the node itself, http/pairing | 800 | Closing terminals |
+| 3 | `agents`, **moved** | identity, http/identity | 1,000 | A chat note when a file changes |
+| 4 | `engines`, **moved** | acp, install, login, apikey, usage, and what an engine offers of model | 4,100 | Nothing |
 | 5 | `connections` | mcp and its 4 helpers, connectors, composio, harness, skills | 7,800 | Chat and goal tools |
 | 6 | `spaces` | http/workspace, http/worktree, term | 3,500 | Creating a space's chats |
-| 7 | `chat` | chat, turn, http/session, permission, access, attachments, external_history | 4,400 | Goal prompts |
+| 7 | `chat` | chat, turn, runs, http/session, permission, access, attachments, external_history | 4,500 | Goal prompts |
 | 8 | `work` | goal, draft, a2a, routines, home | 6,600 | Nothing |
 | | Shared or `studio` | store, hub, exec, http, node, service, web, main | 2,500 | |
 
@@ -160,6 +167,66 @@ What a client can see:
 
 - An answer now holds only the fields of the contract. A field stored by a newer version stays in the database but is not sent.
 - A stored note with a `state` or `review` that this version does not know is left out of lists, search and recall, and reading or changing it by id fails. It can still be deleted. Before, it was passed through.
+
+### Phase 4: ops
+
+| What | Where it is now |
+|---|---|
+| Amounts, settings, budget cards, percentiles, who did what | `domain/src/ops.rs` |
+| Settings, budgets, metrics, waiting work | `application/src/ops/` |
+| SQL, stored forms, hours and days in local time, writing the log | `infrastructure/src/ops/` |
+| `/workspace/settings`, `/metrics/*`, `/activity`, `/agents/{id}/stats` | `api/src/ops.rs` |
+| What the areas to the right answer, and calls from old code | `legacy/src/ops.rs` |
+
+- **`/runs` moves with `chat`, not here.** `turn.rs` writes the record of a run, and `/issues/{id}/runs` answers a field, `wake`, that only goals know. Until then it is `legacy/src/runs.rs`. Ops only counts runs.
+- The number of the newest event, "tell the clients" and the version check are shared by memory and ops now.
+- `store::record_activity` and the log of events used two copies of the same SQL. Now there is one.
+- Seven tests of the routes, the stored data and the events were written first, on the old code, and pass unchanged. An eighth covers records of other versions.
+
+What a client can see:
+
+- Settings answer and send only the fields of the contract. An unknown stored field stays in the database. A switch that an old record does not have is answered with its default.
+- A stored budget card in a form this version does not know stays open until its month ends. Before, it was closed when its limit was no longer reached. No released version writes such a card.
+
+| Measure | Before | After |
+|---|---|---|
+| Lines in the area, without tests | 1,150 in 3 files | about 2,400 in 11 files |
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. The change of the clock in autumn and spring is moved code without a test, as before.
+
+### Phase 4: security
+
+- Moved: devices, pairing codes, local pairing, pairing requests and stream tickets, with their limits. `/health`, `/node`, the doctor and the node settings stay in `legacy/src/http/node.rs`: they are about the program, not about devices.
+- The rule "read the device again after waiting for the lock" is in the use cases. The lock is an interface, `hold_terminals`.
+- **Different:** revoking a device, or changing its permission, is saved in one transaction with its event, and the terminals are closed after that. Before, these were separate steps.
+- Six tests were written first, on the old code: answers, texts of errors, events, and the ten tries a minute.
+
+### Phase 4: agents
+
+- Moved: the identity files `SOUL.md` and `AGENTS.md`, what the database remembers of them, proposals to change them, and the clean-up after a deletion. Creating, changing, archiving and deleting agents is in `http/workspace.rs` and moves with `spaces`, because every step also changes the spaces.
+- A refused change can carry the file as it is now. `Refusal` holds it, because an ordinary error has only a kind and a text.
+- Four tests were written first, on the old code. Before, only a journey covered these routes.
+
+### Phase 4: engines
+
+- Most of this area is not rules but programs: starting an engine and talking to it, installing it, the keychain, reading what it prints. These files moved whole, with `git mv`. With tests the area went from about 5,100 to 5,800 lines, not to twice as many.
+- The table of engines, with how each one signs in, is in `domain/src/engines.rs`, and so is the rule that decides what came of a sign-in.
+- Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`. `scripts/check-layers.mjs` names the new places of the files that may hand on tokens; the rule is the same.
+- **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
+- **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but does not miss one, except when saving breaks off at the commit itself. The old test of this passes with the new code.
+
+### Independent review of the four areas
+
+2026-12-24, by agents that did not write the code. They compared old and new line by line, and broke rules on purpose to see whether a test notices.
+
+- One thing had become worse: when an event about usage could not be saved, clients never heard of that change. Repaired, with a test.
+- Two new tests failed at random: one expected an order that ids of the same millisecond do not have, one shared `PATH` with another test. Repaired.
+- Rules without a test were the main finding. They have one now: a revoked device loses its terminals, a request that waited is checked again, and the rules of `engines`, which run against stand-ins in `application/src/engines/tests.rs` in milliseconds. This is the pattern for the next areas.
+- Still without a test: local pairing refuses another computer. The test server has no second address.
+
+### Clean-up after four areas
+
+A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.
 
 ### What the owner asked to compare
 

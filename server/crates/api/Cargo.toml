@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 application = { path = "../application" }
 axum = { workspace = true }
+chrono = { workspace = true }
 domain = { path = "../domain" }
 laravel = { workspace = true }
 serde = { workspace = true }

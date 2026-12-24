@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
-    Daemon, acp, budget,
+    Daemon, acp,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, workspace},
-    hub, mcp, node, observability as obs, permission,
+    hub, mcp, ops, permission, runs,
     store::{self, field},
 };
 
@@ -63,8 +63,7 @@ impl Turns {
         agent: &Value,
         engine: &acp::Engine,
     ) -> Result<Reservation> {
-        if let Some(card) =
-            budget::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
+        if let Some(card) = ops::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
         {
             return Err(Error::budget(&card));
         }
@@ -283,12 +282,12 @@ async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> 
     if let Some(id) = model["id"].as_str()
         && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
     {
-        crate::model::select(peer, id).await?;
+        infrastructure::engines::models::select(peer, id).await?;
     }
     if let Some(effort) = model["effort_id"].as_str()
         && peer.models.efforts.iter().any(|v| v["id"] == effort)
     {
-        crate::model::select_effort(peer, effort).await?;
+        infrastructure::engines::models::select_effort(peer, effort).await?;
     }
     Ok(())
 }
@@ -335,7 +334,7 @@ pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
     if read_only && !engine.read_only() {
         return Err(read_only_unsupported());
     }
-    if node::executable(Path::new(&engine.command)).is_none() {
+    if crate::exec::executable(Path::new(&engine.command)).is_none() {
         return Err(Error::engine("Engine executable is missing"));
     }
     Ok(())
@@ -494,7 +493,7 @@ pub(crate) async fn next_queued(
         }
         Err(error) => {
             if error.1 == "budget_exhausted" {
-                let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
+                let _ = ops::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
             }
             mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
             let _ = crate::goal::handoff::on_turn(
@@ -523,7 +522,7 @@ pub async fn side_question(
 ) -> Result<String> {
     // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
     can_start(engine, true)?;
-    let identity = crate::identity::sync(daemon, field(agent, "id"), None).await?;
+    let identity = crate::agents::sync(daemon, field(agent, "id"), None).await?;
     let cwd = daemon.config.data.join("scratch").join("side-question");
     tokio::fs::create_dir_all(&cwd).await?;
     let spawn_read_only = engine.read_only();
@@ -550,7 +549,7 @@ pub async fn side_question(
         "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        crate::identity::prompt(&identity)
+        crate::agents::prompt(&identity)
     );
     prompt.push_str(
         "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
@@ -676,12 +675,12 @@ async fn acquire(
     strict: bool,
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let canonical_cwd = cwd.canonicalize()?;
-    let identity_root = crate::identity::root(&daemon.config.data)?;
+    let identity_root = crate::agents::folders(&daemon.config.data).root()?;
     if canonical_cwd.starts_with(&identity_root) || identity_root.starts_with(&canonical_cwd) {
         anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
     }
     let engine = &reservation.engine;
-    let engine_key = engine.probe_key();
+    let engine_key = acp::probe_key(engine);
     let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat, engine).await?;
     let fs_read_only = read_only || chat.read_only();
@@ -858,10 +857,10 @@ pub async fn configure_model(
         .await
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
-        crate::model::select(&mut live.peer, wanted).await?;
+        infrastructure::engines::models::select(&mut live.peer, wanted).await?;
     }
     if let Some(effort) = effort {
-        crate::model::select_effort(&mut live.peer, effort).await?;
+        infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
     }
     let models = live.peer.models.response();
     keep_peer(&daemon, reservation, live);
@@ -922,7 +921,7 @@ async fn compose_prompt(
         "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        crate::identity::prompt(agent)
+        crate::agents::prompt(agent)
     ));
     if ask_mode(chat, engine) {
         static_preamble.push_str(
@@ -986,7 +985,7 @@ async fn compose_prompt(
         static_preamble.push_str(domain::memory::REFLECTION);
         "none"
     };
-    let preamble_hash = crate::http::device::hash(&static_preamble);
+    let preamble_hash = crate::security::hash(&static_preamble);
 
     let mut prompt = String::new();
     if last_preamble_hash != Some(preamble_hash.as_str()) {
@@ -1212,9 +1211,9 @@ async fn run_turn(
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     record["state"] = json!(if stop == "completed" { "ended" } else { stop });
     record["stop_reason"] = json!(stop_reason.as_deref().unwrap_or("error"));
-    record["usage"] = obs::usage(&usage.clone().unwrap_or(Value::Null));
+    record["usage"] = runs::usage(&usage.clone().unwrap_or(Value::Null));
     record["skills"] = json!(delivered_skills);
-    record["cost"] = json!(stats.turn_cost().map(budget::dollars));
+    record["cost"] = json!(stats.turn_cost().map(domain::ops::dollars));
     record["elapsed_ms"] = json!(started.elapsed().as_millis());
     record["ttft_ms"] = json!(stats.ttft_ms);
     record["permission_wait_ms"] = json!(stats.permission_wait_ms);
@@ -1224,12 +1223,12 @@ async fn run_turn(
     store::save(&mut tx, &record).await?;
     if let (Some(amount), Some(native_id)) = (stats.cumulative_cost, stats.native_id) {
         sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
-            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(reservation.engine.probe_key()).bind(native_id)
+            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(acp::probe_key(&reservation.engine)).bind(native_id)
             .execute(&mut *tx).await?;
     }
     run_event(&mut tx, chat, &record).await?;
-    budget::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
-    obs::dirty(&mut tx).await?;
+    ops::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
+    ops::metrics_changed(&mut tx).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(outcome)
@@ -1306,7 +1305,7 @@ async fn prompt(
     msg: &mut Value,
     stats: &Mutex<RunStats>,
 ) -> anyhow::Result<TurnOutcome> {
-    let identity = crate::identity::sync(daemon, &reservation.agent, Some(chat)).await?;
+    let identity = crate::agents::sync(daemon, &reservation.agent, Some(chat)).await?;
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
@@ -1354,7 +1353,7 @@ async fn prompt(
     let state = tokio::sync::Mutex::new(msg.clone());
     let budget_headroom = {
         let mut db = store::connection().await?;
-        budget::headroom(&mut db, chat.space(), &reservation.agent).await?
+        ops::headroom(&mut db, chat.space(), &reservation.agent).await?
     };
     let (budget_stop, mut budget_rx) = watch::channel(false);
     {
@@ -1546,7 +1545,10 @@ impl FrameScope<'_> {
             "usage_update" => {
                 let cost = &update["cost"];
                 if cost["currency"] == "USD"
-                    && let Some(amount) = budget::usd(&cost["amount"])
+                    && let Some(amount) = api::ops::amount(cost, "amount")
+                        .ok()
+                        .flatten()
+                        .and_then(|amount| amount.micros())
                 {
                     let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
                     if stats

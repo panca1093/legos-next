@@ -1,3 +1,5 @@
+//! A program on a terminal of its own.
+
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -9,7 +11,16 @@ use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::process::Child;
 
-use super::Size;
+use serde::Serialize;
+
+use crate::process;
+
+/// The size of a terminal, in characters.
+#[derive(Clone, Copy, Serialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
 
 pub struct Pty {
     fd: Mutex<Option<Arc<AsyncFd<OwnedFd>>>>,
@@ -28,7 +39,7 @@ impl Pty {
         )
     }
 
-    pub(crate) fn spawn_exec(
+    pub fn spawn_exec(
         program: &std::ffi::OsStr,
         args: &[OsString],
         cwd: &Path,
@@ -63,7 +74,7 @@ impl Pty {
         // AsyncFd owns a nonblocking master and it remains registered until the last PTY handle drops.
         let fd = unsafe { AsyncFd::register(master)? };
         // The environment is built here from nothing.
-        let mut command = infrastructure::process::with_tokens(program);
+        let mut command = process::with_tokens(program);
         command
             .args(args)
             .current_dir(cwd)
@@ -76,7 +87,7 @@ impl Pty {
             .stderr(Stdio::from(slave))
             .kill_on_drop(true);
         if scrub {
-            crate::exec::scrub(&mut command, &crate::exec::gh_disabled());
+            process::scrub(&mut command, &process::gh_disabled());
         }
         // The shell needs its own session and controlling TTY for job control and signals.
         unsafe {

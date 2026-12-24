@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Daemon, acp,
     http::{Error, Result, body, json_response, snapshot},
-    hub, mcp, node,
+    hub, mcp,
     store::{self, field},
 };
 
@@ -1318,7 +1318,7 @@ async fn setup_skill_test(daemon: &Daemon, input: &Value, slug: &str) -> Result<
             ),
         ));
     }
-    if node::executable(Path::new(&engine.command)).is_none() {
+    if crate::exec::executable(Path::new(&engine.command)).is_none() {
         return Err(Error::engine("The selected engine executable is missing"));
     }
     Ok(SkillTestCtx {

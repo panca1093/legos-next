@@ -1,21 +1,21 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::{Extension, extract::Request, middleware::Next, response::Response as AxumResponse};
+use domain::security::STREAM;
+use infrastructure::security::is_paired;
 use laravel::context::Context;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::{
-    Daemon,
-    http::{self, device},
-    store,
-};
+use crate::{Daemon, http, security, store};
 
 pub async fn emit(
     tx: &mut SqliteConnection,
@@ -26,7 +26,7 @@ pub async fn emit(
     Ok(infrastructure::events::emit(tx, &ActivityLog, topic, kind, data).await?)
 }
 
-/// What the new crates need from the activity area until it has moved.
+/// The activity log, and what the new crates ask areas that have not moved.
 #[derive(Clone, Copy)]
 pub struct ActivityLog;
 
@@ -38,9 +38,25 @@ impl infrastructure::events::Activity for ActivityLog {
         kind: &str,
         data: &Value,
     ) -> domain::Result<()> {
-        crate::activity::record(db, topic, kind, data)
-            .await
-            .map_err(|_| domain::Error::internal())
+        infrastructure::ops::record(db, topic, kind, data).await
+    }
+}
+
+/// The live stream, as the new crates see it.
+pub struct Stream(pub watch::Sender<()>);
+
+impl application::ports::Changes for Stream {
+    fn notify(&self) {
+        self.0.send_replace(());
+    }
+}
+
+/// The running node, as the new crates see it.
+pub struct Running(pub Arc<Daemon>);
+
+impl application::ports::Changes for Running {
+    fn notify(&self) {
+        notify(&self.0);
     }
 }
 
@@ -87,7 +103,7 @@ pub async fn upgrade(
     Extension(ticket): Extension<TicketQuery>,
     up: WebSocketUpgrade,
 ) -> http::Result<Response> {
-    let (device, _) = device::consume_ticket(&ticket.0, "stream").await?;
+    let device = security::use_ticket(&ticket.0, STREAM).await?.id;
     let context = Context::current().ok_or_else(http::Error::internal)?;
     let daemon = Arc::from(daemon);
     Ok(Response::from_http(
@@ -146,16 +162,6 @@ async fn error(socket: &mut WebSocket, detail: &str) -> bool {
     .await
 }
 
-async fn live_device(id: &str) -> http::Result<bool> {
-    let mut db = store::connection().await?;
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)",
-    )
-    .bind(id)
-    .fetch_one(&mut *db)
-    .await?)
-}
-
 type EventRow = (i64, String, String, String);
 
 async fn events(after: i64) -> http::Result<Vec<EventRow>> {
@@ -175,9 +181,9 @@ impl NodeSubGuard {
             return;
         }
         if subscribed {
-            self.daemon.usage.add_node_subscriber();
+            self.daemon.node_subscribers.fetch_add(1, Ordering::Relaxed);
         } else {
-            self.daemon.usage.remove_node_subscriber();
+            self.daemon.node_subscribers.fetch_sub(1, Ordering::Relaxed);
         }
         self.active = subscribed;
     }
@@ -186,7 +192,7 @@ impl NodeSubGuard {
 impl Drop for NodeSubGuard {
     fn drop(&mut self) {
         if self.active {
-            self.daemon.usage.remove_node_subscriber();
+            self.daemon.node_subscribers.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -223,7 +229,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
                         return;
                     };
                     if kind == "engine.login" {
-                        crate::login::reveal(&daemon, &mut data);
+                        crate::engines::reveal(&daemon, &mut data);
                     }
                     if !send(
                         &mut socket,
@@ -244,7 +250,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
         tokio::select! {
             _ = changed.changed() => {}
             _ = timer.tick() => {
-                if !live_device(&device).await.unwrap_or(false) {
+                if !is_paired(&device).await.unwrap_or(false) {
                     close(&mut socket,4003,"device revoked").await;
                     return;
                 }

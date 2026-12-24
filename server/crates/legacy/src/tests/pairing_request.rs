@@ -1,7 +1,7 @@
 use super::*;
 
 async fn reset(env: &Env) {
-    crate::http::pairing::ATTEMPTS.lock().unwrap().clear();
+    security_cases(env).await.limits.request.clear();
     env.app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
@@ -205,10 +205,11 @@ async fn limits_are_per_peer_with_a_global_ceiling() {
     reset(&env).await;
     let other = Box::leak(fill(5, "10.9.9.9").into_boxed_str());
     exec(&env, other).await;
-    crate::http::pairing::ATTEMPTS
-        .lock()
-        .unwrap()
-        .insert("10.9.9.9".parse().unwrap(), (std::time::Instant::now(), 10));
+    let security = security_cases(&env).await;
+    for _ in 0..10 {
+        let peer = "10.9.9.9".parse().unwrap();
+        security.limits.request.count(peer, "").unwrap();
+    }
     request(&env).await;
 
     let flood = Box::leak(fill(45, "10.8.8.8").into_boxed_str());

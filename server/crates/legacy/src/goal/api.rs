@@ -212,7 +212,7 @@ pub(super) async fn runs(Params(id): Params<String>, _req: Request) -> Result<Re
     let items = store::list(&mut db, "run", Some(&id))
         .await?
         .into_iter()
-        .map(crate::observability::run_view)
+        .map(crate::runs::run_view)
         .collect();
     let head = store::head(&mut db).await?;
     Ok(snapshot(store::items(items), head, None))

@@ -1,6 +1,11 @@
 //! HTTP: requests in, answers and error bodies out.
 
+pub mod agents;
+#[cfg(test)]
+mod contract;
+pub mod engines;
 pub mod error;
 pub mod http;
 pub mod memory;
+pub mod ops;
 pub mod security;

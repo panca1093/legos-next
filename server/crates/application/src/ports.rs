@@ -19,6 +19,23 @@ pub trait Transaction: Send {
     fn commit(self) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// The moment a transaction looks at.
+pub trait Moment: Send {
+    /// The number of the newest event, so a client knows where to continue.
+    fn head(&mut self) -> impl Future<Output = Result<i64>> + Send;
+    fn now(&self) -> String;
+}
+
+/// Bytes that nobody can guess.
+pub trait Random: Send + Sync {
+    fn fill(&self, bytes: &mut [u8]) -> Result<()>;
+}
+
+/// Tells live clients that there are new events.
+pub trait Changes: Send + Sync {
+    fn notify(&self);
+}
+
 /// Events are saved by the same transaction as the data they describe.
 pub trait Events<E>: Send {
     fn publish(&mut self, event: &E) -> impl Future<Output = Result<()>> + Send;

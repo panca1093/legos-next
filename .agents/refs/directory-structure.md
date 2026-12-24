@@ -22,10 +22,10 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Folder | Holds |
 |---|---|
 | `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
-| `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`) |
-| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/` |
-| `crates/infrastructure/` | SQLite (`db`, `events`), login lookup, and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model |
-| `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`) |
+| `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`), settings, budgets and metrics (`ops.rs`), devices and pairing (`security.rs`), the identity of agents (`agents.rs`), the table of engines (`engines.rs`) |
+| `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/`, `ops/`, `security/`, `agents/`, `engines/` |
+| `crates/infrastructure/` | SQLite (`db`, `events`), and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model; `ops/`: settings, budgets, metrics, the activity log; `security/`: devices, tickets; `agents/`: identity files; `engines/`: installing, starting and signing in; `exec.rs`, `pty.rs`: short programs and terminals |
+| `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`), settings, metrics and activity (`ops.rs`), devices and pairing (`security.rs`), identity files (`agents.rs`), engines, sign-in and usage (`engines.rs`) |
 | `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
 | `database/migrations/` | SQLite schema |
 | `testdata/` | The fake engine (Go) and test data |
@@ -37,14 +37,15 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 |---|---|
 | Start-up, routes, command line | `lib.rs`, `node.rs`, `service.rs` |
 | Database, events | `store.rs`, `hub.rs` |
-| Login, devices, spaces, sessions | `http/` |
-| Chat and agent turns | `chat.rs`, `turn.rs`, `permission.rs`, `access.rs` |
-| Engines | `acp.rs`, `install.rs`, `login.rs`, `model.rs`, `usage.rs` |
+| The node itself, agents, spaces, sessions | `http/` |
+| Devices and identity files, where they meet old code | `security.rs`, `agents.rs` |
+| Chat and agent turns | `chat.rs`, `turn.rs`, `runs.rs`, `permission.rs`, `access.rs` |
+| Engines, where they meet old code; choosing a model in a chat | `engines.rs`, `model.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
 | Memory, where it meets old code | `memory.rs` |
 | Terminal | `term.rs`, `term/` |
-| Budgets, activity | `budget.rs`, `observability.rs`, `activity.rs` |
+| Settings, budgets and metrics, where they meet old code | `ops.rs` |
 | Tests | Beside the code, `tests.rs`, `tests/` |
 
 ## App: `web/src/`

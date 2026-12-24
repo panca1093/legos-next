@@ -14,6 +14,14 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::Engine => (StatusCode::BAD_GATEWAY, "engine_error"),
         Kind::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         Kind::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        Kind::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+        Kind::InvalidTicket => (StatusCode::UNAUTHORIZED, "invalid_ticket"),
+        Kind::PreconditionRequired => (StatusCode::PRECONDITION_REQUIRED, "precondition_required"),
+        Kind::IdentityUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable"),
+        Kind::KeychainUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable"),
+        Kind::EngineUnsupported => (StatusCode::UNPROCESSABLE_ENTITY, "engine_unsupported"),
+        Kind::KeyRejected => (StatusCode::UNPROCESSABLE_ENTITY, "api_key_rejected"),
+        Kind::Network => (StatusCode::SERVICE_UNAVAILABLE, "network_error"),
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
     }
 }

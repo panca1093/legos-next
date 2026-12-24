@@ -1,35 +1,27 @@
-use infrastructure::process;
-use std::collections::{HashMap, HashSet};
+//! Finding engines on this machine, and installing the ones that are missing.
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use laravel::db::sqlx::Connection;
-use serde_json::json;
 use sha2::{Digest, Sha512};
 use tokio::io::AsyncWriteExt;
 
-use crate::{
-    Daemon,
-    acp::{self, Engine, Install},
-    hub, store,
-};
+use domain::engines::{Engine, Failure, Install};
+
+use super::redact::redact_secrets;
+use crate::exec::executable;
+use crate::process;
 
 static PATHS: OnceLock<(PathBuf, OsString)> = OnceLock::new();
-static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-static LAST: Mutex<Option<HashMap<String, serde_json::Value>>> = Mutex::new(None);
 
 const NPM_SECONDS: u64 = 900;
 const TAR_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_TARBALL: u64 = 1 << 30;
 
-/// A failed preparation: a stable cause code for the client, and detail for the daemon log only.
-#[derive(Debug)]
-pub struct Failure(pub &'static str, pub String);
-
-fn fail<T>(code: &'static str, detail: impl ToString) -> Result<T, Failure> {
+pub fn fail<T>(code: &'static str, detail: impl ToString) -> Result<T, Failure> {
     Err(Failure(code, detail.to_string()))
 }
 
@@ -94,12 +86,12 @@ pub fn spawn_path() -> OsString {
 pub fn resolve(command: &str) -> Option<PathBuf> {
     let command = Path::new(command);
     if command.is_absolute() {
-        return crate::node::executable(command);
+        return executable(command);
     }
     dirs()
         .into_iter()
         .map(|dir| dir.join(command))
-        .find_map(|path| crate::node::executable(&path))
+        .find_map(|path| executable(&path))
 }
 
 pub fn engines_dir() -> Option<&'static Path> {
@@ -212,7 +204,7 @@ async fn install_npm(
     .env("PATH", spawn_path())
     .stdin(Stdio::null())
     .kill_on_drop(true);
-    crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
+    process::scrub(&mut cmd, &process::gh_disabled());
     let out = tokio::time::timeout(Duration::from_secs(NPM_SECONDS), cmd.output())
         .await
         .map_err(|_| Failure("offline", "npm install timed out".into()))?
@@ -236,7 +228,7 @@ async fn install_npm(
         } else {
             "install_failed"
         };
-        return fail(code, crate::acp::redact_secrets(stderr.trim()));
+        return fail(code, redact_secrets(stderr.trim()));
     }
     swap(&stage.keep(), &dir.join(key))
 }
@@ -348,7 +340,7 @@ async fn install_tarball(
     swap(&unpacked, &dir.join(key))
 }
 
-async fn install(engine: &Engine, dir: &Path) -> Result<(), Failure> {
+pub async fn install(engine: &Engine, dir: &Path) -> Result<(), Failure> {
     match engine.registry_entry().map(|e| e.install) {
         Some(Install::Npm { packages, node_min }) => {
             install_npm(&engine.key, packages, node_min, dir).await
@@ -363,136 +355,25 @@ async fn install(engine: &Engine, dir: &Path) -> Result<(), Failure> {
     }
 }
 
-async fn needs_login(daemon: &Daemon, engine: &Engine, data: &Path) -> Result<bool, Failure> {
-    let engine_auth = daemon
-        .apikeys
-        .engine_auth(&engine.key)
-        .map_err(|e| Failure("initialize_failed", e.to_string()))?;
-    let cwd = tempfile::tempdir_in(data).map_err(|e| Failure("install_failed", e.to_string()))?;
-    let mut peer = acp::Peer::spawn_with_auth(engine, cwd.path(), true, engine_auth.as_ref())
-        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
-    peer.initialize(cwd.path(), true)
-        .await
-        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
-    peer.authenticate(engine_auth.as_ref())
-        .await
-        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
-    if engine.key == "pi" || crate::login::recipe(&engine.key).is_some_and(|r| r.uses_acp_status())
-    {
-        let probe = peer
-            .session(engine, cwd.path(), true, json!([]), &[], None)
-            .await;
-        return Ok(login_needed(&engine.key, probe));
-    }
-    Ok(signed_out(Some(&daemon.apikeys), engine).await)
-}
-
-/// A session error that is not an auth request leaves the engine ready but unverified,
-/// so one odd provider reply never blocks prepare (Pi was ready without this probe).
-fn login_needed(key: &str, probe: anyhow::Result<()>) -> bool {
-    match probe {
-        Ok(()) => false,
-        Err(err) if err.is::<acp::AuthRequired>() => true,
-        Err(err) => {
-            let detail = acp::redact_secrets(&format!("{err:#}"));
-            eprintln!("prepare {key}: provider readiness unverified: {detail}");
-            false
-        }
-    }
-}
-
-/// Latest `engine.prepare` payload since daemon start, so clients that missed the event can resync.
-pub fn last(key: &str) -> Option<serde_json::Value> {
-    LAST.lock().ok()?.as_ref()?.get(key).cloned()
-}
-
-fn remember(engine: &Engine, state: &str, cause: Option<&str>) {
-    if let Ok(mut last) = LAST.lock() {
-        last.get_or_insert_default()
-            .insert(engine.key.clone(), json!({"state": state, "cause": cause}));
-    }
-}
-
-async fn emit(daemon: &Daemon, engine: &Engine, state: &str, cause: Option<&str>) {
-    remember(engine, state, cause);
-    let result = async {
-        let mut db = store::connection().await?;
-        let mut tx = db.begin().await?;
-        let data = json!({"engine_id": engine.id(), "state": state, "cause": cause});
-        hub::emit(&mut tx, "node", "engine.prepare", &data).await?;
-        tx.commit().await?;
-        crate::http::Result::Ok(())
-    }
-    .await;
-    if result.is_err() {
-        eprintln!("engine.prepare event for {} was not stored", engine.key);
-    }
-    hub::notify(daemon);
-}
-
-struct Slot(String);
-
-impl Slot {
-    fn take(key: &str) -> Option<Self> {
-        let mut running = RUNNING.lock().ok()?;
-        running
-            .get_or_insert_default()
-            .insert(key.to_owned())
-            .then(|| Self(key.to_owned()))
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if let Ok(mut running) = RUNNING.lock() {
-            running.get_or_insert_default().remove(&self.0);
-        }
-    }
-}
-
-async fn signed_out(apikeys: Option<&crate::apikey::ApiKeys>, engine: &Engine) -> bool {
-    match crate::login::recipe(&engine.key) {
-        Some(recipe) => {
-            crate::login::status_with_keys(apikeys, engine, &recipe).await
-                == crate::login::Status::Out
-        }
-        None => false,
-    }
-}
-
-/// Resolve or install the engine, run ACP `initialize`, then check sign-in: no login flow and no tokens.
-/// Returns false when a preparation for this engine is already running.
-pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
-    let Some(slot) = Slot::take(&engine.key) else {
-        return false;
+/// A program that comes with an engine, or one of that name on PATH.
+pub fn resolve_binary(engine: &Engine, name: &str) -> OsString {
+    let command = Path::new(&engine.command);
+    let command = if command.is_absolute() {
+        Some(command.to_path_buf())
+    } else {
+        resolve(&engine.command)
     };
-    remember(&engine, "preparing", None);
-    laravel::task::spawn(async move {
-        let _slot = slot;
-        emit(&daemon, &engine, "preparing", None).await;
-        let dir =
-            engines_dir().map_or_else(|| daemon.config.data.join("engines"), Path::to_path_buf);
-        let run = async {
-            if resolve(&engine.command).is_none() {
-                install(&engine, &dir).await?;
-            }
-            needs_login(&daemon, &engine, &daemon.config.data).await
-        }
-        .await;
-        match run {
-            Ok(true) => emit(&daemon, &engine, "needs_login", None).await,
-            Ok(false) => emit(&daemon, &engine, "ready", None).await,
-            Err(Failure(code, detail)) => {
-                eprintln!("prepare {} failed ({code}): {detail}", engine.key);
-                emit(&daemon, &engine, "failed", Some(code)).await;
-            }
-        }
-    });
-    true
+    command
+        .and_then(|command| Some(command.parent()?.join(name)))
+        .filter(|sibling| sibling.is_file())
+        .or_else(|| resolve(name))
+        .map_or_else(|| OsString::from(name), PathBuf::into_os_string)
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use axum::{Router, routing::get};
     use std::os::unix::fs::PermissionsExt;
@@ -622,8 +503,6 @@ mod tests {
         );
     }
 
-    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     fn exe(dir: &Path, name: &str, body: &str) {
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join(name);
@@ -665,46 +544,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_non_auth_session_error_leaves_the_engine_ready() {
-        assert!(!login_needed("pi", Ok(())));
-        assert!(login_needed(
-            "gemini",
-            Err(acp::AuthRequired(String::new()).into())
-        ));
-        assert!(!login_needed(
-            "kimi",
-            Err(anyhow::anyhow!("provider replied 500"))
-        ));
-    }
-
-    #[tokio::test]
-    async fn signed_out_follows_the_login_cli_status() {
-        let _env = ENV.lock().await;
-        let tmp = tempfile::tempdir().unwrap();
-        let bin = tmp.path().join("bin");
-        exe(&bin, "codex", "exit $CODE");
-        let engine = acp::presets()
-            .into_iter()
-            .find(|e| e.key == "codex")
-            .unwrap();
-        let old = std::env::var_os("PATH").unwrap_or_default();
-        let path =
-            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old))).unwrap();
-        // SAFETY: only this test touches PATH and CODE concurrently with the npm test below, which restores it.
-        unsafe { std::env::set_var("PATH", path) };
-        unsafe { std::env::set_var("CODE", "1") };
-        assert!(signed_out(None, &engine).await);
-        unsafe { std::env::set_var("CODE", "0") };
-        assert!(!signed_out(None, &engine).await);
-        unsafe { std::env::set_var("CODE", "7") };
-        assert!(!signed_out(None, &engine).await);
-        unsafe { std::env::set_var("PATH", old) };
-    }
-
     #[tokio::test]
     async fn npm_install_swaps_a_staged_prefix_and_failure_leaves_nothing() {
-        let _env = ENV.lock().await;
+        let _env = super::super::ENV.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();

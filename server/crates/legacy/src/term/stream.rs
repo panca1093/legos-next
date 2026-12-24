@@ -3,17 +3,14 @@ use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use domain::security::{may_use_terminals, terminal_target};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::{BACKLOG, End, FRAME, REPLAY, Session, Size, gate};
-use crate::{
-    Daemon,
-    http::{Result, device},
-    hub,
-};
+use super::{BACKLOG, End, FRAME, REPLAY, Session, read_size};
+use crate::{Daemon, http::Result, hub, security};
 
 pub(super) async fn upgrade(
     Params(id): Params<String>,
@@ -22,14 +19,14 @@ pub(super) async fn upgrade(
     up: WebSocketUpgrade,
 ) -> Result<Response> {
     let settings = daemon.settings.lock().await;
-    let device = device::consume_ticket(&ticket.0, &format!("terminal:{id}")).await?;
-    gate(settings.terminal.enabled, device.1)?;
+    let device = security::use_ticket(&ticket.0, &terminal_target(&id)).await?;
+    may_use_terminals(settings.terminal.enabled, device.terminal)?;
     let session = daemon.terminals.0.lock().unwrap().live(&id)?;
     let revoked = session
         .devices
         .lock()
         .unwrap()
-        .entry(device.0)
+        .entry(device.id)
         .or_insert_with(|| watch::channel(None).0)
         .subscribe();
     let ended = session.ended.subscribe();
@@ -154,7 +151,7 @@ async fn serve(
                 }
                 Some(Ok(Message::Text(data))) => {
                     if let Ok(data) = serde_json::from_str::<Value>(&data)
-                        && data["op"] == "resize" && let Ok(size) = Size::parse(&data)
+                        && data["op"] == "resize" && let Ok(size) = read_size(&data)
                     {
                         let _ = session.resize(size);
                     }

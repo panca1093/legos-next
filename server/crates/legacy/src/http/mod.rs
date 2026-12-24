@@ -1,6 +1,4 @@
-pub mod device;
-pub mod identity;
-pub mod pairing;
+pub mod node;
 pub mod session;
 pub mod workspace;
 pub mod worktree;
@@ -9,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use domain::Kind;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::Request;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub type Result<T> = std::result::Result<T, Error>;
 pub struct Error(
@@ -24,29 +22,17 @@ impl Error {
         Self(status, code, detail.into(), None)
     }
 
-    pub fn budget(card: &Value) -> Self {
-        let mut error = Self::new(
-            StatusCode::PAYMENT_REQUIRED,
-            "budget_exhausted",
-            format!(
-                "{} reached its monthly budget. Raise the limit to resume.",
-                card["name"].as_str().unwrap_or("This scope")
-            ),
-        );
-        error.3 = Some(Box::new(json!({
-            "scope":card["scope"],"scope_id":card["scope_id"],"unit":card["unit"],
-            "limit":card["limit"],"spent":card["spent"],"resets_at":card["resets_at"]
-        })));
+    pub fn budget(card: &domain::ops::Card) -> Self {
+        let (detail, extra) = api::ops::exhausted(card);
+        let mut error = Self::new(StatusCode::PAYMENT_REQUIRED, "budget_exhausted", detail);
+        error.3 = Some(Box::new(extra));
         error
     }
 
-    pub fn changed_on_disk(current: &Value) -> Self {
-        let mut error = Self::new(
-            StatusCode::CONFLICT,
-            "changed_on_disk",
-            "The identity file changed on disk",
-        );
-        error.3 = Some(Box::new(json!({"current":current})));
+    pub fn changed_on_disk(found: &application::agents::Found) -> Self {
+        let (detail, extra) = api::agents::changed_on_disk(found);
+        let mut error = Self::new(StatusCode::CONFLICT, "changed_on_disk", detail);
+        error.3 = Some(Box::new(extra));
         error
     }
 
@@ -137,18 +123,9 @@ pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
 }
 
 pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
-    let get_number = |key, default| {
-        query(req, key).map_or(Ok(default), |v| {
-            v.parse::<i64>()
-                .map_err(|_| Error::invalid(format!("Invalid {key}")))
-        })
-    };
-    let after = get_number("after_seq", 0)?;
-    let limit = get_number("limit", 50)?;
-    let latest = query(req, "latest").unwrap_or_default();
-    if after < 0 || !(1..=200).contains(&limit) || !matches!(latest.as_str(), "" | "true" | "false")
-    {
-        return Err(Error::invalid("Invalid after_seq, limit or latest"));
-    }
-    Ok((after, limit, latest == "true"))
+    Ok(api::http::page(req)?)
+}
+
+pub fn timestamp(req: &Request, key: &str) -> Result<Option<String>> {
+    Ok(api::http::timestamp(req, key)?)
 }

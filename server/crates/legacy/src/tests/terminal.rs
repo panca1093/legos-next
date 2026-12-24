@@ -224,7 +224,7 @@ async fn terminal_streams_resize_and_replay_without_persisting_bytes() {
         .scope(async || {
             let mut db = store::connection().await.unwrap();
             sqlx::query("UPDATE stream_tickets SET expires_at = 0 WHERE hash = ?")
-                .bind(crate::http::device::hash(&expired))
+                .bind(crate::security::hash(&expired))
                 .execute(&mut *db)
                 .await
                 .unwrap();
@@ -418,6 +418,72 @@ async fn terminal_revocations_close_only_their_scope() {
     assert_eq!(result["detail"], "terminal_disabled");
     env.call(Method::GET, &format!("/terminals/{first_id}"), None, 404)
         .await;
+}
+
+#[tokio::test]
+async fn a_revoked_device_loses_its_terminals_and_a_failed_revoke_changes_nothing() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"PTY device"})),
+            201,
+        )
+        .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sources", store::field(&space, "id")),
+            Some(json!({"kind":"folder","name":"Shell","path":env.data})),
+            201,
+        )
+        .await;
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let body = json!({"device_name":"Lost laptop","platform":"cli","code":code["code"]});
+    let pair = env.call(Method::POST, "/pair", Some(body), 201).await;
+    let token = store::field(&pair, "token");
+    let device = format!("/devices/{}", store::field(&pair["device"], "id"));
+    let permit = format!("{device}/permissions");
+    env.call(Method::PUT, &permit, Some(json!({"terminal":true})), 200)
+        .await;
+    let input = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let terminal = env
+        .terminal_device(token, Method::POST, "/terminals", input, 201)
+        .await;
+    let id = store::field(&terminal, "id");
+    let ticket = env.terminal_ticket(token, id).await;
+    let mut socket = env
+        .attach_terminal(&format!("/terminals/{id}/stream"), &ticket)
+        .await;
+
+    let sql = async |sql: &'static str| {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query(sql).execute(&mut *db).await.unwrap();
+            })
+            .await;
+    };
+    sql(
+        "CREATE TRIGGER fail_revoke BEFORE INSERT ON events WHEN NEW.type = 'device.revoked'
+         BEGIN SELECT RAISE(ABORT, 'no event'); END",
+    )
+    .await;
+    let (status, ..) = env.call_raw(Method::DELETE, &device, None, &[]).await;
+    sql("DROP TRIGGER fail_revoke").await;
+    assert_eq!(status, 500);
+    let detail = format!("/terminals/{id}");
+    let still = env
+        .terminal_device(token, Method::GET, &detail, json!({}), 200)
+        .await;
+    assert_eq!(still["state"], "running");
+
+    env.call(Method::DELETE, &device, None, 204).await;
+    closed(&mut socket, 4003).await;
+    env.call(Method::GET, &detail, None, 404).await;
+    let told = events(&env, "terminal.closed").await;
+    assert!(told.iter().any(|(_, _, data)| data["terminal_id"] == id));
 }
 
 #[tokio::test]

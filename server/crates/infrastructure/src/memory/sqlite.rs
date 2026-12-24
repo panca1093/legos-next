@@ -103,19 +103,6 @@ where
     C: DerefMut<Target = SqliteConnection> + Send,
     A: Send,
 {
-    async fn head(&mut self) -> Result<i64> {
-        sqlx::query_scalar(
-            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
-        )
-        .fetch_one(self.conn())
-        .await
-        .map_err(internal)
-    }
-
-    fn now(&self) -> String {
-        now()
-    }
-
     async fn get(&mut self, id: &str) -> Result<(Note, i64)> {
         let (_, _, data, version) = row(self.conn(), id).await?;
         Ok((record::read(&data)?, version))

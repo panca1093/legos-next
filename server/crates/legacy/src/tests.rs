@@ -241,27 +241,35 @@ sys.exit(proc.wait())
                 })
                 .with_services(move |app| {
                     let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
+                    let apikeys = Arc::new(apikeys);
                     let changed = watch::channel(()).0;
                     let embedder = crate::embed::Embedder::new(
                         app_config.data.join("models/multilingual-e5-small"),
                     );
                     app.instance(crate::memory::cases(embedder.clone(), changed.clone()));
+                    app.singleton(async |app| {
+                        Ok(crate::ops::cases(app.resolve::<Daemon>().await?))
+                    });
+                    app.singleton(async |app| {
+                        Ok(crate::agents::of(&*app.resolve::<Daemon>().await?))
+                    });
+                    app.singleton(async |app| {
+                        Ok(crate::security::cases(app.resolve::<Daemon>().await?))
+                    });
+                    app.singleton(async |app| {
+                        Ok(crate::engines::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
                         changed,
-                        pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
-                        local_pairing_attempts: std::sync::Mutex::new((
-                            std::time::Instant::now(),
-                            0,
-                        )),
                         turns: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),
                         drivers: Default::default(),
                         embedder,
                         settings: tokio::sync::Mutex::new(app_config),
-                        usage: Default::default(),
+                        node_subscribers: Default::default(),
                         terminals: Default::default(),
                         logins: Default::default(),
                         apikeys,
@@ -318,10 +326,10 @@ sys.exit(proc.wait())
             let pair_code: String = app
                 .scope(async || {
                     let mut db = store::connection().await.expect("db");
-                    let val = crate::http::device::new_pair_code(&mut db, port)
+                    let val = crate::security::new_pair_code(&mut db, port)
                         .await
                         .expect("pair code");
-                    val["code"].as_str().unwrap().to_owned()
+                    val.code
                 })
                 .await;
             let client = reqwest::Client::new();
@@ -2330,28 +2338,6 @@ async fn test_workspace_read_only_enforces_permissions_and_file_writes() {
     assert_eq!(read_res["outcome"]["optionId"], "allow_once");
 }
 
-#[test]
-fn old_policy_values_read_as_the_new_levels() {
-    use crate::budget::policy_level;
-    assert_eq!(
-        policy_level(&json!({"default_policy": "ask"})),
-        "accept-edits"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "allow-tests"})),
-        "accept-edits"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "read-only"})),
-        "plan"
-    );
-    assert_eq!(
-        policy_level(&json!({"default_policy": "full-access"})),
-        "full-access"
-    );
-    assert_eq!(policy_level(&json!({})), "accept-edits");
-}
-
 #[tokio::test]
 async fn test_access_levels_decide_edits_and_commands() {
     let env = server().await;
@@ -3679,6 +3665,30 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
 }
 
 // ---------- F7: Org chart and A2A packets ----------
+
+/// The events of these kinds, oldest first.
+async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let rows: Vec<(String, String, String)> =
+                sqlx::query_as("SELECT topic,type,data FROM events WHERE type LIKE ? ORDER BY seq")
+                    .bind(like)
+                    .fetch_all(&mut *db)
+                    .await
+                    .unwrap();
+            rows.into_iter()
+                .map(|(topic, kind, data)| (topic, kind, serde_json::from_str(&data).unwrap()))
+                .collect()
+        })
+        .await
+}
+
+async fn security_cases(
+    env: &Env,
+) -> Inject<application::security::Security<crate::security::Legacy>> {
+    env.app.resolve().await
+}
 
 async fn wait_for<F, Fut>(mut check: F, label: &str)
 where
@@ -5204,9 +5214,11 @@ async fn f7_security_and_edge_cases() {
 }
 
 mod access;
+mod agents;
 mod api_contract;
 mod askmode;
 mod cutover;
+mod engine_files;
 mod external_history;
 mod handoff;
 mod home;
@@ -5215,9 +5227,12 @@ mod login;
 mod login_required;
 mod network;
 mod onboarding;
+mod ops;
 mod pairing_request;
+mod security;
 mod shared_base;
 mod terminal;
+mod usage;
 
 #[tokio::test]
 async fn fs_dirs_lists_subdirectories_and_flags_repos() {

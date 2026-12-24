@@ -158,6 +158,7 @@ version = "0.5.4"
 dependencies = [
  "application",
  "axum",
+ "chrono",
  "domain",
  "laravel-rust",
  "serde",
@@ -1781,10 +1782,16 @@ dependencies = [
 name = "infrastructure"
 version = "0.5.4"
 dependencies = [
+ "anyhow",
  "application",
+ "axum",
  "chrono",
  "domain",
+ "futures-util",
+ "getrandom 0.4.3",
+ "keyring",
  "laravel-rust",
+ "libc",
  "libsqlite3-sys",
  "ort",
  "reqwest",

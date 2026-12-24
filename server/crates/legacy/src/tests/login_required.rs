@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{Env, server};
-use crate::{http::device, node, store};
+use crate::{node, security, store};
 
 const PUBLIC: &[(&str, &str, &str)] = &[
     (
@@ -64,7 +64,7 @@ fn made_up(uri: &str) -> String {
 }
 
 async fn revoked_token(env: &Env) -> String {
-    let token = device::token().unwrap_or_else(|_| panic!("random token"));
+    let token = security::token().unwrap_or_else(|_| panic!("random token"));
     env.app
         .scope(async || {
             let mut db = store::connection().await.expect("db");
@@ -72,7 +72,7 @@ async fn revoked_token(env: &Env) -> String {
                 "INSERT INTO devices(id,hash,name,platform,terminal,revoked_at) VALUES (?,?,'old','cli',1,?)",
             )
             .bind(store::id("dev"))
-            .bind(device::hash(&token))
+            .bind(security::hash(&token))
             .bind(store::now())
             .execute(&mut *db)
             .await

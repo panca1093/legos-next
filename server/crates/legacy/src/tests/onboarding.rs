@@ -555,16 +555,12 @@ async fn f9b_cli_revoke_makes_the_device_token_unauthorized() {
 
 #[test]
 fn f9b_only_loopback_peers_are_local() {
-    assert!(crate::http::device::is_local_peer(
-        "127.0.0.1".parse().unwrap()
-    ));
-    assert!(crate::http::device::is_local_peer("::1".parse().unwrap()));
-    assert!(!crate::http::device::is_local_peer(
+    assert!(crate::security::is_local_peer("127.0.0.1".parse().unwrap()));
+    assert!(crate::security::is_local_peer("::1".parse().unwrap()));
+    assert!(!crate::security::is_local_peer(
         "192.168.1.5".parse().unwrap()
     ));
-    assert!(!crate::http::device::is_local_peer(
-        "0.0.0.0".parse().unwrap()
-    ));
+    assert!(!crate::security::is_local_peer("0.0.0.0".parse().unwrap()));
 }
 
 #[tokio::test]
@@ -592,7 +588,7 @@ fn same_machine_refuses_any_proxy_header() {
     use axum::http::HeaderMap;
     let mut headers = HeaderMap::new();
     headers.insert("host", "localhost:7420".parse().unwrap());
-    assert!(crate::http::device::same_machine(&headers));
+    assert!(crate::security::same_machine(&headers));
     for header in [
         "x-forwarded-for",
         "forwarded",
@@ -601,7 +597,7 @@ fn same_machine_refuses_any_proxy_header() {
     ] {
         let mut proxied = headers.clone();
         proxied.insert(header, "203.0.113.9".parse().unwrap());
-        assert!(!crate::http::device::same_machine(&proxied), "{header}");
+        assert!(!crate::security::same_machine(&proxied), "{header}");
     }
 }
 

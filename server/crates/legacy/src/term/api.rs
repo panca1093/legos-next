@@ -1,13 +1,13 @@
 use std::path::Path;
 
+use domain::security::may_use_terminals;
 use laravel::http::Response;
 use laravel::prelude::{Inject, Params, Request, Router};
 
 use super::*;
 use crate::{
-    activity,
-    http::{body, device, json_response, query, required},
-    node,
+    http::{body, json_response, query, required},
+    node, security,
     store::field,
 };
 
@@ -30,15 +30,15 @@ async fn authorized<'a>(
     req: &Request,
 ) -> Result<tokio::sync::MutexGuard<'a, node::Config>> {
     let settings = daemon.settings.lock().await;
-    let (_, allowed) = device::auth(req.headers()).await?;
-    gate(settings.terminal.enabled, allowed)?;
+    let device = security::auth(req.headers()).await?;
+    may_use_terminals(settings.terminal.enabled, device.terminal)?;
     Ok(settings)
 }
 
 async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let paths = daemon.terminal_paths.lock().await;
     let settings = daemon.settings.lock().await;
-    let (owner, allowed) = device::auth(req.headers()).await?;
+    let device = security::auth(req.headers()).await?;
     if daemon
         .shutting_down
         .load(std::sync::atomic::Ordering::Acquire)
@@ -49,12 +49,24 @@ async fn open(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             "The node is shutting down",
         ));
     }
-    if let Err(error) = gate(settings.terminal.enabled, allowed) {
-        activity::terminal_denied(&error.2).await?;
-        return Err(error);
+    if let Err(error) = may_use_terminals(settings.terminal.enabled, device.terminal) {
+        let mut db = store::connection().await?;
+        let detail = json!({"detail":error.detail});
+        store::record_activity(
+            &mut db,
+            "",
+            "you",
+            "terminal.open_denied",
+            "terminal",
+            "",
+            Some(&detail),
+        )
+        .await?;
+        return Err(error.into());
     }
+    let owner = device.id;
     let data = body(&req)?;
-    let size = Size::parse(&data)?;
+    let size = read_size(&data)?;
     let mut db = store::connection().await?;
     let (worktree_id, source_id, target, space_id) =
         match (!data["worktree_id"].is_null(), !data["source_id"].is_null()) {
@@ -246,7 +258,7 @@ async fn resize(
     req: Request,
 ) -> Result<Response> {
     let _settings = authorized(&daemon, &req).await?;
-    let size = Size::parse(&body(&req)?)?;
+    let size = read_size(&body(&req)?)?;
     daemon.terminals.0.lock().unwrap().live(&id)?.resize(size)?;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
 }

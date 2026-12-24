@@ -3,9 +3,8 @@
 use domain::memory::{Evidence, Note, Promotion, Review, Source, State};
 use domain::{Error, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::db::internal;
+use crate::db::{internal, over};
 
 #[derive(Serialize, Deserialize)]
 struct NoteRecord {
@@ -111,30 +110,15 @@ pub(super) fn read(data: &str) -> Result<Note> {
         .try_into()
 }
 
-/// The note as JSON, written over what is stored so that unknown fields survive.
+/// The note as JSON, written over what is stored.
 pub(super) fn write(note: &Note, stored: Option<&str>) -> Result<String> {
-    let new = serde_json::to_value(NoteRecord::from(note)).map_err(internal)?;
-    let mut data = match stored {
-        Some(stored) => serde_json::from_str(stored).map_err(internal)?,
-        None => Value::Null,
-    };
-    merge(&mut data, new);
-    Ok(data.to_string())
-}
-
-fn merge(into: &mut Value, new: Value) {
-    match (into, new) {
-        (Value::Object(into), Value::Object(new)) => {
-            for (key, value) in new {
-                merge(into.entry(key).or_insert(Value::Null), value);
-            }
-        }
-        (into, new) => *into = new,
-    }
+    over(&NoteRecord::from(note), stored)
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     #[test]

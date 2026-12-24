@@ -1,8 +1,10 @@
-use std::path::Path;
+//! Running git, gh, checks and other short programs.
+
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use infrastructure::process;
+use crate::process;
 use tokio::io::AsyncReadExt;
 
 pub struct Out {
@@ -23,7 +25,20 @@ impl Out {
     }
 }
 
-pub use infrastructure::process::{gh_disabled, scrub};
+/// The program behind a command, if it may be run: a full path, or a name on PATH.
+pub fn executable(command: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let usable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if command.is_absolute() {
+        return usable(command).then(|| command.to_path_buf());
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|p| p.join(command))
+        .find(|p| p.is_absolute() && usable(p))
+}
 
 /// Legos never merges: no code path may run `git merge` or `gh pr merge`.
 pub fn forbidden(program: &str, args: &[&str]) -> bool {
