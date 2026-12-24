@@ -5208,6 +5208,7 @@ mod handoff;
 mod home;
 mod lifecycle;
 mod login;
+mod login_required;
 mod network;
 mod onboarding;
 mod pairing_request;
