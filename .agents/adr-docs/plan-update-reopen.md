@@ -1,6 +1,6 @@
 # Plan: Updates that show up and reopen
 
-Status: built 2026-12-24 (steps 1 to 3) · PRs: PR_LINK · repair 3 waits for the split
+Status: built 2026-12-24 (steps 1 to 3) · PRs: [#85](https://github.com/panca1093/legos-next/pull/85) · repair 3 waits for the split
 
 ## Problem and repair
 
@@ -32,7 +32,7 @@ A third cause showed up in the first test build: while the window is covered, ma
 - Way: direct, because the owner asked to build the agreed plan on 2026-12-24 and the look does not change
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: when to check for updates, and reopening in front after one"
-- [x] 3 Build: PR_LINK
+- [x] 3 Build: [#85](https://github.com/panca1093/legos-next/pull/85)
 - [ ] 4 Review: results and merge are in the PR
 
 ## Results (2026-12-24)
