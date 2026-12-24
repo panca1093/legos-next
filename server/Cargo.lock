@@ -160,7 +160,9 @@ dependencies = [
  "axum",
  "domain",
  "laravel-rust",
+ "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -1779,8 +1781,12 @@ dependencies = [
  "application",
  "domain",
  "laravel-rust",
+ "ort",
+ "reqwest",
  "serde_json",
  "sha2",
+ "tempfile",
+ "tokenizers",
  "tokio",
 ]
 
@@ -2645,7 +2651,6 @@ dependencies = [
  "laravel-rust",
  "libc",
  "libsqlite3-sys",
- "ort",
  "qrcode",
  "reqwest",
  "ring",
@@ -2654,7 +2659,6 @@ dependencies = [
  "sha2",
  "sqlite-vec",
  "tempfile",
- "tokenizers",
  "tokio",
  "tokio-tungstenite",
  "toml",

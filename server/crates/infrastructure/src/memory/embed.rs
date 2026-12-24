@@ -428,7 +428,14 @@ async fn fetch_part(url: &str, part: &Path, want_sum: &str, max: u64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::in_app;
+
+    async fn in_app<F: Future<Output = ()>>(body: impl FnOnce() -> F) {
+        let app = laravel::prelude::Application::configure()
+            .try_create()
+            .unwrap();
+        app.boot().await.unwrap();
+        app.scope(async || body().await).await;
+    }
     use tokio::io::AsyncReadExt;
 
     async fn serve(body: &'static [u8], claimed: usize) -> String {
@@ -602,7 +609,8 @@ mod tests {
         let Some(dir) = model_dir() else { return };
         in_app(|| async move {
             let corpus: serde_json::Value =
-                serde_json::from_str(include_str!("../../../testdata/memory-corpus.json")).unwrap();
+                serde_json::from_str(include_str!("../../../../testdata/memory-corpus.json"))
+                    .unwrap();
             let embedder = Embedder::with(
                 dir,
                 MODEL_URL.into(),

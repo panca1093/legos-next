@@ -9,6 +9,10 @@ edition = "2024"
 [workspace.dependencies]
 axum = { version = "0.8", features = ["ws"] }
 laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["database-sqlite"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+url = "2"
 serde_json = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["process", "io-util", "io-std", "sync", "time", "macros", "rt-multi-thread", "net", "fs", "signal"] }

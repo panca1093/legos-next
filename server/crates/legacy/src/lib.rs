@@ -9,7 +9,7 @@ mod chat;
 mod composio;
 mod connectors;
 mod draft;
-mod embed;
+use infrastructure::memory::embed;
 mod exec;
 mod external_history;
 mod goal;
