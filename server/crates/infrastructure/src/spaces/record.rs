@@ -94,8 +94,7 @@ pub fn agent(raw: Value) -> Agent<Value> {
             .flatten()
             .flatten()
             .collect(),
-        implicit_engine: (!raw["implicit_engine"].is_null())
-            .then(|| plain(&raw, "implicit_engine")),
+        implicit_engine: text(&raw, "implicit_engine"),
         archived: raw["archived"] == true,
         skills: raw["skills"].to_string(),
         raw,
@@ -123,13 +122,15 @@ pub fn agent_data(agent: &Agent<Value>) -> Value {
         ("character", &agent.character, &before.character),
         ("title", &agent.title, &before.title),
         ("reports_to", &agent.reports_to, &before.reports_to),
+        (
+            "implicit_engine",
+            &agent.implicit_engine,
+            &before.implicit_engine,
+        ),
     ] {
         put_text(&mut data, key, now, was);
     }
     put_ids(&mut data, "space_ids", &agent.space_ids, &before.space_ids);
-    if agent.implicit_engine != before.implicit_engine {
-        data["implicit_engine"] = json!(agent.implicit_engine);
-    }
     if agent.archived != before.archived {
         data["archived"] = json!(agent.archived);
     }
@@ -179,6 +180,12 @@ pub fn changed_agent(before: &Agent<Value>, input: &Value) -> Agent<Value> {
     agent(data)
 }
 
+/// A space as a request describes it: a lead that is no text is none.
+fn requested(mut data: Value) -> Space<Value> {
+    data["lead_agent_id"] = json!(data["lead_agent_id"].as_str());
+    space(data)
+}
+
 pub fn space(raw: Value) -> Space<Value> {
     Space {
         id: plain(&raw, "id"),
@@ -211,13 +218,13 @@ pub fn new_space(input: &Value) -> Space<Value> {
         json!({"icon":"","description":"","color":"teal","agent_ids":[],"lead_agent_id":null}),
     );
     pick(&mut data, input, SPACE_FIELDS);
-    space(data)
+    requested(data)
 }
 
 pub fn changed_space(before: &Space<Value>, input: &Value) -> Space<Value> {
     let mut data = space_data(before);
     pick(&mut data, input, SPACE_FIELDS);
-    space(data)
+    requested(data)
 }
 
 pub fn source(raw: Value) -> Source<Value> {

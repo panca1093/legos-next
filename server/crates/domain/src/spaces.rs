@@ -74,7 +74,7 @@ pub struct Agent<R> {
     /// The managers this one reported to before they were archived, the first one first.
     pub archived_managers: Vec<String>,
     /// The engine whose direct chats this agent backs.
-    pub implicit_engine: Option<String>,
+    pub implicit_engine: Given<String>,
     pub archived: bool,
     /// The skills as stored, only to see whether they changed.
     pub skills: String,

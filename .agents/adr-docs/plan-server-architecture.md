@@ -232,7 +232,7 @@ What a client can see:
 - `/spaces/{id}/tree` stays in `legacy`, because half of its answer is the summaries of chats. It moves with `chat`, as does `/engines/{id}/test`. The owner was asked and has not answered.
 - `TicketQuery` and `close` of the socket moved from `legacy/src/hub.rs` to `api/src/http.rs`.
 - The level names of chat access stand in `api/src/spaces.rs` and in `legacy/src/access.rs`; `chat` takes over its own.
-- Tests on the old code: 31, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`, pass unchanged except one added import. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
+- Tests of behaviour: 33, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`; the 31 written on the old code pass unchanged except one added import, and two more came from the independent review. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
 
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
 

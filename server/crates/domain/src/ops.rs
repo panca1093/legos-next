@@ -282,7 +282,7 @@ pub fn percentile(values: impl Iterator<Item = i64>, pct: usize) -> Option<i64> 
 /// The share of ended issues that were done. `None` when none ended.
 pub fn success(done: usize, blocked: usize) -> Option<f64> {
     let ended = done + blocked;
-    (ended > 0).then(|| done as f64 / ended as f64)
+    (ended > 0).then_some(done as f64 / ended as f64)
 }
 
 pub fn health(runs: usize, errors: usize) -> &'static str {

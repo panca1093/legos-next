@@ -1173,3 +1173,32 @@ async fn clients_hear_of_every_change_at_once() {
         assert!(changed.has_changed().unwrap(), "{method} {path}");
     }
 }
+
+#[tokio::test]
+async fn a_lead_that_is_no_text_is_stored_as_none() {
+    let env = server().await;
+    let made = post(&env, "/spaces", json!({"name":"S","lead_agent_id":5})).await;
+    let id = store::field(&made, "id");
+    assert_eq!(made["lead_agent_id"], Value::Null);
+    assert_eq!(stored(&env, "space", id).await, made);
+    let path = format!("/spaces/{id}");
+    let after = patched(&env, &path, json!({"lead_agent_id":{"a":1}})).await;
+    assert_eq!(after["lead_agent_id"], Value::Null);
+    assert_eq!(stored(&env, "space", id).await, after);
+}
+
+#[tokio::test]
+async fn an_agent_on_another_engine_is_marked_as_backing_none() {
+    let env = server().await;
+    let id = agent(&env, "Mover", json!({})).await;
+    assert!(
+        stored(&env, "agent", &id)
+            .await
+            .get("implicit_engine")
+            .is_none()
+    );
+    let path = format!("/agents/{id}");
+    patched(&env, &path, json!({"engine_id":"eng_other"})).await;
+    let record = stored(&env, "agent", &id).await;
+    assert_eq!(record.get("implicit_engine"), Some(&Value::Null));
+}

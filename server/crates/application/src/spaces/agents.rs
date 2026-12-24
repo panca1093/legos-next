@@ -203,7 +203,7 @@ async fn check_removal<A: Adapters>(
     if spaces.node.status(&agent.id) != "idle" {
         return Err(conflict("Agent is busy"));
     }
-    if agent.implicit_engine.is_some() {
+    if !matches!(agent.implicit_engine, Given::Absent | Given::Null) {
         return Err(conflict(
             "An engine's built-in agent cannot be archived or deleted",
         ));
@@ -316,7 +316,7 @@ impl<A: Adapters> Spaces<A> {
                 return Err(conflict("Agent is busy").into());
             }
             // It no longer backs its old engine; that engine gets a fresh built-in agent when next needed.
-            after.implicit_engine = None;
+            after.implicit_engine = Given::Null;
         }
         validate(&mut tx, self.node.engines(), &mut after).await?;
         let mut changed = vec![];
