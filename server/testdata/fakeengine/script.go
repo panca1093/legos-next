@@ -19,6 +19,7 @@ import (
 // LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
 // Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
+//	{"crash":"…"} (writes it to stderr and exits in the middle of the turn)
 //	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} ("$last_draft_id" in args = the draft id the previous mcp call returned) {"stop":"end_turn"} {"usage":{"totalTokens":N}}
 type step struct {
 	Text       string                          `json:"text"`
@@ -35,6 +36,7 @@ type step struct {
 	Usage      map[string]any                  `json:"usage"`
 	Tool       map[string]any                  `json:"tool"`
 	Cost       float64                         `json:"cost"`
+	Crash      string                          `json:"crash"`
 }
 
 func logAuth(line string) {
@@ -292,6 +294,9 @@ func runScripted() {
 					if _, err := os.Stat(filepath.Join(cwd, s.Absent)); err == nil {
 						os.Exit(2)
 					}
+				case s.Crash != "":
+					fmt.Fprintln(os.Stderr, s.Crash)
+					os.Exit(3)
 				case s.Stop != "":
 					reason = s.Stop
 				case s.Usage != nil:

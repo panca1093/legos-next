@@ -5237,6 +5237,7 @@ mod agents;
 mod api_contract;
 mod askmode;
 mod connections;
+mod chat;
 mod cutover;
 mod engine_files;
 mod external_history;
@@ -5249,12 +5250,14 @@ mod network;
 mod onboarding;
 mod ops;
 mod pairing_request;
+mod permission;
 mod security;
 mod shared_base;
 mod skill_library;
 mod sources;
 mod spaces;
 mod terminal;
+mod turn;
 mod usage;
 
 #[tokio::test]
