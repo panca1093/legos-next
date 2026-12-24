@@ -56,7 +56,11 @@ Status: done 2026-12-24, except one release run by hand (part 4.4) · Spec for s
 | 11 journeys | Failed when run side by side | Vite allows one server per folder. Every journey now starts it with `--bypass-lock` |
 | `g11-ui` | Failed | It needs a list of fake models that had to be set by hand. `scripts/journeys.mjs` sets it |
 | `g4-ui` | Passed on the Mac, failed on Ubuntu | The page tests the engine again when its live connection opens; the test faked only one failure. It also read a log once instead of waiting |
-| `access-ui`, `chat-render-ui`, `f2-ui`, `g12-ui`, `install.sh` | Passed on the Mac, failed on Ubuntu | A label read too early, the Mac key in shortcuts, a config folder that GitHub sets, and a style hint of `shellcheck` |
+| `access-ui`, `chat-render-ui`, `g12-ui`, `install.sh` | Passed on the Mac, failed on Ubuntu | A label read too early, the Mac key in shortcuts, a config folder that GitHub sets, and a style hint of `shellcheck` |
+| `f2-ui` | Passed on the Mac, failed on Ubuntu | GitHub's machine has no `zsh` |
+| `f7-ui` | Failed in 1 of 2 runs on Ubuntu | The same race as in the server test `f7_review_request_and_change_request_flow`, repaired the same way |
+
+The last part of `g4-ui`, sign-in with an API key on the desktop, needs the Keychain and is skipped on Linux.
 
 They run as one job in CI, three at a time, instead of several jobs: one build is enough. The four web unit test files run in the web check.
 
