@@ -1083,8 +1083,8 @@ async fn a_goal_is_accepted_only_when_all_is_done_and_passed() {
             &env,
             &team,
             goal.clone(),
-            &[issue.clone()],
-            &[check.clone()],
+            std::slice::from_ref(&issue),
+            std::slice::from_ref(&check),
         )
         .await;
         let answer = send(&env, Method::POST, &format!("/goals/{id}/accept"), None).await;
@@ -1509,7 +1509,7 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
     let log = logs.path().join("prompts");
     unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &log) };
     let _script = set_fake_script(
-        json!({"Kai":[[report("blocked", json!({"reason":"Which one?"}))],[report("done", json!({"summary":"Read"}))]]}),
+        json!({"Kai":[[report("blocked", json!({"reason":"Which one?"}))],[report("blocked", json!({"reason":"Which shade?"}))],[report("done", json!({"summary":"Read"}))]]}),
     );
     let plan = json!({"title":"In order","issues":[read_issue("second", "Kai", json!(["first"])), read_issue("first", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
@@ -1566,6 +1566,9 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         (&again["status"], &again["brief"]),
         (&json!("todo"), &json!("Read first\n\nAnswer: Blue"))
     );
+    assert_eq!(at_rest(&env, &id).await["reason"], "Which shade?");
+    env.call(Method::POST, &format!("{path}/retry"), None, 202)
+        .await;
     // `second` starts its own engine, which is blocked at its first turn too.
     let goal = at_rest(&env, &id).await;
     assert_eq!(column(&goal, "issues", "status"), ["blocked", "done"]);
@@ -1576,7 +1579,7 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         .iter()
         .map(|run| run["wake"]["reason"].clone())
         .collect();
-    assert_eq!(wakes, ["assigned", "answered"]);
+    assert_eq!(wakes, ["assigned", "answered", "answered"]);
 
     let prompts: Vec<String> = fs::read_to_string(&log)
         .unwrap()
@@ -1598,8 +1601,8 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
     );
     assert!(prompts[1].contains("- reason: answered\n"));
     assert!(prompts[1].contains("New comments:\n- user: The blue one\n- user: Not the red one\n"));
-    assert_eq!(prompts.len(), 3);
-    assert!(!prompts[2].contains("New comments"));
+    assert_eq!(prompts.len(), 4);
+    assert!(prompts[2].starts_with("Issue: first") && !prompts[2].contains("New comments"));
 
     // Who depends on a cancelled issue cannot go on.
     let second = store::field(of(&goal, "issues", "key", "second"), "id").to_owned();

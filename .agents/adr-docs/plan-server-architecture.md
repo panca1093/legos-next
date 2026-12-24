@@ -18,7 +18,8 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 4: `engines`
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
-- [ ] Phase 4, areas 7 and 8
+- [ ] Phase 4, area 7: `chat`
+- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and tests on the old code are done (steps 1 and 2). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests. Nothing is moved yet
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -465,6 +466,120 @@ Built on 2026-12-24. Moved into the layers: finding what the harnesses hold, com
 **No behaviour change.** Five tests on the old code, through the routes, were written first.
 
 **Not proven.** The harness configs of a real user were never read or written by a test or a check; every test used a home folder of its own. The use cases have no tests with stores in memory.
+
+### Phase 4: work, outline
+
+Written on 2026-12-24, before the move. About 6,600 lines without tests, in 10 files. Way: direct, because it is the last area of an approved refactor and today's behaviour is locked by tests. Built with `ponytail`, and each diff gets a `ponytail-review` before its pull request.
+
+**What belongs to the area**
+
+| | |
+|---|---|
+| Routes, 43 | 20 of goals, issues, checks and notes; 6 of drafts; 5 of handoffs; 5 of routines; 4 of packets; 3 of home. `/issues/{id}/runs` answers runs of `chat` |
+| Tools | `goal_propose`, `issue_report`, `handoff`, `draft_propose`, `a2a_send`, `issue_create`. The endpoint `/mcp` moved with `connections` |
+| Records | `goal`, `issue`, `check`, `comment`, `handoff`, `draft`, `routine`, `home`, and the table `packets`. It also writes `worktree` (of a goal), `session` (of a routine) and `budget_wait` |
+| In the background | One driver per running goal, the clock of the routines, the repair after a restart |
+
+**Moves as it is:** little, because goals are mostly rules. None of these is a whole file, so they are cut out, not moved with `git mv`.
+
+| From | To `infrastructure/src/work/` |
+|---|---|
+| `goal/drive.rs`: make the worktree, commit, run a command or `curl`; `goal/deliver.rs`: push, `gh pr view`, `gh pr create` | `git.rs` |
+| `a2a.rs`: the SQL of `packets` | `packets.rs` |
+| `routines.rs`: the clock | `clock.rs` |
+
+Pushing goes on through `infrastructure::exec`, so the list of files that may hand on tokens does not grow.
+
+**Is rewritten**
+
+| Crate | What |
+|---|---|
+| `domain/src/work/` | `goal.rs`: states of goal and issue, limits, tokens, "may it be edited, accepted, delivered", the next step of a goal from its issues and checks. `plan.rs`: checking a plan. `packet.rs`: who may send what to whom. `cron.rs` moves unchanged. `handoff.rs`: who may take work. `draft.rs`: payloads and states |
+| `application/src/work/` | `create.rs`, `goals.rs`, `drive.rs`, `prompt.rs` (what an issue is told), `deliver.rs`, `packets.rs`, `escalate.rs`, `handoffs.rs`, `drafts.rs`, `routines.rs`, `home.rs`, `ports.rs`, `tests.rs` with stores in memory, as in `engines` |
+| `infrastructure/src/work/` | `sqlite.rs`, `record.rs`, and the files above |
+| `api/src/work/` | Routes and tools |
+
+**One type or three.** Goal, issue, check, packet, handoff and draft have rules and states: model and record. A comment and a routine are plain. Answers and events stay **the stored record**, as in `spaces`: they hold fields that the contract does not list (`created_at` of a goal, `used_tokens`, `wake_reason` and `packet_id` of an issue, `completed_by` of a packet), and a typed answer would drop them. A model keeps its record beside it, and only the fields that a use case changed are written.
+
+**One way to create work**
+
+`create.rs` holds the only code that makes a goal, an issue or a check. Today the record of a goal is written out in two places (`create_goal`, `routines.rs`) and that of an issue in three (`save_plan`, `add_issue_in`, `routines.rs`).
+
+```rust
+/// Where a goal comes from. It decides what is told, and whether it starts at once.
+enum From { Chat(ChatRef), Draft { id, step }, Routine { id, session } }
+async fn goal(tx, from: From, plan: &Plan) -> Result<Goal>
+async fn issue(tx, goal: &Goal, new: NewIssue) -> Result<Issue>
+```
+
+- Proposal and draft call `goal` and may call `begin`. A routine calls `goal` with a plan of one `read` issue. Delegation, review, change, escalation, follow-up and repair call `issue`.
+- **A handoff makes no goal** since [agent handoff](spec-agent-handoff.md): it opens a session. It shares only the check of who may take work, and it asks `chat` for the session and the first message. So of the four in the plan, three share `create.rs`.
+- What differs today stays different, and each has a test: a routine starts without `goal.proposed`, `issue.created` or a message, has no limits (`{}`) and no `fix_rounds`; issues of a plan are told only inside `goal.proposed`; every later issue sends `issue.created`; a draft makes a goal without a chat.
+- Three rules about "may this agent work in this space" also stay apart. A routine asks the agent's own list first, a packet and a plan ask the list of the space.
+
+**Interfaces** (`application/src/work/ports.rs`), async and with errors left out
+
+```rust
+trait Records   { goal(id); goals(space); add_goal(..); save_goal(..); issue(id); issues(goal); ..; checks(goal); comments(issue); drafts(chat); routine(id); fire(routine, at) -> bool; home() }
+trait Packets   { packet(id); find(&Filter); open_chain(goal, chain); to_agent(goal, agent); add(..); save(..) }
+trait Workspace { prepare(repo, branch, base) -> Tree; commit(tree, message) -> Sha; run(tree, command, seconds) -> (bool, String); fetch(url, method) -> String }
+trait Forge     { origin(repo) -> String; push(repo, remote, sha, branch); pull_request(..) -> (i64, String) }
+trait Drivers   { claim(goal) -> bool; again(goal) -> bool; spawn(goal) }
+trait Chats     // asked of chat, in the table below
+```
+
+`Workspace`, `Forge` and `Chats` are what makes the driver testable without git and engines. Memory (`settle`, `insert`), budgets (`wait`, `stop_waiting`, `reconcile`), spaces (`get`, `create_in`, `link`, `save`, `create_in` of agents, `cleanup_delivered`) and engines are to the left and are called directly.
+
+**What it answers.** `work` is the last area, so `legacy` answers nothing for it at the end. It takes over the questions that `legacy` answers for others: `goal_status` (memory); `issues`, `goals_done`, `can_start`, `start_goal` (ops); `candidate`, `goal_runs_on`, `is_home_agent`, `owns_routines` (spaces); `goal_chat` and `Work` (chat); the tools of a session (connections).
+
+**What it needs from chat**
+
+| Need | Where today | In the new crates |
+|---|---|---|
+| Find or make a chat, access level, a new session with its worktree, fork | `chat::ensure`, `access::level`, `session::{insert_session, prepare_worktree}` | There since chat 1 (PR 93). `ensure` is still answered by `legacy` |
+| Write a message into a chat: a text, cards, or both, by system, agent or user | `chat::write_message`, 12 calls | Chat 2. PR 93 has only `card`, one card without text |
+| Who answers in a chat | `chat::pick_targets` | Chat 2 |
+| Reserve a turn inside the open transaction, and give it back when that fails | `Turns::admit`, 3 calls | Chat 2 |
+| Stop a turn, ask whether one runs | `Turns::{stop, busy, memory}` | Chat 2 |
+| Run a turn of an issue and **wait for its end**: state, error, tokens | `turn::run` | Chat 3 |
+| Start a turn and not wait | `turn::launch` | Chat 3 |
+| Questions and permissions that are open for an agent | records `question`, `permission` | Chat 1, questions stay in `legacy/src/mcp.rs` until chat takes them |
+
+The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `wake`). Chat 3 should take that as a type of its own, not as JSON. **To agree with the chat session before chat 3 is built:** `wake` passes through unread and ends in the record of the run.
+
+**Four pull requests,** in this order
+
+| # | What | Lines today | When |
+|---|---|---:|---|
+| 1, rules | `domain/src/work/` whole, with its tests. `legacy` calls it in place of its own functions: state tables, checking a plan, limits, tokens, retry, cron, payloads of drafts. No route moves | 1,000 | **Now.** Needs nothing of chat, touches no file of chat |
+| 2, records | The stores of goals, issues, checks, comments, packets and routines, the reading routes, comments, routines with their clock, and `create.rs`. Git and `gh` move | 1,900 | **Now,** chat 1 is merged. Messages, a start of the driver and stopping a turn go through `Chats` and `Drivers`, answered by `legacy` |
+| 3, around the driver | Propose, start, cancel, limits, reopen, notes, deliver, packets and escalation, drafts, home, handoffs, the tools | 2,900 | After chat 2 |
+| 4, the driver | `drive.rs`, the prompt of an issue, the repair after a restart, the questions of other areas. Then `legacy/src/{goal,a2a,draft,routines,home}` are gone | 900 | After chat 3 |
+
+If chat is finished before 2 starts, 3 and 4 become one.
+
+**The riskiest rules**
+
+1. **Two locks and one reservation.** `run_issue` reserves the turn, moves the issue to `in_progress` and takes it off the budget queue in one transaction, and only then runs. In another order an issue runs twice or never.
+2. **The driver's note "look again".** `spawn` on a goal that is being driven only leaves a note, and the entry is removed under the same lock that reads the note. A gap here is a goal that stands still for ever, and no test sees it for certain.
+3. **An answer that comes while the asking issue still runs** is kept in `pending_answer`. It starts the issue again before its report is read.
+4. **Delivery is claimed before the push** and always ends: `pending` closes the goal for every other change, and any error after it is written as `failed`. The push runs apart from the request, so a client that hangs up does not stop it.
+5. **Saving must be able to take something away.** `put` lays a record over the stored one, also inside objects. `delivery` goes from `failed` with an `error` to `pending` without one, and `candidate` and `used` are objects too. A goal, issue, check, packet and draft are therefore written whole, with unknown fields kept in the record.
+6. **A check counts only for the commit it saw.**
+
+**Tests written first,** on the old code: 26, in `tests/goals.rs` (17) and `tests/work.rs` (9). Before, no Rust test ran a check, a repair, a review by a check, a delivery, a reopened goal, a note or a restart. They use real git with a repository of their own, a `gh` that writes down its arguments, and the fake engine. Then 59 rules were broken on purpose, one at a time: 57 were noticed, and the other two have a case now.
+
+Not locked: two drivers for one goal at the same moment, a client that hangs up during a delivery, and the two seconds before a second try.
+
+**Found on the way, not repaired here**
+
+- The text of a pull request ends with "Checks at `sha`:" and no list. The goal is handed over without its checks (`deliver.rs`, `claim`). The test holds it as it is.
+- An issue whose packet has no budget left stops its goal with the text "A todo issue cannot become blocked" in place of "Packet token budget reached". The table of states does not allow the step. The test holds it as it is.
+- A question to the user stays `awaiting` when its goal is accepted without a candidate. Only the other ways to end a goal close it. Tried.
+- Resolving a review note moves its issue to the front of the goal, because the stored record loses its place `n`. The record is also read before the lock, so a change in between is lost. The first part was tried.
+- The two repairs are counted for the life of a goal. After *Reopen* the first failed check stops it at once.
+- `/issues/{id}/cancel` and `/retry` answer the internal field `n`; the other routes leave it out.
+- A routine is made, changed and fired without an event, so another open window does not see it. Its title is measured in bytes, so 128 letters with accents are too many.
 
 ### Clean-up after four areas
 

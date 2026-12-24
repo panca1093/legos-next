@@ -729,6 +729,24 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
     );
     let_go(&env, &goal);
 
+    // A goal that ends takes its open questions with it.
+    let running = json!({"status":"running","phase":"working"});
+    let other = seeded(&env, &team, running, &[], &[]).await;
+    let lead = scope_for(&env, Kind::Session, &team.session, &team.rhea).await;
+    let ask = json!({"type":"ESCALATE_APPROVAL","goal_id":other,"summary":"Go on?"});
+    let open = a2a(&env, &lead, "a2a_send", ask).await.unwrap();
+    env.call(Method::POST, &format!("/goals/{other}/cancel"), None, 202)
+        .await;
+    let open = get(
+        &env,
+        &format!("/packets/{}", store::field(&open, "packet_id")),
+    )
+    .await;
+    assert_eq!(
+        (&open["status"], &open["answer"], &open["completed_by"]),
+        (&json!("completed"), &json!("Goal closed"), &json!("daemon"))
+    );
+
     // Somebody who has no part in the goal cannot ask.
     let lead = scope_for(&env, Kind::Session, &team.session, &team.iris).await;
     let ask = json!({"type":"ESCALATE_APPROVAL","goal_id":goal,"summary":"Hm?"});
