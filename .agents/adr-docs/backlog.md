@@ -24,7 +24,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
 | Wake coalescing and the full wake block ([spec](spec-agent-turns.md)) | no |
-| In the contract but not in the server: `GET /goals/{id}/cost`, `GET /goals/{id}/timeline`, `GET /worktrees/{id}`, `GET` and `POST /sources/{id}/worktrees`. Belongs to step 6 of the [CI plan](plan-ci-and-cleanup.md) | yes |
 | MCP tools `agent_goal_propose` and `issue_comment` do not exist | yes |
 | Test scenarios only the old Go server had: review and check re-run, agent-chat goal propose, delegation, retention prune, fsmonitor guard | no |
 | Goals that act through integrations (API call, review comment, Slack reply), with rules for permission and proof | no |

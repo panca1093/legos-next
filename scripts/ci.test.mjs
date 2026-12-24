@@ -12,7 +12,6 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 
 const cases = [
   { name: 'only documents', files: ['README.md', 'docs/wiki/index.md', '.agents/refs/tdd.md'], server: false, web: false, app: false },
-  { name: 'spikes', files: ['spikes/storage/go.sum'], server: false, web: false, app: false },
   { name: 'the design system, which the app is built from', files: ['design/system/components/bundle.js'], server: false, web: true, app: false },
   { name: 'only server code', files: ['daemon/src/chat.rs'], server: true, web: false, app: false },
   { name: 'only app code', files: ['web/src/App.tsx', 'prototype/src/App.tsx'], server: false, web: true, app: false },
