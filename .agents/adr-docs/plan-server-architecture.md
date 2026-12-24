@@ -143,4 +143,4 @@ Measured on one Mac that was also doing other work, so treat the times as rough.
 | 2.6 | `scripts/check-layers.mjs`, run by `scripts/check.sh server`: areas in the new crates, and no `Command::new` outside `process.rs`. Its test shows both fail |
 
 - One difference a caller could see: a request without a valid token is now refused before its handler reads anything, so it gets 401 where it may have got an error about the request.
-
+- Checks: `scripts/check.sh server` pass (333 + 1 + 2 + 2 + 3 tests, `login_required.rs` unchanged). All 33 browser journeys pass, one at a time. `verify-legos` launch, doctor and cleanup pass. The app was not built again.
