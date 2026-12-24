@@ -105,6 +105,7 @@ try {
   await card.getByRole('button', { name: 'Start goal' }).waitFor();
   assert.equal(await card.getByText('Proposed goal').count(), 1);
   assert.equal(await card.getByText('test -f hello.txt').count(), 1);
+  assert.equal(await page.locator('.lx-card-head').first().evaluate((el) => getComputedStyle(el).borderBottomWidth), '1px', 'a line sits under the goal title');
   await shot('session-proposal');
   step('the lead proposes a goal in the session as a card with its checks and issues');
 

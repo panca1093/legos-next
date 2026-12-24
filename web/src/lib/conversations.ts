@@ -30,7 +30,7 @@ export type CodeTab = {
   origin?: string;
   spaceId?: string;
   worktree: Worktree;
-} & ({ kind: 'file'; path: string } | { kind: 'diff'; goalId: string });
+} & ({ kind: 'file'; path: string; line?: number } | { kind: 'diff'; goalId: string });
 
 export type Tab =
   | ConversationTab

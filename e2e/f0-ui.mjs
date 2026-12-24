@@ -109,6 +109,7 @@ try {
   await page.getByText(/Allow Codex to .*\?/).first().waitFor();
   assert.equal(await page.getByText('Welcome to', { exact: false }).count() > 0, true, 'text streamed before the approval card');
   await page.screenshot({ path: join(shots, 'f0-ui-permission.png') });
+  assert.equal(await page.locator('.permission-head').first().evaluate((el) => getComputedStyle(el).borderBottomWidth), '1px', 'a line sits under the approval title');
   await page.getByRole('button', { name: 'Allow once' }).first().click();
   await page.getByText('the F0 test space.').waitFor();
   assert.equal(await page.locator('.permission-card').count(), 0, 'the answered approval leaves no card or "Legos" message');

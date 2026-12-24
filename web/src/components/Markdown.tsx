@@ -1,8 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { parseFileLink, type FileLink } from '../lib/fileLinks';
 import { highlightedCode } from './CodeEditor';
 
-const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
+/** Gives the action that opens a file, or nothing when it is outside the open workspace. */
+export const FileOpener = createContext<(file: FileLink) => (() => void) | undefined>(() => undefined);
+
+function MdFile({ file, raw, children }: { file: FileLink; raw?: string; children: ReactNode }) {
+  const open = useContext(FileOpener)(file);
+  if (!open) return raw ?? <span title={file.path}>{children}</span>;
+  // A <button> is laid out as a block inside text, so a long name would break the sentence.
+  return <a role="button" tabIndex={0} className="md-file" title={file.path} onClick={open}
+    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}>{children}</a>;
+}
+
+const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:|file:\/\/\/|\/(?!\/))(?:[^()\s]|\([^()\s]*\))+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
 
 const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map((part, index, parts) => {
   if (index % 2 === 0) return part;
@@ -19,7 +31,18 @@ const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map(
   if (part.startsWith('~~')) return <del key={key}>{inline(part.slice(2, -2), deeper)}</del>;
   if (part.startsWith('[')) {
     const split = part.lastIndexOf('](');
-    return <a key={key} href={part.slice(split + 2, -1)} target="_blank" rel="noreferrer">{inline(part.slice(1, split), deeper)}</a>;
+    const href = part.slice(split + 2, -1);
+    const label = part.slice(1, split);
+    if (/^(?:file:|\/)/.test(href)) {
+      const file = parseFileLink(href);
+      if (!file) return part;
+      const name = parseFileLink(label)?.path === file.path ? file.path.split('/').at(-1) + file.range : undefined;
+      // Outside the workspace a bare /path may be a route or code, so it stays as written.
+      return <MdFile key={key} file={file} raw={href.startsWith('/') && !file.range ? part : undefined}>
+        {name ?? <>{inline(label, deeper)}{/(?::|#L)\d/.test(label) ? '' : file.range}</>}
+      </MdFile>;
+    }
+    return <a key={key} href={href} target="_blank" rel="noreferrer">{inline(label, deeper)}</a>;
   }
   return <em key={key}>{inline(part.slice(1, -1), deeper)}</em>;
 });

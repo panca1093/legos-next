@@ -9,10 +9,11 @@ const FILE_MODES = [{ value: 'source', label: 'Source' }, { value: 'diff', label
 const DIFF_ROWS_PER_PAGE = 600;
 const NO_NOTES: readonly ReviewNote[] = [];
 
-export function CodeViewer({ api, worktree, path, refresh, diff, notes = NO_NOTES, onBack }: {
+export function CodeViewer({ api, worktree, path, at, refresh, diff, notes = NO_NOTES, onBack }: {
   api: Client;
   worktree: Worktree;
   path: string;
+  at?: number;
   refresh: number;
   diff?: WorktreeDiff;
   notes?: readonly ReviewNote[];
@@ -41,7 +42,7 @@ export function CodeViewer({ api, worktree, path, refresh, diff, notes = NO_NOTE
       </div>
     </div>
     {showingDiff ? <FileDiff file={change} />
-      : content !== undefined ? <CodeEditor content={content} language={source.data?.language} added={added} notes={notes} onLine={setLine} onBack={onBack} />
+      : content !== undefined ? <CodeEditor content={content} language={source.data?.language} added={added} notes={notes} at={at} onLine={setLine} onBack={onBack} />
       : <p className="code-preview-state code-view-message" role={source?.error ? 'alert' : 'status'}>{source?.error || 'Loading file…'}</p>}
     <div className="code-footer">
       {content !== undefined ? <div className="code-metadata">Ln {line} · {Math.max(1, content.split('\n').length - Number(content.endsWith('\n')))} lines · {languageName(source.data?.language || '')} · UTF-8</div> : <span />}
