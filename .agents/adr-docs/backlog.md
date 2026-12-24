@@ -71,6 +71,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | IPv6 addresses are refused; `studio doctor` checks the port on 127.0.0.1 only | no |
 | Phone: the account menu is hidden, and checkboxes in Settings are smaller than 44 px | no |
 | Push notifications | yes |
+| The floating update card can cover the update button of the Settings row at the default window size. There since v0.3.0 | yes |
 
 ## Engines and Home
 
