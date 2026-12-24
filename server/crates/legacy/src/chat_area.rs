@@ -1,13 +1,16 @@
 //! The chat use cases live in the new crates; this wires them to old code.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use application::chat::Chats;
 use application::chat::ports::{Adapters, Node};
-use domain::chat::{ChatInfo, ChatKind};
+use domain::chat::{ChatInfo, ChatKind, Repo};
 use domain::{Error, Kind, Result};
 use infrastructure::chat::external::LocalTranscripts;
+use infrastructure::chat::worktrees::{self, Worktrees};
 use infrastructure::chat::{self as stored, Host};
 use infrastructure::db::{Session, SqliteDatabase};
 use laravel::db::sqlx::SqliteConnection;
@@ -19,7 +22,7 @@ use tokio::time::Instant;
 use crate::{
     Daemon,
     chat::{self, Chat},
-    http,
+    http::{self, workspace},
     hub::{ActivityLog, Running},
     store::{self, field},
 };
@@ -29,6 +32,7 @@ pub struct Legacy;
 impl Adapters for Legacy {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
+    type Git = Worktrees<SpaceGit>;
     type Transcripts = LocalTranscripts;
 }
 
@@ -38,6 +42,10 @@ pub fn cases(daemon: Arc<Daemon>) -> Chats<Legacy> {
             activity: ActivityLog,
         },
         transcripts: LocalTranscripts {
+            data: daemon.config.data.clone(),
+        },
+        git: Worktrees {
+            forge: SpaceGit,
             data: daemon.config.data.clone(),
         },
         node: Running(daemon),
@@ -53,7 +61,43 @@ pub fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, Activ
     Session::within(db, ActivityLog)
 }
 
+/// Git of `spaces`, as chat asks for it.
+pub struct SpaceGit;
+
+impl worktrees::Git for SpaceGit {
+    async fn git(&self, repo: &Path, args: &[&str]) -> Result<String> {
+        workspace::git(repo, args)
+            .await
+            .map_err(|error| Error::new(Kind::Validation, error.2))
+    }
+    fn live_branches(&self, porcelain: &str) -> HashSet<String> {
+        workspace::parse_live_worktree_branches(porcelain)
+    }
+    fn prunable(&self, porcelain: &str, branch: &str) -> Vec<PathBuf> {
+        workspace::prunable_worktree_paths(porcelain, branch)
+    }
+    async fn remove_stale(&self, repo: &Path, worktree: &Path) {
+        workspace::remove_stale_studio_worktree_entry(repo, worktree).await
+    }
+}
+
+pub fn repo(source: &Value) -> Repo {
+    Repo {
+        id: field(source, "id").into(),
+        path: field(source, "path").into(),
+        base_branch: field(source, "base_branch").into(),
+    }
+}
+
 impl Node for Running {
+    type Held<'a> = tokio::sync::MutexGuard<'a, ()>;
+    async fn hold_paths(&self) -> Self::Held<'_> {
+        self.0.terminal_paths.lock().await
+    }
+    fn turn_busy(&self, chat: &str) -> bool {
+        self.0.turns.busy(chat)
+    }
+
     type Watch = (watch::Receiver<()>, Instant);
 
     fn engine_reads_only(&self, engine_id: &str) -> Result<bool> {
@@ -174,6 +218,56 @@ impl Host for ActivityLog {
             .next()
             .ok_or_else(Error::not_found)?;
         Ok(field(&agent, "engine_id").into())
+    }
+
+    async fn space_lead(&self, db: &mut SqliteConnection, space: &str) -> Result<String> {
+        let (space, _) = workspace::get_space(db, space).await.map_err(failed)?;
+        Ok(field(&space, "lead_agent_id").into())
+    }
+
+    async fn ensure_can_lead(&self, db: &mut SqliteConnection, agent: &str) -> Result<()> {
+        workspace::ensure_can_lead(db, agent).await.map_err(failed)
+    }
+
+    async fn join_space(
+        &self,
+        db: &mut SqliteConnection,
+        space: &str,
+        agent: &str,
+    ) -> Result<Vec<String>> {
+        let (mut space, _) = workspace::get_space(db, space).await.map_err(failed)?;
+        workspace::join_space(db, &mut space, agent)
+            .await
+            .map_err(failed)?;
+        Ok(space["agent_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(Into::into))
+            .collect())
+    }
+
+    async fn repository(
+        &self,
+        db: &mut SqliteConnection,
+        space: &str,
+        source: &str,
+    ) -> Result<Repo> {
+        let source = http::session::repository(db, space, source)
+            .await
+            .map_err(failed)?;
+        Ok(repo(&source))
+    }
+
+    async fn worktree_live(&self, db: &mut SqliteConnection, id: &str) -> bool {
+        store::get(db, "worktree", id)
+            .await
+            .is_ok_and(|(tree, _)| workspace::worktree_live(&tree))
+    }
+
+    async fn worktree_usable(&self, db: &mut SqliteConnection, id: &str) -> Result<bool> {
+        let (tree, _) = store::get(db, "worktree", id).await.map_err(failed)?;
+        Ok(tree["state"] == "active" && workspace::worktree_live(&tree))
     }
 
     async fn card(

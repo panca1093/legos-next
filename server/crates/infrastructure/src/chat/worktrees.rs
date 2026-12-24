@@ -4,10 +4,9 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
+use domain::chat::{PreparedWorktree, Repo, Worktree, WorktreeAsk};
 use domain::{Error, Kind, Result};
-use serde_json::{Value, json};
 
-use super::{field, required};
 use crate::db::{internal, new_id};
 
 /// Git of the repositories, which `spaces` runs.
@@ -19,37 +18,65 @@ pub trait Git: Send + Sync {
     fn remove_stale(&self, repo: &Path, worktree: &Path) -> impl Future<Output = ()> + Send;
 }
 
-fn conflict(detail: impl Into<String>) -> Error {
-    Error::new(Kind::InvalidTransition, detail)
+/// The worktrees of new sessions.
+pub struct Worktrees<G> {
+    pub forge: G,
+    /// Studio's folder, where the worktrees it makes are put.
+    pub data: PathBuf,
 }
 
-pub enum PreparedWorktree {
-    Reuse(String),
-    Checkout(Value),
-    Branch(Value),
-    Existing(Value),
+impl<G: Git> application::chat::ports::Git for Worktrees<G> {
+    async fn prepare(
+        &self,
+        repo: &Repo,
+        ask: &WorktreeAsk,
+        session: &str,
+        mode: &str,
+    ) -> Result<PreparedWorktree> {
+        prepare_worktree(&self.forge, &self.data, repo, ask, session, mode).await
+    }
+
+    async fn discard(&self, repo: &Repo, prepared: &PreparedWorktree) {
+        discard_worktree(&self.forge, Some(repo), Some(prepared)).await
+    }
+}
+
+fn required_text<'a>(value: Option<&'a str>, key: &str, max: usize) -> Result<&'a str> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.chars().count() <= max)
+        .ok_or_else(|| {
+            Error::new(
+                Kind::Validation,
+                format!("{key} must contain 1–{max} characters"),
+            )
+        })
+}
+
+fn conflict(detail: impl Into<String>) -> Error {
+    Error::new(Kind::InvalidTransition, detail)
 }
 
 pub async fn prepare_worktree(
     forge: &impl Git,
     data: &Path,
-    source: &Value,
-    input: &Value,
+    source: &Repo,
+    input: &WorktreeAsk,
     session: &str,
     mode: &str,
 ) -> Result<PreparedWorktree> {
     if mode == "reuse" {
         return Ok(PreparedWorktree::Reuse(
-            required(input, "worktree_id", 64)?.to_owned(),
+            required_text(input.worktree_id.as_deref(), "worktree_id", 64)?.to_owned(),
         ));
     }
-    let repo = field(source, "path");
+    let repo = source.path.as_str();
     let repo_path = Path::new(repo);
     let id = new_id("wt");
     let external = mode == "checkout";
     let existing = mode == "existing";
     let branch = if external || existing {
-        let branch = required(input, "branch", 255)?.to_owned();
+        let branch = required_text(input.branch.as_deref(), "branch", 255)?.to_owned();
         if existing {
             forge
                 .git(repo_path, &["check-ref-format", "--branch", &branch])
@@ -101,9 +128,9 @@ pub async fn prepare_worktree(
         }
         branch
     } else {
-        let branch = input["branch"]
-            .as_str()
-            .map(str::to_owned)
+        let branch = input
+            .branch
+            .clone()
             .unwrap_or_else(|| format!("legos/{session}"));
         forge
             .git(repo_path, &["check-ref-format", "--branch", &branch])
@@ -119,9 +146,7 @@ pub async fn prepare_worktree(
         let base = if existing {
             branch.as_str()
         } else {
-            input["from_branch"]
-                .as_str()
-                .unwrap_or_else(|| field(source, "base_branch"))
+            input.from_branch.as_deref().unwrap_or(&source.base_branch)
         };
         let reference = if base.is_empty() {
             "HEAD".to_owned()
@@ -143,8 +168,19 @@ pub async fn prepare_worktree(
         tokio::fs::create_dir_all(&parent).await.map_err(internal)?;
         (sha, parent.join(&id).to_string_lossy().into_owned())
     };
-    let tree = json!({"id":id,"source_id":source["id"],"kind":"session","session_id":session,"branch":branch,
-        "path":path,"external":external,"created_branch":!external && !existing,"state":"active","base_sha":base,"changed_files":0});
+    let tree = Worktree {
+        id,
+        source_id: source.id.clone(),
+        kind: "session".into(),
+        session_id: session.into(),
+        branch: branch.clone(),
+        path: path.clone(),
+        external,
+        created_branch: !external && !existing,
+        state: "active".into(),
+        base_sha: base.clone(),
+        changed_files: 0,
+    };
     if external {
         return Ok(PreparedWorktree::Checkout(tree));
     }
@@ -169,30 +205,32 @@ pub async fn prepare_worktree(
 /// Undoes `prepare_worktree` when the session was not committed.
 pub async fn discard_worktree(
     forge: &impl Git,
-    source: Option<&Value>,
+    source: Option<&Repo>,
     prepared: Option<&PreparedWorktree>,
 ) {
     if let Some(source) = source
         && let Some(PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree)) = prepared
     {
         let created = matches!(prepared, Some(PreparedWorktree::Branch(_)));
-        remove_new_worktree(forge, Path::new(field(source, "path")), tree, created).await;
+        remove_new_worktree(forge, Path::new(&source.path), tree, created).await;
     }
 }
 
-pub async fn remove_new_worktree(forge: &impl Git, repo: &Path, tree: &Value, delete_branch: bool) {
+pub async fn remove_new_worktree(
+    forge: &impl Git,
+    repo: &Path,
+    tree: &Worktree,
+    delete_branch: bool,
+) {
     if forge
-        .git(repo, &["worktree", "remove", "--", field(tree, "path")])
+        .git(repo, &["worktree", "remove", "--", &tree.path])
         .await
         .is_ok()
         && delete_branch
     {
-        let reference = format!("refs/heads/{}", field(tree, "branch"));
+        let reference = format!("refs/heads/{}", tree.branch);
         let _ = forge
-            .git(
-                repo,
-                &["update-ref", "-d", &reference, field(tree, "base_sha")],
-            )
+            .git(repo, &["update-ref", "-d", &reference, &tree.base_sha])
             .await;
     }
 }

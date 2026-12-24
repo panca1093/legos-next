@@ -4,12 +4,16 @@ use std::future::Future;
 use std::ops::DerefMut;
 
 use application::chat::ports::{Neighbours, Records};
-use domain::chat::{ChatInfo, ChatKind, Event, Permission, Rule, RunFilter, StoredRule};
+use domain::chat::{
+    ChatInfo, ChatKind, Event, NewSession, Permission, PreparedWorktree, Repo, Rule, RunFilter,
+    SessionChanges, SessionRecord, StoredRule, Summary, fork_keeps,
+};
 use domain::ops::Level;
-use domain::{Error, Result};
+use domain::{Error, Kind, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
 
+use super::field;
 use super::record::{PermissionRecord, RuleRecord};
 use super::runs::run_view;
 use crate::db::{Session, all, internal, new_id, one, put, remove, time};
@@ -40,6 +44,38 @@ pub trait Host: Send + Sync {
         db: &mut SqliteConnection,
         chat: &ChatInfo,
     ) -> impl Future<Output = Result<String>> + Send;
+    fn space_lead(
+        &self,
+        db: &mut SqliteConnection,
+        space: &str,
+    ) -> impl Future<Output = Result<String>> + Send;
+    fn ensure_can_lead(
+        &self,
+        db: &mut SqliteConnection,
+        agent: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn join_space(
+        &self,
+        db: &mut SqliteConnection,
+        space: &str,
+        agent: &str,
+    ) -> impl Future<Output = Result<Vec<String>>> + Send;
+    fn repository(
+        &self,
+        db: &mut SqliteConnection,
+        space: &str,
+        source: &str,
+    ) -> impl Future<Output = Result<Repo>> + Send;
+    fn worktree_live(
+        &self,
+        db: &mut SqliteConnection,
+        id: &str,
+    ) -> impl Future<Output = bool> + Send;
+    fn worktree_usable(
+        &self,
+        db: &mut SqliteConnection,
+        id: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
     fn card(
         &self,
         db: &mut SqliteConnection,
@@ -47,6 +83,35 @@ pub trait Host: Send + Sync {
         card: &str,
         reference: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+}
+
+async fn insert(
+    db: &mut SqliteConnection,
+    kind: &str,
+    parent: &str,
+    id: &str,
+    data: &(impl serde::Serialize + Sync),
+) -> Result<()> {
+    sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, ?, ?, ?)")
+        .bind(id)
+        .bind(kind)
+        .bind(parent)
+        .bind(serde_json::to_string(data).map_err(internal)?)
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+fn session_record(data: String) -> Result<SessionRecord> {
+    let value: Value = parse(&data)?;
+    Ok(SessionRecord {
+        id: field(&value, "id").into(),
+        space_id: field(&value, "space_id").into(),
+        worktree_id: value["worktree_id"].as_str().map(Into::into),
+        title: field(&value, "title").into(),
+        data,
+    })
 }
 
 fn view(row: &str) -> Result<String> {
@@ -86,6 +151,219 @@ where
     async fn run(&mut self, id: &str) -> Result<String> {
         let (row, _) = one(self.conn(), "run", id).await?;
         view(&row)
+    }
+
+    async fn sessions(
+        &mut self,
+        space: &str,
+        cursor: Option<&str>,
+        worktree: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SessionRecord>> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT data FROM entities WHERE kind='session' AND parent=?1
+            AND (?2 IS NULL OR id>?2) AND (?3 IS NULL OR json_extract(data,'$.worktree_id')=?3) ORDER BY id LIMIT ?4")
+            .bind(space)
+            .bind(cursor)
+            .bind(worktree)
+            .bind(limit)
+            .fetch_all(self.conn())
+            .await
+            .map_err(internal)?;
+        rows.into_iter().map(session_record).collect()
+    }
+
+    async fn session(&mut self, id: &str) -> Result<SessionRecord> {
+        let (data, _) = one(self.conn(), "session", id).await?;
+        session_record(data)
+    }
+
+    async fn summary(&mut self, id: &str) -> Result<Summary> {
+        let (messages, snippet, last_message_at): (i64, Option<String>, Option<String>) = sqlx::query_as(
+            "WITH shown AS (SELECT seq,data FROM messages WHERE chat_id=? AND json_extract(data,'$.withdrawn') IS NOT 1)
+             SELECT count(*),(SELECT json_extract(data,'$.parts[0].text') FROM shown ORDER BY seq DESC LIMIT 1),
+             (SELECT json_extract(data,'$.created_at') FROM shown ORDER BY seq DESC LIMIT 1) FROM shown")
+            .bind(id)
+            .fetch_one(self.conn())
+            .await
+            .map_err(internal)?;
+        let needs = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind='permission' AND parent=? AND json_extract(data,'$.state')='pending'")
+            .bind(id)
+            .fetch_one(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(Summary {
+            messages,
+            snippet: snippet.map(|text| text.chars().take(240).collect()),
+            last_message_at,
+            needs,
+            ..Summary::default()
+        })
+    }
+
+    async fn add_session(&mut self, session: &NewSession) -> Result<String> {
+        let title = if session.title.is_empty() {
+            "New session"
+        } else {
+            &session.title
+        };
+        let mut data = json!({"id":session.id,"space_id":session.space_id,"mode":session.mode,
+            "lead_agent_id":session.lead_agent_id,"worktree_id":null,"participants":session.participants,
+            "goal_id":null,"updated_at":session.now,"title":title,"derived_title":session.title.is_empty(),
+            "in_history":false});
+        if let Some((worktree, source)) = &session.worktree {
+            data["worktree_id"] = json!(worktree);
+            data["source_id"] = json!(source);
+        }
+        if let Some(extra) = &session.extra {
+            let extra: Value = parse(extra)?;
+            for (key, value) in extra.as_object().into_iter().flatten() {
+                data[key] = value.clone();
+            }
+        }
+        insert(
+            self.conn(),
+            "session",
+            &session.space_id,
+            &session.id,
+            &data,
+        )
+        .await?;
+        Ok(data.to_string())
+    }
+
+    async fn change_session(&mut self, id: &str, changes: &SessionChanges) -> Result<String> {
+        let (data, _) = one(self.conn(), "session", id).await?;
+        let mut data: Value = parse(&data)?;
+        if let Some(lead) = &changes.lead_agent_id {
+            data["lead_agent_id"] = json!(lead);
+        }
+        if let Some(title) = &changes.title {
+            data["title"] = json!(title);
+            data["derived_title"] = json!(false);
+        }
+        if let Some(flag) = changes.in_history {
+            data["in_history"] = json!(flag);
+        }
+        if let Some(now) = &changes.updated_at {
+            data["updated_at"] = json!(now);
+        }
+        let data = data.to_string();
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(&data)
+            .bind(id)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(data)
+    }
+
+    async fn fork_session(
+        &mut self,
+        from: &str,
+        message: &str,
+        id: &str,
+        title: &str,
+        now: &str,
+    ) -> Result<String> {
+        let last: i64 = sqlx::query_scalar("SELECT seq FROM messages WHERE id=? AND chat_id=?")
+            .bind(message)
+            .bind(from)
+            .fetch_optional(self.conn())
+            .await
+            .map_err(internal)?
+            .ok_or_else(Error::not_found)?;
+        let (source, _) = one(self.conn(), "session", from).await?;
+        let source: Value = parse(&source)?;
+        let space = field(&source, "space_id");
+        let mut data = json!({"id":id,"space_id":space,"mode":source["mode"],"lead_agent_id":source["lead_agent_id"],
+            "worktree_id":source["worktree_id"],"participants":source["participants"],"goal_id":null,"updated_at":now,
+            "title":title,"derived_title":false,"in_history":false});
+        // Named one by one: a link to other work on the source, such as a handoff, must not follow the copy.
+        for key in ["source_id", "model", "effort", "access"] {
+            if !source[key].is_null() {
+                data[key] = source[key].clone();
+            }
+        }
+        insert(self.conn(), "session", space, id, &data).await?;
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT data FROM messages WHERE chat_id=? AND seq<=? ORDER BY seq")
+                .bind(from)
+                .bind(last)
+                .fetch_all(self.conn())
+                .await
+                .map_err(internal)?;
+        for row in rows {
+            let mut message: Value = parse(&row)?;
+            if !fork_keeps(message["withdrawn"] == true, field(&message, "state")) {
+                continue;
+            }
+            // A copied card would let the same proposal or permission be answered from two chats.
+            if let Some(parts) = message["parts"].as_array_mut() {
+                parts.retain(|part| part["type"] != "card");
+                if parts.is_empty() {
+                    continue;
+                }
+            }
+            let copy = new_id("msg");
+            message["id"] = json!(copy);
+            message["session_id"] = json!(id);
+            sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)")
+                .bind(copy)
+                .bind(id)
+                .bind(message.to_string())
+                .execute(self.conn())
+                .await
+                .map_err(internal)?;
+        }
+        Ok(data.to_string())
+    }
+
+    async fn keep_worktree(
+        &mut self,
+        source: &str,
+        worktree: &PreparedWorktree,
+    ) -> Result<(String, String)> {
+        let new = match worktree {
+            PreparedWorktree::Reuse(id) => {
+                let (tree, _) = one(self.conn(), "worktree", id).await?;
+                let tree: Value = parse(&tree)?;
+                if tree["source_id"] != source
+                    || tree["external"] == true
+                    || tree["state"] != "active"
+                {
+                    return Err(Error::new(
+                        Kind::OutsideSpace,
+                        "Pick an active worktree from this repository",
+                    ));
+                }
+                if !std::path::Path::new(field(&tree, "path")).is_dir() {
+                    return Err(Error::new(
+                        Kind::InvalidTransition,
+                        "The worktree is no longer available",
+                    ));
+                }
+                return Ok((field(&tree, "id").into(), source.into()));
+            }
+            PreparedWorktree::Checkout(tree) => {
+                for row in all(self.conn(), "worktree", Some(source)).await? {
+                    let item: Value = parse(&row)?;
+                    if item["external"] == true
+                        && item["branch"] == tree.branch.as_str()
+                        && item["state"] == "active"
+                    {
+                        return Ok((field(&item, "id").into(), source.into()));
+                    }
+                }
+                tree
+            }
+            PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree) => tree,
+        };
+        insert(self.conn(), "worktree", source, &new.id, new).await?;
+        Ok((new.id.clone(), new.source_id.clone()))
+    }
+
+    fn new_session_id(&self) -> String {
+        new_id("ses")
     }
 
     fn new_permission_id(&self) -> String {
@@ -209,6 +487,32 @@ where
         self.activity.lead_engine(&mut self.conn, chat).await
     }
 
+    async fn space_lead(&mut self, space: &str) -> Result<String> {
+        self.activity.space_lead(&mut self.conn, space).await
+    }
+
+    async fn ensure_can_lead(&mut self, agent: &str) -> Result<()> {
+        self.activity.ensure_can_lead(&mut self.conn, agent).await
+    }
+
+    async fn join_space(&mut self, space: &str, agent: &str) -> Result<Vec<String>> {
+        self.activity.join_space(&mut self.conn, space, agent).await
+    }
+
+    async fn repository(&mut self, space: &str, source: &str) -> Result<Repo> {
+        self.activity
+            .repository(&mut self.conn, space, source)
+            .await
+    }
+
+    async fn worktree_live(&mut self, id: &str) -> bool {
+        self.activity.worktree_live(&mut self.conn, id).await
+    }
+
+    async fn worktree_usable(&mut self, id: &str) -> Result<bool> {
+        self.activity.worktree_usable(&mut self.conn, id).await
+    }
+
     async fn card(&mut self, chat: &ChatInfo, card: &str, reference: &str) -> Result<()> {
         self.activity
             .card(&mut self.conn, chat, card, reference)
@@ -220,6 +524,8 @@ impl Stored for Event {
     fn topic(&self) -> String {
         match self {
             Self::AccessChanged { topic, .. }
+            | Self::SessionCreated { topic, .. }
+            | Self::SessionUpdated { topic, .. }
             | Self::PermissionRequested { topic, .. }
             | Self::PermissionResolved { topic, .. } => topic.clone(),
         }
@@ -228,6 +534,8 @@ impl Stored for Event {
     fn kind(&self) -> &'static str {
         match self {
             Self::AccessChanged { .. } => "chat.access_changed",
+            Self::SessionCreated { .. } => "session.created",
+            Self::SessionUpdated { .. } => "session.updated",
             Self::PermissionRequested { .. } => "permission.requested",
             Self::PermissionResolved { .. } => "permission.resolved",
         }
@@ -237,6 +545,9 @@ impl Stored for Event {
         match self {
             Self::AccessChanged { access, .. } => json!({"level":access.level().name(),
                 "source":access.source(),"default":access.default.name()}),
+            Self::SessionCreated { data, .. } | Self::SessionUpdated { data, .. } => {
+                serde_json::from_str(data).unwrap_or(Value::Null)
+            }
             Self::PermissionRequested { permission, .. } => {
                 PermissionRecord::from(permission.as_ref()).shown()
             }

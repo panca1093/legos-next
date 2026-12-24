@@ -11,6 +11,7 @@ use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 pub mod ports;
+pub mod sessions;
 
 use ports::{Adapters, ChatStore, Neighbours, Node, Records, Transcripts};
 
@@ -18,6 +19,7 @@ pub struct Chats<A: Adapters> {
     pub db: A::Db,
     pub node: A::Node,
     pub transcripts: A::Transcripts,
+    pub git: A::Git,
 }
 
 /// What an engine asks before it does something.

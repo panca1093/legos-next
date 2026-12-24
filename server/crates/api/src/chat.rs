@@ -2,8 +2,11 @@
 
 use application::chat::Chats;
 use application::chat::ports::Adapters;
+use application::chat::sessions::{Draft, Listed, Patch};
 use axum::http::StatusCode;
-use domain::chat::{Access, ChatKind, ExternalFilter, Permission, RunFilter, parse_level};
+use domain::chat::{
+    Access, ChatKind, ExternalFilter, Permission, RunFilter, Summary, WorktreeAsk, parse_level,
+};
 use domain::{Error, Kind};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Params, Request, Router};
@@ -11,13 +14,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::http::{body, json_response, page, query, required, snapshot, timestamp};
+use crate::http::{body, field, json_response, page, query, required, snapshot, timestamp};
 use crate::security::device;
 
 type Answer = std::result::Result<Response, ApiError>;
 
 pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/history/external", external::<A>);
+    route.get("/spaces/{id}/sessions", sessions::<A>);
+    route.post("/spaces/{id}/sessions", create_session::<A>);
+    route.get("/sessions/{id}", session::<A>);
+    route.patch("/sessions/{id}", change_session::<A>);
+    route.post("/sessions/{id}/fork", fork_session::<A>);
     route.get("/agents/{id}/chat/access", agent_access::<A>);
     route.post("/agents/{id}/chat/access", set_agent_access::<A>);
     route.get("/sessions/{id}/access", session_access::<A>);
@@ -87,6 +95,126 @@ impl From<Permission> for PermissionResponse {
 
 fn list(items: impl Serialize) -> Value {
     json!({"items":items,"next_cursor":null})
+}
+
+/// The stored record of a session, with what a list shows besides it.
+pub fn with_summary(mut row: Value, summary: &Summary) -> Value {
+    row["session_id"] = row["id"].clone();
+    row["messages"] = json!(summary.messages);
+    row["snippet"] = json!(summary.snippet);
+    row["last_message_at"] = json!(summary.last_message_at);
+    if summary.gone {
+        row["in_history"] = json!(true);
+    }
+    row["needs"] = json!(summary.needs);
+    row["busy"] = json!(summary.busy);
+    if row["in_history"].is_null() {
+        row["in_history"] = json!(false);
+    }
+    row
+}
+
+fn listed(item: &Listed) -> domain::Result<Value> {
+    Ok(with_summary(stored(&item.record.data)?, &item.summary))
+}
+
+async fn sessions<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let (_, limit, _) = page(&req)?;
+    let (cursor, worktree) = (query(&req, "cursor"), query(&req, "worktree_id"));
+    let found = chats
+        .sessions(&id, cursor.as_deref(), worktree.as_deref(), limit)
+        .await?;
+    let items = found
+        .items
+        .iter()
+        .map(listed)
+        .collect::<domain::Result<Vec<_>>>()?;
+    Ok(snapshot(
+        json!({"items":items,"next_cursor":found.next}),
+        found.head,
+        None,
+    ))
+}
+
+async fn session<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (item, head) = chats.session(&id).await?;
+    Ok(snapshot(listed(&item)?, head, None))
+}
+
+fn text(input: &Value, key: &str) -> Option<String> {
+    input[key].as_str().map(Into::into)
+}
+
+async fn create_session<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let mode = required(&input, "mode", 12)?;
+    if !matches!(mode, "none" | "branch" | "existing" | "reuse" | "checkout") {
+        return Err(Error::new(Kind::Validation, "Unknown session mode").into());
+    }
+    let title = field(&input, "title").trim();
+    if title.chars().count() > 120 {
+        return Err(Error::new(Kind::Validation, "Title is limited to 120 characters").into());
+    }
+    let draft = Draft {
+        mode: mode.into(),
+        title: title.into(),
+        lead_agent_id: text(&input, "lead_agent_id"),
+        source_id: text(&input, "source_id"),
+        worktree: WorktreeAsk {
+            branch: text(&input, "branch"),
+            from_branch: text(&input, "from_branch"),
+            worktree_id: text(&input, "worktree_id"),
+        },
+    };
+    // Its own task: a client that goes away must not leave half a worktree behind.
+    let data = laravel::task::spawn(async move { chats.create_session(&id, draft).await })
+        .await
+        .map_err(|_| Error::internal())??;
+    Ok(json_response(StatusCode::CREATED, stored(&data)?))
+}
+
+async fn fork_session<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let message = required(&input, "message_id", 64)?;
+    let data = chats.fork_session(&id, message).await?;
+    Ok(json_response(StatusCode::CREATED, stored(&data)?))
+}
+
+async fn change_session<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let patch = Patch {
+        lead_agent_id: text(&input, "lead_agent_id"),
+        title: input
+            .get("title")
+            .map(|_| required(&input, "title", 120).map(Into::into)),
+        in_history: input.get("in_history").map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| Error::new(Kind::Validation, "in_history must be a boolean"))
+        }),
+    };
+    let data = chats.change_session(&id, patch).await?;
+    Ok(json_response(StatusCode::OK, stored(&data)?))
 }
 
 async fn read_access<A: Adapters>(chats: &Chats<A>, kind: ChatKind, id: &str) -> Answer {

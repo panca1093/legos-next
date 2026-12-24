@@ -1,6 +1,6 @@
 //! What is said in chats, and what comes with it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ops::Level;
 use crate::{Error, Kind, Result};
@@ -302,6 +302,15 @@ pub enum Event {
         topic: String,
         access: Access,
     },
+    /// The stored record of the session, JSON.
+    SessionCreated {
+        topic: String,
+        data: String,
+    },
+    SessionUpdated {
+        topic: String,
+        data: String,
+    },
     PermissionRequested {
         topic: String,
         permission: Box<Permission>,
@@ -348,6 +357,113 @@ impl Usage {
             total_tokens: total,
         }
     }
+}
+
+/// The repository a session works in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repo {
+    pub id: String,
+    pub path: String,
+    pub base_branch: String,
+}
+
+/// What a client says about the worktree of a new session.
+#[derive(Debug, Clone, Default)]
+pub struct WorktreeAsk {
+    pub branch: Option<String>,
+    pub from_branch: Option<String>,
+    pub worktree_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Worktree {
+    pub id: String,
+    pub source_id: String,
+    pub kind: String,
+    pub session_id: String,
+    pub branch: String,
+    pub path: String,
+    pub external: bool,
+    pub created_branch: bool,
+    pub state: String,
+    pub base_sha: String,
+    pub changed_files: i64,
+}
+
+/// What git made ready, to be stored together with the session.
+#[derive(Debug, Clone)]
+pub enum PreparedWorktree {
+    Reuse(String),
+    Checkout(Worktree),
+    Branch(Worktree),
+    Existing(Worktree),
+}
+
+/// A session that is about to be stored.
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    pub id: String,
+    pub space_id: String,
+    pub mode: String,
+    pub lead_agent_id: String,
+    /// Empty when the first text names it.
+    pub title: String,
+    /// The agents of the space.
+    pub participants: Vec<String>,
+    /// The worktree and its repository.
+    pub worktree: Option<(String, String)>,
+    /// More stored fields, a JSON object.
+    pub extra: Option<String>,
+    pub now: String,
+}
+
+/// What a session's rules read. `data` is the stored record, which clients get as it is.
+#[derive(Debug, Clone)]
+pub struct SessionRecord {
+    pub id: String,
+    pub space_id: String,
+    pub worktree_id: Option<String>,
+    pub title: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SessionChanges {
+    pub lead_agent_id: Option<String>,
+    pub title: Option<String>,
+    pub in_history: Option<bool>,
+    pub updated_at: Option<String>,
+}
+
+/// What a session shows in a list besides its record.
+#[derive(Debug, Clone, Default)]
+pub struct Summary {
+    pub messages: i64,
+    pub snippet: Option<String>,
+    pub last_message_at: Option<String>,
+    pub needs: i64,
+    pub busy: bool,
+    /// Its worktree is gone, so it is history whatever its record says.
+    pub gone: bool,
+}
+
+/// The agent that leads a new session: the one named, else the lead of the space.
+pub fn pick_lead(named: Option<&str>, of_space: &str) -> Result<String> {
+    let lead = named.unwrap_or(of_space);
+    if lead.is_empty() {
+        return Err(Error::new(Kind::OutsideSpace, "Pick a lead agent"));
+    }
+    Ok(lead.into())
+}
+
+/// A copy gets the messages that were sent; a queued or unfinished one stays behind.
+pub fn fork_keeps(withdrawn: bool, state: &str) -> bool {
+    !withdrawn && !matches!(state, "queued" | "streaming")
+}
+
+pub fn fork_title(title: &str) -> String {
+    let title: String = title.chars().take(113).collect();
+    format!("{title} (fork)")
 }
 
 #[cfg(test)]
