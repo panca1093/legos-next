@@ -3,7 +3,7 @@
 pub mod agents;
 pub mod ports;
 pub mod sources;
-pub mod spaces;
+pub mod space;
 pub mod terminals;
 
 use domain::spaces::Agent;

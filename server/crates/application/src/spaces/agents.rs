@@ -7,7 +7,7 @@ use domain::spaces::{Agent, Given, check_character, circle, names};
 use domain::{Error, Kind, Result};
 
 use super::ports::{Adapters, Event, Kept, Neighbours, Node, Records, SpaceStore};
-use super::spaces::{find_lead, get, linked};
+use super::space::{find_lead, get, linked};
 use super::{Snapshot, Spaces, conflict, invalid, no_record};
 use crate::agents::{
     self as identity, Refusal,

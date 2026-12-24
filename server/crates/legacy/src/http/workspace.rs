@@ -121,7 +121,7 @@ async fn test_engine(
 }
 
 pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i64)> {
-    let (space, version) = application::spaces::spaces::get(&mut within(db), id).await?;
+    let (space, version) = application::spaces::space::get(&mut within(db), id).await?;
     Ok((space.raw, version))
 }
 
@@ -133,17 +133,17 @@ pub(crate) async fn join_space(
 ) -> Result<()> {
     let mut session = within(db);
     let (mut found, _) = session.space(field(space, "id")).await?;
-    application::spaces::spaces::join(&mut session, &mut found, agent).await?;
+    application::spaces::space::join(&mut session, &mut found, agent).await?;
     *space = Session::<&mut SqliteConnection, ActivityLog>::space_record(&found);
     Ok(())
 }
 
 pub(crate) async fn ensure_can_lead(db: &mut SqliteConnection, agent: &str) -> Result<()> {
-    Ok(application::spaces::spaces::ensure_can_lead(&mut within(db), agent).await?)
+    Ok(application::spaces::space::ensure_can_lead(&mut within(db), agent).await?)
 }
 
 pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) -> Result<Value> {
-    Ok(application::spaces::spaces::create_in(&mut within(tx), input).await?)
+    Ok(application::spaces::space::create_in(&mut within(tx), input).await?)
 }
 
 pub(crate) async fn create_agent_in(

@@ -5,7 +5,7 @@ mod stream;
 use application::spaces::agents::{AgentChange, EngineAgent, NewAgent, Shown};
 use application::spaces::ports::{Adapters, Kept, Records};
 use application::spaces::sources::{Branches, NewSource};
-use application::spaces::spaces::Shown as ShownSpace;
+use application::spaces::space::Shown as ShownSpace;
 use application::spaces::terminals::{Open, Opened};
 use application::spaces::{Snapshot, Spaces};
 use axum::http::StatusCode;

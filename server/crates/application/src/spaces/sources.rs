@@ -7,7 +7,7 @@ use domain::spaces::{Diff, DirListing, Entry, Given, Repo, Source, What, Worktre
 use domain::{Error, Kind, Result};
 
 use super::ports::{Adapters, Event, Neighbours, Records, Repos, Shells, SpaceStore};
-use super::spaces::get;
+use super::space::get;
 use super::{Snapshot, Spaces, conflict, invalid, ports::Node};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
