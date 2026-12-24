@@ -69,13 +69,24 @@ jobs:
             prototype/package-lock.json
       - run: scripts/check.sh web
 
+  # Always runs: deleting any file can break a link in a document.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/check.sh docs
+
   # The one check to require in the GitHub settings. A part that was not needed counts as fine.
   ci:
-    needs: [scope, server, web]
+    needs: [scope, server, web, docs]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
-      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}"
+      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}, docs ${{ needs.docs.result }}"
