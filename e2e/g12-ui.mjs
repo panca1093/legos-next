@@ -82,6 +82,7 @@ try {
   assert.equal(await colour(rail), await colour(page.locator('.workbench-header')), 'the rail has the header background');
   const sections = page.getByRole('navigation', { name: 'Settings sections' });
   const back = button('Back from settings');
+  const place = async (locator) => { const { x, y, height } = await locator.boundingBox(); return [x, y + height / 2].map(Math.round); };
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.click();
   await page.keyboard.insertText('Unsent settings draft');
@@ -231,7 +232,9 @@ try {
     await route.fulfill({ response, json: data });
   };
   await page.route(usage, withoutSpend);
+  const studioTitle = await place(page.locator('.sidebar-cluster').getByText('Legos Studio', { exact: true }));
   await settings.click();
+  assert.deepEqual(await place(page.getByRole('heading', { name: 'Settings', exact: true })), studioTitle, 'Settings sits where Legos Studio and Activity do');
   assert.equal(await sections.count(), 1, 'Settings provides persistent section navigation');
   for (const label of ['General', 'Apps & MCP', 'Skills']) {
     await button(label, sections).click();

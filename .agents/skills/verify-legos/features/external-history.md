@@ -10,6 +10,7 @@ The History panel also lists sessions that Claude and Codex wrote to their own t
 - `HX-4` **Copy resume command** copies `cd '<cwd>' && claude --resume '<id>'` or `... codex resume '<id>'`.
 - `HX-5` A paired device without terminal access gets `403` from `GET /history/external`; sessions run in a `.legos` folder or the daemon data dir are never listed.
 - `HX-6` With more than 200 imported sessions the panel shows 200, then **Load more imported sessions** follows `next_cursor`; the panel polls while `indexing` is true.
+- `HX-7` On a device without terminal access the panel says the Claude and Codex sessions are hidden and **Open General** opens Settings. Any other failure shows its reason and **Retry**.
 - Out of scope: opening an imported session as a Legos chat.
 
 ## How to get to it (user POV)
@@ -20,7 +21,7 @@ The History panel also lists sessions that Claude and Codex wrote to their own t
 
 Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `doctor` returned `"ok": true`.
 
-- **All of HX-1..HX-6**: `node e2e/external-history-ui.mjs "$RUN_ID"` → plants one Claude and one Codex transcript under `state_dir/home`, attaches a temp git repo to `Payments`, waits for the index, then prints 6 `PASS` lines (HX-1..HX-6) and writes `external-history-{all,space}-{light,dark}.png` to the evidence dir.
+- **All of HX-1..HX-7**: `node e2e/external-history-ui.mjs "$RUN_ID"` → plants one Claude and one Codex transcript under `state_dir/home`, attaches a temp git repo to `Payments`, waits for the index, then prints 7 `PASS` lines (HX-1..HX-7) and writes `external-history-{all,space}-{light,dark}.png` and `external-history-no-access-light.png` to the evidence dir.
 
 ## Gotchas
 

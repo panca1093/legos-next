@@ -99,6 +99,8 @@ try {
   assert.equal(await page.locator('.markdown ol > li').count(), 2);
   assert.equal(await page.locator('.markdown ol').first().getAttribute('start'), '1');
   assert.equal(await page.locator('.markdown pre').count(), 1);
+  const outline = (selector) => page.locator(selector).evaluate((el) => getComputedStyle(el).borderTopWidth);
+  assert.deepEqual([await outline('.md-table'), await outline('.md-code')], ['0px', '0px'], 'tables and code blocks have no outline');
   assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
   await page.locator('.tool-group-toggle').click();
   await page.locator('button.tool-step').first().click();

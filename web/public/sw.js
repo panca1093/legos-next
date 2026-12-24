@@ -17,7 +17,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(() => caches.match('/')));
+    event.respondWith(fetch(request).then((response) => {
+      // Keep the offline copy on the version last served, or a stopped node brings back an old app.
+      if (response.ok && url.pathname === '/') {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE).then((cache) => cache.put('/', copy)));
+      }
+      return response;
+    }).catch(() => caches.match('/')));
     return;
   }
   const refresh = () => fetch(request).then((response) => {

@@ -1,12 +1,13 @@
 import { MonthlyLimits } from './MonthlyLimits';
 import { type usePendingPairRequests } from './PairRequestPrompt';
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Field, IconButton } from 'virtual:legos-design-system';
+import { Button, Field } from 'virtual:legos-design-system';
 import {
   Plug,
   Settings2,
   BookOpen,
   Blocks,
+  ChevronLeft,
   Laptop,
   Plus,
 } from 'lucide-react';
@@ -255,11 +256,11 @@ export function SettingsView({
 
   return (
     <section aria-label="Workspace settings" className="settings-frame flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)] md:flex-row">
-      <aside className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 md:w-[var(--sidebar-width)] md:border-r md:border-b-0 md:p-4">
-        <div className="mb-3 flex items-center gap-2 md:mb-6">
-          <IconButton icon="arrowLeft" label="Back from settings" onClick={onBack} />
-          <h1 className="text-title font-semibold">Settings</h1>
-        </div>
+      <aside className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 md:w-[var(--sidebar-width)] md:border-r md:border-b-0">
+        <h1 data-tauri-drag-region className="settings-title text-body font-semibold tracking-tight">Settings</h1>
+        <button type="button" data-ds-raw="back row, as in Activity" aria-label="Back from settings" className="tree-row activity-back mb-3" onClick={onBack}>
+          <ChevronLeft size={15} aria-hidden />Back
+        </button>
         <div role="navigation" aria-label="Settings sections" className="flex flex-wrap gap-1 md:flex-col">
           {tabs.map(({ id, label, icon: TabIcon }) => (
             <button key={id} type="button" aria-current={activeTab === id ? 'page' : undefined}

@@ -142,11 +142,15 @@ code { font-family: var(--font-mono); }
 .mac-app .workbench-body:has(.home-dashboard) .view-drag { background: var(--canvas); }
 .mac-app .workbench-body > :is(main, section) { padding-top: calc(var(--header-height) + var(--space-2)); }
 .mac-app .workbench-body > .settings-frame { padding-top: 0; }
-.mac-app .settings-frame > aside { padding-top: calc(var(--header-height) + var(--space-4)); }
+.settings-title { display: flex; align-items: center; height: var(--header-height); }
+.mac-app .settings-frame > aside { position: relative; padding-top: calc(var(--header-height) + var(--space-3)); }
+.mac-app .settings-title { position: absolute; z-index: 6; top: 0; left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-inset)); }
+.mac-fullscreen .settings-title { left: calc(var(--space-3) - var(--rail-inset)); }
+@media (width < 48rem) { .settings-title { --rail-inset: 0px; } }
 @media (width >= 48rem) { .mac-app .settings-frame > div { margin-top: calc(var(--header-height) + var(--space-2)); } }
 .mac-app .home-dashboard { padding-top: calc(var(--header-height) + var(--space-5)); }
 .mac-app .rail-drag { display: block; position: absolute; inset: 0 0 auto; height: var(--header-height); }
-.mac-app:not(.mac-fullscreen) .sidebar-cluster { padding-left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-width)); }
+.mac-app:not(.mac-fullscreen) .sidebar-cluster { padding-left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-inset)); }
 .account-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-pill); color: var(--accent); background: var(--accent-tint); font-size: var(--type-label-size); font-weight: 600; }
 .header-cluster {
   flex: none;
@@ -157,8 +161,8 @@ code { font-family: var(--font-mono); }
   padding-inline: var(--space-3);
 }
 .sidebar-cluster.is-open { width: var(--sidebar-width); }
-.mac-fullscreen { --rail-inset: 0px; }
-.mac-fullscreen:has(.studio-rail-zone[data-pinned="true"]) { --rail-inset: var(--rail-width); }
+:root { --rail-inset: 0px; }
+:root:has(.studio-rail-zone[data-pinned="true"]) { --rail-inset: var(--rail-width); }
 .mac-fullscreen .sidebar-cluster { position: relative; z-index: 6; padding-left: calc(var(--space-8) * 2 + var(--space-5) - var(--rail-inset)); }
 .mac-fullscreen .sidebar-cluster > :first-child { position: absolute; left: calc(var(--space-3) - var(--rail-inset)); }
 .mac-fullscreen .sidebar-cluster > :last-child { margin-left: auto; }
@@ -1323,8 +1327,8 @@ a.explorer-source:hover { background: var(--surface-3); }
 .markdown-document .md-heading { margin: 0; font-weight: var(--type-heading-weight); }
 .markdown-document .md-heading:not(:first-child) { margin-block-start: var(--space-2); }
 .markdown code { font-family: var(--font-mono); font-size: 0.9em; background: var(--surface-3); border-radius: var(--ds-radius-radius-sm); padding: 0 var(--space-1); }
-.md-code { margin: 0; min-width: 0; overflow: hidden; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--ds-radius-radius-md); }
-.md-code figcaption { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-3); background: var(--surface-3); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--type-overline-size); line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.md-code { margin: 0; min-width: 0; overflow: hidden; background: var(--surface-2); border-radius: var(--ds-radius-radius-md); }
+.md-code figcaption { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3) 0; color: var(--muted); font-size: var(--type-overline-size); line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .md-code-copy { color: var(--muted); }
 .md-code-copy:hover { color: var(--ink); }
 .markdown pre { margin: 0; overflow-x: auto; padding: var(--space-3); font-size: var(--type-mono-size); line-height: 18px; color: var(--ink); }
@@ -1334,11 +1338,11 @@ a.explorer-source:hover { background: var(--surface-3); }
 .tok-fn { color: var(--code-fn); }
 .tok-cm { color: var(--code-cm); font-style: italic; }
 .markdown :not(pre) > code { color: var(--accent); }
-.md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--ds-radius-radius-md); }
+.md-table { overflow-x: auto; }
 .md-table table { border-collapse: collapse; width: 100%; font-size: var(--type-body-size); }
-.md-table th, .md-table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
-.md-table th { position: relative; background: var(--surface-3); color: var(--muted); font-size: var(--type-overline-size); line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
-.md-table tbody tr:nth-child(even) td { background: var(--surface-2); }
+.md-table th, .md-table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
+.md-table th { position: relative; color: var(--muted); font-size: var(--type-label-size); font-weight: 600; white-space: nowrap; }
+.user-message .md-table :is(th, td) { border-color: var(--line-strong); }
 .md-table tr:last-child td { border-bottom: 0; }
 
 .working-ring {
@@ -1534,7 +1538,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .studio-page-bar { display: flex; flex: none; align-items: center; gap: var(--space-2); height: calc(var(--header-height) + var(--space-1)); padding-inline: var(--space-4); background: var(--surface-2); }
 .studio-page > .studio-page-bar { border-bottom: 1px solid var(--line); }
 .studio-page-bar .account-action { min-height: var(--control-sm); padding: 0 var(--space-2); color: var(--ink); font-weight: 500; }
-.mac-app:not(.mac-fullscreen) .page-library .studio-page-bar { padding-left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-width)); }
+.mac-app:not(.mac-fullscreen) .page-library .studio-page-bar { padding-left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-inset)); }
 .activity-library {
   padding: var(--space-3);
   gap: var(--space-3);
