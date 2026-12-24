@@ -711,3 +711,32 @@ async fn a_skill_test_that_cannot_run_says_why() {
         )
     );
 }
+
+#[tokio::test]
+async fn a_skill_scope_of_another_version_survives_a_change() {
+    let env = server().await;
+    put(&env, "notes", skill_files_payload("Notes", "x", &[])).await;
+    let stored = async |sql: &'static str| {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query_scalar::<_, String>(sql)
+                    .fetch_one(&mut *db)
+                    .await
+                    .unwrap()
+            })
+            .await
+    };
+    stored("INSERT INTO skill_settings(slug, enabled, scope) VALUES ('notes', 1, '{\"harnesses\":\"none\",\"agents\":{}}') RETURNING slug").await;
+    let none = json!({"harnesses":[],"agents":{}});
+    let kai = json!({"harnesses":[],"agents":{"kai":"include"}});
+    let body = json!({"scope_change":{"before":none,"after":kai}});
+    env.call(Method::PATCH, "/skills/notes", Some(body), 200)
+        .await;
+    let scope = stored("SELECT scope FROM skill_settings WHERE slug = 'notes'").await;
+    let scope: Value = serde_json::from_str(&scope).unwrap();
+    assert_eq!(
+        scope,
+        json!({"harnesses":"none","agents":{"kai":"include"}})
+    );
+}

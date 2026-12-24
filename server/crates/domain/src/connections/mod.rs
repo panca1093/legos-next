@@ -94,8 +94,10 @@ impl Default for Scope {
 impl Serialize for Harnesses {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::All | Self::Unknown => serializer.serialize_str("all"),
+            Self::All => serializer.serialize_str("all"),
             Self::Only(list) => list.serialize(serializer),
+            // It allows no harness, and is shown as that.
+            Self::Unknown => <[String]>::serialize(&[], serializer),
         }
     }
 }

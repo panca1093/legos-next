@@ -7,7 +7,7 @@ use application::connections::ports::{Input, SkillLine, Skills};
 use domain::Result;
 use domain::connections::servers::Provenance;
 use domain::connections::skills::{Policy, SkillRef, Stored};
-use domain::connections::{Owned, Scope};
+use domain::connections::{Harnesses, Owned, Scope};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
 
@@ -242,7 +242,24 @@ where
         enabled: Option<bool>,
         scope: Option<&Scope>,
     ) -> Result<()> {
-        let scope = scope.map(|scope| json!(scope).to_string());
+        let scope = match scope {
+            // Harnesses that this version cannot read stay as they were stored.
+            Some(scope) if scope.harnesses == Harnesses::Unknown => {
+                let old: Option<String> =
+                    sqlx::query_scalar("SELECT scope FROM skill_settings WHERE slug = ?")
+                        .bind(slug)
+                        .fetch_optional(self.conn())
+                        .await
+                        .map_err(internal)?
+                        .flatten();
+                let mut new = json!(scope);
+                if let Some(old) = old.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+                    new["harnesses"] = old["harnesses"].clone();
+                }
+                Some(new.to_string())
+            }
+            scope => scope.map(|scope| json!(scope).to_string()),
+        };
         sqlx::query(
             "INSERT INTO skill_settings(slug, enabled, scope) VALUES (?, COALESCE(?, 1), ?)
              ON CONFLICT(slug) DO UPDATE SET enabled = COALESCE(?, enabled), scope = COALESCE(?, scope)",

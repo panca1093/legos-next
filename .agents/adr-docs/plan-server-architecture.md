@@ -302,7 +302,7 @@ Built on 2026-12-24. Moved into the layers: MCP servers (add, change, confirm, t
 
 **Left for a PR of its own:** finding what a harness has and taking it over (`/harness/found*`, comparisons, reconcile at start). It is still in `legacy/src/harness.rs` and uses the new use cases for servers and skills. Its tests use internal functions of `legacy` and need their own move. `spaces` and `chat` do not need it.
 
-**Different inside:** signing in and out, and allowing an agent on the Composio server, are saved in one transaction with their event. A stored server or skill in a form this version does not know is read with defaults; a server that cannot be read at all allows nothing.
+**Different inside:** signing in and out are saved in one transaction with their event. Allowing an agent on the Composio server now sends `mcp_server.updated` and tells live clients; before, it sent nothing. A stored access in a form this version does not know allows nothing more than before, is shown as no harness, and is written back as it was; a server that cannot be read at all allows nothing.
 
 **What a client can see:** an answer about a server holds only the fields of the contract. An unknown stored field stays in the database but is not sent.
 

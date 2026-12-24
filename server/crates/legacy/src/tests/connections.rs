@@ -1730,3 +1730,24 @@ async fn the_catalog_and_composio_without_a_key() {
     let gone = env.call(Method::DELETE, key, None, 200).await;
     assert_eq!(gone, json!({"has_key":false}));
 }
+
+#[tokio::test]
+async fn a_stored_access_of_another_version_survives_a_change() {
+    let env = server().await;
+    let id = add_http(&env, "Docs").await;
+    let agent = env.new_skill_agent(&[]).await;
+    change_stored(&env, &id, |row| {
+        row["scope"] = json!({"harnesses":"none","agents":{}});
+        row["tools_allowed"] = json!({"agt_x":{"later":true}});
+        row["harness_sync"] = json!({"claude":{"later":true}});
+    })
+    .await;
+    env.patch_server(&id, json!({"description":"Changed"}))
+        .await;
+    let row = stored(&env, &id).await;
+    assert_eq!(row["scope"], json!({"harnesses":"none","agents":{}}));
+    assert_eq!(row["tools_allowed"], json!({"agt_x":{"later":true}}));
+    assert_eq!(row["harness_sync"], json!({"claude":{"later":true}}));
+    assert!(!mcp::server_access(&row, Some("claude"), &agent));
+    assert_eq!(view(&env, &id).await["scope"]["harnesses"], json!([]));
+}

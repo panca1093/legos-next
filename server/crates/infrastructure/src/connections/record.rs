@@ -215,6 +215,27 @@ impl Record {
                 })
                 .collect::<Map<_, _>>()
         });
+        // A form this version cannot read is written back as it was, not as the model sees it.
+        let mut scope = json!(server.scope);
+        if server.scope.harnesses == Harnesses::Unknown && !old.scope["harnesses"].is_null() {
+            scope["harnesses"] = old.scope["harnesses"].clone();
+        }
+        let mut tools_allowed = json!(server.tools_allowed);
+        for (agent, _) in server
+            .tools_allowed
+            .iter()
+            .filter(|(_, allow)| **allow == Allow::Unknown)
+        {
+            if let Some(kept) = old.tools_allowed.get(agent) {
+                tools_allowed[agent] = kept.clone();
+            }
+        }
+        let installs = installs.map(|mut map| {
+            for (name, value) in map.iter_mut().filter(|(_, value)| value.is_null()) {
+                *value = old.harness_sync[name].clone();
+            }
+            map
+        });
         Record {
             id: server.id.clone(),
             name: server.name.clone(),
@@ -227,8 +248,8 @@ impl Record {
             latency_ms: server.latency_ms,
             tools: server.tools.clone(),
             last_error: server.last_error.into(),
-            scope: json!(server.scope),
-            tools_allowed: json!(server.tools_allowed),
+            scope,
+            tools_allowed,
             created_at: server.created_at.clone(),
             provenance: server.provenance.as_ref().map(|p| match json!(p) {
                 Value::Object(map) => map,
