@@ -1,0 +1,14 @@
+[package]
+name = "api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+axum = { workspace = true }
+domain = { path = "../domain" }
+laravel = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

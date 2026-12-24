@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Daemon, acp,
-    http::{Error, Result, body, device::auth, json_response, snapshot},
+    http::{Error, Result, body, json_response, snapshot},
     hub, mcp, node,
     store::{self, field},
 };
@@ -200,8 +200,7 @@ async fn load_skill_version(
     Ok(Some(skill_row_to_json(row, enabled, assigned, &policy)?))
 }
 
-async fn list_skills(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn list_skills(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -225,8 +224,7 @@ async fn list_skills(req: Request) -> Result<Response> {
     Ok(snapshot(store::items(out), seq, None))
 }
 
-async fn get_skill(Params(slug): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_skill(Params(slug): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -294,7 +292,6 @@ async fn update_skill(
     Params(slug): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let change = input.get("scope_change");
     if change.is_some() && input.get("scope").is_some() {
@@ -374,9 +371,8 @@ async fn update_skill(
 
 async fn get_skill_version(
     Params((slug, hash)): Params<(String, String)>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -401,7 +397,6 @@ fn is_valid_git_url(url: &str) -> bool {
 }
 
 async fn import_skill(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let git_url = field(&input, "git_url");
     let _temp_clone;
@@ -414,7 +409,7 @@ async fn import_skill(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
         }
         let clone = tempfile::tempdir()?;
         let clone_path = clone.path().to_path_buf();
-        let out = tokio::process::Command::new("git")
+        let out = infrastructure::process::with_tokens("git")
             .args(["clone", "--quiet", "--no-checkout", "--", git_url])
             .arg(&clone_path)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -424,7 +419,7 @@ async fn import_skill(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
         if !out.status.success() {
             return Err(Error::invalid("Could not clone the repository"));
         }
-        let out = tokio::process::Command::new("git")
+        let out = infrastructure::process::with_tokens("git")
             .args(["checkout", "--quiet", "--detach", commit])
             .current_dir(&clone_path)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -784,7 +779,6 @@ async fn edit_skill(
     Params(slug): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let files = input["files"]
         .as_object()
@@ -892,9 +886,8 @@ async fn promote_skill(daemon: &Daemon, slug: &str, hash: &str) -> Result<Value>
 async fn restore_skill(
     daemon: Inject<Daemon>,
     Params((slug, hash)): Params<(String, String)>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let version = promote_skill(&daemon, &slug, &hash).await?;
     Ok(json_response(StatusCode::OK, version))
 }
@@ -902,9 +895,8 @@ async fn restore_skill(
 async fn skill_files(
     daemon: Inject<Daemon>,
     Params((slug, hash)): Params<(String, String)>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let seq = store::head(&mut db).await?;
     let exists: bool = sqlx::query_scalar(
@@ -968,8 +960,7 @@ fn input_view(row: InputRow) -> Value {
     json!({"id": id, "slug": slug, "name": name, "text": text, "created_at": created_at, "updated_at": updated_at})
 }
 
-async fn list_skill_inputs(Params(slug): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn list_skill_inputs(Params(slug): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -1004,7 +995,6 @@ async fn save_skill_input(
     input_id: Option<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let name = field(&input, "name").trim();
     let text = field(&input, "text");
@@ -1068,9 +1058,8 @@ async fn save_skill_input(
 
 async fn delete_skill_input(
     Params((slug, input_id)): Params<(String, String)>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let res = sqlx::query("DELETE FROM skill_inputs WHERE slug = ? AND id = ?")
         .bind(&slug)
@@ -1179,8 +1168,7 @@ pub fn skill_listing(
         .collect()
 }
 
-async fn agent_skill_list(Params(agent_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn agent_skill_list(Params(agent_id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -1197,7 +1185,6 @@ async fn confirm_skill(
     Params((agent_id, slug)): Params<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let expected_hash = crate::http::required(&input, "hash", 128)?;
     let mut db = store::connection().await?;
@@ -1461,7 +1448,6 @@ async fn test_skill(
     Params(slug): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let ctx = setup_skill_test(&daemon, &input, &slug).await?;
     let skill_ref = {
@@ -1483,7 +1469,6 @@ async fn compare_skill(
     Params(slug): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let ctx = setup_skill_test(&daemon, &input, &slug).await?;
     let a = field(&input, "a");

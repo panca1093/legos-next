@@ -42,8 +42,6 @@ pub fn routes(route: &mut Router) {
     route.get("/sources/{id}/branches", branches);
 }
 
-use super::device::auth;
-
 pub(crate) fn installed(engine: &acp::Engine) -> bool {
     crate::install::resolve(&engine.command).is_some()
 }
@@ -74,8 +72,7 @@ async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result
     data.map_or(Ok(Value::Null), |data| store::parse(&data))
 }
 
-async fn engines(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn engines(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -89,9 +86,8 @@ async fn engines(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 async fn engine(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
@@ -109,9 +105,8 @@ async fn engine(
 async fn prepare_engine(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     crate::install::prepare(std::sync::Arc::from(daemon), engine);
     Ok(json_response(
@@ -156,7 +151,6 @@ async fn test_engine(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = req.json::<Value>().unwrap_or_else(|_| json!({}));
     if !input.is_object() {
         return Err(Error::invalid("Expected a JSON object"));
@@ -264,7 +258,6 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
 }
 
 async fn agents(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -283,9 +276,8 @@ async fn agents(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 async fn agent(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -434,7 +426,6 @@ fn validate_character(data: &Value) -> Result<()> {
 }
 
 async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -510,7 +501,6 @@ async fn engine_agent(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
     if !installed(engine) {
         return Err(Error::conflict("Engine is not installed"));
@@ -639,7 +629,6 @@ async fn update_agent(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -744,10 +733,9 @@ async fn restore_agent(
 async fn set_archived(
     daemon: Inject<Daemon>,
     id: String,
-    req: Request,
+    _req: Request,
     archived: bool,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     // Existing dispatch and assignment paths only resolve active entities of kind agent.
@@ -843,7 +831,6 @@ async fn delete_agent(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     if super::query(&req, "confirm").as_deref() != Some("true") {
@@ -968,8 +955,7 @@ pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i6
     Ok(value)
 }
 
-async fn spaces(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn spaces(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -981,8 +967,7 @@ async fn spaces(req: Request) -> Result<Response> {
     Ok(snapshot(items(values), seq, None))
 }
 
-async fn space(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn space(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -1019,7 +1004,6 @@ const SPACE_FIELDS: &[&str] = &[
 ];
 
 async fn create_space(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1071,7 +1055,6 @@ async fn update_space(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1103,9 +1086,8 @@ async fn update_space(
 async fn archive_space(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut data, _) = get_space(&mut tx, &id).await?;
@@ -1118,8 +1100,7 @@ async fn archive_space(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn sources(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn sources(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -1321,7 +1302,8 @@ pub(crate) async fn guarded_git_clone(
         return Err(Error::conflict("Destination path already exists"));
     }
     let mut cleanup = DirCleanup::new(dest.to_path_buf());
-    let mut cmd = tokio::process::Command::new("git");
+    // The clone may sign in with a token.
+    let mut cmd = infrastructure::process::with_tokens("git");
     cmd.args([
         "-c",
         "protocol.ext.allow=never",
@@ -1503,7 +1485,6 @@ async fn attach_source(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let kind = required(&input, "kind", 16)?;
     let name = required(&input, "name", 128)?;
@@ -1589,7 +1570,6 @@ async fn attach_source(
 }
 
 async fn list_dirs(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let home =
         PathBuf::from(std::env::var_os("HOME").ok_or_else(|| Error::invalid("HOME is not set"))?);
     let path = match super::query(&req, "path").filter(|path| !path.trim().is_empty()) {
@@ -1628,9 +1608,8 @@ async fn list_dirs(req: Request) -> Result<Response> {
 async fn detach_source(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let _paths = daemon.terminal_paths.lock().await;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1797,8 +1776,7 @@ pub(crate) async fn remove_stale_studio_worktree_entry(repo: &Path, wt_path: &Pa
     }
 }
 
-async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn branches(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let (source, worktrees, seq) = {
         let mut db = store::connection().await?;
         let mut tx = db.begin().await?;
@@ -1855,9 +1833,8 @@ async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> 
 async fn tree(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;

@@ -153,6 +153,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "api"
+version = "0.5.2"
+dependencies = [
+ "application",
+ "axum",
+ "domain",
+ "laravel-rust",
+ "serde_json",
+]
+
+[[package]]
+name = "application"
+version = "0.5.2"
+dependencies = [
+ "domain",
+]
+
+[[package]]
 name = "async-stream"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1012,6 +1030,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain"
+version = "0.5.2"
+
+[[package]]
 name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1748,6 +1770,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7"
 dependencies = [
  "cfb",
+]
+
+[[package]]
+name = "infrastructure"
+version = "0.5.2"
+dependencies = [
+ "application",
+ "domain",
+ "laravel-rust",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -2597,12 +2631,16 @@ name = "legacy"
 version = "0.5.2"
 dependencies = [
  "anyhow",
+ "api",
+ "application",
  "axum",
  "base64 0.22.1",
  "cap-primitives",
  "chrono",
+ "domain",
  "futures-util",
  "getrandom 0.4.3",
+ "infrastructure",
  "keyring",
  "laravel-rust",
  "libc",

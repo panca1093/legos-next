@@ -338,7 +338,6 @@ pub async fn answer_question(
 }
 
 pub async fn questions(req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let session = crate::http::query(&req, "session_id");
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
@@ -734,7 +733,6 @@ async fn agent_capabilities(
     Params(agent_id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let chat_kind = http::query(&req, "chat_kind").unwrap_or_else(|| "agent_chat".into());
     if !matches!(
         chat_kind.as_str(),
@@ -908,8 +906,7 @@ async fn observe(
     Ok(())
 }
 
-async fn list_servers(req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn list_servers(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -921,8 +918,7 @@ async fn list_servers(req: Request) -> Result<Response> {
     Ok(snapshot(store::items(rows), seq, None))
 }
 
-async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn get_server(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -931,7 +927,6 @@ async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response
 }
 
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let input = body(&req)?;
     let view = match input["catalog_id"].as_str() {
         Some(id) if id.starts_with("composio:") => {
@@ -1235,7 +1230,6 @@ async fn update_server(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1347,9 +1341,8 @@ async fn update_server(
 async fn delete_server(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     if read_server(&id)
         .await
         .is_ok_and(|view| view["sign_in"] == "signed_in")
@@ -1425,7 +1418,6 @@ async fn confirm_server(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let input = body(&req)?;
     let expected_endpoint = required(&input, "endpoint", 4096)?;
     let mut db = store::connection().await?;
@@ -1469,9 +1461,8 @@ async fn confirm_server(
 async fn test_server(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let server = {
         let mut db = store::connection().await?;
         store::get(&mut db, "mcp_server", &id).await?.0
@@ -1713,8 +1704,7 @@ async fn skill_install_states(
         .collect())
 }
 
-async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn gateway_status(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -1755,7 +1745,6 @@ async fn sync_server(
     Params((id, name)): Params<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let enabled = sync_input(&req, &name)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1816,7 +1805,6 @@ async fn sync_skill(
     Params((slug, name)): Params<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let enabled = sync_input(&req, &name)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;

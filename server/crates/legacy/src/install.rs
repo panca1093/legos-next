@@ -1,3 +1,4 @@
+use infrastructure::process;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,6 @@ use laravel::db::sqlx::Connection;
 use serde_json::json;
 use sha2::{Digest, Sha512};
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 
 use crate::{
     Daemon,
@@ -42,7 +42,7 @@ pub async fn init(data: &Path, login_shell: bool) {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let login = tokio::time::timeout(
         Duration::from_secs(5),
-        Command::new(shell)
+        process::with_tokens(shell)
             .args(["-lc", "printf %s \"$PATH\""])
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -111,7 +111,11 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 async fn node_version(node: &Path) -> Option<(u32, u32)> {
-    let out = Command::new(node).arg("--version").output().await.ok()?;
+    let out = process::with_tokens(node)
+        .arg("--version")
+        .output()
+        .await
+        .ok()?;
     let version = String::from_utf8_lossy(&out.stdout);
     let mut parts = version.trim().trim_start_matches('v').split('.');
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
@@ -195,7 +199,7 @@ async fn install_npm(
     let npm = which("npm").ok_or(Failure("node_missing", "npm".into()))?;
     std::fs::create_dir_all(dir).map_err(|e| Failure(io_cause(&e), e.to_string()))?;
     let stage = tempfile::tempdir_in(dir).map_err(|e| Failure(io_cause(&e), e.to_string()))?;
-    let mut cmd = Command::new(npm);
+    let mut cmd = process::command(npm);
     cmd.args([
         "install",
         "--no-audit",
@@ -320,7 +324,7 @@ async fn install_tarball(
     std::fs::create_dir(&unpacked).map_err(|e| Failure(io_cause(&e), e.to_string()))?;
     let tar = tokio::time::timeout(
         TAR_TIMEOUT,
-        Command::new("tar")
+        process::with_tokens("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")

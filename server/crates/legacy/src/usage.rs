@@ -1,3 +1,4 @@
+use infrastructure::process;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -13,11 +14,10 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use crate::{
     Daemon, acp,
-    http::{Error, Result, device, json_response, snapshot, workspace},
+    http::{Error, Result, json_response, snapshot, workspace},
     hub, store,
 };
 
@@ -181,8 +181,7 @@ async fn ready_engines(daemon: &Daemon) -> Result<Vec<acp::Engine>> {
     Ok(ready)
 }
 
-async fn get_usage(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn get_usage(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let ready = ready_engines(&daemon).await?;
     let missing: Vec<acp::Engine> = {
         let state = daemon.usage.inner.lock().await;
@@ -201,8 +200,7 @@ async fn get_usage(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     Ok(snapshot(json!({ "items": items }), seq, None))
 }
 
-async fn refresh_usage(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn refresh_usage(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     daemon
         .usage
         .check_and_mark_manual_refresh(Instant::now())
@@ -492,7 +490,7 @@ async fn read_rpc_response(
 }
 
 async fn poll_codex_app_server(binary: &std::ffi::OsStr) -> PollResult {
-    let mut cmd = Command::new(binary);
+    let mut cmd = process::command(binary);
     cmd.arg("app-server")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -676,7 +674,7 @@ async fn read_claude_keychain(now_ms: i64) -> Option<ClaudeCredentials> {
     // Claude Code files the item under the macOS account name; an item with account "unknown" holds only MCP tokens.
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
     for account in [user.as_deref(), None] {
-        let mut cmd = Command::new("security");
+        let mut cmd = process::with_tokens("security");
         cmd.args(["find-generic-password", "-s", "Claude Code-credentials"]);
         if let Some(account) = account {
             cmd.args(["-a", account]);
@@ -850,7 +848,7 @@ pub(crate) fn parse_agy_usage(stdout: &str) -> PollResult {
 }
 
 async fn agy_output(binary: &std::ffi::OsStr, args: &[&str], limit: Duration) -> Option<String> {
-    let mut cmd = Command::new(binary);
+    let mut cmd = process::command(binary);
     cmd.args(args)
         .current_dir(std::env::temp_dir())
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")

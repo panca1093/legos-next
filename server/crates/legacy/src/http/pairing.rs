@@ -3,13 +3,13 @@ use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::device::{as_device, auth, hash, token};
+use super::device::{as_device, hash, token};
 use super::{Error, Result, body, json_response, required};
 use crate::{Daemon, hub, store};
 
@@ -65,10 +65,13 @@ async fn expire_approved(tx: &mut sqlx::SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-pub fn routes(route: &mut Router) {
+pub fn public_routes(route: &mut Router) {
     route.post("/pair-requests", create);
-    route.get("/pair-requests", list);
     route.get("/pair-requests/{request_id}", poll);
+}
+
+pub fn routes(route: &mut Router) {
+    route.get("/pair-requests", list);
     route.post("/pair-requests/{request_id}/approve", approve);
     route.post("/pair-requests/{request_id}/deny", deny);
 }
@@ -86,8 +89,8 @@ fn not_found() -> Error {
     Error::not_found()
 }
 
-async fn terminal_caller(headers: &HeaderMap) -> Result<()> {
-    if auth(headers).await?.1 {
+fn terminal_caller(req: &Request) -> Result<()> {
+    if api::security::device(req)?.terminal {
         return Ok(());
     }
     Err(Error::new(
@@ -160,7 +163,7 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 }
 
 async fn list(req: Request) -> Result<Response> {
-    terminal_caller(req.headers()).await?;
+    terminal_caller(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     expire_approved(&mut tx).await?;
@@ -232,7 +235,7 @@ async fn approve(
     daemon: Inject<Daemon>,
     req: Request,
 ) -> Result<Response> {
-    terminal_caller(req.headers()).await?;
+    terminal_caller(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (name, platform, state, expires_at): (String, String, String, String) = sqlx::query_as(
@@ -281,7 +284,7 @@ async fn deny(
     daemon: Inject<Daemon>,
     req: Request,
 ) -> Result<Response> {
-    terminal_caller(req.headers()).await?;
+    terminal_caller(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let changed = sqlx::query(

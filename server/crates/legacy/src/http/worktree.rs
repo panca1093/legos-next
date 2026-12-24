@@ -14,7 +14,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Error, Result, device::auth, json_response, query, snapshot, workspace};
+use super::{Error, Result, json_response, query, snapshot, workspace};
 use crate::{
     Daemon, exec, hub,
     store::{self, field},
@@ -32,9 +32,8 @@ pub fn routes(route: &mut Router) {
 async fn remove(
     Params(id): Params<String>,
     daemon: Inject<Daemon>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let _paths = daemon.terminal_paths.lock().await;
     let mut db = store::connection().await?;
     let (tree, _) = store::get(&mut db, "worktree", &id).await?;
@@ -143,10 +142,9 @@ async fn remove_checkout(daemon: &Daemon, tree: &Value, source: &Value, force: b
 
 async fn worktree(
     id: &str,
-    req: &Request,
+    _req: &Request,
     candidate: Option<&str>,
 ) -> Result<(Value, PathBuf, Option<String>, i64)> {
-    auth(req.headers()).await?;
     let (tree, candidate, seq) = {
         let mut db = store::connection().await?;
         let mut tx = db.begin().await?;

@@ -2,7 +2,7 @@ mod api;
 pub(crate) mod pty;
 mod stream;
 
-pub use api::routes;
+pub use api::{public_routes, routes};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;

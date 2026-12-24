@@ -1,0 +1,44 @@
+use axum::http::StatusCode;
+use domain::Kind;
+use laravel::http::{IntoResponse, Response};
+use laravel::prelude::Json;
+use serde_json::{Value, json};
+
+/// The status and code of each kind of error.
+pub fn status(kind: Kind) -> (StatusCode, &'static str) {
+    match kind {
+        Kind::Validation => (StatusCode::BAD_REQUEST, "validation_failed"),
+        Kind::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+        Kind::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        Kind::InvalidTransition => (StatusCode::CONFLICT, "invalid_transition"),
+        Kind::Engine => (StatusCode::BAD_GATEWAY, "engine_error"),
+        Kind::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
+}
+
+/// An `application/problem+json` answer; the fields of `extra` are added to the body.
+pub fn problem(status: StatusCode, code: &str, detail: &str, extra: Option<Value>) -> Response {
+    let mut body = json!({"type":code,"title":code,"code":code,"status":status.as_u16(),"detail":detail,"retryable":matches!(code, "engine_error" | "identity_unavailable")});
+    if let (Some(body), Some(Value::Object(fields))) = (body.as_object_mut(), extra) {
+        body.extend(fields);
+    }
+    (status, Json(body))
+        .into_response()
+        .with_header("content-type", "application/problem+json")
+}
+
+/// A use case's error as an answer.
+pub struct ApiError(pub domain::Error);
+
+impl From<domain::Error> for ApiError {
+    fn from(error: domain::Error) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code) = status(self.0.kind);
+        problem(status, code, &self.0.detail, None)
+    }
+}

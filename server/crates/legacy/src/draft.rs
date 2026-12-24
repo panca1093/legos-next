@@ -10,7 +10,7 @@ use crate::{
     Daemon,
     chat::{self, Kind},
     goal, home,
-    http::{self, Error, Result, device::auth, json_response, workspace},
+    http::{self, Error, Result, json_response, workspace},
     hub, mcp,
     store::{self, field},
     turn,
@@ -187,7 +187,6 @@ async fn needs_repo(tx: &mut SqliteConnection, spec: &Value) -> Result<bool> {
 }
 
 async fn list(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let (chat_id, state) = (http::query(&req, "chat_id"), http::query(&req, "state"));
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
@@ -206,8 +205,7 @@ async fn list(req: Request) -> Result<Response> {
     Ok(http::snapshot(store::items(shown), seq, None))
 }
 
-async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (draft, _) = store::get(&mut db, "draft", &id).await?;
     let seq = store::head(&mut db).await?;
@@ -387,7 +385,6 @@ async fn accept(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let revision = input["revision"]
         .as_i64()
@@ -499,9 +496,8 @@ fn stale() -> Error {
 async fn decline(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut draft, _) = store::get(&mut tx, "draft", &id).await?;
@@ -523,7 +519,7 @@ async fn revise(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    let (device, _) = auth(req.headers()).await?;
+    let device = api::security::device(&req)?.id;
     let input = http::body(&req)?;
     let reason = http::required(&input, "reason", 2000)?.to_owned();
     let mut db = store::connection().await?;
@@ -568,9 +564,8 @@ async fn revise(
 async fn continue_plan(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let nothing = || {
         error(
             StatusCode::CONFLICT,

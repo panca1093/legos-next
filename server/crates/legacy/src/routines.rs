@@ -10,9 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon,
-    http::{
-        Error, Result, assert_etag, body, device::auth, etag, json_response, snapshot, workspace,
-    },
+    http::{Error, Result, assert_etag, body, etag, json_response, snapshot, workspace},
     store::{self, field, items},
 };
 
@@ -172,8 +170,7 @@ async fn validate_routine(db: &mut SqliteConnection, mut v: Value) -> Result<Val
     Ok(v)
 }
 
-async fn list_routines(Params(space_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn list_routines(Params(space_id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -183,7 +180,6 @@ async fn list_routines(Params(space_id): Params<String>, req: Request) -> Result
 }
 
 async fn create_routine(Params(space_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -238,8 +234,7 @@ async fn create_routine(Params(space_id): Params<String>, req: Request) -> Resul
     Ok(res)
 }
 
-async fn get_routine(Params(routine_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_routine(Params(routine_id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -248,7 +243,6 @@ async fn get_routine(Params(routine_id): Params<String>, req: Request) -> Result
 }
 
 async fn update_routine(Params(routine_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -266,8 +260,7 @@ async fn update_routine(Params(routine_id): Params<String>, req: Request) -> Res
     Ok(snapshot(updated, seq, Some(version + 1)))
 }
 
-async fn delete_routine(Params(routine_id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn delete_routine(Params(routine_id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let res = sqlx::query("DELETE FROM entities WHERE id = ? AND kind = 'routine'")
         .bind(&routine_id)

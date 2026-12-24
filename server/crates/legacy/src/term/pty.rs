@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::unix::AsyncFd;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 use super::Size;
 
@@ -62,7 +62,8 @@ impl Pty {
         };
         // AsyncFd owns a nonblocking master and it remains registered until the last PTY handle drops.
         let fd = unsafe { AsyncFd::register(master)? };
-        let mut command = Command::new(program);
+        // The environment is built here from nothing.
+        let mut command = infrastructure::process::with_tokens(program);
         command
             .args(args)
             .current_dir(cwd)

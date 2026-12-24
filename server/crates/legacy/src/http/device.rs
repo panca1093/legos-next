@@ -1,11 +1,12 @@
 use std::time::{Duration, Instant};
 
+use application::security::authenticate;
 use axum::http::{HeaderMap, StatusCode};
+use infrastructure::security::SqliteDevices;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{Error, Result, body, json_response, required, snapshot};
 use crate::{
@@ -14,14 +15,17 @@ use crate::{
     term,
 };
 
-pub fn routes(route: &mut Router) {
+pub fn public_routes(route: &mut Router) {
     route.get("/health", health);
+    route.post("/pair", pair);
+    route.post("/pair/local", pair_local);
+}
+
+pub fn routes(route: &mut Router) {
     route.get("/node", node);
     route.get("/node/doctor", doctor);
     route.get("/node/settings", settings);
     route.patch("/node/settings", update_settings);
-    route.post("/pair", pair);
-    route.post("/pair/local", pair_local);
     route.post("/pairing-codes", pairing_code);
     route.get("/devices", devices);
     route.delete("/devices/{id}", revoke);
@@ -29,12 +33,8 @@ pub fn routes(route: &mut Router) {
     route.post("/stream-tickets", ticket);
 }
 
-pub fn hash(plain: &str) -> String {
-    Sha256::digest(plain.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
+pub use api::security::bearer;
+pub use infrastructure::security::token_hash as hash;
 
 pub fn token() -> Result<String> {
     let mut bytes = [0_u8; 32];
@@ -42,31 +42,10 @@ pub fn token() -> Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-pub fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get("authorization")?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .filter(|s| !s.is_empty())
-}
-
-fn unauthenticated() -> Error {
-    Error::new(
-        StatusCode::UNAUTHORIZED,
-        "unauthenticated",
-        "A valid device token is required",
-    )
-}
-
+/// Reads the device again. Only for a decision taken after waiting for a lock: every private route has checked the login already.
 pub async fn auth(headers: &HeaderMap) -> Result<(String, bool)> {
-    let digest = hash(bearer(headers).ok_or_else(unauthenticated)?);
-    let mut db = store::connection().await?;
-    sqlx::query_as("SELECT id, terminal FROM devices WHERE hash = ? AND revoked_at IS NULL")
-        .bind(digest)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(unauthenticated)
+    let device = authenticate(&SqliteDevices, bearer(headers)).await?;
+    Ok((device.id, device.terminal))
 }
 
 pub async fn new_pair_code(db: &mut SqliteConnection, port: u16) -> Result<Value> {
@@ -98,8 +77,7 @@ async fn health() -> Json<Value> {
     Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")}))
 }
 
-async fn node(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn node(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -128,7 +106,6 @@ async fn node(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 }
 
 async fn doctor(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let repo_path = super::query(&req, "repo_path")
         .map(|p| p.trim().to_owned())
         .filter(|p| !p.is_empty());
@@ -153,8 +130,7 @@ async fn doctor(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     ))
 }
 
-async fn settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn settings(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let config = daemon.settings.lock().await;
     Ok(snapshot(
         json!({"terminal":config.terminal}),
@@ -203,8 +179,7 @@ pub async fn apply_terminal_setting(
     Ok(data)
 }
 
-async fn pairing_code(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn pairing_code(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     Ok(json_response(
         StatusCode::CREATED,
@@ -381,8 +356,7 @@ pub(crate) fn as_device(
     json!({"id":id,"name":name,"platform":platform,"permissions":if terminal {vec!["terminal"]} else {vec![]},"last_seen_at":last_seen_at,"revoked_at":revoked_at})
 }
 
-async fn devices(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn devices(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;

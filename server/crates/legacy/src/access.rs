@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
-    http::{self, Error, Result, device},
+    http::{self, Error, Result},
     hub,
     store::{self, field},
 };
@@ -75,7 +75,6 @@ async fn access(
     external: String,
     set: bool,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let wanted = if set {
         let body = http::body(&req)?;
         match body.get("level") {

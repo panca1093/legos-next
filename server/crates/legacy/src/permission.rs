@@ -245,7 +245,6 @@ async fn settle(
 }
 
 async fn list(req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let state = crate::http::query(&req, "state").unwrap_or_else(|| "pending".into());
     if !matches!(state.as_str(), "pending" | "resolved" | "all") {
         return Err(Error::invalid("Unknown permission state"));
@@ -268,7 +267,7 @@ async fn answer(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    let (device, _) = device::auth(req.headers()).await?;
+    let device = api::security::device(&req)?.id;
     let input = http::body(&req)?;
     let option = http::required(&input, "option_id", 256)?;
     let mut db = store::connection().await?;
@@ -357,8 +356,7 @@ pub async fn cancel_pending(daemon: &Daemon, chat: &Chat, agent: &str) -> Result
     Ok(())
 }
 
-async fn rules(req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn rules(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -371,8 +369,7 @@ async fn rules(req: Request) -> Result<Response> {
     Ok(http::snapshot(store::items(rows), seq, None))
 }
 
-async fn revoke(Params(id): Params<String>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn revoke(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let result = sqlx::query("DELETE FROM entities WHERE kind='rule' AND id=?")
         .bind(id)

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     connectors::{COMPOSIO as CURATED, has_direct_route},
-    http::{self, Error, Result, body, device, json_response},
+    http::{self, Error, Result, body, json_response},
     mcp::{self, open_secret, seal_secret},
     store::{self, field},
 };
@@ -308,7 +308,6 @@ pub(crate) fn decorate(items: &mut [Value], rows: &[Value], data: &Path, agent: 
 }
 
 async fn set_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let payload = body(&req)?;
     let key = payload["key"].as_str().unwrap_or_default();
     let saved = set_key(&daemon.config.data, base(), key).await?;
@@ -316,8 +315,7 @@ async fn set_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response>
     Ok(json_response(StatusCode::OK, saved))
 }
 
-async fn delete_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
+async fn delete_key_route(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     Ok(json_response(
         StatusCode::OK,
         clear_key(&daemon.config.data)?,
@@ -325,7 +323,6 @@ async fn delete_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Respon
 }
 
 async fn apps_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let limit = http::query(&req, "limit")
         .and_then(|value| value.parse().ok())
         .map_or(30, |value: usize| value.clamp(1, 100));
@@ -343,9 +340,8 @@ async fn apps_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 async fn connect_route(
     daemon: Inject<Daemon>,
     Params(slug): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let slug = slug.strip_prefix("composio:").unwrap_or(&slug);
     let linked = connect(&daemon.config.data, base(), slug).await?;
     ensure_server(&daemon).await?;

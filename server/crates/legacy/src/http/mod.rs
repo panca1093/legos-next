@@ -6,6 +6,7 @@ pub mod workspace;
 pub mod worktree;
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use domain::Kind;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Json, Request};
 use serde_json::{Value, json};
@@ -50,27 +51,31 @@ impl Error {
     }
 
     pub fn invalid(detail: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "validation_failed", detail)
+        domain::Error::new(Kind::Validation, detail).into()
     }
 
     pub fn not_found() -> Self {
-        Self::new(StatusCode::NOT_FOUND, "not_found", "Resource not found")
+        domain::Error::not_found().into()
     }
 
     pub fn conflict(detail: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, "invalid_transition", detail)
+        domain::Error::new(Kind::InvalidTransition, detail).into()
     }
 
     pub fn engine(detail: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_GATEWAY, "engine_error", detail)
+        domain::Error::new(Kind::Engine, detail).into()
     }
 
     pub(crate) fn internal() -> Self {
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "Unexpected daemon error",
-        )
+        domain::Error::internal().into()
+    }
+}
+
+/// Errors of the new crates, for the code that has not moved yet.
+impl From<domain::Error> for Error {
+    fn from(error: domain::Error) -> Self {
+        let (status, code) = api::error::status(error.kind);
+        Self::new(status, code, error.detail)
     }
 }
 
@@ -102,15 +107,7 @@ internal_error!(
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let mut body = json!({"type":self.1,"title":self.1,"code":self.1,"status":self.0.as_u16(),"detail":self.2,"retryable":matches!(self.1, "engine_error" | "identity_unavailable")});
-        if let (Some(body), Some(extra)) = (body.as_object_mut(), self.3)
-            && let Value::Object(fields) = *extra
-        {
-            body.extend(fields);
-        }
-        (self.0, Json(body))
-            .into_response()
-            .with_header("content-type", "application/problem+json")
+        api::error::problem(self.0, self.1, &self.2, self.3.map(|extra| *extra))
     }
 }
 

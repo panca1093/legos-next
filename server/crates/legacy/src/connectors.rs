@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon,
-    http::{Error, Result, device, query, snapshot},
+    http::{Error, Result, query, snapshot},
     mcp,
     store::{self, field},
 };
@@ -469,7 +469,6 @@ fn entries(rows: &[Value], category: Option<&str>, agent: Option<&str>) -> Vec<V
 }
 
 async fn list_catalog(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let category = query(&req, "category");
     if category
         .as_deref()

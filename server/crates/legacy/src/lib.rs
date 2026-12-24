@@ -47,6 +47,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::Context as _;
+use api::security::RequireLogin;
+use infrastructure::security::SqliteDevices;
 use laravel::prelude::*;
 use tokio::sync::watch;
 
@@ -101,6 +103,16 @@ impl Daemon {
     }
 }
 fn api(route: &mut Router) {
+    // No device token: each gives nothing away, or checks a proof of its own.
+    http::device::public_routes(route);
+    http::pairing::public_routes(route);
+    term::public_routes(route);
+    route.get("/stream", hub::upgrade);
+    // Everything else needs a login, so a new route belongs in `private`.
+    route.middleware(RequireLogin(SqliteDevices)).group(private);
+}
+
+fn private(route: &mut Router) {
     http::device::routes(route);
     http::pairing::routes(route);
     http::workspace::routes(route);
@@ -125,7 +137,6 @@ fn api(route: &mut Router) {
     budget::routes(route);
     observability::routes(route);
     route.get("/activity", activity::list);
-    route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
     usage::routes(route);

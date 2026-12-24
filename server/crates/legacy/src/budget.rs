@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon, goal,
-    http::{self, Error, Result, device::auth, snapshot},
+    http::{self, Error, Result, snapshot},
     hub, observability as obs,
     store::{self, field},
 };
@@ -60,8 +60,7 @@ pub async fn level(db: &mut SqliteConnection) -> Result<&'static str> {
     Ok(policy_level(&data))
 }
 
-async fn get_settings(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_settings(_req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     settings_view(&mut tx).await
@@ -86,7 +85,6 @@ pub fn usd(value: &Value) -> Option<i64> {
 }
 
 async fn patch_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     validate_usd(&input, "monthly_spend_limit_usd")?;
     if !input["token_budget"].is_null() && input["token_budget"].as_i64().is_none_or(|n| n < 0) {

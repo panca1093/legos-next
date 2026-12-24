@@ -9,7 +9,6 @@ pub(super) async fn workspace_goals(req: Request) -> Result<Response> {
 }
 
 pub(super) async fn list_goals(req: Request, space: Option<String>) -> Result<Response> {
-    auth(req.headers()).await?;
     let status = http::query(&req, "status");
     let kind = http::query(&req, "type");
     let mut db = store::connection().await?;
@@ -33,8 +32,7 @@ pub(super) async fn list_goals(req: Request, space: Option<String>) -> Result<Re
     Ok(snapshot(store::items(items), seq, None))
 }
 
-pub(super) async fn get_goal(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+pub(super) async fn get_goal(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -47,7 +45,6 @@ pub(super) async fn edit_goal(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -64,9 +61,8 @@ pub(super) async fn edit_goal(
 pub(super) async fn start(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (goal, _) = store::get(&mut tx, "goal", &id).await?;
@@ -107,9 +103,8 @@ pub(super) async fn discard(daemon: &Daemon, id: &str, outcome: &str) -> Result<
 pub(super) async fn decline(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let goal = current(&id).await?;
     if goal["status"] != "proposed" {
         return Err(Error::conflict("Only a proposed goal can be declined"));
@@ -123,9 +118,8 @@ pub(super) async fn decline(
 pub(super) async fn cancel(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     Ok(json_response(
         StatusCode::ACCEPTED,
         discard(&daemon, &id, "cancelled").await?,
@@ -137,7 +131,6 @@ pub(super) async fn limits(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let goal = current(&id).await?;
     let mut limits = goal["limits"].clone();
@@ -163,8 +156,7 @@ pub(super) async fn limits(
     Ok(json_response(StatusCode::OK, current(&id).await?))
 }
 
-pub(super) async fn space_issues(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+pub(super) async fn space_issues(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -181,16 +173,14 @@ pub(super) async fn space_issues(Params(id): Params<String>, req: Request) -> Re
     Ok(snapshot(store::items(items), seq, None))
 }
 
-pub(super) async fn get_issue(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+pub(super) async fn get_issue(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (issue, _) = store::get(&mut db, "issue", &id).await?;
     let head = store::head(&mut db).await?;
     Ok(snapshot(public(issue), head, None))
 }
 
-pub(super) async fn comments(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+pub(super) async fn comments(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     store::get(&mut db, "issue", &id).await?;
     let items = store::list(&mut db, "comment", Some(&id)).await?;
@@ -203,7 +193,6 @@ pub(super) async fn comment(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let body = http::required(&http::body(&req)?, "body", 20_000)?.to_owned();
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -217,8 +206,7 @@ pub(super) async fn comment(
     Ok(json_response(StatusCode::CREATED, comment))
 }
 
-pub(super) async fn runs(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+pub(super) async fn runs(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     store::get(&mut db, "issue", &id).await?;
     let items = store::list(&mut db, "run", Some(&id))
@@ -233,9 +221,8 @@ pub(super) async fn runs(Params(id): Params<String>, req: Request) -> Result<Res
 pub(super) async fn cancel_issue(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let issue = set_issue(&daemon, &id, "cancelled", |_| {}).await?;
     daemon.turns.stop(&id);
     Ok(json_response(StatusCode::ACCEPTED, issue))
@@ -246,7 +233,6 @@ pub(super) async fn retry_issue(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let answer = http::body(&req)
         .ok()
         .map(|body| field(&body, "answer").trim().to_owned())
@@ -292,9 +278,8 @@ pub(super) async fn resume(daemon: &Inject<Daemon>, goal: &str) -> Result<()> {
 pub(super) async fn rerun(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let (check, _) = store::get(&mut db, "check", &id).await?;
     let goal = field(&check, "goal_id").to_owned();
@@ -321,7 +306,6 @@ pub(super) async fn reopen(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let follow_up = http::required(&input, "text", 20_000)?;
     let goal = current(&id).await?;
@@ -365,7 +349,6 @@ pub(super) async fn resolve_note(
     Params((id, note)): Params<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let action = field(&input, "action");
     if !matches!(action, "fix" | "accept") {

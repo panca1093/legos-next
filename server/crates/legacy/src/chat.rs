@@ -8,7 +8,7 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::http::{Error, Result, body, device::auth, json_response, page, snapshot, workspace};
+use crate::http::{Error, Result, body, json_response, page, snapshot, workspace};
 use crate::{
     Daemon, budget, hub, permission,
     store::{self, field},
@@ -122,8 +122,7 @@ pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Re
 async fn direct(Params(id): Params<String>, req: Request) -> Result<Response> {
     get_chat(req, Kind::Agent, &id).await
 }
-async fn get_chat(req: Request, kind: Kind, id: &str) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_chat(_req: Request, kind: Kind, id: &str) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let seq = store::head(&mut tx).await?;
@@ -139,7 +138,6 @@ async fn history(Params(id): Params<String>, req: Request) -> Result<Response> {
     get_history(req, Kind::Session, &id).await
 }
 async fn get_history(req: Request, kind: Kind, id: &str) -> Result<Response> {
-    auth(req.headers()).await?;
     let (after, limit, latest) = page(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -343,7 +341,7 @@ async fn send_to(
     kind: Kind,
     external: &str,
 ) -> Result<Response> {
-    let (device, _) = auth(req.headers()).await?;
+    let device = api::security::device(&req)?.id;
     let key = req
         .headers()
         .get("idempotency-key")
@@ -593,13 +591,12 @@ async fn direct_cancel_queued(
 }
 
 async fn cancel_queued_in(
-    req: Request,
+    _req: Request,
     daemon: Inject<Daemon>,
     kind: Kind,
     external: &str,
     message_id: &str,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let chat = ensure(&mut tx, kind, external).await?;
@@ -648,7 +645,6 @@ async fn ask_side_question(
     kind: Kind,
     external: &str,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let data = body(&req)?;
     let question = data
         .get("question")
@@ -920,9 +916,8 @@ pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>
 async fn stop(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     store::get(&mut db, "session", &id).await?;
     daemon.turns.stop(&id);
@@ -932,9 +927,8 @@ async fn stop(
 async fn direct_stop(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let chat = lookup(&mut db, Kind::Agent, &id)
         .await?
@@ -944,7 +938,6 @@ async fn direct_stop(
 }
 
 async fn search(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let (_, limit, _) = page(&req)?;
     let q = crate::http::query(&req, "q").unwrap_or_default();
     let space = crate::http::query(&req, "space_id");

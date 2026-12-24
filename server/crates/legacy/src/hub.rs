@@ -23,15 +23,25 @@ pub async fn emit(
     kind: &str,
     data: &Value,
 ) -> http::Result<i64> {
-    crate::activity::record(tx, topic, kind, data).await?;
-    Ok(
-        sqlx::query_scalar("INSERT INTO events(topic, type, data) VALUES (?, ?, ?) RETURNING seq")
-            .bind(topic)
-            .bind(kind)
-            .bind(data.to_string())
-            .fetch_one(tx)
-            .await?,
-    )
+    Ok(infrastructure::events::emit(tx, &ActivityLog, topic, kind, data).await?)
+}
+
+/// What the new crates need from the activity area until it has moved.
+#[derive(Clone, Copy)]
+pub struct ActivityLog;
+
+impl infrastructure::events::Activity for ActivityLog {
+    async fn record(
+        &self,
+        db: &mut SqliteConnection,
+        topic: &str,
+        kind: &str,
+        data: &Value,
+    ) -> domain::Result<()> {
+        crate::activity::record(db, topic, kind, data)
+            .await
+            .map_err(|_| domain::Error::internal())
+    }
 }
 
 pub fn notify(daemon: &Daemon) {

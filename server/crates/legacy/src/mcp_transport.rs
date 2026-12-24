@@ -3,7 +3,7 @@ use std::process::Stdio;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 
 pub enum Upstream {
     Stdio {
@@ -22,23 +22,12 @@ pub enum Upstream {
 
 impl Upstream {
     pub fn stdio(command: &str, args: &[String], env: &[(String, String)]) -> Result<Self> {
-        let mut cmd = Command::new(command);
+        let mut cmd = infrastructure::process::without_tokens(command);
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        for (key, _) in std::env::vars_os() {
-            let name = key.to_string_lossy();
-            if name.starts_with("STUDIO_")
-                || matches!(
-                    name.as_ref(),
-                    "GH_TOKEN" | "GITHUB_TOKEN" | "GH_ENTERPRISE_TOKEN" | "GITHUB_ENTERPRISE_TOKEN"
-                )
-            {
-                cmd.env_remove(key);
-            }
-        }
         cmd.envs(env.iter().map(|(key, value)| (key, value)));
         let mut child = cmd.spawn()?;
         let input = child.stdin.take().context("missing MCP stdin")?;

@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::{
     Daemon, acp,
     chat::{self, Kind},
-    http::{self, Error, Result, device},
+    http::{self, Error, Result},
     hub,
     store::{self, field},
     turn,
@@ -201,7 +201,6 @@ async fn model(
     external: String,
     select: bool,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let body = if select {
         http::body(&req)?
     } else {

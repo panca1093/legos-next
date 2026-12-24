@@ -4,7 +4,7 @@ use laravel::prelude::Request;
 use serde_json::{Value, json};
 
 use crate::{
-    http::{self, Result, device::auth, snapshot},
+    http::{self, Result, snapshot},
     observability as obs,
     store::{self, field},
 };
@@ -135,7 +135,6 @@ pub async fn terminal_denied(detail: &str) -> Result<()> {
 }
 
 pub async fn list(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let (after, limit, latest) = http::page(&req)?;
     let space = http::query(&req, "space_id");
     let actor = http::query(&req, "actor");

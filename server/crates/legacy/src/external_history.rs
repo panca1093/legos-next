@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::Daemon;
-use crate::http::{Error, Result, device::auth, json_response, page, query};
+use crate::http::{Error, Result, json_response, page, query};
 use crate::store::{self, field};
 
 const TITLE_MAX: usize = 120;
@@ -405,7 +405,7 @@ fn owner<'a>(cwd: &Path, roots: &'a [(PathBuf, Value)]) -> Option<&'a Value> {
 
 async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let data = normal(&daemon.config.data.to_string_lossy());
-    let (_, terminal) = auth(req.headers()).await?;
+    let terminal = api::security::device(&req)?.terminal;
     if !terminal {
         return Err(Error::new(
             axum::http::StatusCode::FORBIDDEN,

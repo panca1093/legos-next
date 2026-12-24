@@ -10,7 +10,7 @@ use crate::{
     Daemon,
     chat::Kind,
     goal,
-    http::{self, Error, Result, device::auth, json_response, snapshot, workspace},
+    http::{self, Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
     memory,
@@ -316,7 +316,6 @@ async fn load_syncable_notes(
 }
 
 async fn list_packets(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let space_id = http::query(&req, "space_id");
     let goal_id = http::query(&req, "goal_id");
     let agent_id = http::query(&req, "agent_id");
@@ -399,8 +398,7 @@ async fn list_packets(req: Request) -> Result<Response> {
     ))
 }
 
-async fn get_packet(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_packet(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -409,7 +407,6 @@ async fn get_packet(Params(id): Params<String>, req: Request) -> Result<Response
 }
 
 async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let kind = http::required(&input, "type", 32)?;
     if !PACKET_TYPES.contains(&kind) {
@@ -574,7 +571,6 @@ async fn complete_packet(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let body_val = match req.json::<Value>() {
         Ok(Value::Object(map)) => Value::Object(map),
         Ok(_) => return Err(Error::invalid("Expected a JSON object")),

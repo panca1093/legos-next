@@ -441,7 +441,6 @@ pub async fn offer_from_mcp(daemon: &Daemon, scope: &Scope, args: &Value) -> Res
 }
 
 async fn list(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let chat_id = http::query(&req, "chat_id");
     let space_id = http::query(&req, "space_id");
     let state = http::query(&req, "state");
@@ -469,8 +468,7 @@ async fn list(req: Request) -> Result<Response> {
     ))
 }
 
-async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (handoff, version) = store::get(&mut db, "handoff", &id).await?;
     Ok(snapshot(
@@ -481,7 +479,6 @@ async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
 }
 
 async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let body = http::body(&req)?;
     let kind = parse_chat_kind(http::required(&body, "chat_kind", 32)?)?;
     let chat_external_id = http::required(&body, "chat_id", 128)?.to_owned();
@@ -750,9 +747,8 @@ async fn origin_repo(
 async fn accept(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     // Spawned so a dropped client connection cannot leave a worktree behind.
     let handoff = laravel::task::spawn(async move { accept_offer(&daemon, &id).await })
         .await
@@ -894,9 +890,8 @@ async fn commit_accept(
 async fn decline(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let mut handoff = pending(&mut tx, &id, "declined").await?;

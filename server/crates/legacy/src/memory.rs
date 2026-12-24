@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon, embed,
-    http::{self, Error, Result, assert_etag, body, device::auth, json_response, snapshot},
+    http::{self, Error, Result, assert_etag, body, json_response, snapshot},
     hub, mcp, store,
     store::field,
     vecmem,
@@ -362,7 +362,6 @@ pub(crate) async fn remove(db: &mut SqliteConnection, rowid: i64, note: &Value) 
 }
 
 async fn list(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -409,7 +408,6 @@ async fn list(req: Request) -> Result<Response> {
 }
 
 async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -443,8 +441,7 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     Ok(res)
 }
 
-async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (_, note, version) = rowid_of(&mut db, &id).await?;
     Ok(snapshot(
@@ -459,7 +456,6 @@ async fn patch(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -502,7 +498,6 @@ async fn review(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let decision = match field(&input, "decision") {
         "approve" => "approved",
@@ -560,7 +555,6 @@ async fn promote(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let space = http::required(&input, "space_id", 64)?;
     let dest = format!("space:{space}");
@@ -612,9 +606,8 @@ async fn promote(
 async fn delete(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (rowid, note, _) = rowid_of(&mut tx, &id).await?;

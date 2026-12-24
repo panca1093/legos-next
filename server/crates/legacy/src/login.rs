@@ -1,3 +1,4 @@
+use infrastructure::process;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::process::Stdio;
@@ -8,7 +9,7 @@ use axum::http::StatusCode;
 use laravel::http::Response;
 use laravel::prelude::{Inject, Params, Request, Router};
 use serde_json::{Value, json};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{Notify, watch};
 
 use crate::{
@@ -177,7 +178,7 @@ pub(crate) async fn status_with_keys(
             _ => Status::Unknown,
         };
     }
-    let mut cmd = Command::new(crate::usage::resolve_binary(engine, recipe.bin));
+    let mut cmd = process::command(crate::usage::resolve_binary(engine, recipe.bin));
     cmd.args(recipe.status)
         .current_dir(std::env::temp_dir())
         .env("PATH", crate::install::spawn_path())
@@ -404,7 +405,6 @@ fn view(
 }
 
 async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
     let local = local_request(&daemon, &req);
     let key_supported = local && crate::apikey::supported(&engine.key);
@@ -449,7 +449,6 @@ async fn start(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     let recipe = recipe(&engine.key).ok_or_else(unsupported)?;
     let local = local_request(&daemon, &req);
@@ -564,7 +563,6 @@ async fn submit(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     daemon.engine(&id)?;
     let data = crate::http::body(&req)?;
     let code = crate::http::required(&data, "code", 512)?;
@@ -598,9 +596,8 @@ async fn submit(
 async fn cancel(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     daemon.engine(&id)?;
     daemon.logins.cancel(&id).await;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
@@ -629,7 +626,6 @@ async fn save_api_key(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     require_local_desktop_api_key(&daemon, &req, &engine.key)?;
     let data = crate::http::body(&req)?;
@@ -701,7 +697,6 @@ async fn delete_api_key(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     require_local_desktop_api_key(&daemon, &req, &engine.key)?;
     daemon.apikeys.delete(&engine.key).map_err(|err| {
@@ -763,7 +758,7 @@ async fn open_browser(url: &str) {
     };
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
-        Command::new(opener)
+        process::with_tokens(opener)
             .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

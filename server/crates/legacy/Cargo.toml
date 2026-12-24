@@ -5,15 +5,19 @@ edition.workspace = true
 build = "../../build.rs"
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["database-sqlite"] }
-tokio = { version = "1", features = ["process", "io-util", "io-std", "sync", "time", "macros", "rt-multi-thread", "net", "fs", "signal"] }
+api = { path = "../api" }
+application = { path = "../application" }
+domain = { path = "../domain" }
+infrastructure = { path = "../infrastructure" }
+laravel = { workspace = true }
+tokio = { workspace = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { workspace = true }
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 sqlite-vec = "=0.1.9"
 libsqlite3-sys = "0.40"
-axum = { version = "0.8", features = ["ws"] }
+axum = { workspace = true }
 
 base64 = "0.22"
 cap-primitives = "4.0"
@@ -21,7 +25,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "now"
 getrandom = "0.4"
 qrcode = { version = "0.14", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
-sha2 = "0.11"
+sha2 = { workspace = true }
 tempfile = "3"
 toml = "0.9"
 toml_edit = { version = "0.25", features = ["serde"] }

@@ -18,6 +18,10 @@ pub fn routes(route: &mut Router) {
     route.patch("/terminals/{id}", rename);
     route.delete("/terminals/{id}", close);
     route.post("/terminals/{id}/resize", resize);
+}
+
+/// The socket carries no header; its single-use ticket is the proof.
+pub fn public_routes(route: &mut Router) {
     route.get("/terminals/{id}/stream", stream::upgrade);
 }
 

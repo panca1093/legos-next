@@ -12,7 +12,7 @@ use url::Url;
 
 use crate::{
     Daemon,
-    http::{self, Error, Result, body, device, json_response, snapshot},
+    http::{self, Error, Result, body, json_response, snapshot},
     hub, mcp,
     store::{self, field},
 };
@@ -591,9 +591,8 @@ fn state_server(state: &str) -> Option<&str> {
 async fn start(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let started =
         start_sign_in(&daemon.config.data, &id, &redirect_uri(daemon.config.port)).await?;
     hub::notify(&daemon);
@@ -605,7 +604,6 @@ async fn finish(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let input = body(&req)?;
     let url = Url::parse(http::required(&input, "callback_url", 4096)?)
         .map_err(|_| Error::invalid("callback_url is not a valid URL"))?;
@@ -632,9 +630,8 @@ async fn finish(
 async fn sign_out_handler(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    device::auth(req.headers()).await?;
     let (view, seq, version) = sign_out(&daemon.config.data, &id).await?;
     daemon.invalidate_peers();
     hub::notify(&daemon);

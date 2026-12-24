@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
 
 use laravel::db::sqlx;
 
@@ -226,7 +225,10 @@ pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
 
 fn local_addrs() -> Vec<Ipv4Addr> {
     for (cmd, args) in [("ip", &["-4", "-o", "addr"][..]), ("ifconfig", &[][..])] {
-        if let Ok(out) = std::process::Command::new(cmd).args(args).output() {
+        if let Ok(out) = infrastructure::process::std_with_tokens(cmd)
+            .args(args)
+            .output()
+        {
             let found = parse_inet(&String::from_utf8_lossy(&out.stdout));
             if !found.is_empty() {
                 return found;
@@ -367,7 +369,7 @@ async fn detect() -> Vec<Detected> {
         };
         let version = tokio::time::timeout(
             Duration::from_secs(3),
-            Command::new(&path)
+            infrastructure::process::with_tokens(&path)
                 .arg("--version")
                 .kill_on_drop(true)
                 .output(),

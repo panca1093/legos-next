@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon,
-    http::{self, Error, Result, device::auth},
+    http::{self, Error, Result},
     hub,
     identity::{self, Name},
     mcp::Scope,
@@ -75,8 +75,7 @@ async fn readable_agent(db: &mut SqliteConnection, id: &str) -> Result<()> {
     }
 }
 
-async fn soul_template(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn soul_template(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (agent, _) = store::get(&mut db, "agent", &id).await?;
     let role = field(&agent, "role");
@@ -89,9 +88,8 @@ async fn soul_template(Params(id): Params<String>, req: Request) -> Result<Respo
 async fn get_file(
     daemon: Inject<Daemon>,
     Params((id, name)): Params<(String, String)>,
-    req: Request,
+    _req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let name = Name::parse(&name)?;
     let mut db = store::connection().await?;
     readable_agent(&mut db, &id).await?;
@@ -105,7 +103,6 @@ async fn save_file(
     Params((id, name)): Params<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let name = Name::parse(&name)?;
     let body = http::body(&req)?;
     let text = name.validate(&body["text"])?;
@@ -176,8 +173,7 @@ async fn proposal_event(
     Ok(())
 }
 
-async fn proposals(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn proposals(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     readable_agent(&mut db, &id).await?;
     Ok(http::json_response(
@@ -205,10 +201,9 @@ async fn reject(
 async fn resolve(
     daemon: Inject<Daemon>,
     (id, proposal_id): (String, String),
-    req: Request,
+    _req: Request,
     approve: bool,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut agent, _) = store::get(&mut tx, "agent", &id).await?;

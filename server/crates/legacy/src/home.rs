@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
-    http::{self, Error, Result, device::auth, json_response},
+    http::{self, Error, Result, json_response},
     hub,
     store::{self, field},
 };
@@ -136,8 +136,7 @@ async fn view(tx: &mut SqliteConnection, home: &Value, chat: &Chat) -> Result<Va
     )
 }
 
-async fn get_home(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get_home(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (home, chat) = open(&mut tx).await?;
@@ -148,7 +147,6 @@ async fn get_home(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 }
 
 async fn set_name(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = http::body(&req)?;
     let name = http::required(&input, "name", 40)?.to_owned();
     let mut db = store::connection().await?;
@@ -174,7 +172,7 @@ async fn set_name(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 }
 
 async fn entry(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let (device, _) = auth(req.headers()).await?;
+    let device = api::security::device(&req)?.id;
     let input = http::body(&req)?;
     let (mode, label, reply) = match field(&input, "entry") {
         "plan" => ("plan", "Plan with me", PLAN_REPLY),

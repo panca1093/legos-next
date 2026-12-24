@@ -1364,7 +1364,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Daemon,
-    http::{self, Error as HttpError, Result as HttpResult, device, json_response},
+    http::{self, Error as HttpError, Result as HttpResult, json_response},
     mcp, skills, store,
 };
 
@@ -1935,8 +1935,7 @@ pub(crate) async fn import_verified(
     Ok(Imported { kind: "server", id })
 }
 
-async fn found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
-    device::auth(req.headers()).await?;
+async fn found(daemon: Inject<Daemon>, _req: Request) -> HttpResult<Response> {
     let home = default_home().map_err(|_| HttpError::internal())?;
     Ok(json_response(
         StatusCode::OK,
@@ -1945,7 +1944,6 @@ async fn found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
 }
 
 async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
-    device::auth(req.headers()).await?;
     let input = http::body(&req)?;
     let id = http::required(&input, "source_id", 128)?;
     let home = default_home().map_err(|_| HttpError::internal())?;
@@ -2154,7 +2152,6 @@ pub(crate) async fn move_source(
 }
 
 async fn move_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
-    device::auth(req.headers()).await?;
     let input = http::body(&req)?;
     let id = http::required(&input, "source_id", 128)?;
     let confirmation = http::required(&input, "confirmation", 128)?;

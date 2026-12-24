@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use infrastructure::process;
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
 pub struct Out {
     pub ok: bool,
@@ -23,36 +23,7 @@ impl Out {
     }
 }
 
-pub fn scrub(cmd: &mut Command, gh_config: &Path) {
-    for (key, _) in std::env::vars_os() {
-        let name = key.to_string_lossy();
-        if name.starts_with("STUDIO_")
-            || matches!(
-                name.as_ref(),
-                "GH_TOKEN" | "GITHUB_TOKEN" | "GH_ENTERPRISE_TOKEN" | "GITHUB_ENTERPRISE_TOKEN"
-            )
-        {
-            cmd.env_remove(key);
-        }
-    }
-    for name in [
-        "GH_TOKEN",
-        "GITHUB_TOKEN",
-        "GH_ENTERPRISE_TOKEN",
-        "GITHUB_ENTERPRISE_TOKEN",
-    ] {
-        cmd.env_remove(name);
-    }
-    cmd.env("GH_CONFIG_DIR", gh_config);
-    // An empty helper resets git's list, so checks cannot reach the keychain; an ssh agent is still reachable.
-    cmd.env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "credential.helper")
-        .env("GIT_CONFIG_VALUE_0", "");
-}
-
-pub fn gh_disabled() -> std::path::PathBuf {
-    std::env::temp_dir().join("legos-gh-disabled")
-}
+pub use infrastructure::process::{gh_disabled, scrub};
 
 /// Legos never merges: no code path may run `git merge` or `gh pr merge`.
 pub fn forbidden(program: &str, args: &[&str]) -> bool {
@@ -91,14 +62,15 @@ async fn run_child(
     if forbidden(program, args) {
         return fail(format!("refused: Legos never runs {program} merge"));
     }
-    let mut cmd = Command::new(program);
+    let mut cmd = if credentials {
+        process::with_tokens(program)
+    } else {
+        process::command(program)
+    };
     cmd.args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .kill_on_drop(true);
-    if !credentials {
-        scrub(&mut cmd, &gh_disabled());
-    }
     let read = async {
         if let Some(limit) = limit {
             let mut child = cmd
@@ -167,18 +139,5 @@ mod tests {
             );
         }
         assert!(run("git", &["--version"], dir.path(), 5, true).await.ok);
-    }
-
-    #[tokio::test]
-    async fn check_commands_lose_forge_credentials() {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "echo \"[$GH_TOKEN][$GIT_CONFIG_KEY_0]\""])
-            .env("GH_TOKEN", "secret");
-        scrub(&mut cmd, &gh_disabled());
-        let out = cmd.output().await.unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            "[][credential.helper]"
-        );
     }
 }

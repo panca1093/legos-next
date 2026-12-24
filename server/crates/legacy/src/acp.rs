@@ -1,3 +1,4 @@
+use infrastructure::process;
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
@@ -9,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::node::Config;
 
@@ -411,7 +412,7 @@ impl Peer {
     ) -> Result<Self> {
         let program = crate::install::resolve(&engine.command)
             .unwrap_or_else(|| engine.command.clone().into());
-        let mut cmd = Command::new(program);
+        let mut cmd = process::command(program);
         cmd.args(&engine.args)
             .env("PATH", crate::install::spawn_path())
             .envs(engine.env().iter().copied())

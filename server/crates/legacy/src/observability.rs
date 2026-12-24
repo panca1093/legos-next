@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon, budget,
-    http::{self, Error, Result, device::auth, snapshot},
+    http::{self, Error, Result, snapshot},
     hub,
     store::{self, field},
 };
@@ -121,7 +121,6 @@ pub fn run_view(mut row: Value) -> Value {
 }
 
 async fn runs(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let (_, limit, _) = http::page(&req)?;
     let space = http::query(&req, "space_id");
     let agent = http::query(&req, "agent_id");
@@ -150,8 +149,7 @@ async fn runs(req: Request) -> Result<Response> {
     ))
 }
 
-async fn run(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn run(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (row, _) = store::get(&mut db, "run", &id).await?;
     Ok(snapshot(run_view(row), store::head(&mut db).await?, None))
@@ -238,8 +236,7 @@ fn p95(values: impl Iterator<Item = i64>) -> Option<i64> {
     percentile(values, 95)
 }
 
-async fn agent_stats(Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn agent_stats(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let start = stamp(Utc::now() - Duration::days(7));
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
@@ -268,7 +265,6 @@ async fn agent_stats(Params(id): Params<String>, req: Request) -> Result<Respons
 }
 
 async fn summary(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let start = stamp(since(&req, "90d")?);
     let space = http::query(&req, "space_id");
     let mut db = store::connection().await?;
@@ -292,7 +288,6 @@ async fn summary(req: Request) -> Result<Response> {
 }
 
 async fn agents(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let start = stamp(since(&req, "7d")?);
     let space = http::query(&req, "space_id");
     let mut db = store::connection().await?;
@@ -368,7 +363,6 @@ impl Bucket {
 }
 
 async fn throughput(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
     let start = since(&req, "7d")?;
     let mode = match http::query(&req, "bucket").as_deref().unwrap_or("day") {
         "hour" => Bucket::Hour,

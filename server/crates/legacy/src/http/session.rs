@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{
-    Error, Result, body,
-    device::auth,
-    json_response, required, snapshot,
+    Error, Result, body, json_response, required, snapshot,
     workspace::{self, git},
 };
 use crate::{
@@ -63,7 +61,6 @@ async fn list(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let (_, limit, _) = super::page(&req)?;
     let cursor = crate::http::query(&req, "cursor");
     let worktree = crate::http::query(&req, "worktree_id");
@@ -90,8 +87,11 @@ async fn list(
     ))
 }
 
-async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn get(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
@@ -117,7 +117,6 @@ async fn create(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mode = required(&input, "mode", 12)?;
     if !matches!(mode, "none" | "branch" | "existing" | "reuse" | "checkout") {
@@ -456,7 +455,6 @@ async fn fork(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let message_id = required(&input, "message_id", 64)?;
     let _paths = daemon.terminal_paths.lock().await;
@@ -537,7 +535,6 @@ async fn update(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
