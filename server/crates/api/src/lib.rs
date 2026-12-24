@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod connections;
+pub mod chat;
 #[cfg(test)]
 mod contract;
 pub mod engines;

@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod connections;
+pub mod chat;
 pub mod engines;
 mod error;
 pub mod memory;

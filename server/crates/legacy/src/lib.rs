@@ -4,13 +4,14 @@ mod agents;
 mod attachments;
 mod chat;
 #[cfg(test)]
+mod chat_area;
 mod composio;
 mod draft;
 mod engines;
+use infrastructure::chat::external as external_history;
 use infrastructure::engines::{acp, install, keys as apikey};
 use infrastructure::exec;
 use infrastructure::memory::embed;
-mod external_history;
 mod goal;
 mod harness;
 mod home;
@@ -117,7 +118,7 @@ fn private(route: &mut Router) {
     chat::routes(route);
     goal::routes(route);
     home::routes(route);
-    external_history::routes(route);
+    chat_area::routes(route);
     draft::routes(route);
     model::routes(route);
     memory::routes(route);
@@ -219,6 +220,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(chat_area::cases(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
