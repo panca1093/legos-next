@@ -35,7 +35,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 mkdirSync(join(dir, 'home/.legos/models'), { recursive: true });
 symlinkSync(model, join(dir, 'home/.legos/models/multilingual-e5-small'));
-const vite = (cwd, port) => spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, cwd), stdio: 'ignore' });
+const vite = (cwd, port) => spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, cwd), stdio: 'ignore' });
 const procs = [spawn(studio, ['serve'], { env, stdio: 'ignore' }), vite('web', webPort), vite('prototype', protoPort)];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);

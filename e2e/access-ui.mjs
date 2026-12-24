@@ -41,7 +41,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);

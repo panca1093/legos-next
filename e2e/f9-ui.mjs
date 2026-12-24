@@ -59,7 +59,7 @@ async function shotBoth(page, name) {
 const dir = mkdtempSync(join(tmpdir(), 'legos-f9-ui-'));
 const webPort = await freePort();
 const procs = [
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => { try { p.kill(); } catch { /* already dead */ } });
 process.on('exit', cleanup);

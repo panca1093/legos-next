@@ -55,7 +55,7 @@ try {
   const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
   const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
   children.push(spawn(studio, ['serve'], { env, stdio: 'ignore' }));
-  children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'],
+  children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'],
     { cwd: join(root, 'web'), stdio: 'ignore' }));
   for (const url of [`${origin}/api/v1/health`, web]) {
     for (let attempt = 0; ; attempt++) {

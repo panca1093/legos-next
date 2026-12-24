@@ -162,7 +162,7 @@ const procs = [
   spawn(studio, ['serve'], { env: envA, stdio: 'ignore' }),
   spawn(studio, ['serve'], { env: envB, stdio: 'ignore' }),
   spawn(studio, ['serve'], { env: envC, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);

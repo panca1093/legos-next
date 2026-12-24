@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scope } from './ci-scope.mjs';
+import { journeys, LEFT_OUT } from './journeys.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -221,4 +222,10 @@ test('Ctrl-C during a trial app build keeps an own server binary', async () => {
   const binary = readFileSync(box.path('src-tauri/binaries/studio-fake-host'), 'utf8');
   box.remove();
   assert.deepEqual({ alive, binary }, { alive: [], binary: 'old' });
+});
+
+test('a journey is left out only when it exists', () => {
+  const gone = Object.keys(LEFT_OUT).filter((file) => !existsSync(new URL(`../e2e/${file}`, import.meta.url)));
+  assert.deepEqual(gone, []);
+  assert(journeys().length > 30);
 });

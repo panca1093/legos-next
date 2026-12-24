@@ -69,6 +69,37 @@ jobs:
             prototype/package-lock.json
       - run: scripts/check.sh web
 
+  journeys:
+    needs: scope
+    if: needs.scope.outputs.server == 'true' || needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NO_PROXY: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/testdata/fakeengine/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            prototype/package-lock.json
+      - run: scripts/check.sh journeys
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journeys
+          path: /tmp/legos-journeys
+
   # Always runs: deleting any file can break a link in a document.
   docs:
     runs-on: ubuntu-24.04
@@ -82,11 +113,11 @@ jobs:
 
   # The one check to require in the GitHub settings. A part that was not needed counts as fine.
   ci:
-    needs: [scope, server, web, docs]
+    needs: [scope, server, web, docs, journeys]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
-      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}, docs ${{ needs.docs.result }}"
+      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}, docs ${{ needs.docs.result }}, journeys ${{ needs.journeys.result }}"

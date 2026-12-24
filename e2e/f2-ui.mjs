@@ -111,7 +111,7 @@ precmd() {
 
   const webPort = await freePort();
   const webUrl = `http://127.0.0.1:${webPort}`;
-  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort'],
+  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock'],
     { cwd: join(root, 'web'), stdio: 'inherit' }));
   await eventually(() => healthy(webUrl), 'web startup');
   browser = await chromium.launch({ channel: 'chrome', headless: true });

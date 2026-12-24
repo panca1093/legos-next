@@ -288,7 +288,7 @@ try {
   let daemon = startDaemon();
   for (const [workspace, port] of [['web', webPort], ['prototype', protoPort]]) {
     const cwd = join(root, workspace);
-    start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'],
+    start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'],
       { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
   }
   await Promise.all([ready(`${origin}/api/v1/health`), ready(webOrigin), ready(protoOrigin)]);

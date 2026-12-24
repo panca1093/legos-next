@@ -172,7 +172,7 @@ try {
   const paged = Array.from({ length: 1300 }, (_, i) => i === 0 ? '<b>literal source</b>' : `paged-${i + 1}`).join('\n');
   writeFileSync(join(repo, 'docs/paged.txt'), paged);
   procs.push(spawn(join(root, 'web/node_modules/.bin/vite'),
-    ['--port', new URL(webUrl).port, '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'inherit' }));
+    ['--port', new URL(webUrl).port, '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'inherit' }));
   await ready(webUrl);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const viewport = { width: 1440, height: 860 };

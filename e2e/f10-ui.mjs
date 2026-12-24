@@ -38,7 +38,7 @@ async function waitFor(read, ready, label) {
 }
 
 const webPort = await freePort();
-children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }));
+children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }));
 const web = `http://127.0.0.1:${webPort}`;
 await waitUrl(`${web}/`);
 

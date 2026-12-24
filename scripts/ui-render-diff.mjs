@@ -40,7 +40,7 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [[{ text: 'Ready.'
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
 const [daemonPort, webPort, protoPort] = [await freePort(), await freePort(), await freePort()];
 const code = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' }).match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
-const vite = (pkg, port) => spawn(join(root, pkg, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, pkg), stdio: 'ignore' });
+const vite = (pkg, port) => spawn(join(root, pkg, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, pkg), stdio: 'ignore' });
 const procs = [spawn(studio, ['serve'], { env, stdio: 'ignore' }), vite('web', webPort), vite('prototype', protoPort)];
 process.on('exit', () => procs.forEach((p) => p.kill()));
 await Promise.all([`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`, `http://127.0.0.1:${protoPort}/`].map(waitUp));
