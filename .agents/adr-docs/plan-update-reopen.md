@@ -41,7 +41,7 @@ Rules: check at launch, every 4 hours, and on coming to the front 30 minutes or 
 
 | Step | Proof |
 |---|---|
-| 1 | Two test builds with their own identifier and a local feed: the app found the new version with no click (timings shortened in the test copy) and installed it. Browser journey with mocked app calls and a controlled clock: hours and return to the front |
+| 1 | Two test builds with their own identifier and a local feed: the app found the new version with no click (timings shortened in the test copy) and installed it. Journey `e2e/app-update-ui.mjs` (mocked app calls, controlled clock): hours and return to the front |
 | 2 | Same journey: a check that fails at launch shows in Settings with its reason and is tried again. Not tried on a Mac with its network off |
 | 3 | Old restart: the new app stayed behind another app. New restart: it came to the front when its window showed, with no input on the Mac |
 

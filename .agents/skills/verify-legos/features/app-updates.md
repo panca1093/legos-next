@@ -19,11 +19,11 @@ Desktop users see a floating update card whenever a newer release is available, 
 
 ## Driving it with Playwright (Tauri IPC boundary mock)
 
+`UPD-5` and `UPD-6` have a journey: `node e2e/app-update-ui.mjs [--shots dir]` (or `scripts/check.sh journeys app-update-ui`). It needs no server.
+
 Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-env.mjs doctor --run-id "$RUN_ID"` returned `"ok": true`.
 
 - **Exercise floating card, dismiss, Settings row, newer version, and failure states (`UPD-1`–`UPD-4`)**: launch Playwright Chromium against `web_url` with `page.addInitScript` providing `window.__TAURI_INTERNALS__` (`current_version` → `"0.2.6"`, `check_update` → `"0.2.7"`, then `"0.2.8"`, plus rejecting `check_update` / `install_update` to verify `UPD-4`), verify ARIA `role="status"` (`App update`), `role="alert"` error text, and `localStorage.getItem('legos.update.skipped')`, and save light/dark screenshots to `/tmp/legos-verify-evidence-$RUN_ID/app-updates/`.
-
-- **`UPD-5`/`UPD-6`**: call `page.clock.install()` before loading, then drive with `page.clock.runFor`; keep a counter in the `check_update` mock and assert it does not move before the time is up. Set `window.isTauri = true`. To reach the card while it covers the Settings button, click the card's own `Update and restart`.
 
 ## Native check (`UPD-5`, `UPD-7`)
 
