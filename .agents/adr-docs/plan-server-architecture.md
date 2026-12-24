@@ -236,6 +236,79 @@ What a client can see:
 - Tests of behaviour: 33, in `tests/spaces.rs`, `tests/sources.rs` and `tests/terminal.rs`; the 31 written on the old code pass unchanged except one added import, and two more came from the independent review. 31 rules were broken on purpose on the old code: 26 were noticed, one by an older test, and the other four got a test.
 
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes. Delivery of a pull request from a repository whose `origin` names a user is broken as before (backlog).
+### Phase 4: chat, the plan
+
+Way: direct, because it is the next area of an approved refactor and today's behaviour is locked by tests first. Steps 1 (understand) and 2 (prove) are done. Nothing has moved yet.
+
+**What belongs to the area.**
+
+| | |
+|---|---|
+| Routes, 32 | Messages, queue, side question, stop, model and access of a session and of an agent chat; sessions of a space, one session, fork; `/history`, `/history/external`; `/runs`; `/permissions`, `/permission-rules`. Last, `/engines/{id}/test` |
+| Events | `message.created`, `message.delta`, `message.completed`, `session.typing`, `session.created`, `session.updated`, `chat.model_changed`, `chat.access_changed`, `permission.requested`, `permission.resolved`, `run.state_changed`; also `agent.status`, and `agent.updated` after `/engine` |
+| Records | `session`, `agent_chat`, `run`, `permission`, `rule`, and `worktree` when a session makes one |
+| Tables | `messages`, `attachments`, `idempotency`, `engine_sessions`, `external_sessions`, `started_native_ids` |
+| Called by | `goal/`, `draft.rs`, `home.rs`, `a2a.rs`, `mcp*.rs`, `agents.rs`, `memory.rs`, `skills.rs`, `http/workspace.rs`, `http/worktree.rs` |
+
+**What moves whole,** with `git mv` or cut out of its file, to `infrastructure/src/chat/`. It talks to files, git or an engine and decides nothing.
+
+| From | To |
+|---|---|
+| `external_history.rs`, all but its route | `external.rs` |
+| `attachments.rs`: `save`, `deliver`, pictures, excerpts | `attachments.rs` |
+| `turn.rs`: `file_request` | `files.rs` |
+| `turn.rs`: `Peers`, `acquire`, `keep_peer`, `apply_model`, the engine half of `side_question` | `peers.rs` |
+| `http/session.rs`: `prepare_worktree`, `discard_worktree`, `remove_new_worktree` | `worktrees.rs` |
+
+**What is rewritten:** everything that decides.
+
+```
+domain/chat.rs        Kind, Level, MessageState, Delivery; how a turn ended -> state of message and run;
+                      cost of a turn; closing words; text with quotes; who is mentioned;
+                      decide(level, chat, tool) -> Allow | Reject | Ask { can_remember };
+                      safe Studio tools; what sends work away; a typed yes or no; limits
+application/chat/     queue.rs       Turns: reserve, busy, status, stop, enqueue, take, cancel (memory only, almost unchanged)
+                      send.rs        send, interrupt, idempotency, commands, cancel a queued message, history
+                      prompt.rs      what an engine is told
+                      run.rs         run a turn, drain the queue, welcome, side question
+                      permission.rs  ask, answer, typed answer, cancel, rules
+                      sessions.rs    list, create, change, fork, model, access
+                      ports.rs       the interfaces below
+infrastructure/chat/  sqlite.rs, record.rs, and the files above
+api/chat.rs           routes and DTOs
+```
+
+**Interfaces.**
+
+| Interface | Asks for | Answered by |
+|---|---|---|
+| `ChatStore` | Chats, messages, runs, permissions, rules, idempotency, engine sessions, in one transaction | `infrastructure` |
+| `Engine` | Start or reuse, prompt with a stream of updates, choose a model, cancel, the last words of a crash | `peers.rs` |
+| `Clock` | Now, and wait until. A time-out is then tested without waiting | `infrastructure` |
+| `Work`, inside the transaction | Does this text start a goal, or answer a question? Is this the home chat, and what does it add? Handoffs and open proposals for the prompt. "This turn is over" | `legacy`: `goal`, `handoff`, `home`, `mcp`; later `work` |
+| `Work`, outside it | Start this goal. "This turn broke before it was recorded" | `legacy` |
+
+Areas to the left are used directly: memory, ops, security, agents, engines, connections (`select`, `Lease`, skill folders), spaces (`get_space`, `join_space`, `ensure_can_lead`, git of worktrees). So chat needs these of connections and spaces **in the new crates**, not only as functions of `legacy`.
+
+What other old code calls stays in `legacy` with its path, name and signature, and converts between `Chat { kind, data: Value }` and the model. The chat of an issue is not stored: `goal/drive.rs` builds it, with `cwd`, `run_id`, `wake` and `wake_reason`. `wake` passes through unread and is answered as today.
+
+**Three pull requests,** each releasable.
+
+| # | Holds | Old lines, about |
+|---|---|---:|
+| 1 | Sessions, runs, permissions, access, external history, and the files that move whole except `peers.rs` | 2,300 |
+| 2 | The queue, sending, commands, history of messages | 1,100 |
+| 3 | The prompt, warm engines, running a turn, welcome, side question, model, and last `/engines/{id}/test` | 1,500 |
+
+In 1, "is a turn running?" is an interface that `legacy` answers; 2 replaces it.
+
+**The riskiest point** is the end of a turn, `run_turn` and `next_queued`. One transaction saves the message, the memory receipt, the handoff, the run, its cost and the limits. The slot becomes free only after it, and the queue goes on only after that. Another order loses a queued message or runs one twice, and the compiler does not see it. That is why it is alone in PR 3.
+
+**Tests written first, on the old code:** 30 in `legacy/src/tests/chat.rs`, `turn.rs` and `permission.rs`. They cover refusals with code and text, one answer per key, commands, mentions, pages and search, sessions and their events, runs of old versions, model and access, the order of all events of a turn, every way a turn ends, a crash, silence, stop during a question, two turns per engine, warm engines, cost, worktrees that are gone, attachments, paths that escape, and questions with their five minutes. The fake engine got a step `crash`, and the tests use the test clock of `tokio`. All server tests pass (344 in `legacy`). 30 rules were broken on purpose, one at a time, and a test noticed each.
+
+**Found on the way, not changed:** a file without content cannot be attached. The framework turns the empty `data` into null, so the answer is 400 "Attachment is missing base64 data". A text of only spaces gets "text must be a string" for the same reason. The tests hold both as they are.
+
+**Not locked by a test:** an engine that loads an old session after a restart (the fake engine cannot), the 10 minutes and 15 minutes limits of an engine, and the text of `pdftotext` and `textutil`.
 
 ### Independent review of the four areas
 
