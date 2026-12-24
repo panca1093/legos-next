@@ -321,6 +321,11 @@ pub trait Skills: Send {
     fn log_skill(&mut self, id: &str, line: SkillLine) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// The token that a signed-in server takes, renewed when it is about to end.
+pub trait Bearer: Send + Sync {
+    fn bearer(&self, server: &str) -> impl Future<Output = Option<String>> + Send;
+}
+
 /// The running node.
 pub trait Node: Changes {
     /// Running engines start again before their next turn.

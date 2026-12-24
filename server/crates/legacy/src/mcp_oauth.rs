@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use application::connections::SignIns;
 use application::connections::ports::SignInAdapters;
 use infrastructure::connections::oauth::OAuth;
+#[cfg(test)]
 use infrastructure::connections::record::Record;
 use infrastructure::db::SqliteDatabase;
+#[cfg(test)]
 use serde_json::Value;
 
 use crate::{http::Result, hub::ActivityLog};
@@ -33,12 +35,14 @@ pub fn cases_of(data: PathBuf, port: u16) -> SignIns<Legacy> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn sign_in_state(server: &Value) -> &'static str {
     Record::server(server).sign_in_state(now())
 }
 
+#[cfg(test)]
 pub(crate) async fn bearer(data: &Path, server_id: &str) -> Option<String> {
-    cases_of(data.into(), 0).bearer(server_id).await
+    cases_of(data.into(), 0).renewed_bearer(server_id).await
 }
 
 pub(crate) async fn sign_out(data: &Path, id: &str) -> Result<()> {

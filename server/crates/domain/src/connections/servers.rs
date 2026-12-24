@@ -241,6 +241,14 @@ impl Server {
             .is_none_or(|list| list.iter().any(|name| name == tool))
     }
 
+    /// The revision a harness was installed with, while the server may be used.
+    pub fn revision(&self, harness: &str) -> Option<&str> {
+        match self.installs.as_ref()?.get(harness)? {
+            Install::Revision(revision) if self.enabled && self.confirmed => Some(revision),
+            _ => None,
+        }
+    }
+
     /// Whether running connections of harnesses must start again.
     pub fn ends_connections(&self, before: &Self) -> bool {
         self.endpoint != before.endpoint

@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 domain = { path = "../domain" }
 serde = { workspace = true }
+# for MCP frames and reports that are passed on as they are
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

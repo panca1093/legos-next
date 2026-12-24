@@ -264,6 +264,11 @@ sys.exit(proc.wait())
                     });
                     app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
                     app.singleton(async |app| {
+                        Ok(mcp::gateway_of(
+                            app.resolve::<Daemon>().await?.config.data.clone(),
+                        ))
+                    });
+                    app.singleton(async |app| {
                         let daemon = app.resolve::<Daemon>().await?;
                         Ok(crate::mcp_oauth::cases_of(
                             daemon.config.data.clone(),
@@ -302,7 +307,7 @@ sys.exit(proc.wait())
                     routing.routes(|route| {
                         route.post("/mcp", mcp::handle);
                         route.get("/oauth/callback", mcp::callback);
-                        route.post("/mcp/s/{id}", crate::mcp_gateway::handle);
+                        route.post("/mcp/s/{id}", mcp::gateway);
                         route.get("/mcp-proxy/{harness}/{id}", crate::mcp_proxy::proxy_upgrade);
                     });
                 })

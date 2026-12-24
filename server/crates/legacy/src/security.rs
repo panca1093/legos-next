@@ -22,8 +22,10 @@ use crate::{
 };
 
 #[cfg(test)]
+pub use api::security::is_local_peer;
+#[cfg(test)]
 pub use api::security::same_machine;
-pub use api::security::{bearer, is_local_peer, origin_allowed};
+pub use api::security::{bearer, origin_allowed};
 pub use infrastructure::security::token_hash as hash;
 
 pub struct Legacy;
@@ -93,6 +95,7 @@ pub fn routes(route: &mut Router) {
     api::security::routes::<Legacy>(route);
 }
 
+#[cfg(test)]
 pub fn token() -> Result<String> {
     security::new_token(&OsRandom)
 }

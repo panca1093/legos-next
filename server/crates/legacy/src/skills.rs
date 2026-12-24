@@ -64,16 +64,6 @@ pub(crate) async fn save_skill(
     Ok((json!(version), created))
 }
 
-/// Scope, private owner and provenance of a skill; no row means the shared all-agents default.
-pub(crate) async fn skill_policy(db: &mut SqliteConnection, slug: &str) -> Result<Value> {
-    let policy = skill_sqlite::policy(db, slug).await?;
-    Ok(json!({
-        "scope": policy.scope,
-        "private_agent_id": policy.private_agent_id,
-        "provenance": policy.provenance,
-    }))
-}
-
 pub async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
     Ok(skill_sqlite::is_enabled(db, slug).await?)
 }

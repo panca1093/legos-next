@@ -10,7 +10,10 @@ use domain::connections::servers::{
 use domain::connections::{Scope, conflict, invalid};
 
 mod catalog;
+pub mod delivery;
+pub mod gateway;
 mod installs;
+pub mod leases;
 pub mod ports;
 mod sign_in;
 mod skills;
