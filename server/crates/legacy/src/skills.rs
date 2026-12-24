@@ -123,9 +123,9 @@ async fn skill_version_ref(
     slug: &str,
     hash: &str,
 ) -> Result<SkillRef> {
-    Ok(skill_sqlite::resolve(db, agent_id, slug, hash)
+    skill_sqlite::resolve(db, agent_id, slug, hash)
         .await?
-        .ok_or_else(Error::not_found)?)
+        .ok_or_else(Error::not_found)
 }
 
 struct SkillTestCtx {
