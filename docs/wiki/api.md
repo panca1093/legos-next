@@ -37,7 +37,7 @@ server -> welcome {seq, oldest_seq}, event {seq, topic, type, data}, resync_requ
 1. Order: `hello`, `subscribe` to all topics, then `resume` with the last `seq` you handled or the `X-Event-Seq` you just got.
 2. The server first sends everything after that number, then goes on live. No gap, nothing twice.
 3. Without `resume`, live events start 250 ms after the first `subscribe`.
-4. `resync_required` means that the number is too old (events are kept for 7 days, the pieces of a streaming message for one hour, because the finished message has the whole text), in the future, or lower than what this connection already got. Load the data again over REST and continue from its `X-Event-Seq`.
+4. `resync_required` means that the number is too old (events are kept for 7 days), in the future, or lower than what this connection already got. Load the data again over REST and continue from its `X-Event-Seq`. The pieces of a streaming message are kept for one hour only and then skipped without a resync, because the finished message has the whole text.
 5. A topic added later starts at the current position. Load the older part over REST.
 6. The app keeps its position per server. The server keeps none.
 7. One event can go to several topics, each with its own `seq`.
@@ -56,7 +56,7 @@ A terminal has its own WebSocket and never uses this stream. It replays the last
 
 A message has ordered parts: `text`, `thought`, `tool`, `card` and `attachment`. An agent's message streams as `message.created`, several `message.delta`, and `message.completed`, which has everything.
 
-A card part has only the kind of card and a `ref`. The app loads the thing behind it and shows it as it is now. When you type instead of clicking, the text answers a card only if exactly one open card fits. Otherwise it goes to the agent.
+A card part has only the kind of card and a `ref`. The app loads the thing behind it and shows it as it is now. When you type instead of clicking, the text answers a card only if exactly one open card fits. Otherwise it goes to the agent. With several proposed goals, "go" gets a hint to use the button instead.
 
 ## Tools of an agent
 
