@@ -5215,6 +5215,7 @@ mod login;
 mod login_required;
 mod network;
 mod onboarding;
+mod ops;
 mod pairing_request;
 mod shared_base;
 mod terminal;
