@@ -213,7 +213,7 @@ What a client can see:
 - The table of engines, with how each one signs in, is in `domain/src/engines.rs`, and so is the rule that decides what came of a sign-in.
 - Starting programs (`exec.rs`) and terminals (`pty.rs`) are shared code in `infrastructure`. `scripts/check-layers.mjs` names the new places of the files that may hand on tokens; the rule is the same.
 - **Left for the areas that they need:** `/engines/{id}/test` shows skills and starts a chat, so it moves with `chat`. `/engines/{id}/agent` changes a space, so it moves with `spaces`. Choosing a model in a chat (`model.rs`) moves with `chat`.
-- **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but never misses one. The old test of this passes with the new code.
+- **Different inside:** an update of usage holds the write lock of the database instead of a lock of its own. A client may get a change twice, but does not miss one, except when saving breaks off at the commit itself. The old test of this passes with the new code.
 
 ### Independent review of the four areas
 

@@ -912,3 +912,28 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     env.daemon.apikeys.set_test_openai_endpoint(None);
     probe_server.abort();
 }
+
+#[tokio::test]
+async fn a_sign_in_whose_request_was_cut_off_is_not_shown_as_running() {
+    let env = server().await;
+    set_state(&env, "claude", "out");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let held = laravel::db::sqlx::Connection::begin_with(&mut *db, "BEGIN IMMEDIATE")
+                .await
+                .unwrap();
+            let cut_off = env
+                .client
+                .post(format!("{}/engines/eng_claude/login", env.base))
+                .bearer_auth(&env.token)
+                .json(&json!({"manual":true}))
+                .timeout(Duration::from_millis(2500))
+                .send()
+                .await;
+            assert!(cut_off.is_err(), "the answer waits for the database");
+            drop(held);
+        })
+        .await;
+    until(&env, "claude", |data| data["state"] != "in_progress").await;
+}

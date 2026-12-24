@@ -152,7 +152,10 @@ impl Programs for Tools {
             .map(|engine| (engine.id(), used(percent)))
             .collect()
     }
-    async fn status(&self, _: &Engine, _: &Recipe, _: bool) -> Status {
+    async fn status(&self, engine: &Engine, _: &Recipe, with_key: bool) -> Status {
+        if with_key && self.has_key(engine) {
+            return Status::ApiKey;
+        }
         std::mem::replace(&mut *self.status.lock().unwrap(), Status::Unknown)
     }
     fn has_screen(&self) -> bool {
