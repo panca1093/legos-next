@@ -32,7 +32,25 @@ pub fn forbidden(program: &str, args: &[&str]) -> bool {
 
 /// One process wrapper for git, gh and check commands. `credentials` is true only for push and PR calls.
 pub async fn run(program: &str, args: &[&str], cwd: &Path, seconds: u64, credentials: bool) -> Out {
-    run_child(program, args, cwd, seconds, credentials, None).await
+    let cmd = if credentials {
+        process::with_tokens(program)
+    } else {
+        process::command(program)
+    };
+    run_child(cmd, program, args, cwd, seconds, None).await
+}
+
+/// Git that talks to no forge. It may run hooks of the repo, so it gets no tokens.
+pub async fn git_local(args: &[&str], cwd: &Path, seconds: u64) -> Out {
+    run_child(
+        process::without_tokens("git"),
+        "git",
+        args,
+        cwd,
+        seconds,
+        None,
+    )
+    .await
 }
 
 pub async fn run_bounded(
@@ -42,15 +60,16 @@ pub async fn run_bounded(
     seconds: u64,
     limit: usize,
 ) -> Out {
-    run_child(program, args, cwd, seconds, false, Some(limit)).await
+    let cmd = process::command(program);
+    run_child(cmd, program, args, cwd, seconds, Some(limit)).await
 }
 
 async fn run_child(
+    mut cmd: tokio::process::Command,
     program: &str,
     args: &[&str],
     cwd: &Path,
     seconds: u64,
-    credentials: bool,
     limit: Option<usize>,
 ) -> Out {
     let fail = |stderr: String| Out {
@@ -62,11 +81,6 @@ async fn run_child(
     if forbidden(program, args) {
         return fail(format!("refused: Legos never runs {program} merge"));
     }
-    let mut cmd = if credentials {
-        process::with_tokens(program)
-    } else {
-        process::command(program)
-    };
     cmd.args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")

@@ -674,7 +674,7 @@ async fn read_claude_keychain(now_ms: i64) -> Option<ClaudeCredentials> {
     // Claude Code files the item under the macOS account name; an item with account "unknown" holds only MCP tokens.
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
     for account in [user.as_deref(), None] {
-        let mut cmd = process::with_tokens("security");
+        let mut cmd = process::without_tokens("security");
         cmd.args(["find-generic-password", "-s", "Claude Code-credentials"]);
         if let Some(account) = account {
             cmd.args(["-a", account]);

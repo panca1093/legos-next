@@ -249,3 +249,29 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
         "expected missing gh message, got: {out}"
     );
 }
+
+#[test]
+fn an_engine_that_is_asked_for_its_version_sees_no_token() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = tmp.path().join("bin");
+    fs::create_dir(&bin).expect("bin");
+    write_script(
+        &bin,
+        "codex-acp",
+        "#!/bin/sh\necho \"1.0 [$GH_TOKEN][$GITHUB_TOKEN]\"\n",
+    );
+    let init = Command::new(studio_bin())
+        .arg("init")
+        .arg("--data")
+        .arg(tmp.path().join("data"))
+        .args(["--port", &free_port().to_string()])
+        .env("HOME", tmp.path())
+        .env("SHELL", "/bin/sh")
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("GH_TOKEN", "secret-gh")
+        .env("GITHUB_TOKEN", "secret-gh")
+        .output()
+        .expect("init");
+    let out = String::from_utf8_lossy(&init.stdout);
+    assert!(out.contains("1.0 [][]"), "{out}");
+}

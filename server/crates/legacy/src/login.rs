@@ -758,7 +758,7 @@ async fn open_browser(url: &str) {
     };
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
-        process::with_tokens(opener)
+        process::without_tokens(opener)
             .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

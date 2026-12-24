@@ -193,12 +193,12 @@ async fn excerpt(local: PathBuf, bytes: &[u8]) -> Option<String> {
     let ext = local.extension()?.to_str()?.to_ascii_lowercase();
     let mut process = match ext.as_str() {
         "pdf" => {
-            let mut command = infrastructure::process::with_tokens("pdftotext");
+            let mut command = infrastructure::process::without_tokens("pdftotext");
             command.args(["-l", "5"]).arg(&local).arg("-");
             command
         }
         "doc" | "docx" if cfg!(target_os = "macos") => {
-            let mut command = infrastructure::process::with_tokens("/usr/bin/textutil");
+            let mut command = infrastructure::process::without_tokens("/usr/bin/textutil");
             command.args(["-convert", "txt", "-stdout"]).arg(&local);
             command
         }

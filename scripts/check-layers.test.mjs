@@ -41,6 +41,7 @@ test('what is refused', () => {
     ['an area from shared code', file('application', 'ports.rs'), 'use crate::memory::Note;\n'],
     ['a program started elsewhere', file('legacy', 'exec.rs'), 'let c = Command::new("git");\n#[cfg(test)]\nmod tests {}\n'],
     ['a program started after a test module in its own file', file('legacy', 'lib.rs'), '#[cfg(test)]\nmod tests;\nfn run() { Command::new("git"); }\n'],
+    ['a program with tokens outside git and gh', file('legacy', 'node.rs'), 'process::with_tokens(path)\n'],
     ['a program started elsewhere in a new crate', file('infrastructure', 'engines/run.rs'), 'tokio::process::Command::new("git")\n'],
   ]) {
     const result = check({ [path]: text });

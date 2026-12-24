@@ -42,7 +42,7 @@ pub async fn init(data: &Path, login_shell: bool) {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let login = tokio::time::timeout(
         Duration::from_secs(5),
-        process::with_tokens(shell)
+        process::without_tokens(shell)
             .args(["-lc", "printf %s \"$PATH\""])
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -111,7 +111,7 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 async fn node_version(node: &Path) -> Option<(u32, u32)> {
-    let out = process::with_tokens(node)
+    let out = process::without_tokens(node)
         .arg("--version")
         .output()
         .await
@@ -324,7 +324,7 @@ async fn install_tarball(
     std::fs::create_dir(&unpacked).map_err(|e| Failure(io_cause(&e), e.to_string()))?;
     let tar = tokio::time::timeout(
         TAR_TIMEOUT,
-        process::with_tokens("tar")
+        process::without_tokens("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")

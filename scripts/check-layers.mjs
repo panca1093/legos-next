@@ -31,6 +31,9 @@ function used(text) {
   return AREAS.filter((area) => named.includes(area));
 }
 
+// Only these start `git` or `gh` that sign in to a forge; the terminal builds its environment from nothing.
+const MAY_USE_TOKENS = ['exec.rs', 'skills.rs', 'http/workspace.rs', 'term/pty.rs'].map((file) => `server/crates/legacy/src/${file}`);
+
 const problems = [];
 for (const layer of LAYERS) {
   for (const { inside, name, text } of sources(layer)) {
@@ -48,6 +51,7 @@ for (const crate of [...LAYERS, 'studio', 'legacy']) {
     if (inside.includes('tests') || inside.at(-1) === 'tests.rs') continue;
     const production = text.split(/#\[cfg\(test\)\]\s*mod \w+\s*\{/)[0];
     if (production.includes('Command::new(')) problems.push(`${name}: start programs with infrastructure::process`);
+    if (/\bwith_tokens\(/.test(production) && !MAY_USE_TOKENS.includes(name)) problems.push(`${name}: may not hand on tokens; use process::command or process::without_tokens`);
   }
 }
 

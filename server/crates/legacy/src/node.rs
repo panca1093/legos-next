@@ -225,7 +225,7 @@ pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
 
 fn local_addrs() -> Vec<Ipv4Addr> {
     for (cmd, args) in [("ip", &["-4", "-o", "addr"][..]), ("ifconfig", &[][..])] {
-        if let Ok(out) = infrastructure::process::std_with_tokens(cmd)
+        if let Ok(out) = infrastructure::process::std_without_tokens(cmd)
             .args(args)
             .output()
         {
@@ -369,7 +369,7 @@ async fn detect() -> Vec<Detected> {
         };
         let version = tokio::time::timeout(
             Duration::from_secs(3),
-            infrastructure::process::with_tokens(&path)
+            infrastructure::process::command(&path)
                 .arg("--version")
                 .kill_on_drop(true)
                 .output(),
@@ -836,12 +836,11 @@ pub async fn diagnose(
         if let Some(expanded) = expand_home(candidate)
             && let Ok(canon) = expanded.canonicalize()
         {
-            let top =
-                crate::exec::run("git", &["rev-parse", "--show-toplevel"], &canon, 5, true).await;
+            let top = crate::exec::git_local(&["rev-parse", "--show-toplevel"], &canon, 5).await;
             if top.ok {
                 let root = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
                 let remote =
-                    crate::exec::run("git", &["remote", "get-url", "origin"], &root, 5, true).await;
+                    crate::exec::git_local(&["remote", "get-url", "origin"], &root, 5).await;
                 if remote.ok {
                     let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_owned();
                     if !remote_url.is_empty() {

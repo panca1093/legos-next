@@ -21,22 +21,23 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 
 /// A program without Studio's variables and forge tokens, otherwise as the server runs.
 pub fn without_tokens(program: impl AsRef<OsStr>) -> Command {
-    let mut cmd = Command::new(program);
+    std_without_tokens(program).into()
+}
+
+/// `without_tokens` for code that cannot wait.
+pub fn std_without_tokens(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
     remove_tokens(&mut cmd);
     cmd
 }
 
-/// A program with everything the server has. Say why at the call when it is not obvious.
+/// A program with everything the server has: only for `git` and `gh` that sign in to a forge.
+/// `scripts/check-layers.mjs` holds the list of files that may use it.
 pub fn with_tokens(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)
 }
 
-/// `with_tokens` for code that cannot wait.
-pub fn std_with_tokens(program: impl AsRef<OsStr>) -> std::process::Command {
-    std::process::Command::new(program)
-}
-
-fn remove_tokens(cmd: &mut Command) {
+fn remove_tokens(cmd: &mut std::process::Command) {
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("STUDIO_") {
             cmd.env_remove(key);
@@ -49,7 +50,7 @@ fn remove_tokens(cmd: &mut Command) {
 
 /// What `command` does. Call it again after setting variables that came from outside.
 pub fn scrub(cmd: &mut Command, gh_config: &Path) {
-    remove_tokens(cmd);
+    remove_tokens(cmd.as_std_mut());
     cmd.env("GH_CONFIG_DIR", gh_config);
     // An empty helper resets git's list, so checks cannot reach the keychain; an ssh agent is still reachable.
     cmd.env("GIT_CONFIG_COUNT", "1")

@@ -1,9 +1,13 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
 use application::ports::{Database, Events, Transaction};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::events::Stored;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use serde_json::{Value, json};
 
+use super::server;
 use crate::{hub::ActivityLog, store};
 
 struct Noted;
@@ -78,4 +82,32 @@ async fn a_use_case_owned_transaction_saves_only_on_commit() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_git_hook_of_the_repo_sees_no_token() {
+    let _env = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &'static [&'static str]| crate::http::workspace::git(&repo, args);
+    git(&["init", "-b", "main"]).await.unwrap();
+    git(&["config", "user.name", "Test"]).await.unwrap();
+    git(&["config", "user.email", "test@example.com"])
+        .await
+        .unwrap();
+    let seen = dir.path().join("seen");
+    let hook = repo.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        format!("#!/bin/sh\necho \"[$GH_TOKEN]\" > '{}'\n", seen.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    unsafe { std::env::set_var("GH_TOKEN", "secret-gh") };
+    let commit = git(&["commit", "--allow-empty", "-m", "one"]).await;
+    unsafe { std::env::remove_var("GH_TOKEN") };
+    commit.unwrap();
+    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), "[]");
 }

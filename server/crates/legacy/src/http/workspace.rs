@@ -1665,7 +1665,7 @@ pub(crate) async fn lock_worktrees(common_dir: PathBuf) -> tokio::sync::OwnedMut
 }
 
 pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
-    let run = || crate::exec::run("git", args, path, seconds, true);
+    let run = || crate::exec::git_local(args, path, seconds);
     // Reading the list joins the queue only after it met a half-written entry, so it never waits for a checkout.
     let listed = match args {
         ["worktree", "list", ..] => Some(run().await).filter(|out| out.ok),
