@@ -62,6 +62,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |
 | The two reasons that stop an engine from starting are written twice, in `chat/send.rs` and `turn::can_start`; part 3 of chat makes them one | yes |
 | The server test `terminal_streams_resize_and_replay_without_persisting_bytes` failed once on 2026-12-25 while another build and journeys ran on the same Mac, waiting for terminal output, and passed alone and in the next full run | yes |
+| The journey `g5-ui` failed one step (plan card, `Continue plan` not shown) once on 2026-12-25 with the Mac under load, passed three times alone and in the next full run. Not tried on `main` | yes |
 | The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
