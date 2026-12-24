@@ -1,14 +1,112 @@
 //! What happens in chats and sessions.
 
-use domain::Result;
-use domain::chat::{ExternalFilter, ExternalSession};
+use domain::chat::{
+    ANSWER_SECONDS, Access, ChatInfo, ChatKind, Choice, Decision, Event, ExternalFilter,
+    ExternalSession, Permission, Rule, StoredRule, Tool, choice, decide, typed_answer,
+};
+use domain::ops::Level;
+use domain::{Error, Kind, Result};
+
+use crate::ops::default_level;
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 pub mod ports;
 
-use ports::{Adapters, Transcripts};
+use ports::{Adapters, ChatStore, Neighbours, Node, Records, Transcripts};
 
 pub struct Chats<A: Adapters> {
+    pub db: A::Db,
+    pub node: A::Node,
     pub transcripts: A::Transcripts,
+}
+
+/// What an engine asks before it does something.
+pub struct Question {
+    pub tool: Tool,
+    pub choices: Vec<Choice>,
+    pub tool_call: String,
+    pub options: String,
+    /// What a yes for good would be stored as.
+    pub rule: Option<Rule>,
+}
+
+/// What applies in this chat now.
+pub async fn level(tx: &mut impl ChatStore, chat: &ChatInfo) -> Result<Level> {
+    Ok(access_of(tx, chat).await?.level())
+}
+
+async fn access_of(tx: &mut impl ChatStore, chat: &ChatInfo) -> Result<Access> {
+    // The job of a goal takes the level of the chat that started the goal.
+    let goal = match chat.kind {
+        ChatKind::Issue => tx.goal_chat(&chat.goal_id).await,
+        _ => None,
+    };
+    let own = match goal {
+        Some(target) => match target {
+            Some((kind, external)) => tx
+                .find(kind, &external)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|chat| chat.access),
+            None => None,
+        },
+        None => match tx.stored_access(chat.kind, &chat.id).await {
+            Ok(Some(stored)) => stored,
+            _ => chat.access,
+        },
+    };
+    Ok(Access {
+        own,
+        default: default_level(tx).await?,
+    })
+}
+
+fn settle(permission: &mut Permission, option: Option<&str>, outcome: &str, by: Option<&str>) {
+    permission.pending = false;
+    permission.selected_option_id = option.map(Into::into);
+    permission.answered_by = by.map(Into::into);
+    permission.outcome = Some(outcome.into());
+}
+
+/// Saves an answer and tells both places that showed the question.
+async fn resolve(tx: &mut impl ChatStore, permission: &Permission) -> Result<()> {
+    tx.save_permission(permission).await?;
+    for topic in ["needs".into(), format!("session:{}", permission.session_id)] {
+        tx.publish(&Event::PermissionResolved {
+            topic,
+            id: permission.id.clone(),
+            outcome: permission.outcome.clone().unwrap_or_default(),
+            option_id: permission.selected_option_id.clone(),
+            by: permission.answered_by.clone(),
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// A typed yes or no answers the only question it can answer. Returns that question.
+pub async fn answer_text(
+    tx: &mut impl ChatStore,
+    device: &str,
+    chat: &str,
+    text: &str,
+) -> Result<Option<String>> {
+    let Some(prefix) = typed_answer(text) else {
+        return Ok(None);
+    };
+    let mut open = tx
+        .permissions(Some(chat))
+        .await?
+        .into_iter()
+        .filter(|item| item.pending && choice(&item.choices, prefix).is_some());
+    let (Some(mut permission), None) = (open.next(), open.next()) else {
+        return Ok(None);
+    };
+    let option = choice(&permission.choices, prefix).map(str::to_owned);
+    settle(&mut permission, option.as_deref(), "selected", Some(device));
+    resolve(tx, &permission).await?;
+    Ok(Some(permission.id))
 }
 
 pub struct Page<T> {
@@ -17,6 +115,206 @@ pub struct Page<T> {
 }
 
 impl<A: Adapters> Chats<A> {
+    pub async fn access(&self, kind: ChatKind, external: &str) -> Result<(Access, i64)> {
+        // Not committed: reading does not make the chat of an agent.
+        let mut tx = self.db.begin().await?;
+        let chat = tx.ensure(kind, external).await?;
+        let access = access_of(&mut tx, &chat).await?;
+        Ok((access, tx.head().await?))
+    }
+
+    /// `None` puts the chat back on the default of the workspace.
+    pub async fn set_access(
+        &self,
+        kind: ChatKind,
+        external: &str,
+        wanted: Option<Level>,
+    ) -> Result<(Access, i64)> {
+        let mut tx = self.db.begin().await?;
+        let chat = tx.ensure(kind, external).await?;
+        if wanted == Some(Level::Plan) {
+            let engine = tx.lead_engine(&chat).await?;
+            if !self.node.engine_reads_only(&engine)? {
+                return Err(Error::new(
+                    Kind::EngineUnsupported,
+                    "The engine cannot enforce read-only mode",
+                ));
+            }
+        }
+        tx.set_access(chat.kind, &chat.id, wanted).await?;
+        let access = access_of(&mut tx, &chat).await?;
+        tx.publish(&Event::AccessChanged {
+            topic: chat.topic(),
+            access,
+        })
+        .await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok((access, self.db.read().await?.head().await?))
+    }
+
+    /// The option the engine is told: by the rules, or by the user. `None` cancels.
+    pub async fn ask(
+        &self,
+        chat: &ChatInfo,
+        agent: &str,
+        engine_read_only: bool,
+        question: Question,
+    ) -> Result<Option<String>> {
+        let choices = &question.choices;
+        let allow = choice(choices, "allow_once").or_else(|| choice(choices, "allow_"));
+        let reject = choice(choices, "reject_");
+        let level = {
+            let mut tx = self.db.read().await?;
+            level(&mut tx, chat).await.unwrap_or(Level::Plan)
+        };
+        let can_remember = match decide(
+            chat,
+            engine_read_only,
+            &question.tool,
+            level,
+            allow.is_some(),
+        ) {
+            Decision::Allow => return Ok(allow.map(Into::into)),
+            Decision::Reject => return Ok(reject.map(Into::into)),
+            Decision::Ask { can_remember } => can_remember,
+        };
+        let rule = question.rule.filter(|_| can_remember);
+        let (allow, reject) = (allow.map(str::to_owned), reject.map(str::to_owned));
+        let mut tx = self.db.begin().await?;
+        if let Some(rule) = &rule
+            && tx.rule_exists(&rule.fingerprint).await?
+        {
+            return Ok(allow);
+        }
+        let permission = Permission {
+            id: tx.new_permission_id(),
+            session_id: chat.id.clone(),
+            agent_id: agent.into(),
+            tool_call: question.tool_call,
+            options: question.options,
+            choices: question.choices,
+            can_remember: rule.is_some(),
+            pending: true,
+            outcome: None,
+            answered_by: None,
+            selected_option_id: None,
+            requested_at: tx.now(),
+            expires_at: tx.later(ANSWER_SECONDS),
+            rule,
+        };
+        tx.add_permission(&permission).await?;
+        for topic in ["needs".into(), format!("session:{}", chat.id)] {
+            tx.publish(&Event::PermissionRequested {
+                topic,
+                permission: Box::new(permission.clone()),
+            })
+            .await?;
+        }
+        tx.card(chat, "permission", &permission.id).await?;
+        tx.commit().await?;
+        self.node.turn_waiting(&chat.id, agent, true);
+        self.node.notify();
+        let mut watch = self.node.watch(ANSWER_SECONDS);
+        let selected = loop {
+            let now = self.db.read().await?.permission(&permission.id).await?;
+            if !now.pending {
+                break now.selected_option_id;
+            }
+            if !self.node.changed(&mut watch).await {
+                let mut tx = self.db.begin().await?;
+                let mut now = tx.permission(&permission.id).await?;
+                if now.pending {
+                    settle(&mut now, reject.as_deref(), "timed_out", None);
+                    resolve(&mut tx, &now).await?;
+                }
+                tx.commit().await?;
+                self.node.notify();
+                break now.selected_option_id;
+            }
+        };
+        self.node.turn_waiting(&chat.id, agent, false);
+        Ok(selected)
+    }
+
+    pub async fn permissions(&self, state: &str) -> Result<(Vec<Permission>, i64)> {
+        if !matches!(state, "pending" | "resolved" | "all") {
+            return Err(Error::new(Kind::Validation, "Unknown permission state"));
+        }
+        let mut tx = self.db.read().await?;
+        let head = tx.head().await?;
+        let mut rows = tx.permissions(None).await?;
+        rows.retain(|row| state == "all" || row.pending == (state == "pending"));
+        Ok((rows, head))
+    }
+
+    pub async fn answer(
+        &self,
+        id: &str,
+        device: &str,
+        option: &str,
+        remember: bool,
+    ) -> Result<Permission> {
+        let mut tx = self.db.begin().await?;
+        let mut permission = tx.permission(id).await?;
+        if !permission.pending {
+            return Err(Error::new(
+                Kind::AlreadyAnswered,
+                "Permission was already answered",
+            ));
+        }
+        let picked = permission
+            .choices
+            .iter()
+            .find(|choice| choice.id == option)
+            .ok_or_else(|| Error::new(Kind::Validation, "Unknown permission option"))?;
+        if remember {
+            let rule = permission
+                .rule
+                .as_ref()
+                .filter(|_| picked.kind.starts_with("allow_"))
+                .ok_or_else(|| {
+                    Error::new(Kind::Validation, "This permission cannot be remembered")
+                })?;
+            if !tx.rule_exists(&rule.fingerprint).await? {
+                tx.add_rule(rule).await?;
+            }
+        }
+        settle(&mut permission, Some(option), "selected", Some(device));
+        resolve(&mut tx, &permission).await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok(permission)
+    }
+
+    /// The questions of a turn that ended are nobody's to answer.
+    pub async fn cancel_pending(&self, chat: &str, agent: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        for mut permission in tx.permissions(Some(chat)).await? {
+            if permission.pending && permission.agent_id == agent {
+                settle(&mut permission, None, "cancelled", None);
+                resolve(&mut tx, &permission).await?;
+            }
+        }
+        tx.commit().await?;
+        self.node.notify();
+        Ok(())
+    }
+
+    pub async fn rules(&self) -> Result<(Vec<StoredRule>, i64)> {
+        let mut tx = self.db.read().await?;
+        let head = tx.head().await?;
+        Ok((tx.rules().await?, head))
+    }
+
+    pub async fn revoke_rule(&self, id: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        if !tx.remove_rule(id).await? {
+            return Err(Error::not_found());
+        }
+        tx.commit().await
+    }
+
     pub async fn external_sessions(
         &self,
         filter: &ExternalFilter,

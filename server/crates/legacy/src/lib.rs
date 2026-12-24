@@ -115,6 +115,7 @@ fn private(route: &mut Router) {
     agents::routes(route);
     http::session::routes(route);
     access::routes(route);
+    http::worktree::routes(route);
     chat::routes(route);
     goal::routes(route);
     home::routes(route);
@@ -122,7 +123,6 @@ fn private(route: &mut Router) {
     draft::routes(route);
     model::routes(route);
     memory::routes(route);
-    permission::routes(route);
     mcp::routes(route);
     api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
     harness::routes(route);
@@ -220,7 +220,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(ops::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(agents::of(&*app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(engines::cases(app.resolve::<Daemon>().await?)));
-            app.singleton(async |app| Ok(chat_area::cases(&*app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(chat_area::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));

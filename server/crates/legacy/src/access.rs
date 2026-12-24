@@ -1,147 +1,17 @@
-use laravel::db::sqlx::{Connection, SqliteConnection};
-use laravel::http::Response;
-use laravel::prelude::*;
-use serde_json::{Value, json};
+//! What applies in a chat, for the code that has not moved.
 
-use crate::{
-    Daemon,
-    chat::{self, Chat, Kind},
-    http::{self, Error, Result},
-    hub,
-    store::{self, field},
-};
+use laravel::db::sqlx::SqliteConnection;
+use serde_json::Value;
 
-const LEVELS: [&str; 3] = ["plan", "accept-edits", "full-access"];
-
-pub fn routes(route: &mut Router) {
-    route.get("/agents/{id}/chat/access", agent_get);
-    route.post("/agents/{id}/chat/access", agent_post);
-    route.get("/sessions/{id}/access", session_get);
-    route.post("/sessions/{id}/access", session_post);
-}
-
-async fn agent_get(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Agent, id, false).await
-}
-async fn agent_post(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Agent, id, true).await
-}
-async fn session_get(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Session, id, false).await
-}
-async fn session_post(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Session, id, true).await
-}
+use crate::{chat::Chat, chat_area, http::Result};
 
 pub(crate) fn parse_level(value: &Value) -> Result<&'static str> {
-    LEVELS
-        .into_iter()
-        .find(|level| value == *level)
-        .ok_or_else(|| Error::invalid("level must be plan, accept-edits or full-access"))
-}
-
-fn own(data: &Value) -> Option<&'static str> {
-    LEVELS.into_iter().find(|level| data["access"] == *level)
-}
-
-async fn reply(db: &mut SqliteConnection, data: &Value) -> Result<Value> {
-    let default = crate::ops::level(db).await?;
-    Ok(match own(data) {
-        Some(level) => json!({"level":level,"source":"chat","default":default}),
-        None => json!({"level":default,"source":"default","default":default}),
-    })
-}
-
-async fn access(
-    daemon: Inject<Daemon>,
-    req: Request,
-    kind: Kind,
-    external: String,
-    set: bool,
-) -> Result<Response> {
-    let wanted = if set {
-        let body = http::body(&req)?;
-        match body.get("level") {
-            None => return Err(Error::invalid("level is required")),
-            Some(Value::Null) => Some(None),
-            Some(value) => Some(Some(parse_level(value)?)),
-        }
-    } else {
-        None
-    };
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let chat = chat::ensure(&mut tx, kind, &external).await?;
-    let (mut data, _) = store::get(&mut tx, kind.name(), chat.id()).await?;
-    let Some(wanted) = wanted else {
-        let body = reply(&mut tx, &data).await?;
-        return Ok(http::snapshot(body, store::head(&mut tx).await?, None));
-    };
-    if wanted == Some("plan") {
-        let agent = chat::pick_targets(&mut tx, &chat, "")
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(Error::not_found)?;
-        if !daemon.engine(field(&agent, "engine_id"))?.read_only() {
-            return Err(crate::turn::read_only_unsupported());
-        }
-    }
-    match wanted {
-        Some(level) => data["access"] = json!(level),
-        None => {
-            data.as_object_mut().map(|data| data.remove("access"));
-        }
-    }
-    store::save(&mut tx, &data).await?;
-    let body = reply(&mut tx, &data).await?;
-    hub::emit(&mut tx, &chat.topic(), "chat.access_changed", &body).await?;
-    tx.commit().await?;
-    hub::notify(&daemon);
-    Ok(http::snapshot(body, store::head(&mut db).await?, None))
+    Ok(domain::chat::parse_level(value.as_str())?.name())
 }
 
 pub async fn level(db: &mut SqliteConnection, chat: &Chat) -> Result<&'static str> {
-    let mut data = chat.data.clone();
-    if chat.kind == Kind::Issue
-        && let Ok((goal, _)) = store::get(db, "goal", field(&chat.data, "goal_id")).await
-    {
-        let target = if !field(&goal, "agent_chat_agent_id").is_empty() {
-            Some((Kind::Agent, field(&goal, "agent_chat_agent_id")))
-        } else if !field(&goal, "session_id").is_empty() {
-            Some((Kind::Session, field(&goal, "session_id")))
-        } else {
-            None
-        };
-        data = match target {
-            Some((kind, external)) => chat::lookup(db, kind, external)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            None => Value::Null,
-        };
-    } else if let Ok((live, _)) = store::get(db, chat.kind.name(), chat.id()).await {
-        data = live;
-    }
-    match own(&data) {
-        Some(level) => Ok(level),
-        None => Ok(crate::ops::level(db).await?),
-    }
+    let info = chat_area::info(chat);
+    Ok(application::chat::level(&mut chat_area::within(db), &info)
+        .await?
+        .name())
 }

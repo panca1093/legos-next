@@ -14,6 +14,7 @@ pub(crate) use infrastructure::chat::files::file_request;
 use crate::{
     Daemon, acp,
     chat::{self, Chat, Kind},
+    chat_area,
     http::{Error, Result, workspace},
     hub, mcp, ops, permission, runs,
     store::{self, field},
@@ -295,7 +296,8 @@ async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> 
 }
 
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
-    plan || (chat.read_only() && (engine.read_only() || chat.kind == chat::Kind::Issue))
+    let info = chat_area::info(chat);
+    domain::chat::strict_read_only(info.kind, info.read_only, engine.read_only(), plan)
 }
 
 // Codex sends MCP approvals without a title; the earlier tool_call update carries it.
@@ -315,7 +317,8 @@ fn fill_tool_title(params: &mut Value, msg: &Value) {
 }
 
 pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
-    chat.read_only() && !engine.read_only() && chat.kind != chat::Kind::Issue
+    let info = chat_area::info(chat);
+    domain::chat::ask_mode(info.kind, info.read_only, engine.read_only())
 }
 
 pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bool> {
@@ -1458,7 +1461,7 @@ async fn prompt(
 }
 
 struct FrameScope<'a> {
-    daemon: &'a Daemon,
+    daemon: &'a Arc<Daemon>,
     chat: &'a Chat,
     agent: &'a Value,
     engine: &'a acp::Engine,
