@@ -57,7 +57,7 @@ test('GitHub runs the same script as the Mac', () => {
 
 test('one final check decides, and is red when any part failed or was cancelled', () => {
   const job = read('.github/workflows/ci.yml').split(/\n {2}ci:\n/)[1];
-  assert.match(job, /needs: \[scope, server, web, docs\]\n {4}if: always\(\)/);
+  assert.match(job, /needs: \[scope, server, web, docs, journeys\]\n {4}if: always\(\)/);
   assert.match(job, /if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)\n {8}run: exit 1/);
 });
 
