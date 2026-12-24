@@ -5198,6 +5198,7 @@ mod network;
 mod onboarding;
 mod ops;
 mod pairing_request;
+mod security;
 mod shared_base;
 mod terminal;
 
