@@ -1,6 +1,6 @@
 # Spec: Server architecture
 
-Status: being built, see the plan · Started 2026-12-23 · Plan: [plan-server-architecture.md](plan-server-architecture.md)
+Status: built, `legacy` is gone · Started 2026-12-23 · Plan: [plan-server-architecture.md](plan-server-architecture.md)
 
 ## Problem
 

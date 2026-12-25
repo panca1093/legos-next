@@ -1,6 +1,6 @@
 # Plan: Server architecture
 
-Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight areas moved · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
+Status: built, all eight areas moved and `legacy` removed (2026-12-25) · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: see Progress
 
 **How we build it:** with the `ponytail` skill, which the owner asked for on 2026-12-23. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
 
@@ -122,7 +122,7 @@ What was left in `legacy` on 2026-12-25: about 6,000 lines of code and 24,000 li
 
 The `studio` crate holds only wiring, the start and the tests over HTTP: rules, use cases and SQL end in the four layers, and `check-layers` is not loosened for it.
 
-**Result:** PR 1 is #106, PR 2 is #107, PR 3 is #108. PR 4 removes the crate. Tests: 582 before Phase 5, 587 after PR 1 and PR 2, 599 after PR 3, 605 after PR 4.
+**Result:** PR 1 is #106, PR 2 is #107, PR 3 is #108. PR 4 removes the crate. Tests: 582 before Phase 5, 587 after PR 1 and PR 2, 599 after PR 3, 605 after PR 4. PR 5 adds the dependency check to `scripts/check-layers.mjs`, which `check.sh` and CI already run.
 
 ## Risks
 

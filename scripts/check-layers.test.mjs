@@ -49,3 +49,26 @@ test('what is refused', () => {
     assert.match(result.output, new RegExp(path), name);
   }
 });
+
+test('the inner crates depend only on their short lists', () => {
+  const manifest = (crate) => `server/crates/${crate}/Cargo.toml`;
+  const fine = check({
+    [manifest('domain')]: '[package]\nname = "domain"\n[dependencies]\nserde = { workspace = true }\n[dev-dependencies]\ntokio = "1"\n[lints]\nworkspace = true\n',
+    [manifest('application')]: '[dependencies]\n# a comment\ndomain = { path = "../domain" }\nserde_json.workspace = true\n',
+    [manifest('infrastructure')]: '[dependencies]\nsqlx = "1"\n',
+  });
+  assert.equal(fine.status, 0, fine.output);
+  for (const [crate, text] of [
+    ['domain', '[dependencies]\nserde_json = "1"\n'],
+    ['application', '[dependencies]\nsqlx.workspace = true\n'],
+    ['application', '[dependencies.tokio]\nversion = "1"\n'],
+    ['domain', "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n"],
+    ['domain', '[build-dependencies]\ncc = "1"\n'],
+    ['domain', '[dependencies]\n"sqlx" = "1"\n'],
+    ['domain', '[dependencies]\nserde = { package = "sqlx", version = "1" }\n'],
+  ]) {
+    const result = check({ [manifest(crate)]: text });
+    assert.equal(result.status, 1, `${text}: ${result.output}`);
+    assert.match(result.output, new RegExp(`${crate} may not depend on`), text);
+  }
+});

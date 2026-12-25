@@ -14,7 +14,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 | Path | Status |
 |---|---|
-| `server/` | The Rust daemon (Laravel Rust), a Cargo workspace: `crates/studio` starts it, `crates/legacy` holds the code not yet moved. All new daemon work goes here |
+| `server/` | The Rust daemon (Laravel Rust), a Cargo workspace of layered crates: `domain` and `application` hold the rules and use cases, `infrastructure` and `api` what reaches the database and HTTP, `studio` wires them and starts it. All new daemon work goes here |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |
@@ -51,8 +51,8 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
-- Start every program through `infrastructure::process`. A new route goes into `private` in `crates/legacy/src/lib.rs`, which checks the login.
-- Between the new crates, an area may use only areas before it (`scripts/check-layers.mjs`).
+- Start every program through `infrastructure::process`. A new route goes into `private` in `crates/studio/src/lib.rs`, which checks the login.
+- Between the crates, an area may use only areas before it (`scripts/check-layers.mjs`).
 - WebSockets via axum's `ws` feature. `sqlite-vec` pinned to `=0.1.9`.
 - Stream tickets and tokens are never logged at any level; access logs redact the query on stream URLs.
 - Checks before a PR: `scripts/check.sh`, and `scripts/check.sh journeys` when the server or the app changed.
