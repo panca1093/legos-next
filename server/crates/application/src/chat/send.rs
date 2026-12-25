@@ -3,6 +3,7 @@
 
 use std::future::Future;
 
+use domain::chat::turn::can_start;
 use domain::chat::{Attachment, ChatKind, Delivery, batch, quoted, strict_read_only, title_of};
 use domain::ops::Card;
 use domain::{Error, Kind, Result};
@@ -283,18 +284,7 @@ pub async fn admit<Tx: Send, G: Gate<Tx>>(
     let (about, engine_facts) = (gate.about(chat), gate.facts(engine));
     let plan = gate.plan_only(tx, chat).await.map_err(Refusal::Other)?;
     let read_only = strict_read_only(about.kind, about.read_only, engine_facts.read_only, plan);
-    if read_only && !engine_facts.read_only {
-        return Err(refused(Error::new(
-            Kind::EngineUnsupported,
-            "The engine cannot enforce read-only mode",
-        )));
-    }
-    if !engine_facts.startable {
-        return Err(refused(Error::new(
-            Kind::Engine,
-            "Engine executable is missing",
-        )));
-    }
+    can_start(read_only, engine_facts.read_only, engine_facts.startable).map_err(refused)?;
     gate.reserve(chat, agent, engine)
         .map_err(|error| match error.kind {
             Kind::InvalidTransition => Refusal::Busy(error.into()),

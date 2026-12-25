@@ -9,6 +9,7 @@ use laravel::prelude::Inject;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use domain::chat::turn::TurnState;
 use infrastructure::chat::turns::{self, Key};
 
 pub(crate) use infrastructure::chat::files::file_request;
@@ -181,22 +182,13 @@ pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bo
     Ok(strict_read_only(chat, engine, plan))
 }
 
-pub fn read_only_unsupported() -> Error {
-    Error::new(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "engine_unsupported",
-        "The engine cannot enforce read-only mode",
-    )
-}
-
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
-    if read_only && !engine.read_only() {
-        return Err(read_only_unsupported());
-    }
-    if crate::exec::executable(Path::new(&engine.command)).is_none() {
-        return Err(Error::engine("Engine executable is missing"));
-    }
-    Ok(())
+    let installed = crate::exec::executable(Path::new(&engine.command)).is_some();
+    Ok(domain::chat::turn::can_start(
+        read_only,
+        engine.read_only(),
+        installed,
+    )?)
 }
 
 pub fn launch(
@@ -897,20 +889,15 @@ pub(crate) async fn compose(
     Ok((prompt, hash))
 }
 
-/// The reply's closing words: what it wrote after its last tool call, else before it.
+/// The type and the text of each part of a reply.
 fn final_text(parts: &Value) -> String {
-    parts
+    let parts: Vec<_> = parts
         .as_array()
         .into_iter()
-        .flat_map(|parts| parts.rsplit(|part| part["type"] == "tool"))
-        .map(|run| {
-            run.iter()
-                .filter(|part| part["type"] == "text")
-                .map(|part| field(part, "text"))
-                .collect::<String>()
-        })
-        .find(|text| !text.trim().is_empty())
-        .unwrap_or_default()
+        .flatten()
+        .map(|part| (field(part, "type"), field(part, "text")))
+        .collect();
+    domain::chat::turn::final_text(&parts)
 }
 
 async fn run_turn(
@@ -967,29 +954,22 @@ async fn run_turn(
     let stats = stats.into_inner().map_err(|_| Error::internal())?;
     let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
     let (stop, stop_reason, usage, delivered_skills) = match &result {
-        Ok(outcome) => {
-            let stop = if outcome.stop_reason == "cancelled" {
-                "cancelled"
-            } else if outcome.stop_reason == "end_turn" {
-                "completed"
-            } else {
-                "failed"
-            };
-            (
-                stop,
-                Some(outcome.stop_reason.clone()),
-                outcome.usage.clone(),
-                outcome.delivered_skills.clone(),
-            )
-        }
-        Err(_) => ("failed", None, None, vec![]),
+        Ok(outcome) => (
+            TurnState::of(&outcome.stop_reason),
+            Some(outcome.stop_reason.clone()),
+            outcome.usage.clone(),
+            outcome.delivered_skills.clone(),
+        ),
+        Err(_) => (TurnState::Failed, None, None, vec![]),
     };
-    msg["state"] = json!(stop);
+    let failed = stop == TurnState::Failed;
+    let stop_name = stop.name();
+    msg["state"] = json!(stop_name);
     msg["completed_at"] = json!(store::now());
-    let mut outcome = json!({"state": stop, "usage": usage.clone().unwrap_or(Value::Null), "delivered_skills": delivered_skills});
+    let mut outcome = json!({"state": stop_name, "usage": usage.clone().unwrap_or(Value::Null), "delivered_skills": delivered_skills});
     let failure = match &result {
         Err(error) => Some(error.to_string()),
-        Ok(_) if stop == "failed" => stop_reason.clone(),
+        Ok(_) if failed => stop_reason.clone(),
         Ok(_) => None,
     };
     if let Some(error) = failure {
@@ -1016,7 +996,7 @@ async fn run_turn(
         &mut tx,
         chat,
         &reservation.agent,
-        stop,
+        stop_name,
         msg["error"].as_str(),
         &answer,
     )
@@ -1025,7 +1005,7 @@ async fn run_turn(
         .execute(&mut *tx)
         .await?;
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
-    record["state"] = json!(if stop == "completed" { "ended" } else { stop });
+    record["state"] = json!(stop.run_name());
     record["stop_reason"] = json!(stop_reason.as_deref().unwrap_or("error"));
     record["usage"] = runs::usage(&usage.clone().unwrap_or(Value::Null));
     record["skills"] = json!(delivered_skills);
@@ -1033,7 +1013,7 @@ async fn run_turn(
     record["elapsed_ms"] = json!(started.elapsed().as_millis());
     record["ttft_ms"] = json!(stats.ttft_ms);
     record["permission_wait_ms"] = json!(stats.permission_wait_ms);
-    if stop == "failed" {
+    if failed {
         record["stderr_tail"] = json!(stats.stderr_tail);
     }
     store::save(&mut tx, &record).await?;
@@ -1105,10 +1085,7 @@ pub(crate) fn turn_idle_timeout() -> Duration {
 
 impl RunStats {
     fn turn_cost(&self) -> Option<i64> {
-        self.cumulative_cost.map(|amount| match self.baseline_cost {
-            Some(baseline) if amount >= baseline => amount - baseline,
-            _ => amount,
-        })
+        domain::chat::turn::turn_cost(self.cumulative_cost, self.baseline_cost)
     }
 }
 
@@ -1459,25 +1436,6 @@ impl FrameScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn final_text_is_what_follows_the_last_tool() {
-        let text = |text: &str| json!({"type":"text","text":text});
-        let (tool, thought) = (
-            json!({"type":"tool"}),
-            json!({"type":"thought","text":"hm"}),
-        );
-        let parts = json!([
-            text("Looking."),
-            tool,
-            text("Two bugs: A"),
-            thought,
-            text(" and B")
-        ]);
-        assert_eq!(final_text(&parts), "Two bugs: A and B");
-        assert_eq!(final_text(&json!([text("Fixed it."), tool])), "Fixed it.");
-        assert_eq!(final_text(&json!([tool])), "");
-    }
 
     #[test]
     fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {
