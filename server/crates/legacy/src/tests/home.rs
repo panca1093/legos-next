@@ -672,6 +672,8 @@ async fn g5_agent_draft_creates_one_agent_and_never_runs_a_turn() {
     let agents = items(&env, "/agents").await;
     assert_eq!(agents.len(), 2);
     let new_id = accepted["result"]["agent_id"].as_str().unwrap();
+    let new = agents.iter().find(|a| a["id"] == new_id).unwrap();
+    assert_eq!(new["soul"], "Independent reviewer\n\nA second pair of eyes");
     assert!(
         items(&env, &format!("/runs?agent_id={new_id}"))
             .await

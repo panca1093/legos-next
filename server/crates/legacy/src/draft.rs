@@ -6,7 +6,6 @@ use application::spaces::ports::Records as _;
 use application::work::drafts;
 use application::work::ports::{Desk, Records};
 use axum::http::StatusCode;
-use domain::agents::Name;
 use domain::spaces::Given;
 use domain::{Error as Refused, Kind as Why};
 use infrastructure::db::Session;
@@ -50,9 +49,8 @@ pub(crate) async fn make_agent(
         return Err(Refused::new(Why::InvalidEngine, "engine is not installed"));
     }
     let soul = format!("{}\n\n{}", field(spec, "purpose"), field(spec, "why"));
-    Name::Soul.check(Some(&soul))?;
     let input = json!({"name":spec["name"],"role":"Specialist","title":spec["purpose"],
-        "engine_id":engine.id()});
+        "engine_id":engine.id(),"soul":soul});
     let files = agents::folders(&daemon.config.data);
     let mut session = work_area::within(tx);
     let soul = Given::Is(soul);

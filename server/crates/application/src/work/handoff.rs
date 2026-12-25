@@ -488,11 +488,12 @@ pub async fn on_turn(
     }
     let external = text(&handoff, "chat_external_id");
     let kind = parse_kind(text(&handoff, "chat_kind"))?;
-    // `ensure` would leave a stray row behind for a deleted session.
-    if kind == ChatKind::Session && Records::get(tx, Table::Session, external).await.is_err() {
-        return Ok(());
-    }
-    if let Ok(origin) = tx.ensure(kind, external).await {
+    // `ensure` leaves a stray row behind for a deleted session, and refuses an archived space.
+    let origin = match kind {
+        ChatKind::Session => tx.find(kind, external).await?,
+        _ => tx.ensure(kind, external).await.ok(),
+    };
+    if let Some(origin) = origin {
         let mut words = format!(
             "{} finished “{}”",
             text(&handoff["agent"], "name"),

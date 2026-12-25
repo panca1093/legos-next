@@ -966,6 +966,42 @@ async fn accept_checks_the_target_again() {
 }
 
 #[tokio::test]
+async fn a_handoff_reports_to_its_session_after_the_space_is_archived() {
+    let env = server().await;
+    let turns = json!([[{"sleep_ms": 1500}, {"text": "done late"}]]);
+    let (space, _) = setup(&env, "Handoff Archive").await;
+    let lead = agent(&env, json!({"space_ids": [space]})).await;
+    let target = agent(&env, json!({"space_ids": [space]})).await;
+    let _script = set_fake_script(json!({target["name"].as_str().unwrap(): turns}));
+    env.daemon.invalidate_peers();
+    let body = json!({"mode": "none", "title": "Origin", "lead_agent_id": lead["id"]});
+    let path = format!("/spaces/{space}/sessions");
+    let origin = env.call(Method::POST, &path, Some(body), 201).await;
+    let origin = origin["id"].as_str().unwrap();
+    let pending = offer(&env, "session", origin, json!({"agent_id": target["id"]})).await;
+    start(&env, &pending).await;
+    // Past the start of the turn, which needs the space.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let archive = format!("/spaces/{space}");
+    let (status, body, _) = env.call_raw(Method::DELETE, &archive, None, &[]).await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    idle(&env, target["id"].as_str().unwrap()).await;
+
+    let mut db = env
+        .app
+        .scope(async || store::connection().await.unwrap())
+        .await;
+    let found: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND data LIKE '%finished%'",
+    )
+    .bind(origin)
+    .fetch_one(&mut *db)
+    .await
+    .unwrap();
+    assert_eq!(found, 1);
+}
+
+#[tokio::test]
 async fn failed_then_done() {
     let env = server().await;
     let turns = json!([[{"stop": "refusal"}], [{"text": "recovered"}]]);
