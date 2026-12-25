@@ -15,6 +15,11 @@ pub fn valid_topic(topic: &str) -> bool {
             }))
 }
 
+/// Only a client that follows every one of them is behind; the others skip what is not theirs.
+pub fn too_slow(waiting: usize, all_followed: impl FnOnce() -> bool) -> bool {
+    waiting > BACKLOG && all_followed()
+}
+
 /// Following a topic again is free; a new one needs room.
 pub fn has_room(followed: usize, already: bool) -> bool {
     followed < TOPICS || already
@@ -35,6 +40,7 @@ mod tests {
         for topic in ["goal:", "other:a", "goal:a b"] {
             assert!(!valid_topic(topic), "{topic}");
         }
+        assert!(too_slow(1025, || true) && !too_slow(1024, || true) && !too_slow(1025, || false));
         assert!(has_room(127, false) && !has_room(128, false) && has_room(128, true));
         assert!(can_resume(4, 4, 5, 9) && can_resume(9, 0, 1, 9));
         assert!(!can_resume(3, 4, 1, 9) && !can_resume(3, 0, 5, 9) && !can_resume(10, 0, 1, 9));

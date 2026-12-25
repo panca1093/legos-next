@@ -191,7 +191,9 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
             let Ok(batch) = events(after).await else {
                 return;
             };
-            if batch.len() > stream::BACKLOG && batch.iter().all(|row| topics.contains(&row.1)) {
+            if stream::too_slow(batch.len(), || {
+                batch.iter().all(|row| topics.contains(&row.1))
+            }) {
                 close(&mut socket, 4008, "slow consumer").await;
                 return;
             }

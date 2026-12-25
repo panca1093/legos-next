@@ -37,7 +37,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |
-| Two tests in `server/crates/legacy/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
+| `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
+| Two tests in `server/crates/studio/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
 | A repo whose `origin` names a user (`ssh://git@host/…`, `https://name@host/…`) cannot deliver: attaching stores the address without the user, so delivery says `remote_changed`; a clone also writes the shortened address into the repo, so ssh signs in with the wrong name. `git@host:path` works | yes |
 | The text of a pull request lists no checks: `claim` in `deliver.rs` hands the goal over without them | yes |
 | An issue whose packet has no budget left stops its goal with "A todo issue cannot become blocked" | yes |

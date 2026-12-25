@@ -78,8 +78,10 @@ pub async fn after(
     db: &mut SqliteConnection,
     after: i64,
 ) -> Result<Vec<(i64, String, String, String)>> {
-    sqlx::query_as("SELECT seq,topic,type,data FROM events WHERE seq > ? AND at >= unixepoch()-604800 ORDER BY seq LIMIT 1025")
+    // One more than a client may lag, so that a longer queue shows.
+    sqlx::query_as("SELECT seq,topic,type,data FROM events WHERE seq > ? AND at >= unixepoch()-604800 ORDER BY seq LIMIT ?")
         .bind(after)
+        .bind(domain::stream::BACKLOG as i64 + 1)
         .fetch_all(db)
         .await
         .map_err(internal)

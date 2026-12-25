@@ -5,9 +5,9 @@ use application::chat::run::IssueChat;
 use application::spaces::ports::Records as _;
 use application::work::ports::Admission;
 use application::work::ports::{Desk, Records};
+use domain::Error as Refused;
 use domain::chat::ChatKind;
 use domain::spaces::Given;
-use domain::{Error as Refused, Kind as Why};
 use infrastructure::db::Session;
 use infrastructure::spaces::read_agent;
 use laravel::db::sqlx::SqliteConnection;
@@ -34,12 +34,9 @@ pub(crate) async fn make_agent(
     daemon: &Daemon,
     spec: &Value,
 ) -> domain::Result<Value> {
-    let engine = daemon
-        .engine(field(spec, "engine_id"))
-        .map_err(|_| Refused::new(Why::InvalidEngine, "engine does not exist"))?;
-    if !crate::engines::is_installed(engine) {
-        return Err(Refused::new(Why::InvalidEngine, "engine is not installed"));
-    }
+    let engine = daemon.engine(field(spec, "engine_id")).ok();
+    application::work::drafts::usable_engine(engine.map(crate::engines::is_installed))?;
+    let engine = engine.ok_or_else(Refused::internal)?;
     let (soul, input) = application::work::drafts::specialist(spec, &engine.id());
     let files = agents::folders(&daemon.config.data);
     let mut session = work_area::within(tx);
@@ -116,11 +113,7 @@ where
         agent: &Value,
         space: &str,
     ) -> domain::Result<()> {
-        let mut linked = agent.clone();
-        linked["space_ids"]
-            .as_array_mut()
-            .ok_or_else(Refused::internal)?
-            .push(json!(space));
+        let linked = application::work::drafts::joined(agent, space)?;
         let (before, after) = (read_agent(agent.clone()), read_agent(linked.clone()));
         let mut session = work_area::within(tx.conn());
         application::spaces::agents::link(&mut session, &after, Some(&before)).await?;
@@ -138,16 +131,13 @@ where
     }
 
     async fn local_repo(&self, path: &str) -> domain::Result<Value> {
-        let invalid = || {
-            Refused::new(
-                Why::InvalidRepo,
-                "repo_path must be an existing folder inside a git repository",
-            )
-        };
-        if !application::spaces::sources::repo_path_fits(path) {
-            return Err(invalid());
+        use application::spaces::sources::{invalid_repo, repo_path_fits};
+        if !repo_path_fits(path) {
+            return Err(invalid_repo());
         }
-        let mut found = workspace::local_repo(path).await.map_err(|_| invalid())?;
+        let mut found = workspace::local_repo(path)
+            .await
+            .map_err(|_| invalid_repo())?;
         let name = application::spaces::sources::name_of(field(&found, "path"));
         found["name"] = json!(name);
         Ok(found)

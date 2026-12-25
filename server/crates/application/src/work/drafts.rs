@@ -512,6 +512,52 @@ pub fn specialist(spec: &serde_json::Value, engine_id: &str) -> (String, serde_j
     (soul, input)
 }
 
+/// A drafted agent needs an engine that is there to run it; `None` is an unknown one.
+pub fn usable_engine(installed: Option<bool>) -> domain::Result<()> {
+    let why = match installed {
+        None => "engine does not exist",
+        Some(false) => "engine is not installed",
+        Some(true) => return Ok(()),
+    };
+    Err(Error::new(Kind::InvalidEngine, why))
+}
+
+/// The agent with one more space.
+pub fn joined(agent: &Value, space: &str) -> domain::Result<Value> {
+    let mut linked = agent.clone();
+    linked["space_ids"]
+        .as_array_mut()
+        .ok_or_else(Error::internal)?
+        .push(Value::from(space));
+    Ok(linked)
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn a_drafted_agent_needs_an_installed_engine_and_keeps_its_spaces() {
+        assert!(usable_engine(Some(true)).is_ok());
+        for (installed, why) in [
+            (None, "engine does not exist"),
+            (Some(false), "engine is not installed"),
+        ] {
+            let error = usable_engine(installed).unwrap_err();
+            assert_eq!(
+                (error.kind, error.detail.as_str()),
+                (Kind::InvalidEngine, why)
+            );
+        }
+        let agent = serde_json::json!({"space_ids":["a"]});
+        assert_eq!(
+            joined(&agent, "b").unwrap()["space_ids"],
+            serde_json::json!(["a", "b"])
+        );
+        assert!(joined(&serde_json::json!({}), "b").is_err());
+    }
+}
+
 #[cfg(test)]
 mod proposed_tests {
     use super::*;
