@@ -19,7 +19,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, area 7: `chat`. Parts 1 and 2 are merged; part 3 is [PR 99](https://github.com/panca1093/legos-next/pull/99), with an [outline](#phase-4-chat-pull-request-3-of-3-outline) and [results](#results-of-pull-request-3); what is left is in the backlog
-- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Part of PR 2, [PR 98](https://github.com/panca1093/legos-next/pull/98), moves git, `gh` and the routine clock; see [results](#phase-4-work-git-gh-and-the-clock). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Part of PR 2, [PR 98](https://github.com/panca1093/legos-next/pull/98), moves git, `gh` and the routine clock; see [results](#phase-4-work-git-gh-and-the-clock). The rest of PR 2 moves the records; see [results](#phase-4-work-records). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -697,7 +697,7 @@ Pushing goes on through `infrastructure::exec`, so the list of files that may ha
 | `infrastructure/src/work/` | `sqlite.rs`, `record.rs`, and the files above |
 | `api/src/work/` | Routes and tools |
 
-**One type or three.** Goal, issue, check, packet, handoff and draft have rules and states: model and record. A comment and a routine are plain. Answers and events stay **the stored record**, as in `spaces`: they hold fields that the contract does not list (`created_at` of a goal, `used_tokens`, `wake_reason` and `packet_id` of an issue, `completed_by` of a packet), and a typed answer would drop them. A model keeps its record beside it, and only the fields that a use case changed are written.
+**One type or three.** Goal, issue, check, packet, handoff and draft have rules and states: model and record. A comment and a routine are plain. For now they pass through the use cases as the stored JSON, without a type (owner, 2026-12-25); the types come in a change of their own. Answers and events stay **the stored record**, as in `spaces`: they hold fields that the contract does not list (`created_at` of a goal, `used_tokens`, `wake_reason` and `packet_id` of an issue, `completed_by` of a packet), and a typed answer would drop them. A model keeps its record beside it, and only the fields that a use case changed are written.
 
 **One way to create work**
 
@@ -813,6 +813,26 @@ The part of PR 2 that does not wait for the owner's answer on stored records. Bu
 **Checks.** `scripts/check.sh` pass (419 tests in `legacy`, 4 new and 1 moved from `legacy` in `infrastructure`). Browser journeys, one at a time: 34 of 34. `verify-legos` launch, doctor and cleanup pass. The app was not built.
 
 **Not proven.** `gh` has no test of its own; the delivery tests in `legacy` reach it with a fake `gh`. No real engine or forge.
+
+### Phase 4: work, records
+
+The rest of PR 2, built on 2026-12-25 with `ponytail`, after the owner allowed the records of work to pass through as stored JSON.
+
+| Moved | From | To |
+|---|---|---|
+| Making a goal, an issue and a check, for a proposal, a plan step, one more issue and a routine | `legacy/src/goal/{plan,mod}.rs`, `routines.rs` | `application/src/work/create.rs` |
+| `GET` of goals, issues, comments and packets; `POST` of a comment | `goal/api.rs`, `a2a.rs` | `application/src/work/{goals,packets}.rs`, `api/src/work/` |
+| Keeping and telling packets | `a2a.rs` | `application/src/work/packets.rs` |
+| The routines: their routes and firing | `routines.rs` | `application/src/work/routines.rs` |
+| The SQL of these records | the same files | `infrastructure/src/work/sqlite.rs` |
+
+- **What a client can see:** nothing. No route, record, event or table changed; a new test holds every field of a new goal, issue and check.
+- **Different from the outline:** the interface is one set of `list`, `get`, `add` and `save` over a `Table`, not a function for each record. There is no `Drivers` interface: firing hands each new goal to its caller, which starts it.
+- **Still in `legacy`:** the routes that change a goal or an issue, `/issues/{id}/runs`, check and delivery, packets and escalation, drafts, home, handoffs, the tools and the driver. It reads and writes goals, issues and checks through its own `store` helpers until PR 3 and 4. It reaches the new code through `legacy/src/work_area.rs`.
+
+**Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
+
+**Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes and the tools. They come with the driver.
 
 ### Clean-up after four areas
 
