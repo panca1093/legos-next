@@ -375,7 +375,45 @@ async fn complete_packet<A: Adapters>(
     ))
 }
 
+async fn retry_issue<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req).unwrap_or_default();
+    let answer = Some(input["answer"].as_str().unwrap_or_default().trim())
+        .filter(|answer| !answer.is_empty());
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        work.retry_issue(&id, answer).await?,
+    ))
+}
+
+async fn home<A: Adapters>(work: Inject<Work<A>>, _req: Request) -> Answer {
+    Ok(json_response(StatusCode::OK, work.home().await?))
+}
+
+async fn set_name<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let input = body(&req)?;
+    let name = required(&input, "name", 40)?;
+    Ok(json_response(StatusCode::OK, work.set_name(name).await?))
+}
+
+async fn entry<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let device = security::device(&req)?.id;
+    let input = body(&req)?;
+    let entry = input["entry"].as_str().unwrap_or_default();
+    Ok(json_response(
+        StatusCode::OK,
+        work.entry(&device, entry).await?,
+    ))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.get("/home", home::<A>);
+    route.put("/home/name", set_name::<A>);
+    route.post("/home/entry", entry::<A>);
+    route.post("/issues/{id}/retry", retry_issue::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);
     route.patch("/goals/{id}", edit_goal::<A>);

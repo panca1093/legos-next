@@ -34,7 +34,6 @@ use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/issues/{id}/runs", api::runs);
-    route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);
 }
 
@@ -59,7 +58,6 @@ pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<V
 }
 
 pub(crate) use work::actions::last_editor;
-pub(super) use work::public;
 pub(crate) use work::state::{drive_state, limit_reached, plan_locked};
 
 pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {

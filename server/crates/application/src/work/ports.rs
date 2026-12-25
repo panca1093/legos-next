@@ -27,6 +27,7 @@ pub enum Table {
     Source,
     Worktree,
     Memory,
+    Home,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -82,6 +83,7 @@ pub trait Records: Send {
         path: &str,
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    fn has_messages(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.

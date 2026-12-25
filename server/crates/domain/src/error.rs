@@ -36,6 +36,7 @@ pub enum Kind {
     SelfAssign,
     DepthExceeded,
     LimitReached,
+    NoAgent,
     DraftInvalid,
     Internal,
 }

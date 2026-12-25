@@ -43,6 +43,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::SelfAssign => (StatusCode::UNPROCESSABLE_ENTITY, "self_assign"),
         Kind::DepthExceeded => (StatusCode::UNPROCESSABLE_ENTITY, "depth_exceeded"),
         Kind::LimitReached => (StatusCode::CONFLICT, "limit_reached"),
+        Kind::NoAgent => (StatusCode::CONFLICT, "no_agent"),
     }
 }
 

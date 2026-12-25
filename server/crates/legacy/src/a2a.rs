@@ -65,15 +65,6 @@ pub async fn call(
     Some(sent.map_err(Into::into))
 }
 
-pub(crate) async fn complete_from_issue_retry(
-    tx: &mut SqliteConnection,
-    issue: &Value,
-    answer: Option<&str>,
-) -> Result<bool> {
-    let mut tx = work_area::within(tx);
-    Ok(escalate::complete_from_retry(&mut tx, issue, answer).await?)
-}
-
 pub(crate) async fn on_issue_started(tx: &mut SqliteConnection, issue: &Value) -> Result<()> {
     Ok(escalate::on_issue_started(&mut work_area::within(tx), issue).await?)
 }

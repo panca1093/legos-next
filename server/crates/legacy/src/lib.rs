@@ -114,7 +114,6 @@ fn private(route: &mut Router) {
     spaces::routes(route);
     agents::routes(route);
     goal::routes(route);
-    home::routes(route);
     chat_area::routes(route);
     draft::routes(route);
     memory::routes(route);

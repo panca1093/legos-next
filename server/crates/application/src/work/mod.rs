@@ -5,6 +5,7 @@ pub mod create;
 pub mod deliver;
 pub mod escalate;
 pub mod goals;
+pub mod home;
 pub mod packets;
 pub mod plan;
 pub mod ports;

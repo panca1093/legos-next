@@ -6,9 +6,10 @@ use domain::work::goal as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
+use super::escalate::complete_from_retry;
 use super::ports::{Adapters, Node, Records, Table};
 use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
-use super::{Work, create, issues_of, state, text, view};
+use super::{Work, create, issues_of, public, state, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 fn refused(detail: &str) -> Error {
@@ -168,6 +169,33 @@ impl<A: Adapters> Work<A> {
     pub async fn cancel_issue(&self, id: &str) -> Result<Value> {
         let issue = self.change_issue(id, "cancelled", |_| {}).await?;
         self.node.stop_turn(id);
+        Ok(issue)
+    }
+
+    /// Runs a stopped issue again, with the user's answer when there is one. An escalation issue
+    /// answers its chain instead.
+    pub async fn retry_issue(&self, id: &str, answer: Option<&str>) -> Result<Value> {
+        let existing = self.db.read().await?.get(Table::Issue, id).await?.0;
+        if existing["escalates"].is_string() {
+            let mut tx = self.db.begin().await?;
+            complete_from_retry(&mut tx, &existing, answer).await?;
+            let updated = tx.get(Table::Issue, id).await?.0;
+            tx.commit().await?;
+            self.node.notify();
+            self.resume(text(&existing, "goal_id")).await?;
+            return Ok(public(updated));
+        }
+        let issue = self
+            .change_issue(id, "todo", |issue| {
+                if let Some(answer) = answer {
+                    let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
+                    issue["brief"] = json!(brief);
+                }
+                issue["reason"] = Value::Null;
+                issue["wake_reason"] = json!("answered");
+            })
+            .await?;
+        self.resume(text(&issue, "goal_id")).await?;
         Ok(issue)
     }
 
