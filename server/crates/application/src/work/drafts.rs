@@ -9,8 +9,11 @@ use super::goals::Read;
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::state::{begin_step, tell_chat};
 use super::{Work, create, home, plan, publish, text};
+use crate::chat::ports::{Neighbours, Records as ChatRecords};
+use crate::chat::send::Refusal;
 use crate::chat::{Author, Part, say};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use domain::chat::ChatKind;
 
 fn field(value: &Value, key: &str, max: usize) -> Result<String> {
     rules::text(value[key].as_str(), key, max)
@@ -370,6 +373,49 @@ impl<A: Adapters> Work<A> {
         changed(&mut tx, &draft).await?;
         tx.commit().await?;
         self.node.notify();
+        Ok(draft)
+    }
+
+    /// Sends the home agent back to a proposed draft with the user's reason.
+    pub async fn revise_draft(
+        &self,
+        id: &str,
+        device: &str,
+        reason: &str,
+    ) -> std::result::Result<Value, Refusal<Error>> {
+        let mut tx = self.db.begin().await?;
+        let (mut draft, _) = tx.get(Table::Draft, id).await?;
+        if draft["state"] != "proposed" {
+            return Err(Error::new(
+                Kind::InvalidTransition,
+                "Only a proposed draft can be revised",
+            )
+            .into());
+        }
+        let home = home::load(&mut tx).await?.ok_or_else(Error::not_found)?;
+        let (agent, _) = tx.get(Table::Agent, text(&home, "agent_id")).await?;
+        let chat = tx.ensure(ChatKind::Agent, text(&agent, "id")).await?;
+        let record = ChatRecords::chat_record(&mut tx, ChatKind::Agent, text(&agent, "id")).await?;
+        let record = serde_json::from_str(&record).map_err(|_| Error::internal())?;
+        let turn = self
+            .node
+            .admit_chat(&mut tx, ChatKind::Agent, &record, &agent)
+            .await?;
+        draft["state"] = json!("superseded");
+        draft["revise_reason"] = json!(reason);
+        draft["resolved_at"] = json!(tx.now());
+        changed(&mut tx, &draft).await?;
+        let author = Author::User {
+            device: Some(device),
+        };
+        let message = say(&mut tx, &chat, author, &[Part::Text(reason)]).await?;
+        tx.commit().await?;
+        self.node.notify();
+        let task = format!(
+            "The user asked to revise draft {id} (revision {}): {reason}\nCall draft_propose with draft_id {id} and the revised payload.",
+            draft["revision"]
+        );
+        turn(task, message).await;
         Ok(draft)
     }
 

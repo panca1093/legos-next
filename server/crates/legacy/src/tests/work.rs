@@ -50,15 +50,11 @@ async fn issues(env: &Env, goal: &str) -> Vec<Value> {
 
 /// Keeps the driver away: a goal that somebody already drives only gets a note to look again.
 fn hold(env: &Env, goal: &str) {
-    env.daemon
-        .drivers
-        .lock()
-        .unwrap()
-        .insert(goal.to_owned(), false);
+    std::mem::forget(env.daemon.drivers.claim(goal));
 }
 
 fn let_go(env: &Env, goal: &str) {
-    env.daemon.drivers.lock().unwrap().remove(goal);
+    env.daemon.drivers.release(goal);
 }
 
 #[tokio::test]

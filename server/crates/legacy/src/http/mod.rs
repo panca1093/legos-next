@@ -1,4 +1,5 @@
 pub mod node;
+#[cfg(test)]
 pub mod session;
 pub mod workspace;
 pub mod worktree;
@@ -101,8 +102,4 @@ pub use api::http::{json_response, query, snapshot};
 
 pub fn body(req: &Request) -> Result<Value> {
     Ok(api::http::body(req)?)
-}
-
-pub fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
-    Ok(api::http::required(data, key, max)?)
 }

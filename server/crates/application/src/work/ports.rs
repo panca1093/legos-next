@@ -7,8 +7,10 @@ use std::time::Duration;
 use std::pin::Pin;
 
 use crate::chat::run::IssueChat;
+use crate::chat::send::Refusal;
 use domain::Error;
 use domain::Result;
+use domain::chat::{ChatKind, PreparedWorktree, Repo};
 use domain::ops::Waiting;
 use serde_json::Value;
 
@@ -37,6 +39,7 @@ pub enum Table {
     AgentChat,
     Handoff,
     Question,
+    Budget,
     Permission,
     ArchivedAgent,
 }
@@ -144,6 +147,23 @@ pub trait Records: Send {
 
 /// What runs: the drivers of goals, the turns of engines, and memory.
 pub trait Node: Changes {
+    type Held<'a>: Send
+    where
+        Self: 'a;
+    /// Holds back changes to worktrees and the terminals in them.
+    fn hold_trees(&self) -> impl Future<Output = Self::Held<'_>> + Send;
+    /// The worktree of a new session on its own branch.
+    fn prepare_worktree(
+        &self,
+        source: &Repo,
+        session: &str,
+    ) -> impl Future<Output = Result<PreparedWorktree>> + Send;
+    /// Removes it again when the session was not kept.
+    fn discard_worktree(
+        &self,
+        source: Option<&Repo>,
+        prepared: Option<&PreparedWorktree>,
+    ) -> impl Future<Output = ()> + Send;
     /// How long a failed turn waits before it is tried again.
     fn retry_delay(&self) -> Duration;
     /// A new worktree of the repository on a new branch: its path, the base branch and its commit.
@@ -210,16 +230,12 @@ pub struct Harness {
     pub read_only: bool,
 }
 
-/// Runs the admitted turn of an issue with this prompt and says how it ended: state, error, usage.
-pub type Turn = Box<dyn FnOnce(String) -> Pin<Box<dyn Future<Output = Value> + Send>> + Send>;
+/// Runs an admitted turn with its prompt and the message that started it. An issue's turn answers
+/// with how it ended: state, error, usage. A chat's turn runs on by itself.
+pub type Turn =
+    Box<dyn FnOnce(String, String) -> Pin<Box<dyn Future<Output = Value> + Send>> + Send>;
 
-pub enum Admitted {
-    Turn(Turn),
-    /// A budget is used up.
-    NoMoney,
-    /// No turn can start right now.
-    Busy(Error),
-}
+pub type Admission = std::result::Result<Turn, Refusal<Error>>;
 
 /// What accepting a draft asks of spaces and agents, inside one transaction.
 pub trait Desk<T>: Send + Sync {
@@ -229,7 +245,17 @@ pub trait Desk<T>: Send + Sync {
         tx: &mut T,
         chat: &IssueChat,
         agent: &Value,
-    ) -> impl Future<Output = Result<Admitted>> + Send;
+    ) -> impl Future<Output = Admission> + Send;
+    /// The same for a session or an agent's chat, from its stored record.
+    fn admit_chat(
+        &self,
+        tx: &mut T,
+        kind: ChatKind,
+        chat: &Value,
+        agent: &Value,
+    ) -> impl Future<Output = Admission> + Send;
+    /// The agent that stands for an engine, made when there is none.
+    fn engine_agent(&self, tx: &mut T, engine: &str) -> impl Future<Output = Result<Value>> + Send;
     fn create_space(&self, tx: &mut T, input: &Value)
     -> impl Future<Output = Result<Value>> + Send;
     fn create_agent(&self, tx: &mut T, spec: &Value) -> impl Future<Output = Result<Value>> + Send;

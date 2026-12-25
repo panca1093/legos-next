@@ -11,7 +11,7 @@ use super::actions::last_editor;
 use super::deliver::check_name;
 use super::escalate::{on_issue_done, on_issue_started};
 use super::plan::{agent_for, strings};
-use super::ports::{Adapters, Admitted, Desk, Node, Records, Table};
+use super::ports::{Adapters, Desk, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
     change_check, change_issue, drive_state, limit_reached, tell_changes, tell_chat, tell_parts,
@@ -19,6 +19,7 @@ use super::state::{
 use super::{Work, issues_of, open_space, publish, text, view};
 use crate::chat::Part;
 use crate::chat::run::IssueChat;
+use crate::chat::send::Refusal;
 use crate::ops::ports::Limits;
 use crate::ops::reconcile;
 use crate::ports::{Changes, Database, Transaction};
@@ -374,8 +375,8 @@ impl<A: Adapters> Work<A> {
                 return Ok(false);
             }
             let (agent, _) = tx.get(Table::Agent, text(&agent, "id")).await?;
-            match self.node.admit_issue(&mut tx, &chat, &agent).await? {
-                Admitted::Turn(turn) => {
+            match self.node.admit_issue(&mut tx, &chat, &agent).await {
+                Ok(turn) => {
                     let started_issue = change_issue(&mut tx, &id, active, |issue| {
                         issue["run_id"] = json!(run);
                         issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
@@ -394,7 +395,7 @@ impl<A: Adapters> Work<A> {
                     self.node.notify();
                     break turn;
                 }
-                Admitted::NoMoney => {
+                Err(Refusal::Budget(_)) => {
                     let waiting = Waiting {
                         goal_id: text(goal, "id").to_owned(),
                         issue_id: text(issue, "id").to_owned(),
@@ -418,15 +419,19 @@ impl<A: Adapters> Work<A> {
                     self.node.notify();
                     return Ok(false);
                 }
-                Admitted::Busy(_) if tries < 240 => {
+                // No free turn on the engine is as much a wait as a busy chat.
+                Err(Refusal::Busy(error) | Refusal::Other(error))
+                    if tries < 240
+                        && matches!(error.kind, Kind::InvalidTransition | Kind::RateLimited) =>
+                {
                     drop(tx);
                     tries += 1;
                     self.node.pause(Duration::from_millis(500)).await;
                 }
-                Admitted::Busy(error) => return Err(error),
+                Err(Refusal::Busy(error) | Refusal::Other(error)) => return Err(error),
             }
         };
-        let outcome = turn(prompt).await;
+        let outcome = turn(prompt, String::new()).await;
         let usage = &outcome["usage"];
         let used = rules::tokens(
             usage["totalTokens"].as_i64(),

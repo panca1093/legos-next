@@ -2,14 +2,13 @@
 
 use std::path::Path;
 
-use application::spaces::ports::Records;
 use infrastructure::db::Session;
 use infrastructure::spaces::git as repos;
 use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
 use super::Result;
-use crate::{Daemon, acp, agents, hub::ActivityLog};
+use crate::hub::ActivityLog;
 
 fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityLog> {
     Session::within(db, ActivityLog)
@@ -18,19 +17,6 @@ fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityL
 pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i64)> {
     let (space, version) = application::spaces::space::get(&mut within(db), id).await?;
     Ok((space.raw, version))
-}
-
-pub(crate) async fn ensure_engine_agent(
-    db: &mut SqliteConnection,
-    daemon: &Daemon,
-    engine: &acp::Engine,
-) -> Result<Value> {
-    let files = agents::folders(&daemon.config.data);
-    let mut session = within(db);
-    let agent = application::spaces::agents::of_engine(&mut session, &files, engine).await?;
-    Ok(Session::<&mut SqliteConnection, ActivityLog>::record(
-        &agent,
-    ))
 }
 
 /// Path, base branch and redacted origin of the git repo that contains `path`.

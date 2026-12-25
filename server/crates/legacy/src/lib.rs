@@ -38,8 +38,6 @@ use infrastructure::memory::vectors as vecmem;
 mod web;
 mod work_area;
 
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::Context as _;
@@ -55,7 +53,7 @@ struct Daemon {
     turns: turn::Turns,
     peers: infrastructure::chat::peers::Peers,
     mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
-    drivers: Mutex<HashMap<String, bool>>,
+    drivers: application::work::drivers::Drivers,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
     /// How many live clients follow the node.
@@ -100,7 +98,6 @@ fn private(route: &mut Router) {
     security::routes(route);
     spaces::routes(route);
     agents::routes(route);
-    goal::routes(route);
     chat_area::routes(route);
     memory::routes(route);
     mcp::routes(route);
@@ -108,9 +105,7 @@ fn private(route: &mut Router) {
     harness::routes(route);
     skills::routes(route);
     work_area::routes(route);
-    draft::routes(route);
     ops::routes(route);
-    route.get("/questions", mcp::questions);
     engines::routes(route);
 }
 

@@ -7,8 +7,9 @@ use std::time::Duration;
 use application::memory::Caller;
 use application::work::Work;
 use application::work::ports::{Adapters, Harness, Node};
-use domain::chat::{ChatInfo, ChatKind};
+use domain::chat::{ChatInfo, ChatKind, PreparedWorktree, Repo, WorktreeAsk};
 use domain::memory::Source;
+use infrastructure::chat::worktrees;
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::work::git;
 use laravel::db::sqlx::SqliteConnection;
@@ -45,6 +46,21 @@ pub fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, Activ
 }
 
 impl Node for Running {
+    type Held<'a> = tokio::sync::MutexGuard<'a, ()>;
+    async fn hold_trees(&self) -> Self::Held<'_> {
+        self.0.terminal_paths.lock().await
+    }
+    async fn prepare_worktree(
+        &self,
+        source: &Repo,
+        session: &str,
+    ) -> domain::Result<PreparedWorktree> {
+        let data = &self.0.config.data;
+        worktrees::prepare_worktree(data, source, &WorktreeAsk::default(), session, "branch").await
+    }
+    async fn discard_worktree(&self, source: Option<&Repo>, prepared: Option<&PreparedWorktree>) {
+        worktrees::discard_worktree(source, prepared).await
+    }
     fn retry_delay(&self) -> Duration {
         retry_delay()
     }

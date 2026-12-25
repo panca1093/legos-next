@@ -4,8 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::chat::send::{
-    About, AgentFacts, Desk, EngineFacts, Gate, GoalReply, Post, Refusal, Waiting,
+    About, AgentFacts, Desk, EngineFacts, Gate, GoalReply, Post, Waiting,
 };
+use application::work::{questions, state};
 use domain::chat::{Attachment, ChatKind};
 use domain::ops::Card;
 use infrastructure::db::OwnSession;
@@ -21,39 +22,18 @@ use crate::{
     ops, permission, security,
     store::{self, field},
     turn::{self, QueuedTurn, Reservation, Turns},
+    work_area,
 };
 
 /// The transaction of the chat use cases.
 type Tx = OwnSession<ActivityLog>;
-
-fn refused(refusal: Refusal<Error>) -> Error {
-    match refusal {
-        Refusal::Budget(card) => Error::budget(&card),
-        Refusal::Busy(error) | Refusal::Other(error) => error,
-    }
-}
-
-impl Turns {
-    /// The place of a turn, if the limits, the access level and the engine allow it.
-    pub async fn admit(
-        &self,
-        db: &mut SqliteConnection,
-        chat: &Chat,
-        agent: &Value,
-        engine: &acp::Engine,
-    ) -> Result<Reservation> {
-        application::chat::send::admit(self, db, chat, agent, engine)
-            .await
-            .map_err(refused)
-    }
-}
 
 impl Gate<SqliteConnection> for Turns {
     type Chat = Chat;
     type Agent = Value;
     type Engine = acp::Engine;
     type Slot = Reservation;
-    type Error = Error;
+    type Error = domain::Error;
 
     fn about(&self, chat: &Chat) -> About {
         About {
@@ -79,12 +59,15 @@ impl Gate<SqliteConnection> for Turns {
         chat: &Chat,
         agent: &Value,
         engine: &acp::Engine,
-    ) -> Result<Option<Card>> {
-        Ok(ops::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?)
+    ) -> domain::Result<Option<Card>> {
+        ops::blocked(db, chat.space(), field(agent, "id"), &engine.id())
+            .await
+            .map_err(|_| domain::Error::internal())
     }
 
-    async fn plan_only(&self, db: &mut SqliteConnection, chat: &Chat) -> Result<bool> {
-        Ok(crate::access::level(db, chat).await? == "plan")
+    async fn plan_only(&self, db: &mut SqliteConnection, chat: &Chat) -> domain::Result<bool> {
+        let level = crate::access::level(db, chat).await;
+        Ok(level.map_err(|_| domain::Error::internal())? == "plan")
     }
 
     fn reserve(
@@ -117,10 +100,10 @@ impl Gate<Tx> for Running {
         agent: &Value,
         engine: &acp::Engine,
     ) -> Result<Option<Card>> {
-        self.0.turns.budget(tx.conn(), chat, agent, engine).await
+        Ok(self.0.turns.budget(tx.conn(), chat, agent, engine).await?)
     }
     async fn plan_only(&self, tx: &mut Tx, chat: &Chat) -> Result<bool> {
-        self.0.turns.plan_only(tx.conn(), chat).await
+        Ok(self.0.turns.plan_only(tx.conn(), chat).await?)
     }
     fn reserve(
         &self,
@@ -205,21 +188,19 @@ impl Desk<Tx> for Running {
     }
 
     async fn question(&self, tx: &mut Tx, chat: &Chat) -> Result<Option<(String, Value)>> {
-        let question = crate::mcp::pending_question(tx.conn(), chat).await?;
+        let question = questions::pending(&mut work_area::within(tx.conn()), chat.id()).await?;
         Ok(question.map(|question| (field(&question, "agent_id").into(), question)))
     }
 
     async fn answer_question(&self, tx: &mut Tx, question: Value, text: &str) -> Result<String> {
-        crate::mcp::answer_question(tx.conn(), question, text).await
+        let mut within = work_area::within(tx.conn());
+        Ok(questions::answer(&mut within, question, text).await?)
     }
 
     async fn goal(&self, tx: &mut Tx, chat: &Chat, text: &str) -> Result<Option<GoalReply>> {
-        Ok(goal::answer_text(tx.conn(), chat, text)
-            .await?
-            .map(|answer| match answer {
-                goal::AnswerText::Started(id) => GoalReply::Started(id),
-                goal::AnswerText::Ambiguous(reply) => GoalReply::Ambiguous(reply),
-            }))
+        let info = chat_area::info(chat);
+        let mut within = work_area::within(tx.conn());
+        Ok(state::answer_go(&mut within, &info, text).await?)
     }
 
     async fn reconcile(&self, tx: &mut Tx, chat: &Chat, agent: &str) -> Result<()> {

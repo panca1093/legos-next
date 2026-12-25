@@ -104,7 +104,20 @@ A move PR changes no behaviour. A bug found on the way gets a test and its own P
 
 ## Phase 5: Finish
 
-Remove `legacy`. Add a CI check that `domain` and `application` depend on nothing outside a short list. Update `AGENTS.md` and `docs/wiki/standards/app-rules.md`.
+Remove `legacy`. Add a CI check that `domain` and `application` depend on nothing outside a short list. Update `AGENTS.md` and `docs/wiki/standards/app-rules.md`. Asked by the owner on 2026-12-25, built with `ponytail`.
+
+What was left in `legacy` on 2026-12-25: about 6,000 lines of code and 24,000 lines of tests. Tests on that day: 582 (430 of them in `legacy`).
+
+| Left | Where it goes | PR |
+|---|---|---|
+| `draft.rs` and `goal/handoff.rs`: revise, accept, the 402 of a refused turn | `application/work`, `api/work` | 1 |
+| `goal/mod.rs`: the typed "go", one driver per goal | `application/work` | 1 |
+| `mcp.rs`: an agent's questions and `GET /questions`, the choice of a session's tools | `application/work`, `api/work` | 1 |
+| `mcp.rs`: handing a tool call to its use case, the capability report; `chat_desk.rs`, `turn.rs`, `chat.rs`: SQL of messages and repeated sends, where a turn runs; the turn of an issue | `studio`, with their SQL and rules into `infrastructure` and `application` | 2 |
+| What one area asks of another: the `Host` and `Node` implementations (`spaces.rs`, `ops.rs`, `memory.rs`, `engines.rs`, `work_area.rs`, `chat_area.rs`) | `studio`: they connect areas, and an area may not use a later one | 2 |
+| The node: `lib.rs`, `node.rs`, `hub.rs`, `store.rs`, `http/`, `web.rs`, `service.rs`, `mcp_proxy.rs`, `mcp_oauth.rs`, `skills.rs`, `harness.rs` | `studio` | 2 |
+| The tests | `studio`, with what they test; all over HTTP or across areas | 2 |
+| CI check of dependencies, `AGENTS.md`, `app-rules.md`, `directory-structure.md`, spec status, backlog | - | 3 |
 
 ## Risks
 

@@ -1,6 +1,6 @@
 //! How a goal, an issue and a check change, and what is told about it.
 
-use domain::chat::ChatKind;
+use domain::chat::{ChatInfo, ChatKind};
 use domain::work::goal as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::ports::{Event, Records, Table};
 use super::{packets, tell_goal, tell_issue, text};
 use crate::chat::ports::ChatStore;
+use crate::chat::send::GoalReply;
 use crate::chat::{Author, Part, say};
 use crate::ports::{Events, Moment};
 
@@ -182,6 +183,34 @@ pub async fn begin_step(
     let title = text(&goal, "title").to_owned();
     tell_chat(tx, &goal, &format!("Started: {title}")).await?;
     Ok(goal)
+}
+
+/// A typed "go" starts the one proposed goal of a session.
+pub async fn answer_go(
+    tx: &mut (impl Records + ChatStore + Moment + Events<Event>),
+    chat: &ChatInfo,
+    words: &str,
+) -> Result<Option<GoalReply>> {
+    if !rules::says_go(words) {
+        return Ok(None);
+    }
+    let mut open = Records::list(tx, Table::Goal, Some(&chat.space_id)).await?;
+    open.retain(|goal| {
+        goal["status"] == "proposed"
+            && !plan_locked(goal)
+            && chat.kind == ChatKind::Session
+            && goal["session_id"] == chat.id.as_str()
+    });
+    match open.len() {
+        0 => Ok(None),
+        1 => {
+            let goal = begin(tx, open.remove(0)).await?;
+            Ok(Some(GoalReply::Started(text(&goal, "id").to_owned())))
+        }
+        n => Ok(Some(GoalReply::Ambiguous(format!(
+            "There are {n} proposed goals — press Start goal on the card you want to start."
+        )))),
+    }
 }
 
 #[cfg(test)]

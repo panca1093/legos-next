@@ -1,12 +1,7 @@
 use application::work::home;
 use laravel::db::sqlx::SqliteConnection;
-use serde_json::Value;
 
 use crate::{chat::Chat, chat_area, http::Result, work_area};
-
-pub(crate) async fn load(tx: &mut SqliteConnection) -> Result<Option<Value>> {
-    Ok(home::load(&mut work_area::within(tx)).await?)
-}
 
 pub(crate) async fn is_home(db: &mut SqliteConnection, chat: &Chat) -> bool {
     home::is_home(&mut work_area::within(db), &chat_area::info(chat)).await
