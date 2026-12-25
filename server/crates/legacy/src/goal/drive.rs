@@ -53,15 +53,6 @@ fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> Strin
     out
 }
 
-pub(crate) fn limit_reached(goal: &Value) -> Option<String> {
-    rules::limit_reached(
-        goal["used"]["tokens"].as_i64().unwrap_or(0),
-        goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX),
-        goal["used"]["minutes"].as_f64().unwrap_or(0.0),
-        goal["limits"]["minutes"].as_f64().unwrap_or(f64::MAX),
-    )
-}
-
 pub(super) async fn block(daemon: &Daemon, id: &str, reason: &str) -> Result<()> {
     let goal = update_goal(daemon, id, None, |goal| {
         if goal["status"] == "running" {

@@ -50,6 +50,16 @@ pub fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) 
     goal["reason"] = json!(reason);
 }
 
+/// Why a goal may not spend more, if it may not.
+pub fn limit_reached(goal: &Value) -> Option<String> {
+    rules::limit_reached(
+        goal["used"]["tokens"].as_i64().unwrap_or(0),
+        goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX),
+        goal["used"]["minutes"].as_f64().unwrap_or(0.0),
+        goal["limits"]["minutes"].as_f64().unwrap_or(f64::MAX),
+    )
+}
+
 /// Changes a goal, to the status `to` when there is one.
 pub async fn change_goal(
     tx: &mut (impl Records + Events<Event> + Moment),

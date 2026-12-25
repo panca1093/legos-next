@@ -359,7 +359,38 @@ async fn edit_goal<A: Adapters>(
     Ok(snapshot(goal, head, Some(version)))
 }
 
+async fn dispatch_packet<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let packet = work.dispatch(&body(&req)?).await?;
+    Ok(json_response(StatusCode::CREATED, packet))
+}
+
+async fn complete_packet<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = match req.json::<Value>() {
+        Ok(Value::Object(map)) => Value::Object(map),
+        Ok(_) => return Err(invalid("Expected a JSON object").into()),
+        Err(_) => json!({}),
+    };
+    let answer = match input.get("answer") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(answer)) => match answer.trim() {
+            "" => return Err(invalid("answer must not be empty").into()),
+            answer => Some(answer),
+        },
+        Some(_) => return Err(invalid("answer must be a string").into()),
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        work.complete_packet(&id, answer).await?,
+    ))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.post("/packets", dispatch_packet::<A>);
+    route.post("/packets/{id}/complete", complete_packet::<A>);
     route.patch("/goals/{id}", edit_goal::<A>);
     route.post("/goals/{id}/accept", accept::<A>);
     route.post("/goals/{id}/publish", publish::<A>);

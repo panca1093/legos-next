@@ -16,7 +16,7 @@ fn refused(detail: &str) -> Error {
 }
 
 /// The agent of the last issue that changed code.
-fn last_editor(goal: &Value) -> Option<String> {
+pub(super) fn last_editor(goal: &Value) -> Option<String> {
     goal["issues"]
         .as_array()?
         .iter()

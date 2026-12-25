@@ -3,11 +3,13 @@
 pub mod actions;
 pub mod create;
 pub mod deliver;
+pub mod escalate;
 pub mod goals;
 pub mod packets;
 pub mod plan;
 pub mod ports;
 pub mod routines;
+pub mod send;
 pub mod state;
 
 use domain::{Error, Result};
@@ -16,6 +18,7 @@ use serde_json::{Value, json};
 use crate::ports::Events;
 use ports::{Adapters, Event, Records, Table};
 
+type Tx<A> = <<A as Adapters>::Db as crate::ports::Database>::Tx;
 pub struct Work<A: Adapters> {
     pub db: A::Db,
     pub node: A::Node,

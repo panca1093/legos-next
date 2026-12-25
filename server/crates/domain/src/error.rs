@@ -31,6 +31,9 @@ pub enum Kind {
     CopyVerificationFailed,
     PlanInvalid,
     PlanStepLocked,
+    SelfAssign,
+    DepthExceeded,
+    LimitReached,
     DraftInvalid,
     Internal,
 }

@@ -28,7 +28,6 @@ mod drive;
 pub mod handoff;
 mod plan;
 
-pub(crate) use drive::limit_reached;
 pub(crate) use plan::create_goal;
 pub use plan::{normalize, propose, report};
 use {drive::*, plan::*};
@@ -60,7 +59,7 @@ pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<V
 }
 
 pub(super) use work::public;
-pub(crate) use work::state::{drive_state, plan_locked};
+pub(crate) use work::state::{drive_state, limit_reached, plan_locked};
 
 pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
     Ok(work::view(&mut work_area::within(db), goal).await?)
@@ -126,11 +125,6 @@ pub(super) async fn set_check_in(
     change: impl FnOnce(&mut Value) + Send,
 ) -> Result<()> {
     Ok(state::change_check(&mut work_area::within(db), id, change).await?)
-}
-
-/// Rerun and note fixes only make sense while the goal still works or waits for review.
-pub(crate) fn editable(goal: &Value) -> Result<()> {
-    Ok(state::editable(goal)?)
 }
 
 pub(super) async fn set_issue(

@@ -22,6 +22,7 @@ fn kind(table: Table) -> &'static str {
         Table::Session => "session",
         Table::Source => "source",
         Table::Worktree => "worktree",
+        Table::Memory => "memory",
     }
 }
 

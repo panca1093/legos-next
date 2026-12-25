@@ -24,14 +24,7 @@ pub fn field<'a>(data: &'a Value, key: &str) -> &'a str {
     data[key].as_str().unwrap_or("")
 }
 
-pub fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
-    data[key]
-        .as_str()
-        .map(str::trim)
-        .filter(|v| !v.is_empty() && v.chars().count() <= max)
-        .ok_or_else(|| invalid(format!("{key} must contain 1–{max} characters")))
-}
-
+pub use application::required;
 pub fn query(req: &Request, key: &str) -> Option<String> {
     url::form_urlencoded::parse(req.uri().query()?.as_bytes())
         .find_map(|(name, value)| (name == key).then(|| value.into_owned()))

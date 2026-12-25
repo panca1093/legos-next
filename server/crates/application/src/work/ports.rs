@@ -8,7 +8,10 @@ use domain::Result;
 use serde_json::Value;
 
 use crate::chat::ports::ChatStore;
+use crate::memory::ports::{Neighbours, Notes};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use domain::chat::ChatInfo;
+use domain::memory::Source;
 
 /// Where a record is kept. The last three belong to areas to the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub enum Table {
     Session,
     Source,
     Worktree,
+    Memory,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -122,6 +126,10 @@ pub trait Node: Changes {
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
     fn stop_turn(&self, issue: &str);
+    /// Where a note that the running turn of this agent saves comes from.
+    fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source>;
+    /// Makes a new note findable.
+    fn index(&self, note: &str) -> impl Future<Output = ()> + Send;
     /// Keeps or drops what was learned for a goal that ended.
     fn settle(&self, goal: &str, done: bool) -> impl Future<Output = ()> + Send;
     fn pause(&self, time: Duration) -> impl Future<Output = ()> + Send;
@@ -149,8 +157,12 @@ pub trait Node: Changes {
     ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
 }
 
-pub trait Store: Records + ChatStore + Events<Event> + Moment + Transaction {}
-impl<T: Records + ChatStore + Events<Event> + Moment + Transaction> Store for T {}
+pub trait Store: Records + ChatStore + Events<Event> + Memories + Moment + Transaction {}
+impl<T: Records + ChatStore + Events<Event> + Memories + Moment + Transaction> Store for T {}
+
+/// The stores that a note is added through.
+pub trait Memories: Notes + Neighbours + Events<domain::memory::Event> {}
+impl<T: Notes + Neighbours + Events<domain::memory::Event>> Memories for T {}
 
 pub trait Adapters: Send + Sync + 'static {
     type Db: Database<Tx: Store>;
