@@ -2,8 +2,10 @@ use std::ops::DerefMut;
 use std::path::Path;
 use std::sync::Arc;
 
+use application::chat::run::IssueChat;
 use application::spaces::ports::Records as _;
 use application::work::drafts;
+use application::work::ports::Admitted;
 use application::work::ports::{Desk, Records};
 use axum::http::StatusCode;
 use domain::spaces::Given;
@@ -69,6 +71,15 @@ impl<C> Desk<Session<C, ActivityLog>> for Running
 where
     C: DerefMut<Target = SqliteConnection> + Send,
 {
+    async fn admit_issue(
+        &self,
+        tx: &mut Session<C, ActivityLog>,
+        chat: &IssueChat,
+        agent: &Value,
+    ) -> domain::Result<Admitted> {
+        crate::goal::admit(&self.0, tx.conn(), chat, agent).await
+    }
+
     async fn create_space(
         &self,
         tx: &mut Session<C, ActivityLog>,

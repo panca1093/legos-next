@@ -28,7 +28,7 @@ pub fn last_editor(goal: &Value) -> Option<String> {
 
 impl<A: Adapters> Work<A> {
     /// A goal as clients see it, without the event number and version of a read.
-    async fn current(&self, id: &str) -> Result<Value> {
+    pub(super) async fn current(&self, id: &str) -> Result<Value> {
         let mut tx = self.db.read().await?;
         let (goal, _) = tx.get(Table::Goal, id).await?;
         view(&mut tx, goal).await
@@ -51,7 +51,7 @@ impl<A: Adapters> Work<A> {
         Ok(goal)
     }
 
-    async fn change_issue(
+    pub(super) async fn change_issue(
         &self,
         id: &str,
         to: &str,
@@ -64,7 +64,11 @@ impl<A: Adapters> Work<A> {
         Ok(issue)
     }
 
-    async fn change_check(&self, id: &str, change: impl FnOnce(&mut Value) + Send) -> Result<()> {
+    pub(super) async fn change_check(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Value) + Send,
+    ) -> Result<()> {
         let mut tx = self.db.begin().await?;
         change_check(&mut tx, id, change).await?;
         tx.commit().await?;
@@ -72,7 +76,7 @@ impl<A: Adapters> Work<A> {
         Ok(())
     }
 
-    async fn add_issue(&self, goal: &Value, spec: Value) -> Result<Value> {
+    pub(super) async fn add_issue(&self, goal: &Value, spec: Value) -> Result<Value> {
         let mut tx = self.db.begin().await?;
         let issue = create::issue(&mut tx, goal, spec).await?;
         tx.commit().await?;
@@ -256,7 +260,7 @@ impl<A: Adapters> Work<A> {
         self.current(id).await
     }
 
-    async fn new_key(&self, prefix: &str) -> Result<String> {
+    pub(super) async fn new_key(&self, prefix: &str) -> Result<String> {
         let id = self.db.read().await?.new_id("k");
         Ok(format!("{prefix}-{}", &id[2..10]))
     }

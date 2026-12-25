@@ -1,11 +1,8 @@
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::http::StatusCode;
 use domain::work::goal as rules;
-use infrastructure::work::git;
-use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -17,173 +14,25 @@ use crate::{
     http::{Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
-    ops,
     store::{self, field},
     turn, work_area,
 };
+use application::chat::run::IssueChat;
+use application::work::ports::{Admitted, Records};
 use application::work::{self, state};
 
 mod api;
-mod drive;
 pub mod handoff;
 mod plan;
 
 pub use plan::{propose, report};
-use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/issues/{id}/runs", api::runs);
     handoff::routes(route);
 }
 
-pub(super) fn text<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
-    keys.iter()
-        .map(|key| field(value, key))
-        .find(|text| !text.is_empty())
-        .unwrap_or_default()
-}
-
-pub(super) fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
-}
-
-pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<Vec<Value>> {
-    Ok(work::issues_of(&mut work_area::within(db), goal).await?)
-}
-
-pub(crate) use work::actions::last_editor;
-pub(crate) use work::state::{drive_state, limit_reached, plan_locked};
-
-pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
-    Ok(work::view(&mut work_area::within(db), goal).await?)
-}
-
-pub(crate) async fn emit_changes(
-    db: &mut SqliteConnection,
-    before: &Value,
-    after: &Value,
-) -> Result<()> {
-    Ok(state::tell_changes(&mut work_area::within(db), before, after).await?)
-}
-
-pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Option<Chat>> {
-    if !field(goal, "agent_chat_agent_id").is_empty() {
-        Ok(Some(
-            chat::ensure(db, Kind::Agent, field(goal, "agent_chat_agent_id")).await?,
-        ))
-    } else if !field(goal, "session_id").is_empty() {
-        Ok(Some(
-            chat::ensure(db, Kind::Session, field(goal, "session_id")).await?,
-        ))
-    } else {
-        Ok(None)
-    }
-}
-
-pub(crate) async fn say(db: &mut SqliteConnection, goal: &Value, parts: Value) -> Result<()> {
-    if let Some(chat) = goal_chat(db, goal).await? {
-        chat::write_message(db, &chat, json!({"kind":"system"}), parts, "completed").await?;
-    }
-    Ok(())
-}
-
-pub(crate) fn words(text: &str) -> Value {
-    json!([{"type":"text","text":text}])
-}
-
-pub(super) async fn update_goal(
-    daemon: &Daemon,
-    id: &str,
-    to: Option<&str>,
-    change: impl FnOnce(&mut Value) + Send,
-) -> Result<Value> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let goal = state::change_goal(&mut work_area::within(&mut tx), id, to, change).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    if let Some(end @ ("done" | "discarded")) = to {
-        crate::memory::of(daemon).settle(id, end == "done").await;
-    }
-    Ok(goal)
-}
-
-pub(super) fn transition(goal: &Value, to: &str) -> Result<()> {
-    Ok(rules::goal_step(field(goal, "status"), to)?)
-}
-
-pub(super) async fn set_check_in(
-    db: &mut SqliteConnection,
-    id: &str,
-    change: impl FnOnce(&mut Value) + Send,
-) -> Result<()> {
-    Ok(state::change_check(&mut work_area::within(db), id, change).await?)
-}
-
-pub(super) async fn set_issue(
-    daemon: &Daemon,
-    id: &str,
-    to: &str,
-    change: impl FnOnce(&mut Value) + Send,
-) -> Result<Value> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let issue = set_issue_in(&mut tx, id, to, change).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(issue)
-}
-
-pub(crate) async fn set_issue_in(
-    db: &mut SqliteConnection,
-    id: &str,
-    to: &str,
-    change: impl FnOnce(&mut Value) + Send,
-) -> Result<Value> {
-    Ok(state::change_issue(&mut work_area::within(db), id, to, change).await?)
-}
-
-pub(super) async fn set_check(
-    daemon: &Daemon,
-    id: &str,
-    change: impl FnOnce(&mut Value) + Send,
-) -> Result<()> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    set_check_in(&mut tx, id, change).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(())
-}
-
-pub(crate) async fn add_issue_in(
-    tx: &mut SqliteConnection,
-    goal: &Value,
-    spec: Value,
-) -> Result<Value> {
-    Ok(work::create::issue(&mut work_area::within(tx), goal, spec).await?)
-}
-
-pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Result<Value> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let issue = add_issue_in(&mut tx, goal, spec).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(issue)
-}
-
-pub(super) async fn current(id: &str) -> Result<Value> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let (goal, _) = store::get(&mut tx, "goal", id).await?;
-    view(&mut tx, goal).await
-}
+pub(crate) use work::state::plan_locked;
 
 pub fn spawn(daemon: Arc<Daemon>, id: String) {
     laravel::task::spawn(async move {
@@ -199,8 +48,9 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
         }
         let release = Release(daemon.clone(), id.clone());
         loop {
-            if let Err(error) = drive(&daemon, &id).await {
-                let _ = block(&daemon, &id, &error.to_string()).await;
+            let cases = work_area::cases(daemon.clone());
+            if let Err(error) = cases.drive(&id).await {
+                let _ = cases.block(&id, &error.to_string()).await;
             }
             let Ok(mut live) = daemon.drivers.lock() else {
                 return;
@@ -273,18 +123,38 @@ pub async fn answer_text(
 pub async fn recover() -> Result<()> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.status','blocked','$.reason','interrupted by a daemon restart') WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review')")
-        .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed','$.evidence','interrupted by a daemon restart') WHERE kind='check' AND json_extract(data,'$.state')='running'")
-        .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running'")
-        .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'")
-        .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
-        .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.status','failed','$.error','interrupted by a daemon restart') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending')")
-        .execute(&mut *tx).await?;
+    work_area::within(&mut tx).repair_after_restart().await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// The turn of an issue, admitted inside the driver's transaction.
+pub(crate) async fn admit(
+    daemon: &Arc<Daemon>,
+    db: &mut SqliteConnection,
+    chat: &IssueChat,
+    agent: &Value,
+) -> domain::Result<Admitted> {
+    let data = json!({"id":chat.issue_id,"space_id":chat.space_id,"goal_id":chat.goal_id,
+        "session_id":chat.session_id,"cwd":chat.cwd,"kind":chat.kind,"source_id":chat.source_id,
+        "run_id":chat.run_id,"wake_reason":chat.wake_reason,"wake":chat.wake});
+    let chat = Chat {
+        kind: Kind::Issue,
+        data,
+    };
+    let failed = |error: Error| domain::Error::new(domain::Kind::Internal, error.to_string());
+    let engine = daemon.engine(field(agent, "engine_id")).map_err(failed)?;
+    match daemon.turns.admit(db, &chat, agent, engine).await {
+        Ok(reservation) => {
+            let daemon = daemon.clone();
+            Ok(Admitted::Turn(Box::new(move |prompt| {
+                Box::pin(async move { turn::run(&daemon, chat, reservation, &prompt, "").await })
+            })))
+        }
+        Err(error) if error.1 == "budget_exhausted" => Ok(Admitted::NoMoney),
+        Err(error) if matches!(error.1, "rate_limited" | "invalid_transition") => {
+            Ok(Admitted::Busy(failed(error)))
+        }
+        Err(error) => Err(failed(error)),
+    }
 }

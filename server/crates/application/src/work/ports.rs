@@ -1,10 +1,15 @@
 //! What work needs from the outside.
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use std::pin::Pin;
+
+use crate::chat::run::IssueChat;
+use domain::Error;
 use domain::Result;
+use domain::ops::Waiting;
 use serde_json::Value;
 
 use crate::chat::ports::ChatStore;
@@ -90,6 +95,12 @@ pub trait Records: Send {
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
     fn has_messages(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// Puts an issue in the line of those that wait for money.
+    fn queue(&mut self, waiting: &Waiting) -> impl Future<Output = Result<()>> + Send;
+    /// Whether the last test of this engine said that it cannot use MCP.
+    fn lacks_mcp(&mut self, engine: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// Ends what was running when the daemon stopped.
+    fn repair_after_restart(&mut self) -> impl Future<Output = Result<()>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
@@ -131,6 +142,27 @@ pub trait Records: Send {
 
 /// What runs: the drivers of goals, the turns of engines, and memory.
 pub trait Node: Changes {
+    /// How long a failed turn waits before it is tried again.
+    fn retry_delay(&self) -> Duration;
+    /// A new worktree of the repository on a new branch: its path, the base branch and its commit.
+    fn add_tree(
+        &self,
+        repo: &Path,
+        base: &str,
+        branch: &str,
+        id: &str,
+    ) -> impl Future<Output = Result<(String, String, String)>> + Send;
+    /// An empty folder for an issue without a repository.
+    fn scratch(&self, issue: &str) -> impl Future<Output = Result<PathBuf>> + Send;
+    fn commit(&self, tree: &Path, message: &str) -> impl Future<Output = Result<String>> + Send;
+    /// The status code of a URL, as text.
+    fn fetch(&self, method: &str, url: &str) -> impl Future<Output = String> + Send;
+    fn shell(
+        &self,
+        command: &str,
+        tree: &Path,
+        seconds: u64,
+    ) -> impl Future<Output = (bool, String)> + Send;
     fn engines(&self) -> Vec<Harness>;
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
@@ -176,8 +208,26 @@ pub struct Harness {
     pub read_only: bool,
 }
 
+/// Runs the admitted turn of an issue with this prompt and says how it ended: state, error, usage.
+pub type Turn = Box<dyn FnOnce(String) -> Pin<Box<dyn Future<Output = Value> + Send>> + Send>;
+
+pub enum Admitted {
+    Turn(Turn),
+    /// A budget is used up.
+    NoMoney,
+    /// No turn can start right now.
+    Busy(Error),
+}
+
 /// What accepting a draft asks of spaces and agents, inside one transaction.
 pub trait Desk<T>: Send + Sync {
+    /// Takes the place of the turn of an issue, inside this transaction.
+    fn admit_issue(
+        &self,
+        tx: &mut T,
+        chat: &IssueChat,
+        agent: &Value,
+    ) -> impl Future<Output = Result<Admitted>> + Send;
     fn create_space(&self, tx: &mut T, input: &Value)
     -> impl Future<Output = Result<Value>> + Send;
     fn create_agent(&self, tx: &mut T, spec: &Value) -> impl Future<Output = Result<Value>> + Send;

@@ -133,13 +133,17 @@ pub async fn change_check(
 
 /// Writes to the chat that a goal came from, when it came from one.
 pub async fn tell_chat(tx: &mut impl ChatStore, goal: &Value, words: &str) -> Result<()> {
+    tell_parts(tx, goal, &[Part::Text(words)]).await
+}
+
+pub async fn tell_parts(tx: &mut impl ChatStore, goal: &Value, parts: &[Part<'_>]) -> Result<()> {
     let (kind, id) = match (text(goal, "agent_chat_agent_id"), text(goal, "session_id")) {
         ("", "") => return Ok(()),
         ("", session) => (ChatKind::Session, session),
         (agent, _) => (ChatKind::Agent, agent),
     };
     let chat = tx.ensure(kind, id).await?;
-    say(tx, &chat, Author::System, &[Part::Text(words)]).await?;
+    say(tx, &chat, Author::System, parts).await?;
     Ok(())
 }
 
