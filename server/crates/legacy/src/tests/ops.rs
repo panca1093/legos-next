@@ -731,9 +731,17 @@ async fn activity_is_filtered_paged_and_checked() {
                 ("spc_2", "you", "space.created", "spc_2", None),
             ] {
                 let entity = action.split('.').next().unwrap();
-                store::record_activity(&mut db, space, actor, action, entity, id, data.as_ref())
-                    .await
-                    .unwrap();
+                infrastructure::ops::append(
+                    &mut db,
+                    space,
+                    actor,
+                    action,
+                    entity,
+                    id,
+                    data.as_ref(),
+                )
+                .await
+                .unwrap();
             }
         })
         .await;

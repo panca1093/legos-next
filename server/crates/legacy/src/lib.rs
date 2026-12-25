@@ -37,6 +37,7 @@ mod tests;
 mod turn;
 use infrastructure::memory::vectors as vecmem;
 mod web;
+mod work_area;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -122,7 +123,7 @@ fn private(route: &mut Router) {
     api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
     harness::routes(route);
     skills::routes(route);
-    routines::routes(route);
+    work_area::routes(route);
     ops::routes(route);
     route.get("/questions", mcp::questions);
     a2a::routes(route);
@@ -217,6 +218,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.singleton(async |app| Ok(chat_area::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(security::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(spaces::cases(app.resolve::<Daemon>().await?)));
+            app.singleton(async |app| Ok(work_area::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
             app.singleton(async |app| {
                 let daemon = app.resolve::<Daemon>().await?;

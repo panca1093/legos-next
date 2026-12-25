@@ -183,18 +183,6 @@ pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
 
 use sqlx::Connection;
 
-pub async fn record_activity(
-    db: &mut SqliteConnection,
-    space_id: &str,
-    actor: &str,
-    action: &str,
-    entity: &str,
-    entity_id: &str,
-    data: Option<&Value>,
-) -> Result<()> {
-    Ok(infrastructure::ops::append(db, space_id, actor, action, entity, entity_id, data).await?)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub async fn save_run(
     db: &mut SqliteConnection,

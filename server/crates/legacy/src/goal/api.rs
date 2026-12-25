@@ -1,45 +1,5 @@
 use super::{view, *};
 
-pub(super) async fn space_goals(Params(id): Params<String>, req: Request) -> Result<Response> {
-    list_goals(req, Some(id)).await
-}
-pub(super) async fn workspace_goals(req: Request) -> Result<Response> {
-    let space = http::query(&req, "space_id");
-    list_goals(req, space).await
-}
-
-pub(super) async fn list_goals(req: Request, space: Option<String>) -> Result<Response> {
-    let status = http::query(&req, "status");
-    let kind = http::query(&req, "type");
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    if let Some(space) = &space {
-        workspace::get_space(&mut tx, space).await?;
-    }
-    let mut items = vec![];
-    for goal in store::list(&mut tx, "goal", space.as_deref()).await? {
-        if status
-            .as_deref()
-            .is_none_or(|status| field(&goal, "status") == status)
-            && kind
-                .as_deref()
-                .is_none_or(|kind| field(&goal, "type") == kind)
-        {
-            items.push(view(&mut tx, goal).await?);
-        }
-    }
-    Ok(snapshot(store::items(items), seq, None))
-}
-
-pub(super) async fn get_goal(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let (goal, version) = store::get(&mut tx, "goal", &id).await?;
-    Ok(snapshot(view(&mut tx, goal).await?, seq, Some(version)))
-}
-
 pub(super) async fn edit_goal(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -154,56 +114,6 @@ pub(super) async fn limits(
         spawn(Arc::from(daemon.clone()), id.clone());
     }
     Ok(json_response(StatusCode::OK, current(&id).await?))
-}
-
-pub(super) async fn space_issues(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    workspace::get_space(&mut tx, &id).await?;
-    let mut items = vec![];
-    for goal in store::list(&mut tx, "goal", Some(&id)).await? {
-        items.extend(
-            issues_of(&mut tx, field(&goal, "id"))
-                .await?
-                .into_iter()
-                .map(public),
-        );
-    }
-    Ok(snapshot(store::items(items), seq, None))
-}
-
-pub(super) async fn get_issue(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let (issue, _) = store::get(&mut db, "issue", &id).await?;
-    let head = store::head(&mut db).await?;
-    Ok(snapshot(public(issue), head, None))
-}
-
-pub(super) async fn comments(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    store::get(&mut db, "issue", &id).await?;
-    let items = store::list(&mut db, "comment", Some(&id)).await?;
-    let head = store::head(&mut db).await?;
-    Ok(snapshot(store::items(items), head, None))
-}
-
-pub(super) async fn comment(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let body = http::required(&http::body(&req)?, "body", 20_000)?.to_owned();
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (issue, _) = store::get(&mut tx, "issue", &id).await?;
-    let seq = store::list(&mut tx, "comment", Some(&id)).await?.len() + 1;
-    let comment = json!({"id":store::id("cmt"),"seq":seq,"issue_id":id,"author":"user","body":body,"created_at":store::now()});
-    store::add(&mut tx, "comment", &id, &comment).await?;
-    emit_issue(&mut tx, &issue, "issue.comment_added", &comment).await?;
-    tx.commit().await?;
-    hub::notify(&daemon);
-    Ok(json_response(StatusCode::CREATED, comment))
 }
 
 pub(super) async fn runs(Params(id): Params<String>, _req: Request) -> Result<Response> {

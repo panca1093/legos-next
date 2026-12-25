@@ -14,19 +14,20 @@ use crate::{
     Daemon,
     chat::Kind,
     goal,
-    http::{self, Error, Result, json_response, snapshot, workspace},
+    http::{self, Error, Result, json_response, workspace},
     hub,
     mcp::Scope,
     memory,
     store::{self, field},
+    work_area,
 };
 
+use application::work::packets;
+use application::work::ports::Records;
 use domain::work::{packet as rules_of_packet, plan::can_review};
 
 pub fn routes(route: &mut Router) {
-    route.get("/packets", list_packets);
     route.post("/packets", dispatch_packet);
-    route.get("/packets/{id}", get_packet);
     route.post("/packets/{id}/complete", complete_packet);
 }
 
@@ -81,74 +82,21 @@ pub async fn call(
     }
 }
 
-async fn emit_packet(tx: &mut SqliteConnection, packet: &Value, event: &str) -> Result<()> {
-    let mut topics = vec![
-        format!("goal:{}", field(packet, "goal_id")),
-        format!("space:{}", field(packet, "space_id")),
-        "node".to_owned(),
-    ];
-    if packet["to"]["kind"] == "human" {
-        topics.push("needs".to_owned());
-    }
-    for topic in topics {
-        hub::emit(tx, &topic, event, packet).await?;
-    }
-    Ok(())
-}
-
 pub(crate) async fn insert_packet(tx: &mut SqliteConnection, packet: &Value) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO packets (id, type, from_kind, from_agent_id, to_kind, to_agent_id, goal_id, space_id, status, created_at, updated_at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(field(packet, "id"))
-    .bind(field(packet, "type"))
-    .bind(field(&packet["from"], "kind"))
-    .bind(packet["from"]["agent_id"].as_str())
-    .bind(field(&packet["to"], "kind"))
-    .bind(packet["to"]["agent_id"].as_str())
-    .bind(field(packet, "goal_id"))
-    .bind(field(packet, "space_id"))
-    .bind(field(packet, "status"))
-    .bind(field(packet, "created_at"))
-    .bind(field(packet, "updated_at"))
-    .bind(packet.to_string())
-    .execute(&mut *tx)
-    .await?;
-    emit_packet(tx, packet, "packet.created").await
+    Ok(packets::add(&mut work_area::within(tx), packet).await?)
 }
 
 async fn load_packet(db: &mut SqliteConnection, id: &str) -> Result<Value> {
-    let raw: String = sqlx::query_scalar("SELECT data FROM packets WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(Error::not_found)?;
-    store::parse(&raw)
+    Ok(work_area::within(db).packet(id).await?)
 }
 
 pub(crate) async fn update_packet(
     tx: &mut SqliteConnection,
     id: &str,
     status: &str,
-    change: impl FnOnce(&mut Value),
+    change: impl FnOnce(&mut Value) + Send,
 ) -> Result<Value> {
-    let mut packet = load_packet(tx, id).await?;
-    let prev = field(&packet, "status").to_owned();
-    packet["status"] = json!(status);
-    packet["updated_at"] = json!(store::now());
-    change(&mut packet);
-    sqlx::query("UPDATE packets SET status = ?, updated_at = ?, data = ? WHERE id = ?")
-        .bind(status)
-        .bind(field(&packet, "updated_at"))
-        .bind(packet.to_string())
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    if prev != status || packet.get("answer").is_some() {
-        emit_packet(tx, &packet, "packet.updated").await?;
-    }
-    Ok(packet)
+    Ok(packets::change(&mut work_area::within(tx), id, status, change).await?)
 }
 
 fn agent_allowed(space: &Value, agent: &Value) -> bool {
@@ -306,95 +254,6 @@ async fn load_syncable_notes(
         notes.push(note);
     }
     Ok(notes)
-}
-
-async fn list_packets(req: Request) -> Result<Response> {
-    let space_id = http::query(&req, "space_id");
-    let goal_id = http::query(&req, "goal_id");
-    let agent_id = http::query(&req, "agent_id");
-    let kind = http::query(&req, "type");
-    let status = http::query(&req, "status");
-    let limit = http::query(&req, "limit")
-        .map(|v| {
-            v.parse::<i64>()
-                .map_err(|_| Error::invalid("Invalid limit"))
-        })
-        .transpose()?
-        .unwrap_or(50);
-    if !(1..=200).contains(&limit) {
-        return Err(Error::invalid("limit must be between 1 and 200"));
-    }
-    let cursor = http::query(&req, "cursor")
-        .map(|v| {
-            v.parse::<i64>()
-                .map_err(|_| Error::invalid("Invalid cursor"))
-        })
-        .transpose()?;
-    if let Some(ref t) = kind {
-        rules_of_packet::known(t)?;
-    }
-    if let Some(ref s) = status
-        && !matches!(s.as_str(), "delivered" | "awaiting" | "completed")
-    {
-        return Err(Error::invalid("Unknown packet status"));
-    }
-
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT seq, data FROM packets
-         WHERE (? IS NULL OR space_id = ?)
-           AND (? IS NULL OR goal_id = ?)
-           AND (? IS NULL OR from_agent_id = ? OR to_agent_id = ?)
-           AND (? IS NULL OR type = ?)
-           AND (? IS NULL OR status = ?)
-           AND (? IS NULL OR seq < ?)
-         ORDER BY seq DESC
-         LIMIT ?",
-    )
-    .bind(&space_id)
-    .bind(&space_id)
-    .bind(&goal_id)
-    .bind(&goal_id)
-    .bind(&agent_id)
-    .bind(&agent_id)
-    .bind(&agent_id)
-    .bind(&kind)
-    .bind(&kind)
-    .bind(&status)
-    .bind(&status)
-    .bind(cursor)
-    .bind(cursor)
-    .bind(limit + 1)
-    .fetch_all(&mut *tx)
-    .await?;
-
-    let has_more = rows.len() as i64 > limit;
-    let take_count = if has_more { limit as usize } else { rows.len() };
-    let next_cursor = if has_more {
-        rows.get(take_count.saturating_sub(1))
-            .map(|(s, _)| s.to_string())
-    } else {
-        None
-    };
-    let mut items = Vec::with_capacity(take_count);
-    for (_, raw) in rows.into_iter().take(take_count) {
-        items.push(store::parse(&raw)?);
-    }
-    Ok(snapshot(
-        json!({"items": items, "next_cursor": next_cursor}),
-        seq,
-        None,
-    ))
-}
-
-async fn get_packet(Params(id): Params<String>, _req: Request) -> Result<Response> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let packet = load_packet(&mut tx, &id).await?;
-    Ok(snapshot(packet, seq, None))
 }
 
 async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
@@ -643,17 +502,11 @@ pub(crate) async fn complete_escalation_chain(
     already_completed_packet: Option<&str>,
 ) -> Result<()> {
     if !chain_id.is_empty() || !root_issue_id.is_empty() {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL' AND status != 'completed'",
-        )
-        .bind(goal_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (pid, raw) in rows {
-            if already_completed_packet == Some(pid.as_str()) {
+        for pkt in work_area::within(tx).escalations(goal_id).await? {
+            let pid = field(&pkt, "id").to_owned();
+            if pkt["status"] == "completed" || already_completed_packet == Some(pid.as_str()) {
                 continue;
             }
-            let pkt = store::parse(&raw)?;
             let matches_chain = !chain_id.is_empty() && field(&pkt, "chain_id") == chain_id;
             let matches_root = chain_id.is_empty()
                 && !root_issue_id.is_empty()
@@ -1275,16 +1128,8 @@ async fn escalate_one_hop(
             visited.insert(field(issue, "agent_id").to_owned());
         }
     }
-    let existing_chain_pkts: Vec<String> = sqlx::query_scalar(
-        "SELECT data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL'",
-    )
-    .bind(&goal_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for raw in existing_chain_pkts {
-        if let Ok(pkt) = store::parse(&raw)
-            && field(&pkt, "chain_id") == chain_id
-        {
+    for pkt in work_area::within(tx).escalations(&goal_id).await? {
+        if field(&pkt, "chain_id") == chain_id {
             if pkt["to"]["kind"] == "human" && pkt["status"] == "awaiting" {
                 return Ok(EscalationOutcome::ToHuman {
                     packet_id: field(&pkt, "id").to_owned(),
@@ -1612,50 +1457,11 @@ pub(crate) async fn maybe_escalate_blocked(
 
 /// Settles any awaiting human packets when a goal closes (`done` or `discarded`).
 pub(crate) async fn settle_goal_packets(tx: &mut SqliteConnection, goal_id: &str) -> Result<()> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM packets WHERE goal_id = ? AND to_kind = 'human' AND status = 'awaiting'",
-    )
-    .bind(goal_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for id in rows {
-        update_packet(tx, &id, "completed", |p| {
-            p["answer"] = json!("Goal closed");
-            p["completed_by"] = json!("daemon");
-        })
-        .await?;
-    }
-    Ok(())
+    Ok(packets::settle(&mut work_area::within(tx), goal_id).await?)
 }
 
 pub(crate) async fn pending_human_packets(tx: &mut SqliteConnection) -> Result<Vec<Value>> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT p.data FROM packets p
-         JOIN entities g ON g.id = p.goal_id AND g.kind = 'goal'
-         WHERE p.to_kind = 'human' AND p.status = 'awaiting'
-           AND json_extract(g.data, '$.status') = 'running'
-         ORDER BY p.seq ASC",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for raw in rows {
-        let pkt = store::parse(&raw)?;
-        out.push(json!({
-            "id": pkt["id"],
-            "kind": "packet",
-            "packet_id": pkt["id"],
-            "packet_type": pkt["type"],
-            "goal_id": pkt["goal_id"],
-            "space_id": pkt["space_id"],
-            "from": pkt["from"],
-            "question": pkt["summary"],
-            "summary": pkt["summary"],
-            "state": "pending",
-            "created_at": pkt["created_at"],
-        }));
-    }
-    Ok(out)
+    Ok(packets::asked(&mut work_area::within(tx)).await?)
 }
 
 pub(crate) async fn packets_for_agent(
@@ -1663,12 +1469,5 @@ pub(crate) async fn packets_for_agent(
     goal_id: &str,
     agent_id: &str,
 ) -> Result<Vec<Value>> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT data FROM packets WHERE goal_id = ? AND to_kind = 'agent' AND to_agent_id = ? ORDER BY seq ASC",
-    )
-    .bind(goal_id)
-    .bind(agent_id)
-    .fetch_all(&mut *db)
-    .await?;
-    rows.into_iter().map(|raw| store::parse(&raw)).collect()
+    Ok(work_area::within(db).packets_to(goal_id, agent_id).await?)
 }
