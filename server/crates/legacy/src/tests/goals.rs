@@ -1600,7 +1600,11 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         )
     );
     assert!(prompts[1].contains("- reason: answered\n"));
-    assert!(prompts[1].contains("New comments:\n- user: The blue one\n- user: Not the red one\n"));
+    assert!(
+        prompts[1].contains("New comments:\n- user: The blue one\n- user: Not the red one\n"),
+        "{}",
+        prompts[1]
+    );
     assert_eq!(prompts.len(), 4);
     assert!(prompts[2].starts_with("Issue: first") && !prompts[2].contains("New comments"));
 
@@ -1839,4 +1843,33 @@ async fn an_issue_over_the_monthly_budget_waits_and_starts_when_there_is_money()
     let ready = async || get(&env, &format!("/goals/{id}")).await["status"] == "review";
     wait_for(ready, "the goal to finish").await;
     at_rest(&env, &id).await;
+}
+
+#[tokio::test]
+async fn an_issue_waits_for_a_free_turn_on_its_engine() {
+    let env = server().await;
+    let team = team(&env).await;
+    let _script = set_fake_script(json!({"Kai":[[report("done", json!({"summary":"Read"}))]]}));
+    let slots: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|id| {
+            let chat = crate::chat::Chat {
+                kind: crate::chat::Kind::Session,
+                data: json!({"id": format!("ses_slot_{id}")}),
+            };
+            let engine = env.daemon.engine("eng_fake").unwrap();
+            env.daemon
+                .turns
+                .reserve(&chat, &json!({"id": id}), engine)
+                .unwrap()
+        })
+        .collect();
+    let plan = json!({"title":"Queued","issues":[read_issue("only", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    assert_ne!(goal["phase"], "blocked", "{goal}");
+    drop(slots);
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(column(&goal, "issues", "status"), ["done"]);
 }

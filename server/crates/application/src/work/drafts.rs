@@ -376,7 +376,6 @@ impl<A: Adapters> Work<A> {
         Ok(draft)
     }
 
-    /// Starts the next step of an accepted plan, when the one before it is done.
     /// Sends the home agent back to a proposed draft with the user's reason.
     pub async fn revise_draft(
         &self,
@@ -420,6 +419,7 @@ impl<A: Adapters> Work<A> {
         Ok(draft)
     }
 
+    /// Starts the next step of an accepted plan, when the one before it is done.
     pub async fn continue_plan(&self, id: &str) -> Result<Value> {
         let mut tx = self.db.begin().await?;
         let (mut draft, _) = tx.get(Table::Draft, id).await?;

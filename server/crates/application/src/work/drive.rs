@@ -419,7 +419,11 @@ impl<A: Adapters> Work<A> {
                     self.node.notify();
                     return Ok(false);
                 }
-                Err(Refusal::Busy(_)) if tries < 240 => {
+                // No free turn on the engine is as much a wait as a busy chat.
+                Err(Refusal::Busy(error) | Refusal::Other(error))
+                    if tries < 240
+                        && matches!(error.kind, Kind::InvalidTransition | Kind::RateLimited) =>
+                {
                     drop(tx);
                     tries += 1;
                     self.node.pause(Duration::from_millis(500)).await;
