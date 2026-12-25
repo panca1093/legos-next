@@ -43,6 +43,15 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::SelfAssign => (StatusCode::UNPROCESSABLE_ENTITY, "self_assign"),
         Kind::DepthExceeded => (StatusCode::UNPROCESSABLE_ENTITY, "depth_exceeded"),
         Kind::LimitReached => (StatusCode::CONFLICT, "limit_reached"),
+        Kind::NoAgent => (StatusCode::CONFLICT, "no_agent"),
+        Kind::InvalidSpace => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_space"),
+        Kind::InvalidEngine => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_engine"),
+        Kind::InvalidRepo => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_repo"),
+        Kind::RepoRequired => (StatusCode::UNPROCESSABLE_ENTITY, "repo_required"),
+        Kind::RepoConflict => (StatusCode::CONFLICT, "repo_conflict"),
+        Kind::DraftDeclined => (StatusCode::CONFLICT, "draft_declined"),
+        Kind::StaleDraft => (StatusCode::CONFLICT, "stale_draft"),
+        Kind::NothingToContinue => (StatusCode::CONFLICT, "nothing_to_continue"),
     }
 }
 

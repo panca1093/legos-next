@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use application::memory::Caller;
 use application::work::Work;
-use application::work::ports::{Adapters, Node};
+use application::work::ports::{Adapters, Harness, Node};
 use domain::chat::{ChatInfo, ChatKind};
 use domain::memory::Source;
 use infrastructure::db::{Session, SqliteDatabase};
@@ -45,6 +45,10 @@ pub fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, Activ
 }
 
 impl Node for Running {
+    fn engines(&self) -> Vec<Harness> {
+        crate::goal::handoff::engines(&self.0)
+    }
+
     fn drive(&self, goal: &str) {
         crate::goal::spawn(self.0.clone(), goal.into());
     }

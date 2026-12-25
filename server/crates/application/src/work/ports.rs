@@ -27,6 +27,13 @@ pub enum Table {
     Source,
     Worktree,
     Memory,
+    Home,
+    Draft,
+    AgentChat,
+    Handoff,
+    Question,
+    Permission,
+    ArchivedAgent,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -82,6 +89,7 @@ pub trait Records: Send {
         path: &str,
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    fn has_messages(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
@@ -123,6 +131,7 @@ pub trait Records: Send {
 
 /// What runs: the drivers of goals, the turns of engines, and memory.
 pub trait Node: Changes {
+    fn engines(&self) -> Vec<Harness>;
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
     fn stop_turn(&self, issue: &str);
@@ -157,6 +166,37 @@ pub trait Node: Changes {
     ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
 }
 
+/// An engine as the rules of handoffs know it.
+#[derive(Clone)]
+pub struct Harness {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub installed: bool,
+    pub read_only: bool,
+}
+
+/// What accepting a draft asks of spaces and agents, inside one transaction.
+pub trait Desk<T>: Send + Sync {
+    fn create_space(&self, tx: &mut T, input: &Value)
+    -> impl Future<Output = Result<Value>> + Send;
+    fn create_agent(&self, tx: &mut T, spec: &Value) -> impl Future<Output = Result<Value>> + Send;
+    fn join_space(
+        &self,
+        tx: &mut T,
+        agent: &Value,
+        space: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn add_source(
+        &self,
+        tx: &mut T,
+        space: &str,
+        source: &Value,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// The git repository at this folder of the computer.
+    fn local_repo(&self, path: &str) -> impl Future<Output = Result<Value>> + Send;
+}
+
 pub trait Store: Records + ChatStore + Events<Event> + Memories + Moment + Transaction {}
 impl<T: Records + ChatStore + Events<Event> + Memories + Moment + Transaction> Store for T {}
 
@@ -166,5 +206,5 @@ impl<T: Notes + Neighbours + Events<domain::memory::Event>> Memories for T {}
 
 pub trait Adapters: Send + Sync + 'static {
     type Db: Database<Tx: Store>;
-    type Node: Node;
+    type Node: Node + Desk<<Self::Db as Database>::Tx>;
 }

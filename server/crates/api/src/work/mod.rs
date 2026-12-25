@@ -1,5 +1,7 @@
 //! Routes of goals, issues, comments, packets and routines.
 
+pub mod tools;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -375,7 +377,140 @@ async fn complete_packet<A: Adapters>(
     ))
 }
 
+async fn retry_issue<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req).unwrap_or_default();
+    let answer = Some(input["answer"].as_str().unwrap_or_default().trim())
+        .filter(|answer| !answer.is_empty());
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        work.retry_issue(&id, answer).await?,
+    ))
+}
+
+async fn home<A: Adapters>(work: Inject<Work<A>>, _req: Request) -> Answer {
+    Ok(json_response(StatusCode::OK, work.home().await?))
+}
+
+async fn set_name<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let input = body(&req)?;
+    let name = required(&input, "name", 40)?;
+    Ok(json_response(StatusCode::OK, work.set_name(name).await?))
+}
+
+async fn entry<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let device = security::device(&req)?.id;
+    let input = body(&req)?;
+    let entry = input["entry"].as_str().unwrap_or_default();
+    Ok(json_response(
+        StatusCode::OK,
+        work.entry(&device, entry).await?,
+    ))
+}
+
+async fn drafts<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let (chat, state) = (query(&req, "chat_id"), query(&req, "state"));
+    Ok(listed(
+        work.drafts(chat.as_deref(), state.as_deref()).await?,
+    ))
+}
+
+async fn draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (draft, head) = work.draft(&id).await?;
+    Ok(snapshot(draft, head, None))
+}
+
+async fn accept_draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let revision = input["revision"]
+        .as_i64()
+        .filter(|revision| *revision >= 1)
+        .ok_or_else(|| invalid("revision must be a positive integer"))?;
+    let draft = work
+        .accept_draft(&id, revision, input["repo_path"].as_str())
+        .await?;
+    Ok(json_response(StatusCode::OK, draft))
+}
+
+async fn decline_draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        work.decline_draft(&id).await?,
+    ))
+}
+
+async fn continue_plan<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        work.continue_plan(&id).await?,
+    ))
+}
+
+async fn handoffs<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let (chat, space) = (query(&req, "chat_id"), query(&req, "space_id"));
+    let state = query(&req, "state");
+    Ok(listed(
+        work.handoffs(chat.as_deref(), space.as_deref(), state.as_deref())
+            .await?,
+    ))
+}
+
+async fn handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (handoff, head, version) = work.handoff(&id).await?;
+    Ok(snapshot(handoff, head, Some(version)))
+}
+
+async fn create_handoff<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let handoff = work.create_handoff(&body(&req)?).await?;
+    Ok(json_response(StatusCode::CREATED, handoff))
+}
+
+async fn decline_handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let handoff = work.decline_handoff(&id).await?;
+    Ok(json_response(StatusCode::OK, handoff))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.get("/handoffs", handoffs::<A>);
+    route.post("/handoffs", create_handoff::<A>);
+    route.get("/handoffs/{id}", handoff::<A>);
+    route.post("/handoffs/{id}/decline", decline_handoff::<A>);
+    route.get("/drafts", drafts::<A>);
+    route.get("/drafts/{id}", draft::<A>);
+    route.post("/drafts/{id}/accept", accept_draft::<A>);
+    route.post("/drafts/{id}/decline", decline_draft::<A>);
+    route.post("/drafts/{id}/continue", continue_plan::<A>);
+    route.get("/home", home::<A>);
+    route.put("/home/name", set_name::<A>);
+    route.post("/home/entry", entry::<A>);
+    route.post("/issues/{id}/retry", retry_issue::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);
     route.patch("/goals/{id}", edit_goal::<A>);

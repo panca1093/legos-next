@@ -14,7 +14,7 @@ use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     chat_area,
-    http::{self, Error, Result, json_response, snapshot, workspace},
+    http::{Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
     ops,
@@ -28,13 +28,11 @@ mod drive;
 pub mod handoff;
 mod plan;
 
-pub(crate) use plan::create_goal;
-pub use plan::{normalize, propose, report};
+pub use plan::{propose, report};
 use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/issues/{id}/runs", api::runs);
-    route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);
 }
 
@@ -59,7 +57,6 @@ pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<V
 }
 
 pub(crate) use work::actions::last_editor;
-pub(super) use work::public;
 pub(crate) use work::state::{drive_state, limit_reached, plan_locked};
 
 pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
@@ -232,10 +229,6 @@ impl Drop for Release {
 
 pub(crate) async fn begin(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
     Ok(state::begin(&mut work_area::within(db), goal).await?)
-}
-
-pub(crate) async fn begin_step(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
-    Ok(state::begin_step(&mut work_area::within(db), goal).await?)
 }
 
 pub enum AnswerText {

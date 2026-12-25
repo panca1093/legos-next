@@ -77,18 +77,6 @@ impl Daemon {
             .ok_or_else(http::Error::not_found)
     }
 
-    pub(crate) fn find_engine(&self, query: &str) -> http::Result<&acp::Engine> {
-        let needle = query.trim();
-        self.engines
-            .iter()
-            .find(|engine| {
-                engine.id() == needle
-                    || engine.key.eq_ignore_ascii_case(needle)
-                    || engine.name.eq_ignore_ascii_case(needle)
-            })
-            .ok_or_else(|| http::Error::invalid(format!("Unknown engine: {needle}")))
-    }
-
     pub fn config_rev(&self) -> u64 {
         self.config_rev.load(Ordering::SeqCst)
     }
@@ -114,15 +102,14 @@ fn private(route: &mut Router) {
     spaces::routes(route);
     agents::routes(route);
     goal::routes(route);
-    home::routes(route);
     chat_area::routes(route);
-    draft::routes(route);
     memory::routes(route);
     mcp::routes(route);
     api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
     harness::routes(route);
     skills::routes(route);
     work_area::routes(route);
+    draft::routes(route);
     ops::routes(route);
     route.get("/questions", mcp::questions);
     engines::routes(route);

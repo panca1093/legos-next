@@ -23,6 +23,13 @@ fn kind(table: Table) -> &'static str {
         Table::Source => "source",
         Table::Worktree => "worktree",
         Table::Memory => "memory",
+        Table::Home => "home",
+        Table::Draft => "draft",
+        Table::AgentChat => "agent_chat",
+        Table::Handoff => "handoff",
+        Table::Question => "question",
+        Table::Permission => "permission",
+        Table::ArchivedAgent => "archived_agent",
     }
 }
 
@@ -133,6 +140,14 @@ where
             .await
             .map_err(internal)?;
         Ok(())
+    }
+
+    async fn has_messages(&mut self, chat: &str) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
+            .bind(chat)
+            .fetch_one(self.conn())
+            .await
+            .map_err(internal)
     }
 
     async fn cancel_checks(&mut self, goal: &str) -> Result<()> {

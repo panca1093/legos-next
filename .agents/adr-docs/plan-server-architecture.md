@@ -854,6 +854,26 @@ PR 3 of the outline is two pull requests, so that a review can read each. This h
 
 **Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
 
+### Phase 4: work, around the driver (second half)
+
+Built on 2026-12-25 with `ponytail`.
+
+| What | Was | Now |
+|---|---|---|
+| The home chat | `legacy/src/home.rs` | `application/src/work/home.rs` |
+| Drafts | `draft.rs` | `application/src/work/drafts.rs` |
+| Retry of an issue | `goal/api.rs` | `application/src/work/actions.rs` |
+| Handoffs: offer, list, decline, turn end, roster, outcomes | `goal/handoff.rs` | `application/src/work/handoff.rs` |
+| The tools of work and of the home chat | `mcp.rs`, `draft.rs`, `a2a.rs` | `api/src/work/tools.rs` |
+
+- **What a client can see:** nothing. No route, record, event, table or error code changed.
+- **New interface:** `Desk`, what accepting a draft asks of spaces and agents inside one transaction. `Node` also names the engines.
+- **Still in `legacy`, because they reserve a turn:** `POST /drafts/{id}/revise` and `POST /handoffs/{id}/accept`. A refused turn answers with its budget card, which the new error type does not carry. They move with the driver or after it.
+- **Also still in `legacy`:** `/issues/{id}/runs`, which is the runs view of chat, and resume of a goal. Then the driver.
+- **Tests:** no new ones; the tests of the routes and tools were green before and after.
+
+**Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
+
 ### Clean-up after four areas
 
 A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.
