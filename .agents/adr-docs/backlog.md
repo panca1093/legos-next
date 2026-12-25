@@ -26,7 +26,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
 | Wake coalescing and the full wake block ([spec](spec-agent-turns.md)) | no |
 | MCP tools `agent_goal_propose` and `issue_comment` do not exist | yes |
-| Before `legacy` can go: `POST /drafts/{id}/revise` and `POST /handoffs/{id}/accept` are still there, because a refused turn answers with its budget card, which `domain::Error` does not carry; also `/issues/{id}/runs`, resume of a goal and the goal driver | yes |
+| Before `legacy` can go: `POST /drafts/{id}/revise` and `POST /handoffs/{id}/accept` are still there, because a refused turn answers with its budget card, which `domain::Error` does not carry; also `/issues/{id}/runs`, resume of a goal, the typed "go", one driver per goal and what `work` answers to other areas | yes |
+| The use cases of `work`, the driver among them, have no tests with stores in memory; routes and tools cover them | yes |
 | Test scenarios only the old Go server had: review and check re-run, agent-chat goal propose, delegation, retention prune, fsmonitor guard | no |
 | Goals that act through integrations (API call, review comment, Slack reply), with rules for permission and proof | no |
 | Run checks in a separate throw-away checkout of the exact commit. Today they run in the goal's own worktree, so a check can change it | yes |

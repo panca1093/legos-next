@@ -874,6 +874,24 @@ Built on 2026-12-25 with `ponytail`.
 
 **Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
 
+### Phase 4: work, the driver
+
+Built on 2026-12-25 with `ponytail`.
+
+| What | Was | Now |
+|---|---|---|
+| Driving a goal: issues one at a time, checks, repair rounds | `legacy/src/goal/drive.rs` | `application/src/work/drive.rs` |
+| What an issue is told, and what woke it | `goal/drive.rs` | `application/src/work/prompt.rs` |
+| The repair after a restart | `goal/mod.rs` | `infrastructure/src/work/sqlite.rs` |
+
+- **What a client can see:** nothing. No route, record, event, message or error text changed.
+- **The driver reaches outward through** `Node` (git, `curl`, a shell, the wait before a retry) and `Desk::admit_issue`, which reserves the turn inside the driver's transaction and hands back the run.
+- **Still in `legacy`:** the note "look again" of a goal that is driven (`goal/mod.rs`, state of the process), the typed "go", `POST /drafts/{id}/revise`, `POST /handoffs/{id}/accept`, `/issues/{id}/runs` and what `work` answers to other areas. So `legacy/src/{goal,a2a,draft,routines,home}` are not gone yet.
+- **Tests:** no new ones. The test of the scope section moved with it. The tests of goals written first, on the old code, were green before and after.
+- **Not done:** the use-case tests with stores in memory that the records half put off to the driver.
+
+**Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
+
 ### Clean-up after four areas
 
 A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.
