@@ -480,14 +480,21 @@ impl Stage<Tx> for Running {
         mut ask: Ask<'_>,
         writing: Writing<'_>,
     ) -> Result<turn_run::Reply> {
-        let images = infrastructure::chat::attachments::deliver(
+        let delivered = infrastructure::chat::attachments::deliver(
             &self.0.config.data,
             ask.trigger,
             &reservation.agent,
             live.images,
             &mut ask.text,
         )
-        .await?;
+        .await;
+        // Nothing reached the engine, so the reply names no memory.
+        if delivered.is_err()
+            && let Some(reply) = writing.message.as_object_mut()
+        {
+            reply.remove("memory");
+        }
+        let images = delivered?;
         let mut prompt = vec![json!({"type":"text","text":ask.text})];
         prompt.extend(images);
         let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
@@ -652,6 +659,14 @@ impl Stage<Tx> for Running {
 
     async fn directive(&self, tx: &mut Tx, chat: &Chat) -> Result<Option<String>> {
         crate::home::directive(tx.conn(), chat).await
+    }
+
+    async fn source_names(&self, tx: &mut Tx, space: &str) -> Result<Vec<String>> {
+        let sources = store::list(tx.conn(), "source", Some(space)).await?;
+        Ok(sources
+            .iter()
+            .map(|source| field(source, "name").into())
+            .collect())
     }
 
     async fn space(&self, tx: &mut Tx, space: &str) -> Result<Space> {

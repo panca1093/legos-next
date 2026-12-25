@@ -245,6 +245,19 @@ async fn testing_an_engine_answers_what_it_can_and_lets_its_agent_say_hello() {
     .await;
     assert_eq!(hello(&kai).await, false, "once");
 
+    // The record of an archived space is still read for the hello, as the route reads it.
+    let second = agent(
+        &env,
+        "Second",
+        json!({"engine_id": "eng_fake", "space_ids": [space]}),
+    )
+    .await;
+    edit(&env, "space", &space, |space| {
+        space["archived"] = json!(true)
+    })
+    .await;
+    assert_eq!(hello(&second).await, true);
+
     for (body, want) in [
         (json!([]), 400),
         (json!({"agent_id": "agt_none"}), 404),
@@ -254,4 +267,44 @@ async fn testing_an_engine_answers_what_it_can_and_lets_its_agent_say_hello() {
     }
     let (status, _) = send(&env, "/engines/eng_none/test", json!({})).await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn a_reply_that_never_got_its_files_to_the_engine_names_no_memory() {
+    let env = server().await;
+    let (_, _, _, id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "never"}]]}));
+    let folder = env.data.join("attachments");
+    let _ = fs::remove_dir_all(&folder);
+    fs::write(folder, "not a folder").unwrap();
+    let files = json!([{"path": "a.txt", "data": "aGk="}]);
+    let message =
+        json!({"text": "hi", "attachments": [{"name": "a", "kind": "file", "files": files}]});
+    let (status, answer) = send(&env, &format!("/sessions/{id}/messages"), message).await;
+    assert_eq!(status, 202, "{answer}");
+    wait_for(
+        || async {
+            let said = items(&env, &format!("/sessions/{id}/messages")).await;
+            said.iter().any(|message| message["state"] == "failed")
+        },
+        "the failed reply",
+    )
+    .await;
+    let said = items(&env, &format!("/sessions/{id}/messages")).await;
+    assert_eq!(
+        said.last().unwrap()["memory"],
+        json!({"retrieval":"unavailable","included":[],"learning":"unavailable","writes":[]})
+    );
+}
+
+#[tokio::test]
+async fn a_bad_effort_is_refused_only_after_the_chat_and_its_engine() {
+    let env = server().await;
+    let (status, answer) = send(
+        &env,
+        "/sessions/ses_none/model",
+        json!({"model_id": "small", "effort_id": ""}),
+    )
+    .await;
+    assert_eq!(status, 404, "{answer}");
 }

@@ -119,7 +119,9 @@ pub async fn pick_targets(
 }
 
 pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>) -> Result<bool> {
-    let space = space.as_ref().map(|space| field(space, "id"));
+    let space = space
+        .as_ref()
+        .map(|space| (field(space, "id"), field(space, "name")));
     chat_area::cases(Arc::from(daemon.clone()))
         .welcome(field(&agent, "id"), space)
         .await

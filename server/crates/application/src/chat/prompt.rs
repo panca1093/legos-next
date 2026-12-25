@@ -121,6 +121,9 @@ where
         let (notes, included, retrieval) = self.node.recall(agent, &info.space_id, asked).await;
         text.push_str(&notes);
         if !opened.resumed {
+            // Read afresh: a message sent while memory was searched belongs to the history.
+            drop(tx);
+            let mut tx = self.db.read().await?;
             for row in tx.messages(&info.id, 0, HISTORY, true).await? {
                 let message: Value = serde_json::from_str(&row).unwrap_or(Value::Null);
                 if message["id"] == trigger || message["withdrawn"] == true {

@@ -280,8 +280,7 @@ where
     };
     let effort = picked
         .get("effort_id")
-        .map(|_| required(&picked, "effort_id", 256))
-        .transpose()?;
+        .map(|_| required(&picked, "effort_id", 256));
     let (offered, head) = chats.model(kind, id, model, effort).await?;
     Ok(snapshot(offered, head, None))
 }

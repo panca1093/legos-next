@@ -100,7 +100,7 @@ where
         kind: ChatKind,
         external: &str,
         model: Option<&str>,
-        effort: Option<&str>,
+        effort: Option<Result<&str>>,
     ) -> std::result::Result<(Value, i64), Failed<A>> {
         let (chat, agent, engine, mut slot) = {
             let mut tx = self.db.begin().await?;
@@ -121,6 +121,8 @@ where
             tx.commit().await?;
             (chat, agent, engine, slot)
         };
+        // Refused only now: a missing or busy chat is said first.
+        let effort = effort.transpose()?;
         let offered = self.node.offer(&chat, &mut slot, model, effort).await?;
         if model.is_some() || effort.is_some() {
             let info = self.node.turn_chat(&chat).info();

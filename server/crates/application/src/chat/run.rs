@@ -257,6 +257,12 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         tx: &mut Tx,
         chat: &Self::Chat,
     ) -> impl Future<Output = std::result::Result<Option<String>, Self::Error>> + Send;
+    /// The names of what is attached to a space, archived or not.
+    fn source_names(
+        &self,
+        tx: &mut Tx,
+        space: &str,
+    ) -> impl Future<Output = std::result::Result<Vec<String>, Self::Error>> + Send;
     fn space(
         &self,
         tx: &mut Tx,
@@ -414,13 +420,13 @@ where
     pub async fn welcome(
         &self,
         agent: &str,
-        space: Option<&str>,
+        space: Option<(&str, &str)>,
     ) -> std::result::Result<bool, Failed<A>> {
         let mut tx = self.db.begin().await?;
         let found = self.node.find_agent(&mut tx, agent).await?;
         let engine = self.node.engine(&self.node.agent(&found).engine_id)?;
         let mut chat = self.node.open(&mut tx, ChatKind::Agent, agent).await?;
-        if let Some(space) = space {
+        if let Some((space, _)) = space {
             self.node.in_space(&mut chat, space);
         }
         let id = self.node.turn_chat(&chat).info().id;
@@ -437,20 +443,11 @@ where
             }
             Err(Refusal::Busy(error) | Refusal::Other(error)) => return Err(error),
         };
-        let space = match space {
-            Some(space) => Some(self.node.space(&mut tx, space).await?),
-            None => None,
+        let sources = match space {
+            Some((space, _)) => self.node.source_names(&mut tx, space).await?,
+            None => vec![],
         };
-        let sources: Vec<String> = space
-            .iter()
-            .flat_map(|space| &space.sources)
-            .map(|source| source.name.clone())
-            .collect();
-        let task = welcome(
-            space
-                .as_ref()
-                .map(|space| (space.name.as_str(), sources.as_slice())),
-        );
+        let task = welcome(space.map(|(_, name)| (name, sources.as_slice())));
         tx.commit().await?;
         self.node.launch(&chat, place, task, String::new());
         Ok(true)
