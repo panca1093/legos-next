@@ -154,31 +154,13 @@ pub(super) async fn fail_delivery(daemon: &Daemon, id: &str, error: &str) {
     }
 }
 
-pub(super) fn pr_number(url: &str) -> Option<i64> {
-    url.trim().rsplit('/').next()?.parse().ok()
-}
-
-pub(super) async fn open_pr(
+async fn open_pr(
     repo: &Path,
     remote: &str,
     goal: &Value,
     branch: &str,
     base: &str,
 ) -> std::result::Result<(i64, String), String> {
-    let (found, shown) = crate::exec::text(
-        "gh",
-        &["pr", "view", branch, "-R", remote, "--json", "number,url"],
-        repo,
-        60,
-        true,
-    )
-    .await;
-    if found
-        && let Ok(pr) = store::parse(&shown)
-        && let Some(number) = pr["number"].as_i64()
-    {
-        return Ok((number, field(&pr, "url").to_owned()));
-    }
     let checks: Vec<String> = goal["checks"]
         .as_array()
         .into_iter()
@@ -198,17 +180,7 @@ pub(super) async fn open_pr(
         field(&goal["candidate"], "sha"),
         checks.join("\n")
     );
-    let mut args = vec!["pr", "create", "-R", remote, "--head", branch];
-    if !base.is_empty() {
-        args.extend(["--base", base]);
-    }
-    args.extend(["--title", field(goal, "title"), "--body", &body]);
-    let (created, output) = crate::exec::text("gh", &args, repo, 60, true).await;
-    let url = output.lines().last().unwrap_or_default().to_owned();
-    match (created, pr_number(&url)) {
-        (true, Some(number)) => Ok((number, url)),
-        _ => Err(format!("gh pr create failed: {output}")),
-    }
+    git::pull_request(repo, remote, branch, base, field(goal, "title"), &body).await
 }
 
 pub(super) async fn deliver(daemon: &Daemon, goal: &Value) -> Result<()> {
@@ -233,21 +205,12 @@ pub(super) async fn deliver(daemon: &Daemon, goal: &Value) -> Result<()> {
         json!({"state":"branch_ready","branch":branch,"candidate_sha":sha,"remote_url":remote});
     let mut message = format!("Branch ready, no remote: {branch}");
     if let Some(remote) = &remote {
-        let result = if workspace::git(&repo, &["remote", "get-url", "origin"])
-            .await
-            .ok()
-            .as_deref()
-            != Some(remote)
-        {
+        let result = if !git::origin_is(&repo, remote).await {
             Err("remote_changed".to_owned())
         } else {
-            let refspec = format!("{sha}:refs/heads/{branch}");
-            let (pushed, output) =
-                crate::exec::text("git", &["push", remote, &refspec], &repo, 120, true).await;
-            if pushed {
-                open_pr(&repo, remote, goal, branch, field(candidate, "base")).await
-            } else {
-                Err(format!("git push failed: {output}"))
+            match git::push(&repo, remote, sha, branch).await {
+                Ok(()) => open_pr(&repo, remote, goal, branch, field(candidate, "base")).await,
+                Err(error) => Err(error),
             }
         };
         match result {

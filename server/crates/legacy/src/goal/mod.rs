@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use domain::work::goal as rules;
+use infrastructure::work::git;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
@@ -513,13 +514,6 @@ pub async fn recover() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pull_request_number_comes_from_the_url() {
-        use super::deliver::pr_number;
-        assert_eq!(pr_number("https://github.com/acme/api/pull/42\n"), Some(42));
-        assert_eq!(pr_number("created"), None);
-    }
 
     #[test]
     fn status_payload_follows_the_contract() {

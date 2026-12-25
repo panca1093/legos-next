@@ -19,7 +19,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, area 7: `chat`
-- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Part of PR 2, [PR 98](https://github.com/panca1093/legos-next/pull/98), moves git, `gh` and the routine clock; see [results](#phase-4-work-git-gh-and-the-clock). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
@@ -565,7 +565,7 @@ trait Chats     // asked of chat, in the table below
 | Start a turn and not wait | `turn::launch` | Chat 3 |
 | Questions and permissions that are open for an agent | records `question`, `permission` | Chat 1, questions stay in `legacy/src/mcp.rs` until chat takes them |
 
-The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `wake`). Chat 3 should take that as a type of its own, not as JSON. **To agree with the chat session before chat 3 is built:** `wake` passes through unread and ends in the record of the run.
+The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `wake`). Chat 3 should take that as a type of its own, not as JSON. `wake` passes through unread and ends in the record of the run. Agreed with the chat session on 2026-12-25: chat 3 adds `IssueChat` in `application/src/chat` with `issue_id`, `space_id`, `goal_id`, `session_id`, `source_id`, `kind`, `cwd`, `run_id`, `wake_reason` and `wake`.
 
 **Four pull requests,** in this order
 
@@ -597,7 +597,7 @@ Not locked: two drivers for one goal at the same moment, a client that hangs up 
 - An issue whose packet has no budget left stops its goal with the text "A todo issue cannot become blocked" in place of "Packet token budget reached". The table of states does not allow the step. The test holds it as it is.
 - A question to the user stays `awaiting` when its goal is accepted without a candidate. Only the other ways to end a goal close it. Tried.
 - Resolving a review note moves its issue to the front of the goal, because the stored record loses its place `n`. The record is also read before the lock, so a change in between is lost. The first part was tried.
-- The two repairs are counted for the life of a goal. After *Reopen* the first failed check stops it at once.
+- The two repairs are counted for the life of a goal. *Reopen* gives no new ones, so a goal that had used both stops at its first failed check.
 - `/issues/{id}/cancel` and `/retry` answer the internal field `n`; the other routes leave it out.
 - A routine is made, changed and fired without an event, so another open window does not see it. Its title is measured in bytes, so 128 letters with accents are too many.
 
@@ -618,6 +618,23 @@ PR 1 of 4. Built on 2026-12-25 with `ponytail`; no route, record, event or table
 - **What a client can see:** nothing.
 - **Not moved, though the outline lists it:** what comes next for a goal from its issues and checks, and the rules of a draft's state. Both need the typed records of PR 2 and 3. States are still text for the same reason.
 - The unit tests of these rules moved with them; 43 rules were broken on purpose in `domain`, 42 were noticed, and the last one has a case now.
+
+### Phase 4: work, git, gh and the clock
+
+The part of PR 2 that does not wait for the owner's answer on stored records. Built on 2026-12-25 with `ponytail`; no route, record, event or table moved.
+
+| Moved | From | To |
+|---|---|---|
+| Base of a branch, its worktree, commit, push, `gh pr view` and `gh pr create`, a check's command and its `curl` | `legacy/src/goal/{drive,deliver}.rs` | `infrastructure/src/work/git.rs` |
+| The 15 second clock, the minute a routine fires in, matching a cron line | `legacy/src/routines.rs` | `infrastructure/src/work/clock.rs` |
+
+- **What a client can see:** nothing.
+- **Still in `legacy`:** the text of a pull request, the name of a goal's branch, and what is stored after each step.
+- **Still to do of PR 2:** the stores, the reading routes, comments, routines and `create.rs`.
+
+**Checks.** `scripts/check.sh` pass (419 tests in `legacy`, 5 new in `infrastructure`). Browser journeys, one at a time: 34 of 34. `verify-legos` launch, doctor and cleanup pass. The app was not built.
+
+**Not proven.** `gh` has no test of its own; the delivery tests in `legacy` reach it with a fake `gh`. No real engine or forge.
 
 ### Clean-up after four areas
 

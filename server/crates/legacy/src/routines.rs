@@ -1,9 +1,9 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use chrono::DateTime;
 use domain::work::cron;
+use infrastructure::work::clock;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
@@ -21,16 +21,6 @@ pub fn routes(route: &mut Router) {
     route.get("/routines/{routine_id}", get_routine);
     route.patch("/routines/{routine_id}", update_routine);
     route.delete("/routines/{routine_id}", delete_routine);
-}
-
-fn matches<Tz: chrono::TimeZone>(spec: &cron::CronSpec, at: &DateTime<Tz>) -> bool {
-    spec.matches(cron::When {
-        minute: at.minute(),
-        hour: at.hour(),
-        day: at.day(),
-        month: at.month(),
-        weekday: at.weekday().num_days_from_sunday(),
-    })
 }
 
 fn agent_allowed(space: &Value, agent: &Value) -> bool {
@@ -180,18 +170,13 @@ async fn delete_routine(Params(routine_id): Params<String>, _req: Request) -> Re
 
 pub fn spawn_ticker(daemon: Arc<Daemon>) {
     laravel::task::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(15));
-        interval.tick().await;
-        loop {
-            interval.tick().await;
-            if daemon
-                .shutting_down
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                break;
+        clock::tick(&daemon.shutting_down, |now| {
+            let daemon = daemon.clone();
+            async move {
+                let _ = fire_routines(&daemon, now).await;
             }
-            let _ = fire_routines(&daemon, Local::now()).await;
-        }
+        })
+        .await;
     });
 }
 
@@ -199,13 +184,7 @@ pub async fn fire_routines<Tz: chrono::TimeZone>(
     daemon: &Arc<Daemon>,
     now: DateTime<Tz>,
 ) -> Result<()> {
-    let occurrence = now
-        .with_second(0)
-        .and_then(|t| t.with_nanosecond(0))
-        .unwrap_or(now);
-    let at = occurrence
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let (occurrence, at) = clock::minute(now);
     let routines = {
         let mut db = store::connection().await?;
         store::list(&mut db, "routine", None).await?
@@ -217,7 +196,7 @@ pub async fn fire_routines<Tz: chrono::TimeZone>(
         let Ok(spec) = cron::parse(field(&rt, "cron")) else {
             continue;
         };
-        if !matches(&spec, &occurrence) {
+        if !clock::matches(&spec, &occurrence) {
             continue;
         }
         let _ = fire_routine(daemon, &rt, &at).await;
