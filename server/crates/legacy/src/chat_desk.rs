@@ -137,19 +137,7 @@ impl Desk<Tx> for Running {
     type Item = QueuedTurn;
 
     fn agent(&self, agent: &Value) -> AgentFacts {
-        AgentFacts {
-            id: field(agent, "id").into(),
-            name: field(agent, "name").into(),
-            engine_id: field(agent, "engine_id").into(),
-            soul: field(agent, "soul").into(),
-            skills: agent["skills"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(Into::into)
-                .collect(),
-        }
+        infrastructure::chat::agent_facts(agent)
     }
 
     async fn replay(

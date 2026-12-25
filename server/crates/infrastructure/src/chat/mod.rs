@@ -12,9 +12,10 @@ mod sqlite;
 pub mod turns;
 pub mod worktrees;
 
-pub use sqlite::{Host, messages, repository_of};
+pub use sqlite::{Host, ensure, lookup, messages, repository_of, save_message, write_message};
 
-use domain::chat::Repo;
+use application::chat::send::AgentFacts;
+use domain::chat::{ChatInfo, ChatKind, Repo};
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
 use serde_json::Value;
@@ -30,6 +31,41 @@ pub fn repo(source: &Value) -> Repo {
         id: field(source, "id").into(),
         path: field(source, "path").into(),
         base_branch: field(source, "base_branch").into(),
+    }
+}
+
+/// What the rules of chats need to know of a stored one.
+pub fn info(kind: ChatKind, data: &Value) -> ChatInfo {
+    ChatInfo {
+        kind,
+        id: field(data, "id").into(),
+        agent_id: field(data, "agent_id").into(),
+        space_id: field(data, "space_id").into(),
+        source_id: data["source_id"].as_str().map(Into::into),
+        goal_id: field(data, "goal_id").into(),
+        access: access(data),
+        read_only: match kind {
+            ChatKind::Issue => data["kind"] != "edit",
+            ChatKind::Agent => true,
+            ChatKind::Session => false,
+        },
+    }
+}
+
+/// What the rules need to know of a stored agent.
+pub fn agent_facts(agent: &Value) -> AgentFacts {
+    AgentFacts {
+        id: field(agent, "id").into(),
+        name: field(agent, "name").into(),
+        engine_id: field(agent, "engine_id").into(),
+        soul: field(agent, "soul").into(),
+        skills: agent["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(Into::into)
+            .collect(),
     }
 }
 

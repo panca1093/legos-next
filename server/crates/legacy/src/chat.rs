@@ -4,13 +4,15 @@ use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::http::{Error, Result, body, json_response, workspace};
+use crate::http::{Error, Result, body, json_response};
 use crate::{
-    Daemon, chat_area, hub, ops,
+    Daemon, chat_area,
+    hub::{self, ActivityLog},
+    ops,
     store::{self, field},
     turn,
 };
-use domain::chat::{Member, addressed};
+use infrastructure::chat as stored;
 
 pub fn routes(route: &mut Router) {
     route.post("/agents/{id}/chat/side-question", direct_side_question);
@@ -73,32 +75,11 @@ pub(crate) async fn lookup(
     kind: Kind,
     external: &str,
 ) -> Result<Option<Value>> {
-    if kind == Kind::Session {
-        return Ok(Some(store::get(db, "session", external).await?.0));
-    }
-    let data: Option<String> =
-        sqlx::query_scalar("SELECT data FROM entities WHERE kind = ? AND parent = ? LIMIT 1")
-            .bind(kind.name())
-            .bind(external)
-            .fetch_optional(db)
-            .await?;
-    data.as_deref().map(store::parse).transpose()
+    Ok(stored::lookup(db, chat_area::kind(kind), external).await?)
 }
 
 pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Result<Chat> {
-    if kind == Kind::Agent {
-        store::get(db, "agent", external).await?;
-    }
-    let data = if let Some(data) = lookup(db, kind, external).await? {
-        data
-    } else {
-        let data = json!({"id":store::id("ach"),"created_at":store::now(),"agent_id":external});
-        store::add(db, kind.name(), external, &data).await?;
-        data
-    };
-    if kind != Kind::Agent {
-        workspace::get_space(db, field(&data, "space_id")).await?;
-    }
+    let data = stored::ensure(db, &ActivityLog, chat_area::kind(kind), external).await?;
     Ok(Chat { kind, data })
 }
 
@@ -120,34 +101,12 @@ pub async fn write_message(
     parts: Value,
     state: &str,
 ) -> Result<Value> {
-    let mut msg = json!({"id":store::id("msg"),"created_at":store::now(),"author":author,"parts":parts,"state":state});
-    if chat.kind == Kind::Session {
-        msg["session_id"] = json!(chat.id());
-    } else {
-        msg["chat_id"] = json!(chat.id());
-    }
-    if chat.kind == Kind::Agent {
-        msg["agent_id"] = chat.data["agent_id"].clone();
-    }
-    let seq: i64 =
-        sqlx::query_scalar("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?) RETURNING seq")
-            .bind(field(&msg, "id"))
-            .bind(chat.id())
-            .bind(msg.to_string())
-            .fetch_one(&mut *db)
-            .await?;
-    msg["seq"] = json!(seq);
-    hub::emit(db, &chat.topic(), "message.created", &msg).await?;
-    Ok(msg)
+    let info = chat_area::info(chat);
+    Ok(stored::write_message(db, &ActivityLog, &info, author, parts, state).await?)
 }
 
 pub async fn save_message(db: &mut SqliteConnection, msg: &Value) -> Result<()> {
-    sqlx::query("UPDATE messages SET data = ? WHERE id = ?")
-        .bind(msg.to_string())
-        .bind(field(msg, "id"))
-        .execute(db)
-        .await?;
-    Ok(())
+    Ok(stored::save_message(db, msg).await?)
 }
 
 async fn side_question(
@@ -278,44 +237,13 @@ pub async fn pick_targets(
     chat: &Chat,
     text: &str,
 ) -> Result<Vec<Value>> {
-    if chat.kind == Kind::Agent {
-        return Ok(vec![
-            store::get(db, "agent", field(&chat.data, "agent_id"))
-                .await?
-                .0,
-        ]);
+    let (info, lead) = (chat_area::info(chat), field(&chat.data, "lead_agent_id"));
+    let found = application::chat::answering(&mut chat_area::within(db), &info, lead, text).await?;
+    let mut agents = vec![];
+    for agent in found {
+        agents.push(store::get(db, "agent", &agent.id).await?.0);
     }
-    let (space, _) = workspace::get_space(db, chat.space()).await?;
-    let lead = if chat.kind == Kind::Session {
-        field(&chat.data, "lead_agent_id")
-    } else {
-        field(&space, "lead_agent_id")
-    };
-    let roster = match chat.kind {
-        Kind::Session => store::list(db, "agent", None).await?,
-        _ => vec![],
-    };
-    let named: Vec<Member> = roster
-        .iter()
-        .map(|agent| Member {
-            id: field(agent, "id").into(),
-            name: field(agent, "name").into(),
-        })
-        .collect();
-    let members: Vec<String> = space["agent_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|id| id.as_str().map(Into::into))
-        .collect();
-    let mut targets = vec![];
-    for id in addressed(chat_area::info(chat).kind, text, &named, &members, lead)? {
-        targets.push(match roster.iter().find(|agent| field(agent, "id") == id) {
-            Some(agent) => agent.clone(),
-            None => store::get(db, "agent", &id).await?.0,
-        });
-    }
-    Ok(targets)
+    Ok(agents)
 }
 
 trait EmptyString {

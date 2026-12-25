@@ -13,7 +13,6 @@ use infrastructure::chat::{self as stored, Host};
 use infrastructure::db::{Session, SqliteDatabase};
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
-use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -100,6 +99,14 @@ pub fn failed(error: http::Error) -> Error {
     }
 }
 
+pub fn kind(kind: chat::Kind) -> ChatKind {
+    match kind {
+        chat::Kind::Session => ChatKind::Session,
+        chat::Kind::Agent => ChatKind::Agent,
+        chat::Kind::Issue => ChatKind::Issue,
+    }
+}
+
 pub fn kind_of(kind: ChatKind) -> chat::Kind {
     match kind {
         ChatKind::Session => chat::Kind::Session,
@@ -110,53 +117,10 @@ pub fn kind_of(kind: ChatKind) -> chat::Kind {
 
 /// What the rules of chats need to know of one.
 pub fn info(chat: &Chat) -> ChatInfo {
-    let data = &chat.data;
-    ChatInfo {
-        kind: match chat.kind {
-            chat::Kind::Session => ChatKind::Session,
-            chat::Kind::Agent => ChatKind::Agent,
-            chat::Kind::Issue => ChatKind::Issue,
-        },
-        id: chat.id().into(),
-        agent_id: field(data, "agent_id").into(),
-        space_id: chat.space().into(),
-        source_id: data["source_id"].as_str().map(Into::into),
-        goal_id: field(data, "goal_id").into(),
-        access: stored::access(data),
-        read_only: chat.read_only(),
-    }
+    stored::info(kind(chat.kind), &chat.data)
 }
 
 impl Host for ActivityLog {
-    async fn ensure(
-        &self,
-        db: &mut SqliteConnection,
-        kind: ChatKind,
-        external: &str,
-    ) -> Result<ChatInfo> {
-        let chat = chat::ensure(db, kind_of(kind), external)
-            .await
-            .map_err(failed)?;
-        Ok(info(&chat))
-    }
-
-    async fn find(
-        &self,
-        db: &mut SqliteConnection,
-        kind: ChatKind,
-        external: &str,
-    ) -> Result<Option<ChatInfo>> {
-        let data = chat::lookup(db, kind_of(kind), external)
-            .await
-            .map_err(failed)?;
-        Ok(data.map(|data| {
-            info(&Chat {
-                kind: kind_of(kind),
-                data,
-            })
-        }))
-    }
-
     async fn goal_chat(
         &self,
         db: &mut SqliteConnection,
@@ -172,54 +136,5 @@ impl Host for ActivityLog {
         } else {
             None
         })
-    }
-
-    async fn lead_engine(&self, db: &mut SqliteConnection, info: &ChatInfo) -> Result<String> {
-        let chat = chat::lookup(db, kind_of(info.kind), external(info))
-            .await
-            .map_err(failed)?
-            .ok_or_else(Error::not_found)?;
-        let chat = Chat {
-            kind: kind_of(info.kind),
-            data: chat,
-        };
-        let agent: Value = chat::pick_targets(db, &chat, "")
-            .await
-            .map_err(failed)?
-            .into_iter()
-            .next()
-            .ok_or_else(Error::not_found)?;
-        Ok(field(&agent, "engine_id").into())
-    }
-
-    async fn card(
-        &self,
-        db: &mut SqliteConnection,
-        info: &ChatInfo,
-        card: &str,
-        reference: &str,
-    ) -> Result<()> {
-        let chat = Chat {
-            kind: kind_of(info.kind),
-            data: json!({"id":info.id,"space_id":info.space_id,"agent_id":info.agent_id}),
-        };
-        chat::write_message(
-            db,
-            &chat,
-            json!({"kind":"system"}),
-            json!([{"type":"card","card":card,"ref":reference}]),
-            "completed",
-        )
-        .await
-        .map_err(failed)?;
-        Ok(())
-    }
-}
-
-/// The id a chat is looked up by.
-fn external(info: &ChatInfo) -> &str {
-    match info.kind {
-        ChatKind::Agent => &info.agent_id,
-        _ => &info.id,
     }
 }
