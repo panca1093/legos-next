@@ -15,6 +15,7 @@ use domain::chat::turn::EngineUsage;
 use infrastructure::chat::listen::{self, Listener, RunStats, Scene};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
 use infrastructure::chat::turns;
+use infrastructure::chat::worktrees;
 use infrastructure::db::OwnSession;
 
 #[cfg(test)]
@@ -204,43 +205,8 @@ pub(crate) async fn next_queued(
 }
 
 async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
-    if chat.kind == Kind::Issue {
-        return Ok(PathBuf::from(field(&chat.data, "cwd")));
-    }
-    if chat.kind == Kind::Session
-        && let Some(id) = chat.data["worktree_id"].as_str()
-    {
-        let tree = {
-            let mut db = store::connection().await?;
-            match store::get(&mut db, "worktree", id).await {
-                Ok((tree, _)) => tree,
-                Err(error) if error.kind == domain::Kind::NotFound => {
-                    return Err(Error::conflict("The session worktree is unavailable"));
-                }
-                Err(error) => return Err(error.into()),
-            }
-        };
-        let path = PathBuf::from(field(&tree, "path"));
-        if tree["state"] != "active" || !path.is_dir() {
-            return Err(Error::conflict("The session worktree is unavailable"));
-        }
-        if tree["external"] == true
-            && workspace::git(&path, &["branch", "--show-current"]).await? != tree["branch"]
-        {
-            return Err(Error::conflict(
-                "The attached checkout is no longer on the session branch",
-            ));
-        }
-        return Ok(path);
-    }
-    let path = daemon
-        .config
-        .data
-        .join("scratch")
-        .join(chat.id())
-        .join(agent);
-    tokio::fs::create_dir_all(&path).await?;
-    Ok(path)
+    let kind = chat_area::kind(chat.kind);
+    Ok(worktrees::folder(&daemon.config.data, kind, &chat.data, agent).await?)
 }
 
 /// What a turn gets from the areas that have not moved.

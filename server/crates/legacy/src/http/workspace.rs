@@ -24,9 +24,8 @@ pub async fn local_repo(raw: &str) -> Result<Value> {
     Ok(json!(repos::local_repo(raw).await?))
 }
 
-pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
-    Ok(repos::git(path, args).await?)
-}
+#[cfg(test)]
+pub use repos::git;
 
 pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
     Ok(repos::git_for(path, args, seconds).await?)

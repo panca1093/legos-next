@@ -45,10 +45,6 @@ impl Error {
         domain::Error::not_found().into()
     }
 
-    pub fn conflict(detail: impl Into<String>) -> Self {
-        domain::Error::new(Kind::InvalidTransition, detail).into()
-    }
-
     pub fn engine(detail: impl Into<String>) -> Self {
         domain::Error::new(Kind::Engine, detail).into()
     }

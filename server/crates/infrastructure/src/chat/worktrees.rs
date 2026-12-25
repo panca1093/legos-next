@@ -2,13 +2,55 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::chat::{PreparedWorktree, Repo, Worktree, WorktreeAsk};
+use domain::chat::{ChatKind, PreparedWorktree, Repo, Worktree, WorktreeAsk};
 use domain::{Error, Kind, Result};
+use serde_json::Value;
 
-use crate::db::{internal, new_id};
+use super::field;
+use crate::db::{connection, get, internal, new_id};
 use crate::spaces::git::{
     git, parse_live_worktree_branches, prunable_worktree_paths, remove_stale_studio_worktree_entry,
 };
+
+/// Where a turn of a chat runs: an issue its checkout, a session its worktree, else a scratch folder.
+pub async fn folder(data: &Path, kind: ChatKind, chat: &Value, agent: &str) -> Result<PathBuf> {
+    if kind == ChatKind::Issue {
+        return Ok(PathBuf::from(field(chat, "cwd")));
+    }
+    if kind == ChatKind::Session
+        && let Some(id) = chat["worktree_id"].as_str()
+    {
+        let unavailable = || {
+            Error::new(
+                Kind::InvalidTransition,
+                "The session worktree is unavailable",
+            )
+        };
+        // Taken only here: the other folders need no database.
+        let mut db = connection().await?;
+        let tree = match get(&mut db, "worktree", id).await {
+            Ok((tree, _)) => tree,
+            Err(error) if error.kind == Kind::NotFound => return Err(unavailable()),
+            Err(error) => return Err(error),
+        };
+        let path = PathBuf::from(field(&tree, "path"));
+        if tree["state"] != "active" || !path.is_dir() {
+            return Err(unavailable());
+        }
+        if tree["external"] == true
+            && git(&path, &["branch", "--show-current"]).await? != tree["branch"]
+        {
+            return Err(Error::new(
+                Kind::InvalidTransition,
+                "The attached checkout is no longer on the session branch",
+            ));
+        }
+        return Ok(path);
+    }
+    let path = data.join("scratch").join(field(chat, "id")).join(agent);
+    tokio::fs::create_dir_all(&path).await.map_err(internal)?;
+    Ok(path)
+}
 
 /// The worktrees of new sessions.
 pub struct Worktrees {
