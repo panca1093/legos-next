@@ -9,8 +9,9 @@ use application::chat::send::{
 use application::work::{questions, state};
 use domain::chat::{Attachment, ChatKind};
 use domain::ops::Card;
+use infrastructure::chat as stored;
 use infrastructure::db::OwnSession;
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
 use crate::{
@@ -129,13 +130,7 @@ impl Desk<Tx> for Running {
         device: &str,
         key: &str,
     ) -> Result<Option<(String, String, String)>> {
-        Ok(sqlx::query_as(
-            "SELECT path,request,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()",
-        )
-        .bind(device)
-        .bind(key)
-        .fetch_optional(tx.conn())
-        .await?)
+        Ok(stored::replay(tx.conn(), device, key).await?)
     }
 
     async fn keep(
@@ -147,18 +142,7 @@ impl Desk<Tx> for Running {
         fingerprint: &str,
         answer: &str,
     ) -> Result<()> {
-        sqlx::query("DELETE FROM idempotency WHERE expires_at <= unixepoch()")
-            .execute(tx.conn())
-            .await?;
-        sqlx::query("INSERT INTO idempotency VALUES (?,?,?,?,?,unixepoch()+86400)")
-            .bind(device)
-            .bind(key)
-            .bind(path)
-            .bind(fingerprint)
-            .bind(answer)
-            .execute(tx.conn())
-            .await?;
-        Ok(())
+        Ok(stored::keep(tx.conn(), device, key, path, fingerprint, answer).await?)
     }
 
     fn fingerprint(&self, request: &str) -> String {
@@ -277,17 +261,9 @@ impl Desk<Tx> for Running {
     }
 
     async fn withdraw(&self, tx: &mut Tx, chat: &Chat, message: &str) -> Result<Option<String>> {
-        let Some((seq, raw)): Option<(i64, String)> =
-            sqlx::query_as("SELECT seq, data FROM messages WHERE id = ? AND chat_id = ?")
-                .bind(message)
-                .bind(chat.id())
-                .fetch_optional(tx.conn())
-                .await?
-        else {
+        let Some(mut msg) = stored::message(tx.conn(), message, Some(chat.id())).await? else {
             return Ok(None);
         };
-        let mut msg = store::parse(&raw)?;
-        msg["seq"] = json!(seq);
         msg["state"] = json!("cancelled");
         msg["withdrawn"] = json!(true);
         chat::save_message(tx.conn(), &msg).await?;

@@ -159,6 +159,69 @@ pub async fn save_message(db: &mut SqliteConnection, msg: &Value) -> Result<()> 
     Ok(())
 }
 
+/// The path, request and answer kept for a device's key, while it is kept.
+pub async fn replay(
+    db: &mut SqliteConnection,
+    device: &str,
+    key: &str,
+) -> Result<Option<(String, String, String)>> {
+    sqlx::query_as(
+        "SELECT path,request,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()",
+    )
+    .bind(device)
+    .bind(key)
+    .fetch_optional(db)
+    .await
+    .map_err(internal)
+}
+
+/// Keeps an answer for a day.
+pub async fn keep(
+    db: &mut SqliteConnection,
+    device: &str,
+    key: &str,
+    path: &str,
+    request: &str,
+    answer: &str,
+) -> Result<()> {
+    sqlx::query("DELETE FROM idempotency WHERE expires_at <= unixepoch()")
+        .execute(&mut *db)
+        .await
+        .map_err(internal)?;
+    sqlx::query("INSERT INTO idempotency VALUES (?,?,?,?,?,unixepoch()+86400)")
+        .bind(device)
+        .bind(key)
+        .bind(path)
+        .bind(request)
+        .bind(answer)
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+/// One message with its number, of this chat when one is named.
+pub async fn message(
+    db: &mut SqliteConnection,
+    id: &str,
+    chat: Option<&str>,
+) -> Result<Option<Value>> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT seq, data FROM messages WHERE id = ?1 AND (?2 IS NULL OR chat_id = ?2)",
+    )
+    .bind(id)
+    .bind(chat)
+    .fetch_optional(db)
+    .await
+    .map_err(internal)?;
+    let Some((seq, raw)) = row else {
+        return Ok(None);
+    };
+    let mut message: Value = parse(&raw)?;
+    message["seq"] = json!(seq);
+    Ok(Some(message))
+}
+
 /// The stored record of a repository attached to this space.
 pub async fn repository_of(db: &mut SqliteConnection, space: &str, source: &str) -> Result<Value> {
     let (data, _) = one(db, "source", source).await?;

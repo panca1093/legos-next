@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use serde_json::{Value, json};
 
 use application::chat::run::{
@@ -183,14 +183,7 @@ pub async fn mark_queued(
     error: Option<&str>,
 ) {
     for item in items {
-        if let Ok(Some((seq, raw))) =
-            sqlx::query_as::<_, (i64, String)>("SELECT seq, data FROM messages WHERE id = ?")
-                .bind(&item.message_id)
-                .fetch_optional(&mut *tx)
-                .await
-            && let Ok(mut msg) = store::parse(&raw)
-        {
-            msg["seq"] = json!(seq);
+        if let Ok(Some(mut msg)) = infrastructure::chat::message(tx, &item.message_id, None).await {
             msg["state"] = json!(state);
             if let Some(error) = error {
                 msg["error"] = json!(error);
