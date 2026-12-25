@@ -136,6 +136,12 @@ async fn a_finished_turn_reports_then_frees_the_agent_then_takes_the_queue() {
     work.begin(&env).await;
     let old = "INSERT INTO events(topic,type,data,at) VALUES ('x','message.delta',?,unixepoch()-3601),('y','message.delta','{}',unixepoch()-3000)";
     sql(&env, old, "{}").await;
+    sql(
+        &env,
+        "DELETE FROM settings WHERE key = ?",
+        "metrics_pending",
+    )
+    .await;
     // The end deletes the older of the two.
     let start = events(&env, "%").await.len() - 1;
     fs::write(&work.open, "").unwrap();
@@ -169,6 +175,18 @@ async fn a_finished_turn_reports_then_frees_the_agent_then_takes_the_queue() {
             && pieces.iter().any(|(topic, ..)| topic == "y"),
         "pieces of replies are kept for an hour"
     );
+    let metrics = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let sql = "SELECT count(*) FROM settings WHERE key = 'metrics_pending'";
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&mut *db)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert_eq!(metrics, 1, "clients are to read the metrics again");
 }
 
 #[tokio::test]
@@ -272,44 +290,39 @@ async fn an_end_that_cannot_be_saved_whole_leaves_nothing_but_a_free_agent() {
     );
 }
 
+/// Like `wait_for`, but looks often enough to see what lasts only a moment.
+async fn at_once(check: impl Fn() -> bool) {
+    let holds = async {
+        while !check() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(30), holds).await;
+    waited.expect("it never happened");
+}
+
 #[tokio::test]
-async fn the_agent_is_not_free_before_the_end_is_saved_but_its_memory_is_closed() {
+async fn the_memory_closes_before_the_end_is_saved_and_the_agent_is_free_after_it() {
     let env = server().await;
-    // Without a text, or its last piece would wait for the database before the end does.
-    let work = handed_off(&env, json!([]), json!([])).await;
+    let work = handed_off(&env, json!([{"text": "All good"}]), json!([])).await;
     work.begin(&env).await;
-    env.app
-        .scope(async || {
-            let mut db = store::connection().await.unwrap();
-            let held = sqlx::Connection::begin_with(&mut *db, "BEGIN IMMEDIATE")
-                .await
-                .unwrap();
-            fs::write(&work.open, "").unwrap();
-            wait_for(
-                || async { env.daemon.turns.memory(&work.id, &work.kai).is_none() },
-                "the engine to finish",
-            )
-            .await;
-            let freed = async {
-                while env.daemon.turns.busy(&work.id) {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            };
-            let early = tokio::time::timeout(Duration::from_millis(300), freed).await;
-            assert!(early.is_err(), "free before its end was saved");
-            drop(held);
-        })
-        .await;
-    wait_for(
-        || async { stored(&env, "handoff", "hof_1").await["status"] == "done" },
-        "the end",
-    )
-    .await;
-    wait_for(
-        || async { env.daemon.turns.status(&work.kai) == "idle" },
-        "an idle agent",
-    )
-    .await;
+    // Saving the end takes long enough to look at it from outside.
+    let slow = "CREATE TRIGGER slow_end BEFORE INSERT ON events WHEN NEW.type = 'message.completed'
+        BEGIN SELECT count(*) FROM (WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 3000000) SELECT x FROM n); END";
+    sql(&env, slow, "").await;
+    fs::write(&work.open, "").unwrap();
+    let run = async || {
+        let runs = items(&env, &format!("/runs?agent_id={}", work.kai)).await;
+        runs.last().unwrap()["state"].clone()
+    };
+    at_once(|| env.daemon.turns.memory(&work.id, &work.kai).is_none()).await;
+    let closed = run().await;
+    at_once(|| !env.daemon.turns.busy(&work.id)).await;
+    let free = run().await;
+    sql(&env, "DROP TRIGGER slow_end", "").await;
+    assert_eq!([closed, free], ["running", "ended"]);
+    let idle = async || env.daemon.turns.status(&work.kai) == "idle";
+    wait_for(idle, "an idle agent").await;
 }
 
 #[tokio::test]
