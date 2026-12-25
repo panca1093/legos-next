@@ -532,7 +532,8 @@ Built on 2026-12-25. Steps 1 to 4 are done; step 5 is done in part.
 - **A lease still holds the `legacy` chat**, not a `TurnChat`.
 - **`StoredChat` keeps `run_id`**, so the test of a broken turn is unchanged. `model` and `effort` stay stored JSON.
 - **`work` calls** the same names with the same signatures as before: `turn::{run, launch, Reservation}`, `turns.admit`, `chat::{ensure, write_message, pick_targets}`.
-- **Not done:** `/spaces/{id}/tree` and `/engines/{id}/test` stay in `legacy/src/http/workspace.rs`, and `turn.rs`, `permission.rs`, `access.rs`, `runs.rs` and `attachments.rs` are not yet folded into one file with `chat.rs`.
+- **Done after it:** `/spaces/{id}/tree` and `/engines/{id}/test` moved in a pull request of their own: `Chats::tree` and `test_engine` in `application/src/chat/tree.rs` and `probe.rs`, the engine process in `infrastructure/src/chat/peers.rs`, both routes in `api/src/chat.rs`. A new kind of error, `AuthRequired`, keeps the answer `auth_required`.
+- **Not done:** `turn.rs`, `permission.rs`, `access.rs`, `runs.rs` and `attachments.rs` are not yet folded into one file with `chat.rs`.
 - **The order of the end has no test with fakes**: it asks for a fake of the whole chat store. `tests/turn_end.rs` holds it.
 
 ### Independent review of the four areas

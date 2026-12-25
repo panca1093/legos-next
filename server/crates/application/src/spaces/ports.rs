@@ -87,6 +87,11 @@ pub trait Records: Send {
 
     fn worktree(&mut self, id: &str) -> impl Future<Output = Result<Worktree>> + Send;
     fn worktrees(&mut self, source: &str) -> impl Future<Output = Result<Vec<Worktree>>> + Send;
+    /// Each with its record as stored.
+    fn worktree_records(
+        &mut self,
+        source: &str,
+    ) -> impl Future<Output = Result<Vec<(Worktree, Self::Raw)>>> + Send;
     fn delete_worktree(&mut self, id: &str) -> impl Future<Output = Result<()>> + Send;
 
     fn identity_of(agent: &Agent<Self::Raw>) -> domain::agents::Identity;

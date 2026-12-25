@@ -305,6 +305,14 @@ where
         Ok(rows.into_iter().map(record::worktree).collect())
     }
 
+    async fn worktree_records(&mut self, source: &str) -> Result<Vec<(Worktree, Value)>> {
+        let rows = records(self.conn(), "worktree", Some(source)).await?;
+        Ok(rows
+            .into_iter()
+            .map(|data| (record::worktree(data.clone()), data))
+            .collect())
+    }
+
     async fn delete_worktree(&mut self, id: &str) -> Result<()> {
         delete(self.conn(), id).await
     }

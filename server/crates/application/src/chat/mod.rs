@@ -15,10 +15,12 @@ use crate::ports::{Changes, Database, Events, Moment, Transaction};
 pub mod apart;
 pub mod model;
 pub mod ports;
+pub mod probe;
 pub mod prompt;
 pub mod run;
 pub mod send;
 pub mod sessions;
+pub mod tree;
 
 use ports::{Adapters, ChatStore, Neighbours, Node, Records, Transcripts};
 use send::AgentFacts;

@@ -661,6 +661,24 @@ impl Stage<Tx> for Running {
         crate::home::directive(tx.conn(), chat).await
     }
 
+    async fn try_engine(&self, engine: &acp::Engine, agent: Option<&str>) -> Result<Value> {
+        let skills = match agent {
+            Some(agent) => {
+                let mut db = store::connection().await?;
+                let harness = crate::mcp::harness_of(&engine.key);
+                crate::skills::agent_skills_for(&mut db, agent, harness).await?
+            }
+            None => vec![],
+        };
+        let data = &self.0.config.data;
+        Ok(infrastructure::chat::peers::probe(data, engine, &self.0.apikeys, &skills).await?)
+    }
+
+    async fn space_name(&self, tx: &mut Tx, space: &str) -> Result<String> {
+        let (space, _) = store::get(tx.conn(), "space", space).await?;
+        Ok(field(&space, "name").into())
+    }
+
     async fn source_names(&self, tx: &mut Tx, space: &str) -> Result<Vec<String>> {
         let sources = store::list(tx.conn(), "source", Some(space)).await?;
         Ok(sources

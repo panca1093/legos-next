@@ -17,7 +17,7 @@ use crate::{
     hub::{ActivityLog, Running},
 };
 
-pub use infrastructure::engines::{is_installed, save_probe};
+pub use infrastructure::engines::is_installed;
 
 pub struct Legacy;
 

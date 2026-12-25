@@ -87,6 +87,7 @@ pub fn delivered_skill_records(refs: &[SkillRef]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn skill_listing(
     refs: &[SkillRef],
     commands: &[String],
