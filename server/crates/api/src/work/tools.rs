@@ -44,6 +44,17 @@ pub fn tools(kind: ChatKind) -> Vec<Value> {
     list
 }
 
+/// The tools a session may call, without those of its memory.
+pub fn session_tools(kind: ChatKind, home: bool, from_handoff: bool) -> Vec<Value> {
+    let mut list = if home { draft_tools() } else { tools(kind) };
+    // The user already approved a handoff's brief, so its session does the work itself.
+    if from_handoff {
+        list.retain(|tool| tool["name"] != "goal_propose");
+    }
+    list.push(crate::agents::tool());
+    list
+}
+
 /// The only action of the home chat.
 pub fn draft_tools() -> Vec<Value> {
     let goal = json!({"type":"object","properties":{"title":{"type":"string"},"outcome":{"type":"string"},"scope":{"type":"string"},
@@ -91,5 +102,22 @@ fn packet_tools(kind: ChatKind) -> Vec<Value> {
         ChatKind::Issue => vec![a2a_send, issue_create],
         ChatKind::Session => vec![a2a_send],
         ChatKind::Agent => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handoff_session_cannot_propose_a_goal() {
+        let names = |from_handoff| {
+            session_tools(ChatKind::Session, false, from_handoff)
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(names(false).contains(&"goal_propose".to_owned()));
+        assert!(!names(true).contains(&"goal_propose".to_owned()));
     }
 }

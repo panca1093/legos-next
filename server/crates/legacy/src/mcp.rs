@@ -192,16 +192,11 @@ async fn session_tools(scope: &Scope) -> Result<(Vec<Value>, bool)> {
         let mut db = store::connection().await?;
         crate::home::is_home(&mut db, &scope.chat).await
     };
-    let mut tools = if home {
-        api::work::tools::draft_tools()
-    } else {
-        api::work::tools::tools(crate::chat_area::kind(scope.chat.kind))
-    };
-    // The user already approved a handoff's brief, so its session does the work itself.
-    if !scope.chat.data["handoff_id"].is_null() {
-        tools.retain(|tool| tool["name"] != "goal_propose");
-    }
-    tools.push(api::agents::tool());
+    let tools = api::work::tools::session_tools(
+        crate::chat_area::kind(scope.chat.kind),
+        home,
+        !scope.chat.data["handoff_id"].is_null(),
+    );
     Ok((tools, home))
 }
 
