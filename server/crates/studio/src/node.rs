@@ -1,4 +1,6 @@
+use domain::network;
 use infrastructure::across;
+use infrastructure::process::local_addrs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -137,7 +139,7 @@ impl Args {
                 name: None,
                 kind: None,
                 terminal: Terminal {
-                    enabled: kind.as_deref() != Some("remote"),
+                    enabled: network::terminals_by_default(kind.as_deref()),
                 },
                 detected: vec![],
             },
@@ -160,20 +162,14 @@ impl Args {
             config.name = Some(name);
         }
         if let Some(kind) = kind {
-            if !matches!(kind.as_str(), "local" | "remote") {
-                bail!("kind must be local or remote");
-            }
+            network::check_kind(&kind).map_err(said)?;
             config.kind = Some(kind);
         }
-        if !matches!(config.bind.as_str(), "loopback" | "lan" | "tailnet") {
-            bail!("bind must be loopback, lan or tailnet");
-        }
+        network::check_bind(&config.bind).map_err(said)?;
         if let Some(addr) = &config.addr {
-            private(addr.parse().context("invalid --addr")?)?;
+            network::private(addr.parse().context("invalid --addr")?).map_err(said)?;
         }
-        if config.port == 0 {
-            bail!("port must be between 1 and 65535");
-        }
+        network::check_port(config.port).map_err(said)?;
         Ok(Self {
             command,
             config,
@@ -186,144 +182,33 @@ impl Args {
     }
 }
 
-fn is_cgnat(ip: Ipv4Addr) -> bool {
-    ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
-}
-
-fn private(ip: IpAddr) -> Result<IpAddr> {
-    let ok = match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || is_cgnat(v4),
-        IpAddr::V6(_) => false,
-    };
-    if !ok {
-        bail!("{ip} needs TLS or a private network address");
-    }
-    Ok(ip)
-}
-
-pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
-    let virtual_iface = |name: &str| {
-        ["docker", "br-", "veth", "virbr"]
-            .iter()
-            .any(|p| name.starts_with(p))
-            || name == "lo"
-            || name.starts_with("lo0")
-    };
-    let mut ifname = String::new();
-    text.lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let first = words.clone().next()?;
-            if !line.starts_with(char::is_whitespace) {
-                // `ip -o` lines are "2: eth0 inet ..."; ifconfig headers are "en0: flags=..."
-                ifname = if first.ends_with(':')
-                    && first[..first.len() - 1].bytes().all(|b| b.is_ascii_digit())
-                {
-                    words.clone().nth(1)?.to_owned()
-                } else {
-                    first.trim_end_matches(':').to_owned()
-                };
-                ifname = ifname.split('@').next()?.to_owned();
-            }
-            words.find(|w| *w == "inet")?;
-            if virtual_iface(&ifname) {
-                return None;
-            }
-            words.next()?.split('/').next()?.parse().ok()
-        })
-        .collect()
-}
-
-fn local_addrs() -> Vec<Ipv4Addr> {
-    for (cmd, args) in [("ip", &["-4", "-o", "addr"][..]), ("ifconfig", &[][..])] {
-        if let Ok(out) = infrastructure::process::std_without_tokens(cmd)
-            .args(args)
-            .output()
-        {
-            let found = parse_inet(&String::from_utf8_lossy(&out.stdout));
-            if !found.is_empty() {
-                return found;
-            }
-        }
-    }
-    vec![]
-}
-
 pub fn pick_addr(config: &Config, local: &[Ipv4Addr]) -> Result<IpAddr> {
-    if config.bind == "loopback" {
-        return Ok(Ipv4Addr::LOCALHOST.into());
-    }
-    if let Some(addr) = &config.addr {
-        return private(addr.parse().context("invalid --addr")?);
-    }
-    let tailnet = config.bind == "tailnet";
-    local
-        .iter()
-        .find(|ip| {
-            if tailnet {
-                is_cgnat(**ip)
-            } else {
-                ip.is_private()
-            }
-        })
-        .map(|ip| IpAddr::V4(*ip))
-        .with_context(|| {
-            format!(
-                "no {} interface address found; pass --addr IP",
-                if tailnet {
-                    "tailnet (100.64.0.0/10)"
-                } else {
-                    "private"
-                }
-            )
-        })
+    let given = match &config.addr {
+        Some(addr) if config.bind != "loopback" => Some(addr.parse().context("invalid --addr")?),
+        _ => None,
+    };
+    network::pick(&config.bind, given, local).map_err(said)
+}
+
+/// A rule's refusal, as the command line prints it.
+fn said(error: domain::Error) -> anyhow::Error {
+    anyhow::anyhow!(error.detail)
 }
 
 pub fn other_candidates(chosen: IpAddr) -> Vec<Ipv4Addr> {
-    local_addrs()
-        .into_iter()
-        .filter(|ip| (ip.is_private() || is_cgnat(*ip)) && IpAddr::V4(*ip) != chosen)
-        .collect()
+    network::others(chosen, local_addrs())
 }
 
 pub fn listen_ip(config: &Config) -> Result<IpAddr> {
     pick_addr(config, &local_addrs())
 }
 
-fn host_port(entry: &str) -> Option<(String, Option<u16>)> {
-    let url = url::Url::parse(&format!("http://{entry}")).ok()?;
-    Some((url.host_str()?.to_owned(), url.port()))
-}
-
 pub fn trusted_hosts(config: &Config, ip: IpAddr) -> Vec<String> {
-    let mut hosts = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
-    if !ip.is_loopback() {
-        hosts.push(ip.to_string());
-    }
-    hosts.extend(
-        config
-            .allowed_hosts
-            .iter()
-            .filter_map(|entry| host_port(entry).map(|(host, _)| host)),
-    );
-    hosts
+    api::security::trusted_hosts(&config.allowed_hosts, ip)
 }
 
 pub fn origin_ok(config: &Config, ip: IpAddr, origin: &str) -> bool {
-    if security::origin_allowed(origin) {
-        return true;
-    }
-    let Ok(url) = url::Url::parse(origin) else {
-        return false;
-    };
-    let (Some(host), true) = (url.host_str(), matches!(url.scheme(), "http" | "https")) else {
-        return false;
-    };
-    let port = url.port_or_known_default();
-    (!ip.is_loopback() && host == ip.to_string() && port == Some(config.port))
-        || config.allowed_hosts.iter().any(|entry| {
-            host_port(entry).is_some_and(|(h, p)| h == host && p.is_none_or(|p| Some(p) == port))
-        })
+    api::security::origin_ok(&config.allowed_hosts, config.port, ip, origin)
 }
 
 pub fn cors(config: Config, ip: IpAddr) -> tower_http::cors::CorsLayer {

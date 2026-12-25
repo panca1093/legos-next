@@ -24,16 +24,16 @@ use crate::{
     store::{self, field},
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
     type Git = Worktrees;
     type Transcripts = LocalTranscripts;
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Chats<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Chats<Wired> {
     Chats {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -49,7 +49,7 @@ pub fn cases(daemon: Arc<Daemon>) -> Chats<Legacy> {
 }
 
 pub fn routes(route: &mut Router) {
-    api::chat::routes::<Legacy>(route);
+    api::chat::routes::<Wired>(route);
 }
 
 /// The stores of chat inside a transaction of old code.

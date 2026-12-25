@@ -489,3 +489,67 @@ impl<A: Adapters> Chats<A> {
 pub fn unnamed(kind: ChatKind, data: &serde_json::Value) -> bool {
     kind == ChatKind::Session && data["derived_title"] == true
 }
+
+/// News about an agent is written in its own chat when no chat is named.
+pub const AGENT_NEWS: ChatKind = ChatKind::Agent;
+
+/// Marks a queued message as taken back.
+pub fn take_back(message: &mut serde_json::Value) {
+    message["state"] = serde_json::json!("cancelled");
+    message["withdrawn"] = serde_json::json!(true);
+}
+
+/// The worktree a turn of this chat runs in: only a session has one.
+pub fn session_tree(kind: ChatKind, chat: &serde_json::Value) -> Option<&str> {
+    chat["worktree_id"]
+        .as_str()
+        .filter(|_| kind == ChatKind::Session)
+}
+
+pub fn tree_unavailable() -> Error {
+    Error::new(
+        Kind::InvalidTransition,
+        "The session worktree is unavailable",
+    )
+}
+
+/// A session runs only in a worktree that is still active and on disk.
+pub fn usable_tree(tree: &serde_json::Value, on_disk: bool) -> domain::Result<()> {
+    if tree["state"] != "active" || !on_disk {
+        return Err(tree_unavailable());
+    }
+    Ok(())
+}
+
+/// A checkout made outside Studio must still be on the branch of the session.
+pub fn still_on_branch(tree: &serde_json::Value, branch: &str) -> domain::Result<()> {
+    if tree["branch"] != branch {
+        return Err(Error::new(
+            Kind::InvalidTransition,
+            "The attached checkout is no longer on the session branch",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_runs_only_in_an_active_tree_on_its_branch() {
+        let chat = serde_json::json!({"worktree_id":"w"});
+        assert_eq!(session_tree(ChatKind::Session, &chat), Some("w"));
+        assert_eq!(session_tree(ChatKind::Agent, &chat), None);
+        let tree = serde_json::json!({"state":"active","branch":"b"});
+        assert!(usable_tree(&tree, true).is_ok() && usable_tree(&tree, false).is_err());
+        assert!(usable_tree(&serde_json::json!({"state":"removed"}), true).is_err());
+        assert!(still_on_branch(&tree, "b").is_ok() && still_on_branch(&tree, "c").is_err());
+        let mut message = serde_json::json!({"state":"queued"});
+        take_back(&mut message);
+        assert_eq!(
+            message,
+            serde_json::json!({"state":"cancelled","withdrawn":true})
+        );
+    }
+}

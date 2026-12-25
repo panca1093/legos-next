@@ -21,30 +21,29 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 
 | Folder | Holds |
 |---|---|
-| `crates/studio/` | The `studio` program: `main.rs` starts it. Tests of the built program in `tests/` |
+| `crates/studio/` | The `studio` program: `main.rs` starts it, `lib.rs` wires the areas together and holds the routes. Tests of the built program in `tests/`. It may use every other crate |
 | `crates/domain/` | Data and rules, with only the standard library, and `serde` for plain data: errors, `Device`, memory notes (`memory.rs`), settings, budgets and metrics (`ops.rs`), devices and pairing (`security.rs`), the identity of agents (`agents.rs`), the table of engines (`engines.rs`), agents, spaces, sources, worktrees and terminals (`spaces.rs`) |
 | `crates/application/` | Use cases, and the interfaces they call outward through (`ports`); `memory/`, `ops/`, `security/`, `agents/`, `engines/`, `spaces/`, `work/`: the one place that makes a goal, an issue or a check (`create.rs`), reading goals, issues and packets, comments, routines; what the user does with a goal (`actions.rs`), accepting it (`deliver.rs`), plans (`plan.rs`), sending packets and escalation (`send.rs`, `escalate.rs`), the home chat (`home.rs`), drafts (`drafts.rs`), handoffs (`handoff.rs`), the driver of a goal and what an issue is told (`drive.rs`, `prompt.rs`) |
 | `crates/infrastructure/` | SQLite (`db`, `events`), and `process`, the only place that starts a program; `memory/`: notes, vectors, the search model; `ops/`: settings, budgets, metrics, the activity log; `security/`: devices, tickets; `agents/`: identity files; `engines/`: installing, starting and signing in; `exec.rs`, `pty.rs`: short programs and terminals; `spaces/`: their records, git, the files of a worktree, the running shells; `work/`: their records and packets, a goal's git, `gh` and check commands, the clock of the routines |
 | `crates/api/` | HTTP: error answers, the login check of the private routes, reading requests (`http.rs`), `/memory` and the memory tools (`memory.rs`), settings, metrics and activity (`ops.rs`), devices and pairing (`security.rs`), identity files (`agents.rs`), engines, sign-in and usage (`engines.rs`), agents, spaces, sources, worktrees and terminals (`spaces.rs`, `spaces/`), goals and their actions, issues, checks, comments, packets and routines (`work/`) |
-| `crates/legacy/` | All code that has not moved yet. It only shrinks. Routes are wired in `src/lib.rs` |
 | `database/migrations/` | SQLite schema |
 | `testdata/` | The fake engine (Go) and test data |
 | `scripts/` | Build the fake engine, package a release |
 
-### Not moved yet: `server/crates/legacy/src/`
+### Inside `server/crates/studio/src/`
 
 | Looking for | Start at |
 |---|---|
 | Start-up, routes, command line | `lib.rs`, `node.rs`, `service.rs` |
 | Database, events | `store.rs`, `hub.rs` |
 | The node itself | `http/` |
-| Devices, identity files and spaces, where they meet old code | `security.rs`, `agents.rs`, `spaces.rs`, `http/workspace.rs` |
-| Where moved chat meets old code: what a turn asks of engines, goals and home (moved parts: `chat` in each layer) | `turn.rs`, `chat.rs`, `chat_area.rs`, `chat_desk.rs`, `permission.rs`, `access.rs`, `attachments.rs` |
-| Engines, where they meet old code | `engines.rs` |
-| Goals where they meet old code: one driver per goal, turns that reserve a place | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
+| Devices, identity files and spaces, where areas meet | `security.rs`, `agents.rs`, `spaces.rs`, `http/workspace.rs` |
+| Where chat meets other areas: what a turn asks of engines, goals and home (the rest of chat: `chat` in each layer) | `turn.rs`, `chat.rs`, `chat_area.rs`, `chat_desk.rs`, `permission.rs`, `access.rs`, `attachments.rs` |
+| Engines, where areas meet | `engines.rs` |
+| Goals, and what another area asks of work: one driver per goal, turns that reserve a place | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
-| Memory, where it meets old code | `memory.rs` |
-| Settings, budgets and metrics, where they meet old code | `ops.rs` |
+| Memory, where areas meet | `memory.rs` |
+| Settings, budgets and metrics, where areas meet | `ops.rs` |
 | Tests | Beside the code, `tests.rs`, `tests/` |
 
 ## App: `web/src/`

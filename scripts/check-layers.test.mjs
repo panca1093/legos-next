@@ -26,9 +26,9 @@ test('an area may use areas to its left, itself and shared code', () => {
     [file('application', 'memory/mod.rs')]: 'pub mod ports;\nuse super::memory::ports::Notes;\n// crate::chat in a comment is fine\n',
     [file('application', 'lib.rs')]: 'pub mod chat;\npub use crate::chat::Send;\n',
     [file('infrastructure', 'process.rs')]: 'Command::new(program)\n',
-    [file('legacy', 'exec.rs')]: 'fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { Command::new("git"); }\n}\n',
-    [file('legacy', 'tests/home.rs')]: 'Command::new("git")\n',
-    [file('legacy', 'chat.rs')]: 'use crate::goal;\n',
+    [file('studio', 'exec.rs')]: 'fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { Command::new("git"); }\n}\n',
+    [file('studio', 'tests/home.rs')]: 'Command::new("git")\n',
+    [file('studio', 'chat.rs')]: 'use crate::goal;\n',
   });
   assert.equal(result.status, 0, result.output);
 });
@@ -39,9 +39,9 @@ test('what is refused', () => {
     ['inside a list', file('api', 'memory.rs'), 'use application::{\n    ports::Database,\n    work::Goal,\n};\n'],
     ['a full path', file('infrastructure', 'memory.rs'), 'fn a() { domain::spaces::open(); }\n'],
     ['an area from shared code', file('application', 'ports.rs'), 'use crate::memory::Note;\n'],
-    ['a program started elsewhere', file('legacy', 'exec.rs'), 'let c = Command::new("git");\n#[cfg(test)]\nmod tests {}\n'],
-    ['a program started after a test module in its own file', file('legacy', 'lib.rs'), '#[cfg(test)]\nmod tests;\nfn run() { Command::new("git"); }\n'],
-    ['a program with tokens outside git and gh', file('legacy', 'node.rs'), 'process::with_tokens(path)\n'],
+    ['a program started elsewhere', file('studio', 'exec.rs'), 'let c = Command::new("git");\n#[cfg(test)]\nmod tests {}\n'],
+    ['a program started after a test module in its own file', file('studio', 'lib.rs'), '#[cfg(test)]\nmod tests;\nfn run() { Command::new("git"); }\n'],
+    ['a program with tokens outside git and gh', file('studio', 'node.rs'), 'process::with_tokens(path)\n'],
     ['a program started elsewhere in a new crate', file('infrastructure', 'engines/run.rs'), 'tokio::process::Command::new("git")\n'],
   ]) {
     const result = check({ [path]: text });

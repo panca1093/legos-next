@@ -45,7 +45,7 @@ async function shotBoth(page, name) {
   await sleep(200);
 }
 
-// The login CLIs mirror server/crates/legacy/src/tests/login.rs: state files decide status, codex waits for an approve file.
+// The login CLIs mirror server/crates/studio/src/tests/login.rs: state files decide status, codex waits for an approve file.
 const LOGIN_CLI = (n) => `#!/bin/sh
 d=$(dirname "$0"); n=${n}
 st=$(cat "$d/$n.state" 2>/dev/null || echo out)

@@ -10,6 +10,45 @@ use domain::{Error, Kind, Result};
 
 use crate::ports::{Database, Transaction};
 
+impl Post<'_> {
+    pub fn author(&self) -> serde_json::Value {
+        match self {
+            Self::User { device, .. } => serde_json::json!({"kind":"user","device_id":device}),
+            Self::System(_) => serde_json::json!({"kind":"system"}),
+        }
+    }
+
+    /// A message that waits for a running turn is queued until then.
+    pub fn state(&self) -> &'static str {
+        match self {
+            Self::User { queued: true, .. } => "queued",
+            _ => "completed",
+        }
+    }
+}
+
+#[cfg(test)]
+mod post_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_message_that_waits_is_queued_and_each_says_who_wrote_it() {
+        let user = |queued| Post::User {
+            device: "d",
+            text: "t",
+            files: &[],
+            queued,
+        };
+        assert_eq!(
+            (user(true).state(), user(false).state()),
+            ("queued", "completed")
+        );
+        assert_eq!(Post::System("s").state(), "completed");
+        assert_eq!(user(true).author()["device_id"], "d");
+        assert_eq!(Post::System("s").author()["kind"], "system");
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

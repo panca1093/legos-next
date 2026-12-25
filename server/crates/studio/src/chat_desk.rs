@@ -68,7 +68,9 @@ impl Gate<SqliteConnection> for Turns {
 
     async fn plan_only(&self, db: &mut SqliteConnection, chat: &Chat) -> domain::Result<bool> {
         let level = crate::access::level(db, chat).await;
-        Ok(level.map_err(|_| domain::Error::internal())? == "plan")
+        Ok(domain::chat::plans_only(
+            level.map_err(|_| domain::Error::internal())?,
+        ))
     }
 
     fn reserve(

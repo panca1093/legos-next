@@ -21,15 +21,15 @@ use crate::{
     mcp, store,
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Files = AgentFolders;
     type Changes = Stream;
 }
 
-pub fn of(daemon: &Daemon) -> Agents<Legacy> {
+pub fn of(daemon: &Daemon) -> Agents<Wired> {
     Agents {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -44,7 +44,7 @@ pub fn folders(data: &Path) -> AgentFolders {
 }
 
 pub fn routes(route: &mut Router) {
-    api::agents::routes::<Legacy>(route);
+    api::agents::routes::<Wired>(route);
 }
 
 fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityLog> {

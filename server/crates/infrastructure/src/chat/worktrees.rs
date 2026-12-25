@@ -17,35 +17,23 @@ pub async fn folder(data: &Path, kind: ChatKind, chat: &Value, agent: &str) -> R
     if kind == ChatKind::Issue {
         return Ok(PathBuf::from(field(chat, "cwd")));
     }
-    if kind == ChatKind::Session
-        && let Some(id) = chat["worktree_id"].as_str()
-    {
-        let unavailable = || {
-            Error::new(
-                Kind::InvalidTransition,
-                "The session worktree is unavailable",
-            )
-        };
+    if let Some(id) = application::chat::session_tree(kind, chat) {
         // Taken only here, and given back before git runs.
         let tree = {
             let mut db = connection().await?;
             match get(&mut db, "worktree", id).await {
                 Ok((tree, _)) => tree,
-                Err(error) if error.kind == Kind::NotFound => return Err(unavailable()),
+                Err(error) if error.kind == Kind::NotFound => {
+                    return Err(application::chat::tree_unavailable());
+                }
                 Err(error) => return Err(error),
             }
         };
         let path = PathBuf::from(field(&tree, "path"));
-        if tree["state"] != "active" || !path.is_dir() {
-            return Err(unavailable());
-        }
-        if tree["external"] == true
-            && git(&path, &["branch", "--show-current"]).await? != tree["branch"]
-        {
-            return Err(Error::new(
-                Kind::InvalidTransition,
-                "The attached checkout is no longer on the session branch",
-            ));
+        application::chat::usable_tree(&tree, path.is_dir())?;
+        if tree["external"] == true {
+            let branch = git(&path, &["branch", "--show-current"]).await?;
+            application::chat::still_on_branch(&tree, &branch)?;
         }
         return Ok(path);
     }

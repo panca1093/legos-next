@@ -30,7 +30,7 @@ use crate::{
 pub use domain::connections::skills::{SkillRef, skill_dirs};
 
 pub fn routes(route: &mut Router) {
-    api::connections::skill_routes::<mcp::Legacy>(route);
+    api::connections::skill_routes::<mcp::Wired>(route);
     api::connections::trial_routes::<Trial>(route);
 }
 

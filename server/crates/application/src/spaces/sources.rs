@@ -382,6 +382,14 @@ pub fn name_of(path: &str) -> String {
     )
 }
 
+/// What a drafted space answers for a `repo_path` it cannot use.
+pub fn invalid_repo() -> domain::Error {
+    domain::Error::new(
+        domain::Kind::InvalidRepo,
+        "repo_path must be an existing folder inside a git repository",
+    )
+}
+
 #[cfg(test)]
 mod repo_path_tests {
     use super::*;

@@ -1,6 +1,6 @@
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    match legacy::run().await {
+    match studio::run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error:#}");

@@ -1,5 +1,7 @@
 //! The login check, and the routes of devices, pairing and stream tickets.
 
+use std::net::IpAddr;
+
 use application::security::ports::{Adapters, Devices};
 use application::security::{Newcomer, Security, Ticket, Welcome, authenticate};
 use axum::http::{HeaderMap, StatusCode};
@@ -55,6 +57,43 @@ pub fn origin_allowed(origin: &str) -> bool {
         matches!(url.scheme(), "http" | "https")
             && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
     })
+}
+
+fn host_port(entry: &str) -> Option<(String, Option<u16>)> {
+    let url = url::Url::parse(&format!("http://{entry}")).ok()?;
+    Some((url.host_str()?.to_owned(), url.port()))
+}
+
+/// The `Host` names a node answers to.
+pub fn trusted_hosts(allowed_hosts: &[String], ip: IpAddr) -> Vec<String> {
+    let mut hosts = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
+    if !ip.is_loopback() {
+        hosts.push(ip.to_string());
+    }
+    hosts.extend(
+        allowed_hosts
+            .iter()
+            .filter_map(|entry| host_port(entry).map(|(host, _)| host)),
+    );
+    hosts
+}
+
+/// The pages that may call a node which listens on `ip` and `port`.
+pub fn origin_ok(allowed_hosts: &[String], port: u16, ip: IpAddr, origin: &str) -> bool {
+    if origin_allowed(origin) {
+        return true;
+    }
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    let (Some(host), true) = (url.host_str(), matches!(url.scheme(), "http" | "https")) else {
+        return false;
+    };
+    let called = url.port_or_known_default();
+    (!ip.is_loopback() && host == ip.to_string() && called == Some(port))
+        || allowed_hosts.iter().any(|entry| {
+            host_port(entry).is_some_and(|(h, p)| h == host && p.is_none_or(|p| Some(p) == called))
+        })
 }
 
 pub fn is_desktop_origin(headers: &HeaderMap) -> bool {

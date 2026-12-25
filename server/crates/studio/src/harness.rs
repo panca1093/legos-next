@@ -10,7 +10,7 @@ use laravel::prelude::Router;
 use crate::{Daemon, http, mcp};
 
 pub fn routes(route: &mut Router) {
-    api::connections::takeover_routes::<mcp::Legacy, NativeSources>(route);
+    api::connections::takeover_routes::<mcp::Wired, NativeSources>(route);
 }
 
 pub fn sources_at(daemon: &Daemon, at: At) -> NativeSources {

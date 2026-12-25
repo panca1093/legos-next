@@ -45,7 +45,7 @@ for (const layer of LAYERS) {
     }
   }
 }
-for (const crate of [...LAYERS, 'studio', 'legacy']) {
+for (const crate of [...LAYERS, 'studio']) {
   for (const { inside, name, text } of sources(crate)) {
     if (name === 'server/crates/infrastructure/src/process.rs') continue;
     if (inside.includes('tests') || inside.at(-1) === 'tests.rs') continue;

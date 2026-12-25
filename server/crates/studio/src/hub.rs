@@ -1,3 +1,4 @@
+use domain::stream;
 use infrastructure::events;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -128,16 +129,6 @@ async fn send(socket: &mut WebSocket, frame: Value) -> bool {
     .is_ok_and(|result| result.is_ok())
 }
 
-fn valid_topic(topic: &str) -> bool {
-    topic.len() <= 64
-        && (matches!(topic, "node" | "needs")
-            || topic.split_once(':').is_some_and(|(kind, id)| {
-                matches!(kind, "space" | "session" | "goal" | "issue" | "agent")
-                    && !id.is_empty()
-                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            }))
-}
-
 async fn error(socket: &mut WebSocket, detail: &str) -> bool {
     send(
         socket,
@@ -200,11 +191,13 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
             let Ok(batch) = events(after).await else {
                 return;
             };
-            if batch.len() > 1024 && batch.iter().all(|row| topics.contains(&row.1)) {
+            if stream::too_slow(batch.len(), || {
+                batch.iter().all(|row| topics.contains(&row.1))
+            }) {
                 close(&mut socket, 4008, "slow consumer").await;
                 return;
             }
-            let full = batch.len() == 1025;
+            let full = batch.len() == stream::BACKLOG + 1;
             for (seq, topic, kind, data) in batch {
                 cursor = Some(seq);
                 if topics.contains(&topic) {
@@ -263,9 +256,9 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
                         let mut valid = frame["topics"].is_array();
                         if let Some(requested) = frame["topics"].as_array() {
                             for topic in requested {
-                                let Some(topic) = topic.as_str().filter(|t| valid_topic(t)) else { valid = false; continue; };
+                                let Some(topic) = topic.as_str().filter(|t| stream::valid_topic(t)) else { valid = false; continue; };
                                 if !subscribe { topics.remove(topic); }
-                                else if topics.len() < 128 || topics.contains(topic) { topics.insert(topic.to_owned()); }
+                                else if stream::has_room(topics.len(), topics.contains(topic)) { topics.insert(topic.to_owned()); }
                                 else { valid = false; }
                             }
                         }
@@ -278,7 +271,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
                     "resume" => {
                         let Ok((head,oldest)) = bounds().await else { return };
                         match frame["after"].as_i64() {
-                            Some(after) if after >= delivered && after >= oldest - 1 && after <= head => {
+                            Some(after) if stream::can_resume(after, delivered, oldest, head) => {
                                 cursor = Some(after);
                                 start = None;
                                 true

@@ -101,7 +101,7 @@ fn private(route: &mut Router) {
     chat_area::routes(route);
     memory::routes(route);
     mcp::routes(route);
-    api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
+    api::connections::sign_in_routes::<mcp::Wired, mcp_oauth::Wired>(route);
     harness::routes(route);
     skills::routes(route);
     work_area::routes(route);
@@ -332,7 +332,7 @@ pub async fn run() -> anyhow::Result<()> {
             app.scope(async || serve_embedder.start()).await;
             let daemon = app.resolve::<Daemon>().await;
             let engines = app
-                .resolve::<application::engines::Engines<engines::Legacy>>()
+                .resolve::<application::engines::Engines<engines::Wired>>()
                 .await;
             app.scope(async || engines::start(daemon.clone().into(), engines.into()))
                 .await;

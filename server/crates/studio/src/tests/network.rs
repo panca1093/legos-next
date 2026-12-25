@@ -76,9 +76,9 @@ fn bind_address_is_private_or_refused() {
 fn interface_output_is_parsed() {
     let ifconfig = "lo0: flags=8049\n\tinet 127.0.0.1 netmask 0xff000000\nen0:\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255\n";
     let ip_out = "2: eth0    inet 10.0.0.7/24 brd 10.0.0.255 scope global eth0\n3: tailscale0    inet 100.90.1.2/32 scope global tailscale0\n";
-    assert_eq!(node::parse_inet(ifconfig).len(), 1);
+    assert_eq!(infrastructure::process::parse_inet(ifconfig).len(), 1);
     assert_eq!(
-        node::parse_inet(ip_out),
+        infrastructure::process::parse_inet(ip_out),
         [
             "10.0.0.7".parse::<Ipv4Addr>().unwrap(),
             "100.90.1.2".parse().unwrap()
@@ -89,7 +89,7 @@ fn interface_output_is_parsed() {
 #[test]
 fn virtual_interfaces_are_skipped_when_picking_lan() {
     let ip_out = "1: lo    inet 127.0.0.1/8 scope host lo\n2: docker0    inet 172.17.0.1/16 scope global docker0\n3: br-1a2b    inet 172.18.0.1/16 scope global br-1a2b\n4: veth9@if3    inet 172.19.0.1/16 scope global veth9\n5: virbr0    inet 192.168.122.1/24 scope global virbr0\n6: eth0    inet 192.168.1.20/24 scope global eth0\n7: wlan0    inet 10.0.0.7/24 scope global wlan0\n";
-    let local = node::parse_inet(ip_out);
+    let local = infrastructure::process::parse_inet(ip_out);
     assert_eq!(
         local,
         [
@@ -390,4 +390,115 @@ fn web_client_is_found_in_the_installed_share_directory() {
         web::dir_for(&config, Some(&bin.join("studio"))),
         Some(web.canonicalize().unwrap())
     );
+}
+
+#[test]
+fn a_node_refuses_settings_it_cannot_listen_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let parse = |extra: &[&str]| {
+        let mut args = vec!["serve", "--data", dir.path().to_str().unwrap()];
+        args.extend(extra);
+        node::Args::parse(args.into_iter().map(String::from)).map(|args| args.config)
+    };
+    let refused = |extra: &[&str]| parse(extra).err().map(|e| e.to_string()).unwrap();
+    assert_eq!(
+        refused(&["--kind", "cloud"]),
+        "kind must be local or remote"
+    );
+    assert_eq!(
+        refused(&["--bind", "wan"]),
+        "bind must be loopback, lan or tailnet"
+    );
+    assert_eq!(
+        refused(&["--port", "0"]),
+        "port must be between 1 and 65535"
+    );
+    // A public or IPv6 address is refused even while the node listens on the loopback only.
+    for addr in ["8.8.8.8", "::1", "100.128.0.1"] {
+        assert_eq!(
+            refused(&["--addr", addr]),
+            format!("{addr} needs TLS or a private network address")
+        );
+    }
+    for addr in ["127.0.0.2", "100.64.0.1", "10.0.0.1"] {
+        assert!(parse(&["--addr", addr]).is_ok(), "{addr}");
+    }
+    assert!(!parse(&["--kind", "remote"]).unwrap().terminal.enabled);
+    assert!(parse(&["--kind", "local"]).unwrap().terminal.enabled);
+}
+
+#[tokio::test]
+async fn a_stream_client_follows_known_topics_and_resumes_inside_what_is_stored() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+    let env = super::server().await;
+    let ticket = env
+        .call(
+            reqwest::Method::POST,
+            "/stream-tickets",
+            Some(json!({"target":"stream"})),
+            201,
+        )
+        .await;
+    let url = format!(
+        "{}/stream?ticket={}",
+        env.base.replacen("http:", "ws:", 1),
+        ticket["ticket"].as_str().unwrap()
+    );
+    let (mut socket, _) = connect_async(url).await.unwrap();
+    // The answer of one frame, with a ping behind it so that a frame without an answer shows too.
+    let mut said = async |frame: Value| -> Vec<Value> {
+        for frame in [frame, json!({"op":"ping"})] {
+            socket.send(Message::text(frame.to_string())).await.unwrap();
+        }
+        let mut answers = vec![];
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next());
+            let Message::Text(text) = next.await.unwrap().unwrap().unwrap() else {
+                continue;
+            };
+            let answer: Value = serde_json::from_str(&text).unwrap();
+            match answer["op"].as_str() {
+                Some("pong") => return answers,
+                Some("event") => (),
+                _ => answers.push(answer),
+            }
+        }
+    };
+    let ops = |answers: &[Value]| -> Vec<String> {
+        answers
+            .iter()
+            .map(|a| a["op"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let head = said(json!({"op":"hello"})).await[0]["seq"]
+        .as_i64()
+        .unwrap();
+
+    let many: Vec<String> = (0..128).map(|n| format!("goal:g{n}")).collect();
+    assert!(
+        said(json!({"op":"subscribe","topics":many}))
+            .await
+            .is_empty()
+    );
+    // A topic followed already takes no room; one more does.
+    assert!(
+        said(json!({"op":"subscribe","topics":["goal:g0"]}))
+            .await
+            .is_empty()
+    );
+    for topic in ["node", "other:a", "goal:", "goal:a b"] {
+        let answers = said(json!({"op":"subscribe","topics":[topic]})).await;
+        assert_eq!(
+            answers[0]["detail"], "One or more topics are invalid",
+            "{topic}"
+        );
+    }
+
+    let resume = |after: i64| json!({"op":"resume","after":after});
+    assert_eq!(ops(&said(resume(head + 1000)).await), ["resync_required"]);
+    assert_eq!(ops(&said(resume(-2)).await), ["resync_required"]);
+    assert!(said(resume(head)).await.is_empty());
 }
