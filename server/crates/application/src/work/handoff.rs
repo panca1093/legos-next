@@ -490,7 +490,7 @@ pub async fn on_turn(
     let kind = parse_kind(text(&handoff, "chat_kind"))?;
     // `ensure` leaves a stray row behind for a deleted session, and refuses an archived space.
     let origin = match kind {
-        ChatKind::Session => tx.find(kind, external).await?,
+        ChatKind::Session => tx.find(kind, external).await.ok().flatten(),
         _ => tx.ensure(kind, external).await.ok(),
     };
     if let Some(origin) = origin {
