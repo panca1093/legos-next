@@ -14,7 +14,7 @@ use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     chat_area,
-    http::{self, Error, Result, json_response, snapshot, workspace},
+    http::{Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
     ops,

@@ -30,6 +30,10 @@ pub enum Table {
     Home,
     Draft,
     AgentChat,
+    Handoff,
+    Question,
+    Permission,
+    ArchivedAgent,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -127,6 +131,7 @@ pub trait Records: Send {
 
 /// What runs: the drivers of goals, the turns of engines, and memory.
 pub trait Node: Changes {
+    fn engines(&self) -> Vec<Harness>;
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
     fn stop_turn(&self, issue: &str);
@@ -159,6 +164,16 @@ pub trait Node: Changes {
         title: &str,
         body: &str,
     ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
+}
+
+/// An engine as the rules of handoffs know it.
+#[derive(Clone)]
+pub struct Harness {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub installed: bool,
+    pub read_only: bool,
 }
 
 /// What accepting a draft asks of spaces and agents, inside one transaction.

@@ -26,6 +26,10 @@ fn kind(table: Table) -> &'static str {
         Table::Home => "home",
         Table::Draft => "draft",
         Table::AgentChat => "agent_chat",
+        Table::Handoff => "handoff",
+        Table::Question => "question",
+        Table::Permission => "permission",
+        Table::ArchivedAgent => "archived_agent",
     }
 }
 

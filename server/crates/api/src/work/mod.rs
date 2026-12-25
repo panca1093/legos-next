@@ -463,7 +463,43 @@ async fn continue_plan<A: Adapters>(
     ))
 }
 
+async fn handoffs<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let (chat, space) = (query(&req, "chat_id"), query(&req, "space_id"));
+    let state = query(&req, "state");
+    Ok(listed(
+        work.handoffs(chat.as_deref(), space.as_deref(), state.as_deref())
+            .await?,
+    ))
+}
+
+async fn handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (handoff, head, version) = work.handoff(&id).await?;
+    Ok(snapshot(handoff, head, Some(version)))
+}
+
+async fn create_handoff<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let handoff = work.create_handoff(&body(&req)?).await?;
+    Ok(json_response(StatusCode::CREATED, handoff))
+}
+
+async fn decline_handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let handoff = work.decline_handoff(&id).await?;
+    Ok(json_response(StatusCode::OK, handoff))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.get("/handoffs", handoffs::<A>);
+    route.post("/handoffs", create_handoff::<A>);
+    route.get("/handoffs/{id}", handoff::<A>);
+    route.post("/handoffs/{id}/decline", decline_handoff::<A>);
     route.get("/drafts", drafts::<A>);
     route.get("/drafts/{id}", draft::<A>);
     route.post("/drafts/{id}/accept", accept_draft::<A>);
