@@ -565,7 +565,7 @@ trait Chats     // asked of chat, in the table below
 | Start a turn and not wait | `turn::launch` | Chat 3 |
 | Questions and permissions that are open for an agent | records `question`, `permission` | Chat 1, questions stay in `legacy/src/mcp.rs` until chat takes them |
 
-The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `wake`). Chat 3 should take that as a type of its own, not as JSON. **To agree with the chat session before chat 3 is built:** `wake` passes through unread and ends in the record of the run.
+The chat of an issue is not stored; the driver describes it (`cwd`, `run_id`, `wake`). Chat 3 should take that as a type of its own, not as JSON. `wake` passes through unread and ends in the record of the run. Agreed with the chat session on 2026-12-25: chat 3 adds `IssueChat` in `application/src/chat` with `issue_id`, `space_id`, `goal_id`, `session_id`, `source_id`, `kind`, `cwd`, `run_id`, `wake_reason` and `wake`.
 
 **Four pull requests,** in this order
 
@@ -631,6 +631,10 @@ The part of PR 2 that does not wait for the owner's answer on stored records. Bu
 - **What a client can see:** nothing.
 - **Still in `legacy`:** the text of a pull request, the name of a goal's branch, and what is stored after each step.
 - **Still to do of PR 2:** the stores, the reading routes, comments, routines and `create.rs`.
+
+**Checks.** `scripts/check.sh` pass (419 tests in `legacy`, 5 new in `infrastructure`). Browser journeys, one at a time: 34 of 34. `verify-legos` launch, doctor and cleanup pass. The app was not built.
+
+**Not proven.** `gh` has no test of its own; the delivery tests in `legacy` reach it with a fake `gh`. No real engine or forge.
 
 ### Clean-up after four areas
 
