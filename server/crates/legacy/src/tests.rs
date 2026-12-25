@@ -5241,6 +5241,7 @@ mod sources;
 mod spaces;
 mod takeover;
 mod terminal;
+mod tree;
 mod turn;
 mod turn_end;
 mod turn_start;

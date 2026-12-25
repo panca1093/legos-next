@@ -13,10 +13,10 @@ const NO_READ_ONLY: (u16, &str, &str) = (
 const NO_PROGRAM: (u16, &str, &str) = (502, "engine_error", "Engine executable is missing");
 
 /// Takes the program of the test engines away until it is dropped.
-struct NoProgram(PathBuf, PathBuf);
+pub(super) struct NoProgram(PathBuf, PathBuf);
 
 impl NoProgram {
-    fn new(env: &Env) -> Self {
+    pub(super) fn new(env: &Env) -> Self {
         let program = env.data.join("fake-acp-wrap.py");
         let away = env.data.join("fake-acp-wrap.away");
         fs::rename(&program, &away).unwrap();

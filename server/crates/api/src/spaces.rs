@@ -209,7 +209,7 @@ async fn engine_agent<A: Json>(
     Ok(agent_answer(StatusCode::OK, shown))
 }
 
-fn space_view(shown: ShownSpace<Value>) -> Value {
+pub(crate) fn space_view(shown: ShownSpace<Value>) -> Value {
     let mut data = shown.record;
     data["spend"] = json!(shown.spend);
     data

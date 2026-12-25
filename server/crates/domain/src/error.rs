@@ -5,6 +5,8 @@ pub enum Kind {
     NotFound,
     InvalidTransition,
     Engine,
+    /// The engine wants someone to sign in first.
+    AuthRequired,
     Forbidden,
     PreconditionFailed,
     RateLimited,

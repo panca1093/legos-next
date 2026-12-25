@@ -576,7 +576,9 @@ async fn an_agent_says_hello_once() {
                 let (agent, _) = store::get(&mut db, "agent", &kai).await.unwrap();
                 let (space, _) = store::get(&mut db, "space", &space).await.unwrap();
                 drop(db);
-                crate::chat::welcome(&daemon, agent, Some(space))
+                let space = (store::field(&space, "id"), store::field(&space, "name"));
+                crate::chat_area::cases(Arc::from(daemon.clone()))
+                    .welcome(store::field(&agent, "id"), Some(space))
                     .await
                     .unwrap()
             })

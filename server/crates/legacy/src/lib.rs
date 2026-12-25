@@ -111,7 +111,6 @@ fn api(route: &mut Router) {
 fn private(route: &mut Router) {
     http::node::routes(route);
     security::routes(route);
-    http::workspace::routes(route);
     spaces::routes(route);
     agents::routes(route);
     goal::routes(route);

@@ -257,6 +257,18 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         tx: &mut Tx,
         chat: &Self::Chat,
     ) -> impl Future<Output = std::result::Result<Option<String>, Self::Error>> + Send;
+    /// Starts the engine once, stores what it offers and says so. With an agent, its skills too.
+    fn try_engine(
+        &self,
+        engine: &Self::Engine,
+        agent: Option<&str>,
+    ) -> impl Future<Output = std::result::Result<Value, Self::Error>> + Send;
+    /// Of a space, archived or not.
+    fn space_name(
+        &self,
+        tx: &mut Tx,
+        space: &str,
+    ) -> impl Future<Output = std::result::Result<String, Self::Error>> + Send;
     /// The names of what is attached to a space, archived or not.
     fn source_names(
         &self,
@@ -435,11 +447,12 @@ where
         }
         let place = match send::admit(&self.node, &mut tx, &chat, &found, &engine).await {
             Ok(place) => place,
-            Err(Refusal::Budget(card)) => {
+            // No money, no hello: the test of the engine still passed.
+            Err(Refusal::Budget(_)) => {
                 self.node.reconcile(&mut tx, &chat, agent).await?;
                 tx.commit().await?;
                 self.node.notify();
-                return Err(self.node.budget_error(&card));
+                return Ok(false);
             }
             Err(Refusal::Busy(error) | Refusal::Other(error)) => return Err(error),
         };

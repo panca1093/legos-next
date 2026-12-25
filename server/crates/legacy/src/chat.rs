@@ -1,15 +1,12 @@
-use std::sync::Arc;
-
 use application::chat::model::Choice;
 
 use laravel::db::sqlx::SqliteConnection;
 use serde_json::Value;
 
 use crate::http::Result;
-use laravel::prelude::Inject;
 
 use crate::{
-    Daemon, chat_area,
+    chat_area,
     hub::ActivityLog,
     store::{self, field},
 };
@@ -116,13 +113,4 @@ pub async fn pick_targets(
         agents.push(store::get(db, "agent", &agent.id).await?.0);
     }
     Ok(agents)
-}
-
-pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>) -> Result<bool> {
-    let space = space
-        .as_ref()
-        .map(|space| (field(space, "id"), field(space, "name")));
-    chat_area::cases(Arc::from(daemon.clone()))
-        .welcome(field(&agent, "id"), space)
-        .await
 }
