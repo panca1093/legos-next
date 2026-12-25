@@ -26,12 +26,14 @@ pub async fn folder(data: &Path, kind: ChatKind, chat: &Value, agent: &str) -> R
                 "The session worktree is unavailable",
             )
         };
-        // Taken only here: the other folders need no database.
-        let mut db = connection().await?;
-        let tree = match get(&mut db, "worktree", id).await {
-            Ok((tree, _)) => tree,
-            Err(error) if error.kind == Kind::NotFound => return Err(unavailable()),
-            Err(error) => return Err(error),
+        // Taken only here, and given back before git runs.
+        let tree = {
+            let mut db = connection().await?;
+            match get(&mut db, "worktree", id).await {
+                Ok((tree, _)) => tree,
+                Err(error) if error.kind == Kind::NotFound => return Err(unavailable()),
+                Err(error) => return Err(error),
+            }
         };
         let path = PathBuf::from(field(&tree, "path"));
         if tree["state"] != "active" || !path.is_dir() {

@@ -562,3 +562,23 @@ pub async fn list_dirs(query: Option<String>) -> Result<DirListing> {
         entries,
     })
 }
+
+/// The object and text of a file as committed on a branch, if it is there and not larger than `max`.
+pub async fn committed(
+    cwd: &Path,
+    branch: &str,
+    path: &str,
+    max: usize,
+) -> Option<(String, String)> {
+    let branch = format!("refs/heads/{branch}");
+    let revision = git_for(cwd, &["rev-parse", "--verify", &branch], 2)
+        .await
+        .ok()?;
+    let object = format!("{}:{path}", revision.trim());
+    let size = git_for(cwd, &["cat-file", "-s", &object], 2).await.ok()?;
+    if size.trim().parse::<usize>().ok()? > max {
+        return None;
+    }
+    let content = git_for(cwd, &["show", &object], 2).await.ok()?;
+    Some((object, content))
+}

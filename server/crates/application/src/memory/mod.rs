@@ -710,6 +710,16 @@ pub fn owners_text(message: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// An agent stored before the switch existed has its memory on.
+pub fn switched_on(agent: &serde_json::Value) -> bool {
+    agent["memory_on"] != false
+}
+
+/// Only a repository holds a committed file that can prove a memory.
+pub fn proving_source(source: &serde_json::Value, id: &str) -> bool {
+    source["id"] == id && source["kind"] == "repo"
+}
+
 #[cfg(test)]
 mod owner_text_tests {
     use super::*;

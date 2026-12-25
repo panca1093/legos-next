@@ -12,7 +12,7 @@ use domain::ops::Card;
 use infrastructure::chat as stored;
 use infrastructure::db::OwnSession;
 use laravel::db::sqlx::SqliteConnection;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     acp, attachments,
@@ -192,25 +192,8 @@ impl Desk<Tx> for Running {
     }
 
     async fn post(&self, tx: &mut Tx, chat: &Chat, post: Post<'_>) -> Result<(String, String)> {
-        let (author, parts, state) = match post {
-            Post::User {
-                device,
-                text,
-                files,
-                queued,
-            } => (
-                json!({"kind":"user","device_id":device}),
-                attachments::parts(text, files),
-                if queued { "queued" } else { "completed" },
-            ),
-            Post::System(text) => (
-                json!({"kind":"system"}),
-                json!([{"type":"text","text":text}]),
-                "completed",
-            ),
-        };
-        let message = chat::write_message(tx.conn(), chat, author, parts, state).await?;
-        Ok((field(&message, "id").into(), message.to_string()))
+        let info = chat_area::info(chat);
+        Ok(stored::post(tx.conn(), &ActivityLog, &info, post).await?)
     }
 
     async fn save_files(&self, tx: &mut Tx, message: &str, files: Vec<Attachment>) -> Result<()> {

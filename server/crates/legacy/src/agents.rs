@@ -11,15 +11,14 @@ use infrastructure::agents::{AgentFolders, Host, read};
 use infrastructure::db::{Session, SqliteDatabase};
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::prelude::Router;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     Daemon,
-    chat::{self, Chat, Kind},
+    chat::Chat,
     http, hub,
     hub::{ActivityLog, Stream},
     mcp, store,
-    store::field,
 };
 
 pub struct Legacy;
@@ -82,30 +81,8 @@ pub async fn announce(
     changed: &[&str],
     chat: Option<&Chat>,
 ) -> http::Result<()> {
-    let mut event = agent.clone();
-    if !changed.is_empty() {
-        event["changed_files"] = json!(changed);
-    }
-    hub::emit(db, "node", "agent.updated", &event).await?;
-    if let Some(text) = agents::applied(changed) {
-        let standing;
-        let chat = match chat {
-            Some(chat) => chat,
-            None => {
-                standing = chat::ensure(db, Kind::Agent, field(agent, "id")).await?;
-                &standing
-            }
-        };
-        chat::write_message(
-            db,
-            chat,
-            json!({"kind":"system"}),
-            json!([{"type":"text","text":text}]),
-            "completed",
-        )
-        .await?;
-    }
-    Ok(())
+    let info = chat.map(crate::chat_area::info);
+    Ok(infrastructure::chat::announce(db, &ActivityLog, agent, changed, info).await?)
 }
 
 /// Takes in changes on disk and returns the agent as it is after them.
@@ -144,6 +121,7 @@ pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, input: &Value) -> http
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 

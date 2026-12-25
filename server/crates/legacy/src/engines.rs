@@ -83,7 +83,7 @@ pub fn reveal(daemon: &Daemon, data: &mut Value) {
         return;
     };
     if let Some(active) = daemon.logins.active(id) {
-        data["url"] = json!(active.page.url);
-        data["code"] = json!(active.page.code);
+        let (url, code) = (json!(active.page.url), json!(active.page.code));
+        application::engines::show_page(data, url, code);
     }
 }

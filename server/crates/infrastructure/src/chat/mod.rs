@@ -17,13 +17,13 @@ pub use sqlite::{
     write_message,
 };
 
-use crate::db::{now, save};
+use crate::db::{connection, internal, now, save};
 use crate::events::{Activity, emit};
-use application::chat::send::AgentFacts;
+use application::chat::send::{AgentFacts, Post};
 use domain::chat::{ChatInfo, ChatKind, Repo};
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
-use laravel::db::sqlx::SqliteConnection;
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use serde_json::Value;
 use serde_json::json;
 
@@ -51,11 +51,7 @@ pub fn info(kind: ChatKind, data: &Value) -> ChatInfo {
         source_id: data["source_id"].as_str().map(Into::into),
         goal_id: field(data, "goal_id").into(),
         access: access(data),
-        read_only: match kind {
-            ChatKind::Issue => data["kind"] != "edit",
-            ChatKind::Agent => true,
-            ChatKind::Session => false,
-        },
+        read_only: domain::chat::read_only(kind, field(data, "kind")),
     }
 }
 
@@ -167,4 +163,79 @@ pub async fn end_queued(
             let _ = emit(db, activity, topic, "message.completed", &msg).await;
         }
     }
+}
+
+/// Says that an agent changed; when its files did, also in the chat, the agent chat if none is named.
+pub async fn announce(
+    db: &mut SqliteConnection,
+    activity: &impl sqlite::SpaceHosts,
+    agent: &Value,
+    changed: &[&str],
+    chat: Option<ChatInfo>,
+) -> Result<()> {
+    let mut event = agent.clone();
+    if !changed.is_empty() {
+        event["changed_files"] = json!(changed);
+    }
+    emit(db, activity, "node", "agent.updated", &event).await?;
+    if let Some(text) = application::agents::applied(changed) {
+        let chat = match chat {
+            Some(chat) => chat,
+            None => {
+                let kind = ChatKind::Agent;
+                let data = ensure(db, activity, kind, field(agent, "id")).await?;
+                info(kind, &data)
+            }
+        };
+        let parts = json!([{"type":"text","text":text}]);
+        let author = json!({"kind":"system"});
+        write_message(db, activity, &chat, author, parts, "completed").await?;
+    }
+    Ok(())
+}
+
+/// Writes what was sent to a chat; the answer is the message's id and the message.
+pub async fn post(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    chat: &ChatInfo,
+    post: Post<'_>,
+) -> Result<(String, String)> {
+    let (author, parts, state) = match post {
+        Post::User {
+            device,
+            text,
+            files,
+            queued,
+        } => (
+            json!({"kind":"user","device_id":device}),
+            attachments::parts(text, files),
+            if queued { "queued" } else { "completed" },
+        ),
+        Post::System(text) => (
+            json!({"kind":"system"}),
+            json!([{"type":"text","text":text}]),
+            "completed",
+        ),
+    };
+    let message = write_message(db, activity, chat, author, parts, state).await?;
+    Ok((field(&message, "id").into(), message.to_string()))
+}
+
+/// Keeps a piece of an answer as it grows and tells it, in one transaction.
+pub async fn delta(
+    activity: &impl Activity,
+    topic: &str,
+    msg: &Value,
+    delta: &Value,
+) -> Result<()> {
+    let mut db = connection().await?;
+    let mut tx = (*db)
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(internal)?;
+    save_message(&mut tx, msg).await?;
+    emit(&mut tx, activity, topic, "message.delta", delta).await?;
+    tx.commit().await.map_err(internal)?;
+    Ok(())
 }

@@ -335,16 +335,12 @@ pub(crate) struct Selection {
 /// Studio's own tools, by name, as a chat of this kind has them.
 impl Tools for ActivityLog {
     async fn names(&self, db: &mut SqliteConnection, chat_kind: &str, agent: &str) -> Vec<String> {
-        let mut own = if chat_kind == "home" {
-            api::work::tools::draft_tools()
-        } else {
-            api::work::tools::tools(match chat_kind {
-                "session" => ChatKind::Session,
-                "issue" => ChatKind::Issue,
-                _ => ChatKind::Agent,
-            })
+        let kind = match chat_kind {
+            "session" => ChatKind::Session,
+            "issue" => ChatKind::Issue,
+            _ => ChatKind::Agent,
         };
-        own.push(api::agents::tool());
+        let mut own = api::work::tools::session_tools(kind, chat_kind == "home", false);
         if crate::memory::memory_on(db, agent).await {
             own.extend(api::memory::tools());
         }

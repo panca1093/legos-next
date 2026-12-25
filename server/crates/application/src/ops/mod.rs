@@ -463,6 +463,9 @@ pub fn capped(owner: &serde_json::Value) -> bool {
     owner["archived"] != true
 }
 
+/// A waiting turn still starts only while its goal runs and its issue is yet to be done.
+pub const STARTS_WHILE: [&str; 2] = ["running", "todo"];
+
 #[cfg(test)]
 mod capped_tests {
     use super::*;

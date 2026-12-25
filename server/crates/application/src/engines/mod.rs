@@ -18,6 +18,12 @@ pub fn waiting_engine(event: &serde_json::Value) -> Option<&str> {
         .filter(|_| event["state"] == "waiting")
 }
 
+/// Adds the page and code of a running sign-in to the event.
+pub fn show_page(event: &mut serde_json::Value, url: serde_json::Value, code: serde_json::Value) {
+    event["url"] = url;
+    event["code"] = code;
+}
+
 #[cfg(test)]
 mod tests;
 mod usage;

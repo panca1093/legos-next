@@ -139,9 +139,10 @@ impl Host for ActivityLog {
     }
 
     async fn can_start(&self, db: &mut SqliteConnection, waiting: &Waiting) -> Result<bool> {
+        let [goal, issue] = application::ops::STARTS_WHILE;
         for (kind, id, status) in [
-            ("goal", &waiting.goal_id, "running"),
-            ("issue", &waiting.issue_id, "todo"),
+            ("goal", &waiting.goal_id, goal),
+            ("issue", &waiting.issue_id, issue),
         ] {
             match store::get(db, kind, id).await {
                 Ok((found, _)) if found["status"] == status => {}

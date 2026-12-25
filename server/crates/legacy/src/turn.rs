@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{Connection, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
 use application::chat::run::{
@@ -23,7 +23,7 @@ pub(crate) use infrastructure::chat::files::file_request;
 
 use crate::{
     Daemon, acp,
-    chat::{self, Chat, Kind},
+    chat::{Chat, Kind},
     chat_area,
     http::{Error, Result, workspace},
     hub::{self, ActivityLog, Running},
@@ -743,16 +743,9 @@ struct Telling<'a> {
 
 impl Listener for Telling<'_> {
     async fn delta(&self, msg: &Value, delta: &Value) -> domain::Result<()> {
-        let told = async {
-            let mut db = store::connection().await?;
-            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-            chat::save_message(&mut tx, msg).await?;
-            hub::emit(&mut tx, &self.chat.topic(), "message.delta", delta).await?;
-            tx.commit().await?;
-            hub::notify(self.daemon);
-            Ok::<_, Error>(())
-        };
-        told.await.map_err(chat_area::failed)
+        infrastructure::chat::delta(&ActivityLog, &self.chat.topic(), msg, delta).await?;
+        hub::notify(self.daemon);
+        Ok(())
     }
 
     async fn permission(&self, params: &Value) -> anyhow::Result<Value> {
