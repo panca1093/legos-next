@@ -932,8 +932,7 @@ async fn a_failed_delivery_is_tried_again_and_opens_one_pull_request() {
         json!({"state":"pr_open","branch":branch,"candidate_sha":sha,"remote_url":remote,"pr_number":42,
             "pr_url":"https://github.com/acme/shop/pull/42"})
     );
-    // The checks are missing: a known fault, in the backlog.
-    let body = format!("Ship it: now!\n\nChecks at {sha}:\n");
+    let body = format!("Ship it: now!\n\nChecks at {sha}:\n- command true: passed");
     let view = format!("pr\nview\n{branch}\n-R\n{remote}\n--json\nnumber,url\n");
     let create = format!(
         "pr\ncreate\n-R\n{remote}\n--head\n{branch}\n--base\nmain\n--title\nShip it: now!\n--body\n{body}\n"
