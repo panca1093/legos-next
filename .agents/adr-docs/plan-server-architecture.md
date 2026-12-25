@@ -19,7 +19,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 - [ ] Phase 4, area 7: `chat`
-- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
+- [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Part of PR 2, [PR 98](https://github.com/panca1093/legos-next/pull/98), moves git, `gh` and the routine clock; see [results](#phase-4-work-git-gh-and-the-clock). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
 
