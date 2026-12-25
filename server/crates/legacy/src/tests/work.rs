@@ -1,6 +1,8 @@
 //! Locks the packets between agents, drafts, routines and the events of a handoff.
 
-use super::goals::{Team, at_rest, attach, lay, repo, report, seeded, team, told, tool};
+use super::goals::{
+    Team, at_rest, attach, lay, read_issue, repo, report, seeded, team, told, tool,
+};
 use super::home::scope_for;
 use super::spaces::{agent, get, post, refused, send, sql, stored};
 use super::*;
@@ -1250,4 +1252,45 @@ async fn a_handoff_is_told_to_its_chat_to_who_must_decide_and_to_its_space() {
             "{kind}"
         );
     }
+}
+
+#[tokio::test]
+async fn new_work_is_stored_with_every_field() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = json!({"title":"Docs","type":"doc","issues":[read_issue("a", "Kai", json!([]))],
+        "checks":[{"kind":"review","title":"Tests","spec":{"agent":"Rhea"}}]});
+    let made = tool(
+        &env,
+        scope_for(&env, Kind::Session, &team.session, &team.rhea).await,
+        "goal_propose",
+        plan,
+    )
+    .await
+    .unwrap();
+    let id = store::field(&made, "goal_id").to_owned();
+    let goal = stored(&env, "goal", &id).await;
+    assert_eq!(
+        goal,
+        json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Docs","type":"doc",
+            "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
+            "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,
+            "candidate":null,"delivery":null,"fix_rounds":0,"reason":null,"started_at":null,
+            "closed_at":null,"created_at":goal["created_at"]})
+    );
+    let view = get(&env, &format!("/goals/{id}")).await;
+    let issue = store::field(&view["issues"][0], "id").to_owned();
+    assert_eq!(
+        stored(&env, "issue", &issue).await,
+        json!({"id":issue,"goal_id":id,"space_id":team.space,"n":0,"key":"a","agent_id":team.kai,
+            "kind":"read","source_id":null,"title":"a","brief":"Read a","blocked_by":[],"parent_id":null,
+            "escalates":null,"worktree_id":null,"status":"todo","run_id":null,"reason":null,
+            "attempt":0,"report":null,"review_notes":[]})
+    );
+    let check = store::field(&view["checks"][0], "id").to_owned();
+    assert_eq!(
+        stored(&env, "check", &check).await,
+        json!({"id":check,"goal_id":id,"n":0,"kind":"review","title":"Tests","spec":{"agent":"Rhea"},
+            "state":"pending","candidate_sha":null,"evidence":""})
+    );
 }

@@ -810,7 +810,7 @@ The part of PR 2 that does not wait for the owner's answer on stored records. Bu
 - **Still in `legacy`:** the text of a pull request, the name of a goal's branch, and what is stored after each step.
 - **Still to do of PR 2:** the stores, the reading routes, comments, routines and `create.rs`.
 
-**Checks.** `scripts/check.sh` pass (419 tests in `legacy`, 5 new in `infrastructure`). Browser journeys, one at a time: 34 of 34. `verify-legos` launch, doctor and cleanup pass. The app was not built.
+**Checks.** `scripts/check.sh` pass (419 tests in `legacy`, 4 new and 1 moved from `legacy` in `infrastructure`). Browser journeys, one at a time: 34 of 34. `verify-legos` launch, doctor and cleanup pass. The app was not built.
 
 **Not proven.** `gh` has no test of its own; the delivery tests in `legacy` reach it with a fake `gh`. No real engine or forge.
 
