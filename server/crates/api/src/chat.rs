@@ -381,8 +381,16 @@ pub fn decode_attachments(input: &Value, allow: bool) -> domain::Result<Vec<Atta
             {
                 return Err(invalid("Attachment paths must be unique relative paths"));
             }
-            let data = file["data"]
-                .as_str()
+            // The framework turns "" into null: a file without content arrives so.
+            let data = file
+                .get("data")
+                .and_then(|data| {
+                    if data.is_null() {
+                        Some("")
+                    } else {
+                        data.as_str()
+                    }
+                })
                 .ok_or_else(|| invalid("Attachment is missing base64 data"))?;
             let data = STANDARD
                 .decode(data)

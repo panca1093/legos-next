@@ -168,10 +168,6 @@ async fn a_refused_message_says_why_and_leaves_nothing_behind() {
             "Attachment is missing base64 data",
         ),
         (
-            attach("file", vec![file("empty.txt", "")]),
-            "Attachment is missing base64 data",
-        ),
-        (
             attach("file", vec![file("a", "%")]),
             "Attachment contains invalid base64",
         ),
@@ -969,4 +965,13 @@ async fn a_refused_side_question_says_why() {
             .await;
         assert_eq!(answer["detail"], detail);
     }
+}
+
+#[tokio::test]
+async fn a_file_without_content_is_attached() {
+    let env = server().await;
+    let (_, _, _, id) = setup_proposal_session(&env).await;
+    let path = format!("/sessions/{id}/messages");
+    let (status, answer) = send(&env, &path, attach("file", vec![file("a", "")])).await;
+    assert_eq!(status, 202, "{answer}");
 }
