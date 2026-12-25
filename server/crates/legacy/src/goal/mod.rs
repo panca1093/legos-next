@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +23,6 @@ use crate::{
 use application::work::{self, state};
 
 mod api;
-mod deliver;
 mod drive;
 pub mod handoff;
 mod plan;
@@ -35,8 +34,6 @@ use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.patch("/goals/{id}", api::edit_goal);
-    route.post("/goals/{id}/accept", deliver::accept);
-    route.post("/goals/{id}/publish", deliver::publish);
     route.get("/issues/{id}/runs", api::runs);
     route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);

@@ -1,6 +1,8 @@
 //! What work needs from the outside.
 
 use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
 
 use domain::Result;
 use serde_json::Value;
@@ -19,6 +21,8 @@ pub enum Table {
     Space,
     Agent,
     Session,
+    Source,
+    Worktree,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -61,6 +65,19 @@ pub trait Records: Send {
     /// Whether there was one.
     fn remove(&mut self, table: Table, id: &str) -> impl Future<Output = Result<bool>> + Send;
     fn new_id(&self, prefix: &str) -> String;
+    /// The request and answer that this key of a device was used for, if it still counts.
+    fn replay(
+        &mut self,
+        device: &str,
+        key: &str,
+    ) -> impl Future<Output = Result<Option<(String, String)>>> + Send;
+    fn remember(
+        &mut self,
+        device: &str,
+        key: &str,
+        path: &str,
+        answer: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
     fn cancel_checks(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
 
@@ -105,6 +122,29 @@ pub trait Node: Changes {
     fn stop_turn(&self, issue: &str);
     /// Keeps or drops what was learned for a goal that ended.
     fn settle(&self, goal: &str, done: bool) -> impl Future<Output = ()> + Send;
+    fn pause(&self, time: Duration) -> impl Future<Output = ()> + Send;
+    /// Removes the worktree of a delivered goal, when the settings say so.
+    fn clean_up(&self, worktree: &str) -> impl Future<Output = ()> + Send;
+
+    /// Whether the repository still pushes where the source was attached to.
+    fn origin_is(&self, repo: &Path, remote: &str) -> impl Future<Output = bool> + Send;
+    fn push(
+        &self,
+        repo: &Path,
+        remote: &str,
+        sha: &str,
+        branch: &str,
+    ) -> impl Future<Output = std::result::Result<(), String>> + Send;
+    /// The pull request of a branch, the open one or a new one: its number and address.
+    fn pull_request(
+        &self,
+        repo: &Path,
+        remote: &str,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
 }
 
 pub trait Store: Records + ChatStore + Events<Event> + Moment + Transaction {}

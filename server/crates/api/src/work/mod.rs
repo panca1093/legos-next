@@ -1,8 +1,10 @@
 //! Routes of goals, issues, comments, packets and routines.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use application::work::Work;
+use application::work::deliver::Once;
 use application::work::ports::{Adapters, PacketFilter};
 use axum::extract::Path as Params;
 use axum::http::StatusCode;
@@ -14,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::http::{body, etag, if_match, json_response, put_header, query, required, snapshot};
+use crate::security;
 
 type Answer = std::result::Result<Response, ApiError>;
 
@@ -274,7 +277,68 @@ async fn cancel_issue<A: Adapters>(
     ))
 }
 
+/// Accepts or publishes a goal. A request with the key of an earlier one gets its answer.
+async fn finish<A: Adapters>(
+    work: Inject<Work<A>>,
+    id: String,
+    publishing: bool,
+    req: Request,
+) -> Answer {
+    let device = security::device(&req)?.id;
+    let key = req
+        .headers()
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|key| !key.trim().is_empty() && key.len() <= 128)
+        .map(str::to_owned);
+    let action = if publishing { "publish" } else { "accept" };
+    let path = format!("goal-{action}:{id}");
+    let once = key.as_deref().map(|key| Once {
+        device: &device,
+        key,
+    });
+    if let Some(once) = &once
+        && let Some(answer) = work.replay(once, &path).await?
+    {
+        let answer = serde_json::from_str(&answer).map_err(|_| Error::internal())?;
+        return Ok(json_response(StatusCode::OK, answer));
+    }
+    if let Some(goal) = work.claim(&id, publishing).await? {
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let worker = Arc::from(work.clone());
+        // Runs detached so a client that hangs up cannot leave the goal pending.
+        laravel::task::spawn(async move {
+            Work::deliver(&worker, &goal).await;
+            let _ = done.send(());
+        });
+        let _ = finished.await;
+    }
+    let (goal, _, _) = work.goal(&id).await?;
+    if let Some(once) = &once {
+        work.remember(once, &path, &goal).await?;
+    }
+    Ok(json_response(StatusCode::OK, goal))
+}
+
+async fn accept<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    finish(work, id, false, req).await
+}
+
+async fn publish<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    finish(work, id, true, req).await
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.post("/goals/{id}/accept", accept::<A>);
+    route.post("/goals/{id}/publish", publish::<A>);
     route.post("/goals/{id}/start", start::<A>);
     route.post("/goals/{id}/decline", decline::<A>);
     route.post("/goals/{id}/cancel", cancel::<A>);

@@ -1,10 +1,13 @@
 //! The work use cases live in the new crates; this wires them to old code.
 
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use application::work::Work;
 use application::work::ports::{Adapters, Node};
 use infrastructure::db::{Session, SqliteDatabase};
+use infrastructure::work::git;
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 
@@ -47,5 +50,28 @@ impl Node for Running {
     }
     async fn settle(&self, goal: &str, done: bool) {
         crate::memory::of(&self.0).settle(goal, done).await;
+    }
+    async fn pause(&self, time: Duration) {
+        tokio::time::sleep(time).await;
+    }
+    async fn clean_up(&self, worktree: &str) {
+        let _ = crate::http::worktree::cleanup_delivered(&self.0, worktree, true).await;
+    }
+    async fn origin_is(&self, repo: &Path, remote: &str) -> bool {
+        git::origin_is(repo, remote).await
+    }
+    async fn push(&self, repo: &Path, remote: &str, sha: &str, branch: &str) -> Result<(), String> {
+        git::push(repo, remote, sha, branch).await
+    }
+    async fn pull_request(
+        &self,
+        repo: &Path,
+        remote: &str,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(i64, String), String> {
+        git::pull_request(repo, remote, branch, base, title, body).await
     }
 }
