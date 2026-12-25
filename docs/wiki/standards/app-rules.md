@@ -24,6 +24,7 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 
 - **Tokens and tickets are stored as hashes and never logged.** Access logs leave out the query of stream addresses. No token in an address.
 - **Every route asks for a login,** except the few that a new device needs. One check does it, on the group of private routes in `server/crates/studio/src/lib.rs`, so a new route put there is closed.
+- **The rules know no database:** `domain` and `application` depend only on a short list, which `scripts/check-layers.mjs` holds.
 - **One place starts programs,** `server/crates/infrastructure/src/process.rs`. It removes forge tokens unless the call asks to keep them.
 - **Without a login the server shows only its web client.** The framework gets Studio's data folder as its own, never the folder in which the program was started. It reads no `.env` file, and Studio takes a web client only from `--web`, `STUDIO_WEB` or next to the program. `server/crates/studio/tests/start_folder.rs` checks this with the real program.
 - **Push goes only to the address stored when the repo was attached.** If git says something else, delivery stops with `remote_changed`.

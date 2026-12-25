@@ -17,7 +17,7 @@ docs/                about the product; docs/wiki/ is the knowledge base
 
 ## Server: `server/`
 
-A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architecture.md) one area at a time.
+A Cargo workspace, of [layered crates](../adr-docs/spec-server-architecture.md).
 
 | Folder | Holds |
 |---|---|
