@@ -61,3 +61,26 @@ where
         Ok(())
     }
 }
+
+/// The newest event and the oldest one still kept, which is a week.
+pub async fn bounds(db: &mut SqliteConnection) -> Result<(i64, i64)> {
+    let head = crate::db::head(db).await?;
+    let oldest: Option<i64> =
+        sqlx::query_scalar("SELECT min(seq) FROM events WHERE at >= unixepoch()-604800")
+            .fetch_one(db)
+            .await
+            .map_err(internal)?;
+    Ok((head, oldest.unwrap_or(head + 1)))
+}
+
+/// Number, topic, type and data of the kept events after `after`, one page and one more.
+pub async fn after(
+    db: &mut SqliteConnection,
+    after: i64,
+) -> Result<Vec<(i64, String, String, String)>> {
+    sqlx::query_as("SELECT seq,topic,type,data FROM events WHERE seq > ? AND at >= unixepoch()-604800 ORDER BY seq LIMIT 1025")
+        .bind(after)
+        .fetch_all(db)
+        .await
+        .map_err(internal)
+}

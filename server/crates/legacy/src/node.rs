@@ -1,3 +1,4 @@
+use infrastructure::across;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -668,7 +669,6 @@ pub async fn diagnose(
     check_port: bool,
     extra_repo: Option<&Path>,
 ) -> Result<DoctorReport> {
-    use laravel::db::sqlx;
     let mut checks = Vec::new();
     match health_dir(config) {
         Ok(()) => checks.push(DoctorCheck {
@@ -683,10 +683,7 @@ pub async fn diagnose(
         }),
     }
     let mut db = store::connection().await.context("migrations")?;
-    match sqlx::query_scalar::<_, String>("SELECT vec_version()")
-        .fetch_one(&mut *db)
-        .await
-    {
+    match across::vec_version(&mut db).await {
         Ok(version) => checks.push(DoctorCheck {
             id: "database".into(),
             status: "ok",
@@ -695,7 +692,7 @@ pub async fn diagnose(
         Err(err) => checks.push(DoctorCheck {
             id: "database".into(),
             status: "fail",
-            message: format!("sqlite-vec: {}", one_line(&err.to_string())),
+            message: format!("sqlite-vec: {}", one_line(&err)),
         }),
     }
     if crate::embed::Embedder::new(config.data.join("models/multilingual-e5-small")).installed() {
@@ -764,11 +761,7 @@ pub async fn diagnose(
                 }),
             }
         } else {
-            let probe: Option<String> =
-                sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
-                    .bind(acp::probe_key(engine))
-                    .fetch_optional(&mut *db)
-                    .await?;
+            let probe = across::engine_probe(&mut db, &acp::probe_key(engine)).await?;
             let parsed = probe
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
@@ -845,13 +838,7 @@ pub async fn diagnose(
             }
         }
     } else {
-        let repo_rows: Vec<String> = sqlx::query_scalar(
-            "SELECT s.data FROM entities s JOIN entities p ON s.parent = p.id \
-             WHERE s.kind = 'source' AND json_extract(s.data, '$.kind') = 'repo' \
-             AND json_extract(p.data, '$.archived') IS NOT 1",
-        )
-        .fetch_all(&mut *db)
-        .await?;
+        let repo_rows = across::repositories(&mut db).await?;
         for raw in repo_rows {
             let Ok(source) = serde_json::from_str::<serde_json::Value>(&raw) else {
                 continue;

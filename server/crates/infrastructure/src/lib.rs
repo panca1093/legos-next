@@ -1,5 +1,6 @@
 //! SQLite and everything else outside the program.
 
+pub mod across;
 pub mod agents;
 pub mod chat;
 pub mod connections;

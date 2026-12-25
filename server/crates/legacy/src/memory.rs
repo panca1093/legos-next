@@ -8,7 +8,7 @@ use application::memory::{Caller, Memory, Turn};
 use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::memory::{Host, Model};
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -86,17 +86,10 @@ pub struct Repository;
 impl Proof for Repository {
     async fn owner_message(&self, chat: &str, message: &str) -> Result<Vec<String>> {
         let mut db = store::connection().await.map_err(failed)?;
-        let found: Option<String> =
-            sqlx::query_scalar("SELECT data FROM messages WHERE chat_id=? AND id=?")
-                .bind(chat)
-                .bind(message)
-                .fetch_optional(&mut *db)
-                .await
-                .map_err(|_| Error::internal())?;
-        let Some(found) = found else {
+        let found = infrastructure::chat::message(&mut db, message, Some(chat)).await?;
+        let Some(message) = found else {
             return Ok(vec![]);
         };
-        let message = store::parse(&found).map_err(failed)?;
         if message["author"]["kind"] != "user" {
             return Ok(vec![]);
         }
@@ -210,6 +203,7 @@ mod tests {
     use application::memory::{TOP_K, settle_in};
     use domain::memory::Goal;
     use domain::memory::{Draft, Note};
+    use laravel::db::sqlx;
 
     fn unit(axis: usize) -> Vec<f32> {
         let mut v = vec![0.0; embed::DIMS];
