@@ -466,6 +466,16 @@ where
             .ok_or_else(Error::not_found)
     }
 
+    async fn save_chat(&mut self, record: &Value) -> Result<()> {
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(record.to_string())
+            .bind(record["id"].as_str())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn post(
         &mut self,
         chat: &ChatInfo,

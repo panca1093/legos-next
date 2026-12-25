@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use domain::Result;
+use domain::chat::prompt::welcome;
 use domain::chat::turn::{Ended, EngineUsage, TurnState};
 use domain::chat::{ChatInfo, ChatKind, Event, Usage};
 use domain::ops::{Whose, dollars};
@@ -13,9 +14,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::Chats;
-use super::ports::{Adapters, ChatStore, Records};
+use super::ports::{Adapters, ChatStore, Node, Records};
 use super::prompt::Composed;
-use super::send::{self, Desk, Gate};
+use super::send::{self, Desk, Gate, Refusal};
 use crate::memory;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
@@ -201,6 +202,28 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         writing: Writing<'_>,
     ) -> impl Future<Output = std::result::Result<Reply, Self::Error>> + Send;
 
+    /// What the engine offers in this chat, after picking a model or an effort if one is named.
+    fn offer(
+        &self,
+        chat: &Self::Chat,
+        slot: &mut Self::Slot,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> impl Future<Output = std::result::Result<Value, Self::Error>> + Send;
+    /// Who an agent is, for a question outside every chat.
+    fn identity_apart(
+        &self,
+        agent: &Self::Agent,
+    ) -> impl Future<Output = std::result::Result<Identity, Self::Error>> + Send;
+    /// Asks an engine one thing, apart from every chat.
+    fn ask_apart(
+        &self,
+        engine: &Self::Engine,
+        prompt: String,
+    ) -> impl Future<Output = std::result::Result<String, Self::Error>> + Send;
+    /// The chat with its space set to this one, for the turn about to start.
+    fn in_space(&self, chat: &mut Self::Chat, space: &str);
+
     /// The memory of the running turn, which from now on is closed.
     fn close_memory(&self, chat: &str, agent: &str) -> Option<Arc<memory::Turn>>;
     fn receipt(
@@ -385,6 +408,52 @@ where
             self.node.launch(&chat, place, text, trigger);
         }
         ended
+    }
+
+    /// The first hello of an agent, in its own chat. `false`: they have spoken before.
+    pub async fn welcome(
+        &self,
+        agent: &str,
+        space: Option<&str>,
+    ) -> std::result::Result<bool, Failed<A>> {
+        let mut tx = self.db.begin().await?;
+        let found = self.node.find_agent(&mut tx, agent).await?;
+        let engine = self.node.engine(&self.node.agent(&found).engine_id)?;
+        let mut chat = self.node.open(&mut tx, ChatKind::Agent, agent).await?;
+        if let Some(space) = space {
+            self.node.in_space(&mut chat, space);
+        }
+        let id = self.node.turn_chat(&chat).info().id;
+        if !tx.messages(&id, 0, 1, false).await?.is_empty() || self.node.turn_busy(&id) {
+            return Ok(false);
+        }
+        let place = match send::admit(&self.node, &mut tx, &chat, &found, &engine).await {
+            Ok(place) => place,
+            Err(Refusal::Budget(card)) => {
+                self.node.reconcile(&mut tx, &chat, agent).await?;
+                tx.commit().await?;
+                self.node.notify();
+                return Err(self.node.budget_error(&card));
+            }
+            Err(Refusal::Busy(error) | Refusal::Other(error)) => return Err(error),
+        };
+        let space = match space {
+            Some(space) => Some(self.node.space(&mut tx, space).await?),
+            None => None,
+        };
+        let sources: Vec<String> = space
+            .iter()
+            .flat_map(|space| &space.sources)
+            .map(|source| source.name.clone())
+            .collect();
+        let task = welcome(
+            space
+                .as_ref()
+                .map(|space| (space.name.as_str(), sources.as_slice())),
+        );
+        tx.commit().await?;
+        self.node.launch(&chat, place, task, String::new());
+        Ok(true)
     }
 
     async fn typing(&self, chat: &ChatOf<A>, agent: &str, on: bool) -> Result<()> {

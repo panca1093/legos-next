@@ -102,24 +102,6 @@ impl Turns {
     }
 }
 
-/// The chat's own choice (a handoff sets one), else the model in the agent's settings.
-async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
-    let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
-    let mut model = if fits(&chat.data["model"]) {
-        chat.data["model"].clone()
-    } else {
-        let mut db = store::connection().await?;
-        let home = crate::chat::lookup(&mut db, crate::chat::Kind::Agent, agent).await?;
-        home.map(|data| data["model"].clone())
-            .filter(fits)
-            .unwrap_or(Value::Null)
-    };
-    if fits(&chat.data["effort"]) {
-        model["effort_id"] = chat.data["effort"]["id"].clone();
-    }
-    Ok(model)
-}
-
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
     let info = chat_area::info(chat);
     domain::chat::strict_read_only(info.kind, info.read_only, engine.read_only(), plan)
@@ -137,6 +119,7 @@ pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bo
     Ok(strict_read_only(chat, engine, plan))
 }
 
+#[cfg(test)]
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
     let installed = crate::exec::executable(Path::new(&engine.command)).is_some();
     Ok(domain::chat::turn::can_start(
@@ -236,55 +219,6 @@ pub(crate) async fn next_queued(
 ) -> Option<(Reservation, String, String)> {
     let chats = chat_area::cases(daemon.clone());
     application::chat::send::next(&chats.db, &chats.node, chat, agent_id).await
-}
-
-pub async fn side_question(
-    daemon: &Daemon,
-    agent: &Value,
-    engine: &acp::Engine,
-    question: &str,
-    quote: Option<&str>,
-    history: &[(String, String)],
-) -> Result<String> {
-    // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
-    can_start(engine, true)?;
-    let identity = crate::agents::sync(daemon, field(agent, "id"), None).await?;
-    let cwd = daemon.config.data.join("scratch").join("side-question");
-    let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
-        Error::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "keychain_unavailable",
-            err.to_string(),
-        )
-    })?;
-
-    let mut prompt = format!(
-        "Agent: {} ({})\n{}",
-        field(agent, "name"),
-        field(agent, "role"),
-        crate::agents::prompt(&identity)
-    );
-    prompt.push_str(
-        "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
-    );
-    if let Some(quote) = quote.filter(|q| !q.is_empty()) {
-        prompt.push_str("Quoted excerpt:\n");
-        for line in quote.lines() {
-            prompt.push_str("> ");
-            prompt.push_str(line);
-            prompt.push('\n');
-        }
-        prompt.push('\n');
-    }
-    if !history.is_empty() {
-        prompt.push_str("Side-question history:\n");
-        for (role, text) in history {
-            prompt.push_str(&format!("{role}: {text}\n"));
-        }
-        prompt.push('\n');
-    }
-    prompt.push_str(&format!("Question:\n{question}"));
-    Ok(peers::ask_apart(engine, &cwd, engine_auth, prompt).await?)
 }
 
 async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
@@ -411,7 +345,17 @@ async fn acquire(
             chat.kind.name()
         }
     };
-    let mut model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
+    let mut model = {
+        let mut db = store::connection().await?;
+        application::chat::model::wanted(
+            &mut chat_area::within(&mut db),
+            &chat.data["model"],
+            &chat.data["effort"],
+            &reservation.agent,
+            &engine.id(),
+        )
+        .await?
+    };
     // The model picker must still open when a required model is missing, or no other can be picked.
     if !strict && model.is_object() {
         model["required"] = json!(false);
@@ -435,29 +379,6 @@ async fn acquire(
         model,
     };
     daemon.peers.acquire(seat, &around, stderr).await
-}
-
-pub async fn configure_model(
-    daemon: &Inject<Daemon>,
-    chat: &Chat,
-    reservation: &Reservation,
-    wanted: Option<&str>,
-    effort: Option<&str>,
-) -> Result<Value> {
-    let daemon = Arc::from(daemon.clone());
-    let cwd = cwd(&daemon, chat, &reservation.agent).await?;
-    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, &mut None, false)
-        .await
-        .map_err(|error| Error::engine(error.to_string()))?;
-    if let Some(wanted) = wanted {
-        infrastructure::engines::models::select(&mut live.peer, wanted).await?;
-    }
-    if let Some(effort) = effort {
-        infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
-    }
-    let models = live.peer.models.response();
-    daemon.peers.keep(reservation.slot.key(), live);
-    Ok(models)
 }
 
 fn turn_chat(chat: &Chat) -> TurnChat {
@@ -642,6 +563,51 @@ impl Stage<Tx> for Running {
             }
         };
         Ok(reply)
+    }
+
+    async fn offer(
+        &self,
+        chat: &Chat,
+        reservation: &mut Reservation,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<Value> {
+        let folder = cwd(&self.0, chat, &reservation.agent).await?;
+        let (mut live, _) = acquire(&self.0, chat, reservation, &folder, &mut None, false)
+            .await
+            .map_err(|error| Error::engine(error.to_string()))?;
+        if let Some(model) = model {
+            infrastructure::engines::models::select(&mut live.peer, model).await?;
+        }
+        if let Some(effort) = effort {
+            infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
+        }
+        let offered = live.peer.models.response();
+        self.0.peers.keep(reservation.slot.key(), live);
+        Ok(offered)
+    }
+
+    async fn identity_apart(&self, agent: &Value) -> Result<Identity> {
+        let identity = crate::agents::sync(&self.0, field(agent, "id"), None).await?;
+        let mut said = who(agent);
+        said.text = crate::agents::prompt(&identity);
+        Ok(said)
+    }
+
+    async fn ask_apart(&self, engine: &acp::Engine, prompt: String) -> Result<String> {
+        let cwd = self.0.config.data.join("scratch").join("side-question");
+        let auth = self.0.apikeys.engine_auth(&engine.key).map_err(|error| {
+            Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "keychain_unavailable",
+                error.to_string(),
+            )
+        })?;
+        Ok(peers::ask_apart(engine, &cwd, auth, prompt).await?)
+    }
+
+    fn in_space(&self, chat: &mut Chat, space: &str) {
+        chat.data["space_id"] = json!(space);
     }
 
     fn close_memory(&self, chat: &str, agent: &str) -> Option<Arc<application::memory::Turn>> {

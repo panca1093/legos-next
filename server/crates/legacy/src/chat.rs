@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use axum::http::StatusCode;
-use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -7,10 +9,8 @@ use serde_json::{Value, json};
 use crate::http::{Error, Result, body, json_response};
 use crate::{
     Daemon, chat_area,
-    hub::{self, ActivityLog},
-    ops,
+    hub::ActivityLog,
     store::{self, field},
-    turn,
 };
 use infrastructure::chat as stored;
 
@@ -68,14 +68,6 @@ impl Chat {
             self.kind.read_only()
         }
     }
-}
-
-pub(crate) async fn lookup(
-    db: &mut SqliteConnection,
-    kind: Kind,
-    external: &str,
-) -> Result<Option<Value>> {
-    Ok(stored::lookup(db, chat_area::kind(kind), external).await?)
 }
 
 pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Result<Chat> {
@@ -182,41 +174,15 @@ async fn ask_side_question(
         }
     }
 
-    let (agent, engine) = {
-        let mut db = store::connection().await?;
-        let (space_id, agent) = match kind {
-            Kind::Session => {
-                let (session, _) = store::get(&mut db, "session", external).await?;
-                let space_id = field(&session, "space_id").to_owned();
-                let lead_id = field(&session, "lead_agent_id").to_owned();
-                if lead_id.is_empty() {
-                    return Err(Error::conflict("Add a lead agent to this space"));
-                }
-                let (agent, _) = store::get(&mut db, "agent", &lead_id).await?;
-                (space_id, agent)
-            }
-            Kind::Agent => {
-                let (agent, _) = store::get(&mut db, "agent", external).await?;
-                (String::new(), agent)
-            }
-            _ => return Err(Error::not_found()),
-        };
-        let engine = daemon.engine(field(&agent, "engine_id"))?.clone();
-        if let Some(card) =
-            ops::blocked(&mut db, &space_id, field(&agent, "id"), &engine.id()).await?
-        {
-            return Err(Error::budget(&card));
-        }
-        (agent, engine)
-    };
-
-    let answer = turn::side_question(&daemon, &agent, &engine, question, quote, &history).await?;
+    let aside = chat_area::cases(Arc::from(daemon.clone()))
+        .side_question(chat_area::kind(kind), external, question, quote, &history)
+        .await?;
     Ok(json_response(
         StatusCode::OK,
         json!({
-            "answer": answer,
-            "agent_id": field(&agent, "id"),
-            "engine_id": engine.id(),
+            "answer": aside.answer,
+            "agent_id": aside.agent_id,
+            "engine_id": aside.engine_id,
         }),
     ))
 }
@@ -235,61 +201,9 @@ pub async fn pick_targets(
     Ok(agents)
 }
 
-trait EmptyString {
-    fn if_empty(self, fallback: &str) -> Self;
-}
-impl EmptyString for String {
-    fn if_empty(self, fallback: &str) -> Self {
-        if self.is_empty() {
-            fallback.into()
-        } else {
-            self
-        }
-    }
-}
-
 pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>) -> Result<bool> {
-    let engine = daemon.engine(field(&agent, "engine_id"))?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let mut chat = ensure(&mut tx, Kind::Agent, field(&agent, "id")).await?;
-    if let Some(space) = &space {
-        chat.data["space_id"] = space["id"].clone();
-    }
-    let started: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
-            .bind(chat.id())
-            .fetch_one(&mut *tx)
-            .await?;
-    if started || daemon.turns.busy(chat.id()) {
-        return Ok(false);
-    }
-    let reservation = match daemon.turns.admit(&mut tx, &chat, &agent, engine).await {
-        Ok(reservation) => reservation,
-        Err(error) if error.1 == "budget_exhausted" => {
-            ops::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
-            tx.commit().await?;
-            hub::notify(daemon);
-            return Err(error);
-        }
-        Err(error) => return Err(error),
-    };
-    let mut task =
-        "Introduce yourself briefly and ask what the user would like to work on.".to_owned();
-    if let Some(space) = space {
-        let sources = store::list(&mut tx, "source", Some(field(&space, "id"))).await?;
-        task.push_str(&format!(
-            " Mention the space {} and its sources: {}.",
-            field(&space, "name"),
-            sources
-                .iter()
-                .map(|source| field(source, "name"))
-                .collect::<Vec<_>>()
-                .join(", ")
-                .if_empty("none")
-        ));
-    }
-    tx.commit().await?;
-    turn::launch(daemon, chat, reservation, task, String::new());
-    Ok(true)
+    let space = space.as_ref().map(|space| field(space, "id"));
+    chat_area::cases(Arc::from(daemon.clone()))
+        .welcome(field(&agent, "id"), space)
+        .await
 }

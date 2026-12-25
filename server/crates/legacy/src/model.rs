@@ -1,15 +1,17 @@
-use laravel::db::sqlx::{Connection, SqliteConnection};
+use std::sync::Arc;
+
+use application::chat::model::Choice;
+use laravel::db::sqlx::SqliteConnection;
 use laravel::http::Response;
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     Daemon,
     chat::{self, Kind},
-    http::{self, Error, Result},
-    hub,
-    store::{self, field},
-    turn,
+    chat_area,
+    http::{self, Result},
+    store::field,
 };
 
 pub fn routes(route: &mut Router) {
@@ -48,6 +50,7 @@ async fn session_post(
     model(daemon, req, Kind::Session, id, true).await
 }
 
+/// For a space, which picks a model for its home chat inside its own transaction.
 pub(crate) async fn save_selection(
     db: &mut SqliteConnection,
     chat: &chat::Chat,
@@ -55,20 +58,14 @@ pub(crate) async fn save_selection(
     wanted: &str,
     reply: &Value,
 ) -> Result<()> {
-    let (mut data, _) = store::get(db, chat.kind.name(), chat.id()).await?;
-    data["model"] = json!({"id":wanted,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
-    if let Some(data) = data.as_object_mut() {
-        data.remove("effort");
-    }
-    if let Some(effort) = reply["current_effort_id"]
-        .as_str()
-        .filter(|v| !v.is_empty())
-    {
-        data["model"]["effort_id"] = json!(effort);
-    }
-    store::save(db, &data).await?;
-    hub::emit(db, &chat.topic(), "chat.model_changed", reply).await?;
-    Ok(())
+    let choice = Choice {
+        agent: field(agent, "id"),
+        engine: field(agent, "engine_id"),
+        model: Some(wanted),
+        effort: None,
+    };
+    let info = chat_area::info(chat);
+    Ok(application::chat::model::choose(&mut chat_area::within(db), &info, choice, reply).await?)
 }
 
 async fn model(
@@ -89,46 +86,12 @@ async fn model(
     } else {
         None
     };
-    let (chat, agent, reservation) = {
-        let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let chat = chat::ensure(&mut tx, kind, &external).await?;
-        let agent = chat::pick_targets(&mut tx, &chat, "")
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(Error::not_found)?;
-        let engine = daemon.engine(field(&agent, "engine_id"))?;
-        let read_only = turn::strict_read_only(
-            &chat,
-            engine,
-            crate::access::level(&mut tx, &chat).await? == "plan",
-        );
-        turn::can_start(engine, read_only)?;
-        let reservation = daemon.turns.reserve(&chat, &agent, engine)?;
-        tx.commit().await?;
-        (chat, agent, reservation)
-    };
     let effort = body
         .get("effort_id")
         .map(|_| http::required(&body, "effort_id", 256))
         .transpose()?;
-    let reply = turn::configure_model(&daemon, &chat, &reservation, wanted, effort).await?;
-    let mut db = store::connection().await?;
-    if let Some(wanted) = wanted {
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        save_selection(&mut tx, &chat, &agent, wanted, &reply).await?;
-        tx.commit().await?;
-        hub::notify(&daemon);
-    } else if let Some(effort) = effort {
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let (mut data, _) = store::get(&mut tx, chat.kind.name(), chat.id()).await?;
-        data["effort"] = json!({"id":effort,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
-        store::save(&mut tx, &data).await?;
-        hub::emit(&mut tx, &chat.topic(), "chat.model_changed", &reply).await?;
-        tx.commit().await?;
-        hub::notify(&daemon);
-    }
-    drop(reservation);
-    Ok(http::snapshot(reply, store::head(&mut db).await?, None))
+    let (offered, head) = chat_area::cases(Arc::from(daemon.clone()))
+        .model(chat_area::kind(kind), &external, wanted, effort)
+        .await?;
+    Ok(http::snapshot(offered, head, None))
 }

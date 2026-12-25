@@ -12,6 +12,8 @@ use serde_json::json;
 use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
+pub mod apart;
+pub mod model;
 pub mod ports;
 pub mod prompt;
 pub mod run;

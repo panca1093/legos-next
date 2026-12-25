@@ -75,6 +75,8 @@ pub trait Records: Send {
         kind: ChatKind,
         external: &str,
     ) -> impl Future<Output = Result<String>> + Send;
+    /// Stores such a record again.
+    fn save_chat(&mut self, record: &Value) -> impl Future<Output = Result<()>> + Send;
     /// Messages of a chat after a number, oldest first; the newest ones when `latest`.
     fn messages(
         &mut self,
