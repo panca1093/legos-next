@@ -709,3 +709,17 @@ pub fn owners_text(message: &serde_json::Value) -> Vec<String> {
         .map(|part| part["text"].as_str().unwrap_or("").to_owned())
         .collect()
 }
+
+#[cfg(test)]
+mod owner_text_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owners_own_words_prove_a_memory() {
+        let parts = serde_json::json!([{"type":"text","text":"a"},{"type":"image"}]);
+        let said =
+            |kind: &str| owners_text(&serde_json::json!({"author":{"kind":kind},"parts":parts}));
+        assert_eq!(said("user"), ["a"]);
+        assert!(said("agent").is_empty());
+    }
+}

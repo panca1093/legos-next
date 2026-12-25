@@ -462,3 +462,14 @@ impl<A: Adapters> Ops<A> {
 pub fn capped(owner: &serde_json::Value) -> bool {
     owner["archived"] != true
 }
+
+#[cfg(test)]
+mod capped_tests {
+    use super::*;
+
+    #[test]
+    fn an_archived_owner_has_no_cap() {
+        assert!(capped(&serde_json::json!({})));
+        assert!(!capped(&serde_json::json!({"archived":true})));
+    }
+}

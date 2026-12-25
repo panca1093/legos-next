@@ -150,3 +150,18 @@ pub fn optional_unless_strict(model: &mut serde_json::Value, strict: bool) {
         model["required"] = serde_json::Value::Bool(false);
     }
 }
+
+#[cfg(test)]
+mod optional_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_model_stays_required_only_in_a_strict_turn() {
+        let after = |strict| {
+            let mut model = serde_json::json!({"required":true});
+            optional_unless_strict(&mut model, strict);
+            model["required"] == true
+        };
+        assert!(after(true) && !after(false));
+    }
+}

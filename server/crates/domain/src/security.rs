@@ -257,3 +257,16 @@ mod tests {
         assert!(plain.may_let_in().is_err());
     }
 }
+
+#[cfg(test)]
+mod terminal_setting_tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_node_turns_terminals_on_only_at_the_node() {
+        assert!(may_set_terminal(false, true, false).is_ok());
+        assert!(may_set_terminal(true, true, true).is_err());
+        assert!(may_set_terminal(true, false, true).is_ok());
+        assert!(may_set_terminal(true, false, false).is_err());
+    }
+}

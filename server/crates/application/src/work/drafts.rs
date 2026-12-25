@@ -511,3 +511,19 @@ pub fn specialist(spec: &serde_json::Value, engine_id: &str) -> (String, serde_j
         "title":spec["purpose"],"engine_id":engine_id,"soul":soul});
     (soul, input)
 }
+
+#[cfg(test)]
+mod proposed_tests {
+    use super::*;
+
+    #[test]
+    fn only_open_proposals_of_the_session_are_listed() {
+        let goal = |id: &str, status: &str, session: &str| serde_json::json!({"id":id,"title":"t","status":status,"session_id":session});
+        let goals = [
+            goal("a", "proposed", "s"),
+            goal("b", "running", "s"),
+            goal("c", "proposed", "o"),
+        ];
+        assert_eq!(proposed_in(&goals, "s"), [("a".to_owned(), "t".to_owned())]);
+    }
+}

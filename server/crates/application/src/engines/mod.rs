@@ -451,3 +451,15 @@ impl<A: Adapters> Engines<A> {
         })
     }
 }
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_waiting_sign_in_shows_its_page() {
+        let of = |state: &str| serde_json::json!({"engine_id":"e","state":state});
+        assert_eq!(waiting_engine(&of("waiting")), Some("e"));
+        assert_eq!(waiting_engine(&of("done")), None);
+    }
+}

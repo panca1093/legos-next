@@ -536,3 +536,16 @@ pub fn backfill(server: &mut serde_json::Value) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod backfill_tests {
+    use super::*;
+
+    #[test]
+    fn a_server_without_a_scope_gets_the_default_once() {
+        let mut server = serde_json::json!({});
+        assert!(backfill(&mut server));
+        assert!(server["tools_allowed"].is_object() && server["scope"].is_object());
+        assert!(!backfill(&mut server));
+    }
+}

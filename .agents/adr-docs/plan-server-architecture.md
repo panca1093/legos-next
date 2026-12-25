@@ -114,7 +114,7 @@ What was left in `legacy` on 2026-12-25: about 6,000 lines of code and 24,000 li
 | `goal/mod.rs`: the typed "go", one driver per goal | `application/work` | 1 |
 | `mcp.rs`: an agent's questions and `GET /questions`, the choice of a session's tools | `application/work`, `api/work` | 1 |
 | The SQL: entity queries, migrations, recovery, events, repeated sends, reads that cross areas | `infrastructure` | 2 |
-| The rules still in `legacy`: where a turn runs, naming a session, handing a tool call to its use case, the capability report, the record of a run | `application`, `api` | 3 |
+| What `legacy` still decided or edited: where a turn runs, naming a session and changing its engine, queued messages, the text a memory is proven by, a drafted specialist, the tool a call may reach, the capability answer, the record of a run | `domain`, `application`, `infrastructure`, `api` | 3 |
 | What is left, which is wiring: `Host` and `Node` implementations, the start, routes, the node | `studio`, then `legacy` is deleted | 4 |
 | The tests | `studio`, with the move; all over HTTP or across areas | 4 |
 | CI check of dependencies, `AGENTS.md`, `app-rules.md`, `directory-structure.md`, spec status, backlog | - | 5 |

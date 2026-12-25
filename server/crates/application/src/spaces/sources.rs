@@ -381,3 +381,16 @@ pub fn name_of(path: &str) -> String {
         |name| name.to_string_lossy().into_owned(),
     )
 }
+
+#[cfg(test)]
+mod repo_path_tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_path_is_bounded_and_names_the_repository() {
+        assert!(repo_path_fits(&"a".repeat(4096)));
+        assert!(!repo_path_fits(&"a".repeat(4097)));
+        assert_eq!(name_of("/work/legos"), "legos");
+        assert_eq!(name_of("/"), "repo");
+    }
+}

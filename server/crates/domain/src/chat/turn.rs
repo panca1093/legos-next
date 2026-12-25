@@ -144,3 +144,14 @@ mod tests {
         assert_eq!(final_text(&[tool]), "");
     }
 }
+
+#[cfg(test)]
+mod stderr_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_failed_turn_keeps_stderr() {
+        assert!(keeps_stderr("refusal"));
+        assert!(!keeps_stderr("end_turn") && !keeps_stderr("cancelled"));
+    }
+}
