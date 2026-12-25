@@ -2,4 +2,6 @@
 
 #[cfg(test)]
 pub use api::chat::decode_attachments as decode;
-pub use infrastructure::chat::attachments::{deliver, parts, save};
+#[cfg(test)]
+pub use infrastructure::chat::attachments::deliver;
+pub use infrastructure::chat::attachments::{parts, save};

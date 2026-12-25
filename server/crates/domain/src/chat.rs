@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::ops::Level;
 use crate::{Error, Kind, Result};
 
+pub mod prompt;
 pub mod turn;
 
 /// The files one attachment of a message holds: a file, or a folder of them.
@@ -311,6 +312,35 @@ pub enum Event {
         outcome: String,
         option_id: Option<String>,
         by: Option<String>,
+    },
+    /// An agent starts or stops answering in a chat.
+    Typing {
+        topic: String,
+        agent: String,
+        on: bool,
+    },
+    AgentStatus {
+        agent: String,
+        status: &'static str,
+        on: bool,
+    },
+    /// The stored message, JSON.
+    MessageCompleted {
+        topic: String,
+        data: String,
+    },
+    RunChanged {
+        topic: String,
+        issue_id: Option<String>,
+        run_id: String,
+        to: String,
+        space_id: String,
+        goal_id: Option<String>,
+    },
+    /// What the engine offers now, JSON.
+    ModelChanged {
+        topic: String,
+        data: String,
     },
 }
 

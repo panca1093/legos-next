@@ -83,17 +83,6 @@ pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Re
     Ok(Chat { kind, data })
 }
 
-pub async fn messages(
-    db: &mut SqliteConnection,
-    chat: &str,
-    after: i64,
-    limit: i64,
-    latest: bool,
-) -> Result<Vec<Value>> {
-    let rows = infrastructure::chat::messages(db, chat, after, limit, latest).await?;
-    rows.iter().map(|row| store::parse(row)).collect()
-}
-
 pub async fn write_message(
     db: &mut SqliteConnection,
     chat: &Chat,

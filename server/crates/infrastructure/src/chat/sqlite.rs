@@ -5,6 +5,7 @@ use std::ops::DerefMut;
 
 use application::chat::answering;
 use application::chat::ports::{Neighbours, Records};
+use application::chat::run::Run;
 use application::chat::send::AgentFacts;
 use application::spaces::space as spaces;
 use domain::chat::{
@@ -465,10 +466,73 @@ where
             .ok_or_else(Error::not_found)
     }
 
-    async fn post(&mut self, chat: &ChatInfo, author: Value, parts: Value) -> Result<String> {
+    async fn post(
+        &mut self,
+        chat: &ChatInfo,
+        author: Value,
+        parts: Value,
+        state: &str,
+    ) -> Result<Value> {
         let (conn, activity) = (&mut self.conn, &self.activity);
-        let message = write_message(conn, activity, chat, author, parts, "completed").await?;
-        Ok(field(&message, "id").into())
+        write_message(conn, activity, chat, author, parts, state).await
+    }
+
+    async fn save_message(&mut self, message: &Value) -> Result<()> {
+        save_message(self.conn(), message).await
+    }
+
+    async fn drop_old_pieces(&mut self) -> Result<()> {
+        sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    fn new_run_id(&self) -> String {
+        new_id("run")
+    }
+
+    async fn add_run(&mut self, parent: &str, run: &Run) -> Result<()> {
+        // Not `put`: a second turn under one id must fail, not replace the record of the first.
+        sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, 'run', ?, ?)")
+            .bind(&run.id)
+            .bind(parent)
+            .bind(serde_json::to_string(run).map_err(internal)?)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn save_run(&mut self, run: &Run) -> Result<()> {
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(serde_json::to_string(run).map_err(internal)?)
+            .bind(&run.id)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn keep_total(
+        &mut self,
+        chat: &str,
+        agent: &str,
+        engine: &str,
+        native: &str,
+        total: i64,
+    ) -> Result<()> {
+        sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
+            .bind(total)
+            .bind(chat)
+            .bind(agent)
+            .bind(engine)
+            .bind(native)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
     }
 
     async fn messages(
@@ -688,7 +752,12 @@ impl Stored for Event {
             | Self::SessionCreated { topic, .. }
             | Self::SessionUpdated { topic, .. }
             | Self::PermissionRequested { topic, .. }
-            | Self::PermissionResolved { topic, .. } => topic.clone(),
+            | Self::PermissionResolved { topic, .. }
+            | Self::Typing { topic, .. }
+            | Self::MessageCompleted { topic, .. }
+            | Self::RunChanged { topic, .. }
+            | Self::ModelChanged { topic, .. } => topic.clone(),
+            Self::AgentStatus { .. } => "node".into(),
         }
     }
 
@@ -699,6 +768,11 @@ impl Stored for Event {
             Self::SessionUpdated { .. } => "session.updated",
             Self::PermissionRequested { .. } => "permission.requested",
             Self::PermissionResolved { .. } => "permission.resolved",
+            Self::Typing { .. } => "session.typing",
+            Self::AgentStatus { .. } => "agent.status",
+            Self::MessageCompleted { .. } => "message.completed",
+            Self::RunChanged { .. } => "run.state_changed",
+            Self::ModelChanged { .. } => "chat.model_changed",
         }
     }
 
@@ -706,9 +780,29 @@ impl Stored for Event {
         match self {
             Self::AccessChanged { access, .. } => json!({"level":access.level().name(),
                 "source":access.source(),"default":access.default.name()}),
-            Self::SessionCreated { data, .. } | Self::SessionUpdated { data, .. } => {
-                serde_json::from_str(data).unwrap_or(Value::Null)
+            Self::Typing { agent, on, .. } => {
+                json!({"agent_id":agent,"verb":"Responding","on":on})
             }
+            Self::AgentStatus { agent, status, on } => {
+                let doing = if *on { "Responding" } else { "" };
+                json!({"agent_id":agent,"status":status,"doing":doing})
+            }
+            Self::RunChanged {
+                issue_id,
+                run_id,
+                to,
+                space_id,
+                goal_id,
+                ..
+            } => {
+                let from = if to == "running" { "queued" } else { "running" };
+                json!({"issue_id":issue_id,"run_id":run_id,"from":from,"to":to,
+                    "space_id":space_id,"goal_id":goal_id})
+            }
+            Self::SessionCreated { data, .. }
+            | Self::SessionUpdated { data, .. }
+            | Self::MessageCompleted { data, .. }
+            | Self::ModelChanged { data, .. } => serde_json::from_str(data).unwrap_or(Value::Null),
             Self::PermissionRequested { permission, .. } => {
                 PermissionRecord::from(permission.as_ref()).shown()
             }

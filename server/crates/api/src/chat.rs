@@ -648,7 +648,7 @@ async fn run<A: Adapters>(
     Params(id): Params<String>,
     _req: Request,
 ) -> Answer {
-    let (row, head) = chats.run(&id).await?;
+    let (row, head) = chats.stored_run(&id).await?;
     Ok(snapshot(stored(&row)?, head, None))
 }
 

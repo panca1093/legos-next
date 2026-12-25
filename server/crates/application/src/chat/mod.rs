@@ -13,6 +13,8 @@ use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 pub mod ports;
+pub mod prompt;
+pub mod run;
 pub mod send;
 pub mod sessions;
 
@@ -72,7 +74,8 @@ pub async fn say(
             }
         })
         .collect();
-    tx.post(chat, author, parts).await
+    let message = tx.post(chat, author, parts, "completed").await?;
+    Ok(message["id"].as_str().unwrap_or_default().into())
 }
 
 /// The agents that answer this text, the first one first. An empty text means the lead.
@@ -393,7 +396,7 @@ impl<A: Adapters> Chats<A> {
         Ok((rows, tx.head().await?))
     }
 
-    pub async fn run(&self, id: &str) -> Result<(String, i64)> {
+    pub async fn stored_run(&self, id: &str) -> Result<(String, i64)> {
         let mut tx = self.db.read().await?;
         let row = tx.run(id).await?;
         Ok((row, tx.head().await?))

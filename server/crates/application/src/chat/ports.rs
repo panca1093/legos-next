@@ -11,6 +11,7 @@ use domain::chat::{
 use domain::ops::Level;
 use serde_json::Value;
 
+use super::run::Run;
 use super::send::{AgentFacts, Desk};
 use crate::ops::ports::OpsStore;
 use crate::ports::{Changes, Database, Events, Transaction};
@@ -82,13 +83,30 @@ pub trait Records: Send {
         limit: i64,
         latest: bool,
     ) -> impl Future<Output = Result<Vec<String>>> + Send;
-    /// Adds a finished message and tells it. Returns its id.
+    /// Adds a message and tells it. Returns it with its number.
     fn post(
         &mut self,
         chat: &ChatInfo,
         author: Value,
         parts: Value,
-    ) -> impl Future<Output = Result<String>> + Send;
+        state: &str,
+    ) -> impl Future<Output = Result<Value>> + Send;
+    fn save_message(&mut self, message: &Value) -> impl Future<Output = Result<()>> + Send;
+    /// Pieces of replies that are older than an hour; the messages have them.
+    fn drop_old_pieces(&mut self) -> impl Future<Output = Result<()>> + Send;
+
+    fn new_run_id(&self) -> String;
+    fn add_run(&mut self, parent: &str, run: &Run) -> impl Future<Output = Result<()>> + Send;
+    fn save_run(&mut self, run: &Run) -> impl Future<Output = Result<()>> + Send;
+    /// The running cost of the engine's session of this chat and agent.
+    fn keep_total(
+        &mut self,
+        chat: &str,
+        agent: &str,
+        engine: &str,
+        native: &str,
+        total: i64,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Sessions whose title or words hold this text, the last changed first.
     fn search(&mut self, filter: &Search) -> impl Future<Output = Result<Vec<String>>> + Send;
 

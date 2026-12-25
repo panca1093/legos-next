@@ -50,6 +50,24 @@ impl TurnState {
     }
 }
 
+/// How a turn ended, for whoever waited for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub state: TurnState,
+    pub error: Option<String>,
+    pub usage: Option<EngineUsage>,
+}
+
+/// Counts as the engine sent them. A missing total stays missing, and cached tokens are kept:
+/// a goal counts them as a tenth, which `Usage` of the run cannot tell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EngineUsage {
+    pub input: Option<i64>,
+    pub output: Option<i64>,
+    pub total: Option<i64>,
+    pub cached: Option<i64>,
+}
+
 /// What the turn added to the engine's running total; a total that went down started again.
 pub fn turn_cost(total: Option<i64>, before: Option<i64>) -> Option<i64> {
     total.map(|total| match before {

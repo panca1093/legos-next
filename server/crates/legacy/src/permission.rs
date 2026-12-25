@@ -33,9 +33,3 @@ pub async fn answer_text(
     let mut tx = chat_area::within(db);
     Ok(application::chat::answer_text(&mut tx, device, chat.id(), text).await?)
 }
-
-pub async fn cancel_pending(daemon: &Arc<Daemon>, chat: &Chat, agent: &str) -> Result<()> {
-    Ok(chat_area::cases(daemon.clone())
-        .cancel_pending(chat.id(), agent)
-        .await?)
-}
