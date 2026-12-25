@@ -76,7 +76,7 @@ impl<A: Adapters> Work<A> {
         tx.add(Table::Comment, issue_id, &comment).await?;
         tell_issue(&mut tx, &issue, "issue.comment_added", &comment).await?;
         tx.commit().await?;
-        self.changes.notify();
+        self.node.notify();
         Ok(comment)
     }
 }

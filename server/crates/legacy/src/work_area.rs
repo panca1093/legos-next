@@ -1,10 +1,16 @@
 //! The work use cases live in the new crates; this wires them to old code.
 
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
+use application::memory::Caller;
 use application::work::Work;
-use application::work::ports::Adapters;
+use application::work::ports::{Adapters, Node};
+use domain::chat::{ChatInfo, ChatKind};
+use domain::memory::Source;
 use infrastructure::db::{Session, SqliteDatabase};
+use infrastructure::work::git;
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 
@@ -17,7 +23,7 @@ pub struct Legacy;
 
 impl Adapters for Legacy {
     type Db = SqliteDatabase<ActivityLog>;
-    type Changes = Running;
+    type Node = Running;
 }
 
 pub fn cases(daemon: Arc<Daemon>) -> Work<Legacy> {
@@ -25,7 +31,7 @@ pub fn cases(daemon: Arc<Daemon>) -> Work<Legacy> {
         db: SqliteDatabase {
             activity: ActivityLog,
         },
-        changes: Running(daemon),
+        node: Running(daemon),
     }
 }
 
@@ -36,4 +42,58 @@ pub fn routes(route: &mut Router) {
 /// The stores of work inside a transaction of old code.
 pub fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityLog> {
     Session::within(db, ActivityLog)
+}
+
+impl Node for Running {
+    fn drive(&self, goal: &str) {
+        crate::goal::spawn(self.0.clone(), goal.into());
+    }
+    fn stop_turn(&self, issue: &str) {
+        self.0.turns.stop(issue);
+    }
+    fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source> {
+        let turn = self.0.turns.memory(&chat.id, agent)?;
+        let caller = Caller {
+            agent,
+            chat_id: &chat.id,
+            chat_kind: match chat.kind {
+                ChatKind::Agent => "agent",
+                kind => kind.name(),
+            },
+            space: &chat.space_id,
+            goal_id: Some(chat.goal_id.as_str()).filter(|id| !id.is_empty()),
+            source_id: chat.source_id.as_deref(),
+            plan_mode: Ok(false),
+        };
+        Some(caller.source(&turn))
+    }
+    async fn index(&self, note: &str) {
+        crate::memory::of(&self.0).index(note).await;
+    }
+    async fn settle(&self, goal: &str, done: bool) {
+        crate::memory::of(&self.0).settle(goal, done).await;
+    }
+    async fn pause(&self, time: Duration) {
+        tokio::time::sleep(time).await;
+    }
+    async fn clean_up(&self, worktree: &str) {
+        let _ = crate::http::worktree::cleanup_delivered(&self.0, worktree, true).await;
+    }
+    async fn origin_is(&self, repo: &Path, remote: &str) -> bool {
+        git::origin_is(repo, remote).await
+    }
+    async fn push(&self, repo: &Path, remote: &str, sha: &str, branch: &str) -> Result<(), String> {
+        git::push(repo, remote, sha, branch).await
+    }
+    async fn pull_request(
+        &self,
+        repo: &Path,
+        remote: &str,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(i64, String), String> {
+        git::pull_request(repo, remote, branch, base, title, body).await
+    }
 }

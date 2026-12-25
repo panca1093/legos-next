@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use application::memory::ports::{Adapters, Proof};
 use application::memory::{Caller, Memory, Turn};
-use domain::memory::{Draft, Note};
 use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::memory::{Host, Model};
@@ -155,11 +154,6 @@ pub async fn memory_on(db: &mut SqliteConnection, agent: &str) -> bool {
         .is_ok_and(|(agent, _)| agent["memory_on"] != false)
 }
 
-/// Stores a note in a transaction of the old code.
-pub async fn insert(tx: &mut SqliteConnection, draft: Draft) -> Result<Note> {
-    application::memory::insert(&mut Session::within(tx, ActivityLog), draft).await
-}
-
 fn caller<'a>(scope: &'a mcp::Scope, plan_mode: Result<bool>) -> Caller<'a> {
     Caller {
         agent: &scope.agent,
@@ -173,10 +167,6 @@ fn caller<'a>(scope: &'a mcp::Scope, plan_mode: Result<bool>) -> Caller<'a> {
         source_id: scope.chat.data["source_id"].as_str(),
         plan_mode,
     }
-}
-
-pub fn source(scope: &mcp::Scope, turn: &Turn) -> domain::memory::Source {
-    caller(scope, Ok(false)).source(turn)
 }
 
 pub async fn call(
@@ -220,6 +210,7 @@ mod tests {
     use application::memory::ports::Notes;
     use application::memory::{TOP_K, settle_in};
     use domain::memory::Goal;
+    use domain::memory::{Draft, Note};
 
     fn unit(axis: usize) -> Vec<f32> {
         let mut v = vec![0.0; embed::DIMS];
@@ -256,7 +247,8 @@ mod tests {
         let mut draft = Draft::new(scope_key, title, "body", "you").unwrap();
         draft.pinned = pinned;
         draft.goal = goal;
-        let note = insert(db, draft).await.unwrap();
+        let mut tx = Session::within(&mut *db, ActivityLog);
+        let note = application::memory::insert(&mut tx, draft).await.unwrap();
         if let (Some(axis), domain::memory::State::Saved) = (axis, note.state) {
             let (_, rowid, _) = rowid_of(db, &note.id).await.unwrap();
             vecmem::index(db, rowid, scope_key, &unit(axis))

@@ -835,6 +835,25 @@ The rest of PR 2, built on 2026-12-25 with `ponytail`, after the owner allowed t
 
 **Not proven.** The use cases have no tests of their own with stores in memory; the tests reach them through the routes and the tools. They come with the driver.
 
+### Phase 4: work, around the driver (first half)
+
+PR 3 of the outline is two pull requests, so that a review can read each. This half was built on 2026-12-25 with `ponytail`.
+
+| What | Was | Now |
+|---|---|---|
+| How a goal, an issue and a check change, what is told, the chat line, starting | `legacy/src/goal/mod.rs` | `application/src/work/state.rs` |
+| Start, decline, cancel, limits, reopen, review notes, rerun of a check, cancel of an issue | `goal/api.rs` | `application/src/work/actions.rs` |
+| Accept and publish, with the idempotency key | `goal/deliver.rs` | `application/src/work/deliver.rs` |
+| Checking a plan, proposing, editing, the report of an issue | `goal/plan.rs` | `application/src/work/plan.rs` |
+| Sending and completing packets, escalation | `a2a.rs` | `application/src/work/{send,escalate}.rs` |
+
+- **What a client can see:** nothing. No route, record, event, table or error code changed.
+- **Different from the outline:** git, `gh`, the driver, turns and memory are one interface, `Node`, not `Workspace`, `Forge` and `Drivers`.
+- **Still in `legacy` (second half):** retry and resume of an issue, `/issues/{id}/runs`, drafts, home, handoffs, the definitions of the tools. Then the driver.
+- **Tests:** no new ones. The tests that the outline wrote first, on the old code, and the tests of packets in `legacy/src/tests.rs` were green before and after.
+
+**Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
+
 ### Clean-up after four areas
 
 A review with `ponytail` on 2026-12-24 found no bug, and this to shorten: four copies of "tell the clients" are one, a pairing request is read with one query instead of three, one agent is read where all were, and the tests share one helper.

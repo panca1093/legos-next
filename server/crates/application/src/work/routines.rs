@@ -151,7 +151,7 @@ impl<A: Adapters> Work<A> {
             }
             // One routine that fails does not keep the others from running.
             if let Ok(Some(goal)) = self.fire(&routine, at).await {
-                self.changes.notify();
+                self.node.notify();
                 started(goal);
             }
         }

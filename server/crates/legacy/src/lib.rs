@@ -125,7 +125,6 @@ fn private(route: &mut Router) {
     work_area::routes(route);
     ops::routes(route);
     route.get("/questions", mcp::questions);
-    a2a::routes(route);
     engines::routes(route);
 }
 

@@ -1,11 +1,17 @@
 //! What work needs from the outside.
 
 use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
 
 use domain::Result;
 use serde_json::Value;
 
+use crate::chat::ports::ChatStore;
+use crate::memory::ports::{Neighbours, Notes};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use domain::chat::ChatInfo;
+use domain::memory::Source;
 
 /// Where a record is kept. The last three belong to areas to the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +24,9 @@ pub enum Table {
     Space,
     Agent,
     Session,
+    Source,
+    Worktree,
+    Memory,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -60,6 +69,23 @@ pub trait Records: Send {
     /// Whether there was one.
     fn remove(&mut self, table: Table, id: &str) -> impl Future<Output = Result<bool>> + Send;
     fn new_id(&self, prefix: &str) -> String;
+    /// The request and answer that this key of a device was used for, if it still counts.
+    fn replay(
+        &mut self,
+        device: &str,
+        key: &str,
+    ) -> impl Future<Output = Result<Option<(String, String)>>> + Send;
+    fn remember(
+        &mut self,
+        device: &str,
+        key: &str,
+        path: &str,
+        answer: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// Removes the issues and checks of a goal.
+    fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Cancels the checks of a goal that wait or run.
+    fn cancel_checks(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
 
     /// Claims a time for a routine. False when it already ran then or later.
     fn fire(&mut self, routine: &str, at: &str) -> impl Future<Output = Result<bool>> + Send;
@@ -95,10 +121,50 @@ pub trait Records: Send {
     fn escalations(&mut self, goal: &str) -> impl Future<Output = Result<Vec<Value>>> + Send;
 }
 
-pub trait Store: Records + Events<Event> + Moment + Transaction {}
-impl<T: Records + Events<Event> + Moment + Transaction> Store for T {}
+/// What runs: the drivers of goals, the turns of engines, and memory.
+pub trait Node: Changes {
+    /// Makes sure that somebody drives this goal.
+    fn drive(&self, goal: &str);
+    fn stop_turn(&self, issue: &str);
+    /// Where a note that the running turn of this agent saves comes from.
+    fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source>;
+    /// Makes a new note findable.
+    fn index(&self, note: &str) -> impl Future<Output = ()> + Send;
+    /// Keeps or drops what was learned for a goal that ended.
+    fn settle(&self, goal: &str, done: bool) -> impl Future<Output = ()> + Send;
+    fn pause(&self, time: Duration) -> impl Future<Output = ()> + Send;
+    /// Removes the worktree of a delivered goal, when the settings say so.
+    fn clean_up(&self, worktree: &str) -> impl Future<Output = ()> + Send;
+
+    /// Whether the repository still pushes where the source was attached to.
+    fn origin_is(&self, repo: &Path, remote: &str) -> impl Future<Output = bool> + Send;
+    fn push(
+        &self,
+        repo: &Path,
+        remote: &str,
+        sha: &str,
+        branch: &str,
+    ) -> impl Future<Output = std::result::Result<(), String>> + Send;
+    /// The pull request of a branch, the open one or a new one: its number and address.
+    fn pull_request(
+        &self,
+        repo: &Path,
+        remote: &str,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
+}
+
+pub trait Store: Records + ChatStore + Events<Event> + Memories + Moment + Transaction {}
+impl<T: Records + ChatStore + Events<Event> + Memories + Moment + Transaction> Store for T {}
+
+/// The stores that a note is added through.
+pub trait Memories: Notes + Neighbours + Events<domain::memory::Event> {}
+impl<T: Notes + Neighbours + Events<domain::memory::Event>> Memories for T {}
 
 pub trait Adapters: Send + Sync + 'static {
     type Db: Database<Tx: Store>;
-    type Changes: Changes;
+    type Node: Node;
 }

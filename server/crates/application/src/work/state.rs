@@ -1,0 +1,199 @@
+//! How a goal, an issue and a check change, and what is told about it.
+
+use domain::chat::ChatKind;
+use domain::work::goal as rules;
+use domain::{Error, Kind, Result};
+use serde_json::{Value, json};
+
+use super::ports::{Event, Records, Table};
+use super::{packets, tell_goal, tell_issue, text};
+use crate::chat::ports::ChatStore;
+use crate::chat::{Author, Part, say};
+use crate::ports::{Events, Moment};
+
+fn status_payload(before: &Value, after: &Value) -> Value {
+    let delivery = &after["delivery"];
+    let mut data = json!({"goal_id":after["id"],"from":before["status"],"to":after["status"],
+        "phase":after["phase"]});
+    for (key, value) in [
+        ("outcome", &after["outcome"]),
+        ("candidate_sha", &after["candidate"]["sha"]),
+        ("pr_number", &delivery["pr_number"]),
+        ("pr_url", &delivery["pr_url"]),
+    ] {
+        if !value.is_null() {
+            data[key] = value.clone();
+        }
+    }
+    data
+}
+
+/// Tells what changed between two versions of a goal.
+pub async fn tell_changes(
+    tx: &mut impl Events<Event>,
+    before: &Value,
+    after: &Value,
+) -> Result<()> {
+    if before["status"] != after["status"] || before["phase"] != after["phase"] {
+        let data = status_payload(before, after);
+        tell_goal(tx, after, "goal.status_changed", &data).await?;
+    }
+    if before["delivery"] != after["delivery"] {
+        let data = json!({"goal_id":after["id"],"delivery":after["delivery"]});
+        tell_goal(tx, after, "goal.delivery_updated", &data).await?;
+    }
+    Ok(())
+}
+
+pub fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
+    goal["phase"] = json!(phase);
+    goal["reason"] = json!(reason);
+}
+
+/// Why a goal may not spend more, if it may not.
+pub fn limit_reached(goal: &Value) -> Option<String> {
+    rules::limit_reached(
+        goal["used"]["tokens"].as_i64().unwrap_or(0),
+        goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX),
+        goal["used"]["minutes"].as_f64().unwrap_or(0.0),
+        goal["limits"]["minutes"].as_f64().unwrap_or(f64::MAX),
+    )
+}
+
+/// Changes a goal, to the status `to` when there is one.
+pub async fn change_goal(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    id: &str,
+    to: Option<&str>,
+    change: impl FnOnce(&mut Value) + Send,
+) -> Result<Value> {
+    let (before, _) = tx.get(Table::Goal, id).await?;
+    let mut goal = before.clone();
+    if let Some(to) = to {
+        rules::goal_step(text(&goal, "status"), to)?;
+        goal["status"] = json!(to);
+    }
+    change(&mut goal);
+    rules::delivery_change(
+        text(&before["delivery"], "state"),
+        text(&goal["delivery"], "state"),
+    )?;
+    tx.save(&goal).await?;
+    tell_changes(tx, &before, &goal).await?;
+    if matches!(to, Some("done" | "discarded")) {
+        packets::settle(tx, id).await?;
+    }
+    Ok(goal)
+}
+
+pub async fn change_issue(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    id: &str,
+    to: &str,
+    change: impl FnOnce(&mut Value) + Send,
+) -> Result<Value> {
+    let (mut issue, _) = tx.get(Table::Issue, id).await?;
+    rules::issue_step(text(&issue, "status"), to)?;
+    let from = text(&issue, "status").to_owned();
+    issue["status"] = json!(to);
+    change(&mut issue);
+    issue["updated_at"] = json!(tx.now());
+    tx.save(&issue).await?;
+    let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"],
+        "space_id":issue["space_id"],"agent_id":issue["agent_id"],"goal_id":issue["goal_id"]});
+    tell_issue(tx, &issue, "issue.state_changed", &data).await?;
+    Ok(issue)
+}
+
+/// Fails unless the goal still works or waits for review.
+pub fn editable(goal: &Value) -> Result<()> {
+    rules::editable(text(goal, "status"), text(&goal["delivery"], "state"))
+}
+
+pub async fn change_check(
+    tx: &mut (impl Records + Events<Event>),
+    id: &str,
+    change: impl FnOnce(&mut Value) + Send,
+) -> Result<()> {
+    let (mut check, _) = tx.get(Table::Check, id).await?;
+    let (goal, _) = tx.get(Table::Goal, text(&check, "goal_id")).await?;
+    editable(&goal)?;
+    change(&mut check);
+    tx.save(&check).await?;
+    let data = json!({"check_id":check["id"],"state":check["state"],
+        "candidate_sha":check["candidate_sha"],"evidence":check["evidence"]});
+    let topic = format!("goal:{}", text(&check, "goal_id"));
+    tx.publish(&Event {
+        topic,
+        name: "check.updated",
+        data,
+    })
+    .await
+}
+
+/// Writes to the chat that a goal came from, when it came from one.
+pub async fn tell_chat(tx: &mut impl ChatStore, goal: &Value, words: &str) -> Result<()> {
+    let (kind, id) = match (text(goal, "agent_chat_agent_id"), text(goal, "session_id")) {
+        ("", "") => return Ok(()),
+        ("", session) => (ChatKind::Session, session),
+        (agent, _) => (ChatKind::Agent, agent),
+    };
+    let chat = tx.ensure(kind, id).await?;
+    say(tx, &chat, Author::System, &[Part::Text(words)]).await?;
+    Ok(())
+}
+
+/// A later plan step starts only through Continue plan, which checks the order.
+pub fn plan_locked(goal: &Value) -> bool {
+    rules::plan_locked(
+        text(&goal["origin"], "draft_id"),
+        goal["origin"]["step"].as_u64().unwrap_or(0),
+    )
+}
+
+pub async fn begin(
+    tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
+    goal: Value,
+) -> Result<Value> {
+    if plan_locked(&goal) {
+        return Err(Error::new(
+            Kind::PlanStepLocked,
+            "Start this plan step with Continue plan",
+        ));
+    }
+    begin_step(tx, goal).await
+}
+
+pub async fn begin_step(
+    tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
+    mut goal: Value,
+) -> Result<Value> {
+    rules::goal_step(text(&goal, "status"), "running")?;
+    let before = goal.clone();
+    goal["status"] = json!("running");
+    goal["started_at"] = json!(tx.now());
+    drive_state(&mut goal, Some("working"), None);
+    tx.save(&goal).await?;
+    tell_changes(tx, &before, &goal).await?;
+    let title = text(&goal, "title").to_owned();
+    tell_chat(tx, &goal, &format!("Started: {title}")).await?;
+    Ok(goal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_payload_follows_the_contract() {
+        let before = json!({"status":"review"});
+        let after = json!({"id":"gol_1","status":"done","phase":null,"outcome":"pr_opened",
+            "candidate":{"sha":"abc"},"delivery":{"pr_number":42,"pr_url":"https://x/pull/42"}});
+        let data = status_payload(&before, &after);
+        assert_eq!(data["from"], "review");
+        assert_eq!(data["to"], "done");
+        assert_eq!(data["pr_number"], 42);
+        assert_eq!(data["candidate_sha"], "abc");
+        assert!(data.get("goal_id").is_some());
+    }
+}

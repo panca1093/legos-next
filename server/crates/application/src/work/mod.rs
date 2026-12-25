@@ -1,10 +1,16 @@
 //! Goals, issues, checks, packets and routines. Their records pass through as the stored JSON.
 
+pub mod actions;
 pub mod create;
+pub mod deliver;
+pub mod escalate;
 pub mod goals;
 pub mod packets;
+pub mod plan;
 pub mod ports;
 pub mod routines;
+pub mod send;
+pub mod state;
 
 use domain::{Error, Result};
 use serde_json::{Value, json};
@@ -12,9 +18,10 @@ use serde_json::{Value, json};
 use crate::ports::Events;
 use ports::{Adapters, Event, Records, Table};
 
+type Tx<A> = <<A as Adapters>::Db as crate::ports::Database>::Tx;
 pub struct Work<A: Adapters> {
     pub db: A::Db,
-    pub changes: A::Changes,
+    pub node: A::Node,
 }
 
 fn text<'a>(record: &'a Value, key: &str) -> &'a str {

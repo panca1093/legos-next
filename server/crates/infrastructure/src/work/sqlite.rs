@@ -20,6 +20,9 @@ fn kind(table: Table) -> &'static str {
         Table::Space => "space",
         Table::Agent => "agent",
         Table::Session => "session",
+        Table::Source => "source",
+        Table::Worktree => "worktree",
+        Table::Memory => "memory",
     }
 }
 
@@ -97,6 +100,48 @@ where
 
     fn new_id(&self, prefix: &str) -> String {
         new_id(prefix)
+    }
+
+    async fn replay(&mut self, device: &str, key: &str) -> Result<Option<(String, String)>> {
+        sqlx::query_as(
+            "SELECT path,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()",
+        )
+        .bind(device)
+        .bind(key)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(internal)
+    }
+
+    async fn remember(&mut self, device: &str, key: &str, path: &str, answer: &str) -> Result<()> {
+        sqlx::query("INSERT OR IGNORE INTO idempotency VALUES (?,?,?,?,?,unixepoch()+86400)")
+            .bind(device)
+            .bind(key)
+            .bind(path)
+            .bind("")
+            .bind(answer)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn clear_plan(&mut self, goal: &str) -> Result<()> {
+        sqlx::query("DELETE FROM entities WHERE kind IN ('issue','check') AND parent=?")
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn cancel_checks(&mut self, goal: &str) -> Result<()> {
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','cancelled') WHERE kind='check' AND parent=? AND json_extract(data,'$.state') IN ('pending','running')")
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
     }
 
     async fn fire(&mut self, routine: &str, at: &str) -> Result<bool> {
