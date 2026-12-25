@@ -582,3 +582,33 @@ pub async fn committed(
     let content = git_for(cwd, &["show", &object], 2).await.ok()?;
     Some((object, content))
 }
+
+#[cfg(test)]
+mod committed_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_committed_file_over_the_limit_proves_nothing() {
+        let dir = std::env::temp_dir().join(crate::db::new_id("committed"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), "12345").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "a"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "a",
+            ],
+        ] {
+            git(&dir, args).await.unwrap();
+        }
+        assert_eq!(committed(&dir, "main", "a", 5).await.unwrap().1, "12345");
+        assert!(committed(&dir, "main", "a", 4).await.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

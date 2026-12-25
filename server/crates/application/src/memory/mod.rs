@@ -725,6 +725,15 @@ mod owner_text_tests {
     use super::*;
 
     #[test]
+    fn only_a_repository_proves_and_memory_is_on_unless_switched_off() {
+        let source = |kind: &str| serde_json::json!({"id":"s","kind":kind});
+        assert!(proving_source(&source("repo"), "s"));
+        assert!(!proving_source(&source("folder"), "s") && !proving_source(&source("repo"), "o"));
+        assert!(switched_on(&serde_json::json!({})));
+        assert!(!switched_on(&serde_json::json!({"memory_on":false})));
+    }
+
+    #[test]
     fn only_the_owners_own_words_prove_a_memory() {
         let parts = serde_json::json!([{"type":"text","text":"a"},{"type":"image"}]);
         let said =
