@@ -80,11 +80,10 @@ pub async fn issues_changed(
     .map_err(internal)
 }
 
-pub async fn node_id(db: &mut SqliteConnection) -> Result<String> {
+pub async fn node_id(db: &mut SqliteConnection) -> sqlx::Result<String> {
     sqlx::query_scalar("SELECT value FROM settings WHERE key = 'node_id'")
         .fetch_one(db)
         .await
-        .map_err(internal)
 }
 
 pub async fn engines_ready(db: &mut SqliteConnection) -> Result<i64> {
@@ -102,8 +101,8 @@ pub async fn count(db: &mut SqliteConnection, kind: &str) -> Result<i64> {
         .map_err(internal)
 }
 
-/// The repositories of the spaces that are not archived, as stored.
-pub async fn repositories(db: &mut SqliteConnection) -> Result<Vec<String>> {
+/// The repositories of the spaces that are not archived, as stored. `doctor` shows why it failed.
+pub async fn repositories(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT s.data FROM entities s JOIN entities p ON s.parent = p.id \
          WHERE s.kind = 'source' AND json_extract(s.data, '$.kind') = 'repo' \
@@ -111,7 +110,6 @@ pub async fn repositories(db: &mut SqliteConnection) -> Result<Vec<String>> {
     )
     .fetch_all(db)
     .await
-    .map_err(internal)
 }
 
 /// The version of the vector extension; its absence says why in words.
@@ -122,10 +120,9 @@ pub async fn vec_version(db: &mut SqliteConnection) -> std::result::Result<Strin
         .map_err(|error| error.to_string())
 }
 
-pub async fn engine_probe(db: &mut SqliteConnection, engine: &str) -> Result<Option<String>> {
+pub async fn engine_probe(db: &mut SqliteConnection, engine: &str) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
         .bind(engine)
         .fetch_optional(db)
         .await
-        .map_err(internal)
 }
