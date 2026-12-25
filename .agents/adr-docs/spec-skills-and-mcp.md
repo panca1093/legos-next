@@ -135,12 +135,12 @@ Decided (owner, 2026-12-17): the default scope follows the harness (D50). Open f
 
 | Where | Change |
 |---|---|
-| `server/crates/legacy/src/mcp.rs` | Scope, allow-lists, sealed secrets; session delivery per agent; the gateway route per server on the existing lease; capabilities |
-| `server/crates/legacy/src/mcp_proxy.rs` | Reused as the stdio form of the gateway and for harness stubs; started by absolute path |
-| `server/crates/legacy/src/mcp_transport.rs` | Reused as the upstream client (stdio, http, sse); command servers held once per server |
-| `server/crates/legacy/src/harness.rs` | Discovery readers per harness (read-only), ledger writes, startup and post-update reconcile |
-| `server/crates/legacy/src/skills.rs` | Discovery of skills folders and plugins, scope, private skills from agent folders, Install in harness |
-| `server/crates/legacy/src/turn.rs` | Passes the agent to delivery; tools revision hash at turn start |
+| `server/crates/application/src/connections/delivery.rs` and `gateway.rs` | Scope, allow-lists, sealed secrets; session delivery per agent; the gateway route per server on the existing lease; capabilities |
+| `server/crates/infrastructure/src/connections/proxy.rs` | Reused as the stdio form of the gateway and for harness stubs; started by absolute path |
+| `server/crates/infrastructure/src/connections/transport.rs` | Reused as the upstream client (stdio, http, sse); command servers held once per server |
+| `server/crates/infrastructure/src/connections/harness.rs` and `sources.rs` | Discovery readers per harness (read-only), ledger writes, startup and post-update reconcile |
+| `server/crates/application/src/connections/skills.rs` and `installs.rs` | Discovery of skills folders and plugins, scope, private skills from agent folders, Install in harness |
+| `server/crates/application/src/chat/run.rs` | Passes the agent to delivery; tools revision hash at turn start |
 | `api/openapi.yaml` | Same PR |
 
 ### 4.3 Endpoints

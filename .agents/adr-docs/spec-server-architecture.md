@@ -38,11 +38,10 @@ studio (main.rs) knows all of them and connects them
 | Crate | In Go terms | May use | Never |
 |---|---|---|---|
 | `domain` | `internal/domain` | The standard library, and `serde` for [plain data](#when-one-type-is-enough) | HTTP, SQL, files, processes |
-| `application` | `internal/usecase`, with its interfaces | `domain` | Knowing which database or engine is used |
+| `application` | `internal/usecase`, with its interfaces | `domain`, and `serde`, `serde_json` and `tempfile` | Knowing which database or engine is used |
 | `infrastructure` | `internal/repository`, `internal/gateway` | `application`, `domain` | Deciding business rules |
 | `api` | `internal/handler` | `application`, `domain` | SQL, processes |
 | `studio` | `cmd/server` | All | Rules |
-| `legacy` (temporary) | The old code | All except `studio` | Being used by another layer |
 
 ```
 server/
@@ -52,8 +51,7 @@ server/
 │   ├── application/src/        memory/  agents/  engines/  chat/ ...
 │   ├── infrastructure/src/     memory/  agents/  engines/  chat/ ...
 │   ├── api/src/                memory.rs  agents.rs  engines.rs  chat.rs ...
-│   ├── studio/src/main.rs      start, command line, background service
-│   └── legacy/                 removed at the end
+│   └── studio/src/main.rs      start, command line, background service
 ├── database/migrations/
 └── testdata/
 ```
@@ -139,6 +137,7 @@ answer JSON  <- DTO <- model <- record <- SQLite
 - **Exception for now: session and run records** (owner, 2026-12-24). Use cases hand them on as the stored JSON text, because several areas write fields into them that the contract does not list, such as `wake`, `model` and `derived_title`, and a typed answer would drop them. They get types once the owner has decided which of those fields the contract lists.
 - **Exception for now: messages and the record of an agent chat** (owner, 2026-12-25). Use cases hand them on as the stored JSON text, as the server did before this work. They get types in a change of their own, after part 3 of chat.
 - **Exception for now: records of work** (owner, 2026-12-25). Goals, issues, checks, packets, drafts and routines may pass through use cases as the stored JSON, without a type of their own. These records only. They get types in a change of their own, later.
+- **Exception for now: smaller data** (owner, 2026-12-25). Comments on an issue, the model and effort chosen for a chat, `wake` of a run, the skills and models an engine offers and the answer of an engine test. All records without a type are listed in [issue 111](https://github.com/panca1093/legos-next/issues/111).
 
 This costs three types for one thing. In return, a database change does not change the API by accident, and an internal field does not leak to a client.
 
@@ -164,7 +163,6 @@ As soon as one of these stops being true, it gets its own record and DTO. *Examp
 6. **One login check for all routes,** with a short list of public ones. A new route is closed by default.
 7. **One place starts processes,** and it removes tokens. Only `git` and `gh` that sign in to a forge get them; `scripts/check-layers.mjs` holds the list of files that may ask.
 8. **Background work** still uses `laravel::task::spawn`.
-9. **New crates never use `legacy`.** What they need from it is an interface that `legacy` implements until that area has moved.
 
 Folders inside a crate are modules, not features, so the "no folder per feature" rule stays.
 
