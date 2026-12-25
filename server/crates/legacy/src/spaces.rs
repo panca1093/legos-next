@@ -266,7 +266,7 @@ impl Host for ActivityLog {
             .turns
             .reserve(&chat, &data, &choice.engine)
             .map_err(known)?;
-        crate::model::save_selection(db, &chat, &data, &choice.model, &choice.offered)
+        crate::chat::save_selection(db, &chat, &data, &choice.model, &choice.offered)
             .await
             .map_err(known)?;
         Ok(reservation)
