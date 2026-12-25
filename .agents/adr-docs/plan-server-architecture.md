@@ -113,11 +113,13 @@ What was left in `legacy` on 2026-12-25: about 6,000 lines of code and 24,000 li
 | `draft.rs` and `goal/handoff.rs`: revise, accept, the 402 of a refused turn | `application/work`, `api/work` | 1 |
 | `goal/mod.rs`: the typed "go", one driver per goal | `application/work` | 1 |
 | `mcp.rs`: an agent's questions and `GET /questions`, the choice of a session's tools | `application/work`, `api/work` | 1 |
-| `mcp.rs`: handing a tool call to its use case, the capability report; `chat_desk.rs`, `turn.rs`, `chat.rs`: SQL of messages and repeated sends, where a turn runs; the turn of an issue | `studio`, with their SQL and rules into `infrastructure` and `application` | 2 |
-| What one area asks of another: the `Host` and `Node` implementations (`spaces.rs`, `ops.rs`, `memory.rs`, `engines.rs`, `work_area.rs`, `chat_area.rs`) | `studio`: they connect areas, and an area may not use a later one | 2 |
-| The node: `lib.rs`, `node.rs`, `hub.rs`, `store.rs`, `http/`, `web.rs`, `service.rs`, `mcp_proxy.rs`, `mcp_oauth.rs`, `skills.rs`, `harness.rs` | `studio` | 2 |
-| The tests | `studio`, with what they test; all over HTTP or across areas | 2 |
-| CI check of dependencies, `AGENTS.md`, `app-rules.md`, `directory-structure.md`, spec status, backlog | - | 3 |
+| The SQL: entity queries, migrations, recovery, events, repeated sends, reads that cross areas | `infrastructure` | 2 |
+| The rules still in `legacy`: where a turn runs, naming a session, handing a tool call to its use case, the capability report, the record of a run | `application`, `api` | 3 |
+| What is left, which is wiring: `Host` and `Node` implementations, the start, routes, the node | `studio`, then `legacy` is deleted | 4 |
+| The tests | `studio`, with the move; all over HTTP or across areas | 4 |
+| CI check of dependencies, `AGENTS.md`, `app-rules.md`, `directory-structure.md`, spec status, backlog | - | 5 |
+
+The `studio` crate holds only wiring, the start and the tests over HTTP: rules, use cases and SQL end in the four layers, and `check-layers` is not loosened for it.
 
 ## Risks
 
