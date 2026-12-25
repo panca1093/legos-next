@@ -39,8 +39,8 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 | Database, events | `store.rs`, `hub.rs` |
 | The node itself, `/engines/{id}/test` and the tree of a space | `http/` |
 | Devices, identity files and spaces, where they meet old code | `security.rs`, `agents.rs`, `spaces.rs`, `http/workspace.rs` |
-| Chat and agent turns not moved yet (moved parts: `chat` in each layer) | `chat.rs`, `turn.rs`; where moved chat meets old code, `chat_area.rs`, `chat_desk.rs`, `runs.rs`, `permission.rs`, `access.rs` |
-| Engines, where they meet old code; choosing a model in a chat | `engines.rs`, `model.rs` |
+| Where moved chat meets old code: what a turn asks of engines, goals and home (moved parts: `chat` in each layer) | `turn.rs`, `chat.rs`, `chat_area.rs`, `chat_desk.rs`, `runs.rs`, `permission.rs`, `access.rs`, `attachments.rs` |
+| Engines, where they meet old code | `engines.rs` |
 | Goals, handoffs, routines | `goal/`, `draft.rs`, `a2a.rs`, `routines.rs` |
 | MCP and skills | `mcp*.rs`, `connectors.rs`, `composio.rs`, `harness.rs`, `skills.rs` |
 | Memory, where it meets old code | `memory.rs` |

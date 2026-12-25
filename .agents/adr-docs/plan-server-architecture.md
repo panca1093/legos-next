@@ -515,6 +515,26 @@ Not locked: a client that sees the message before the commit (SQLite does not sh
 
 **Open questions for the owner:** none that stop the build.
 
+#### Results of pull request 3
+
+Built on 2026-12-25. Steps 1 to 4 are done; step 5 is done in part.
+
+| What | Where it is now |
+|---|---|
+| The words of the prompt, the side question and the welcome; how a turn ends | `domain/src/chat/prompt.rs`, `turn.rs` |
+| One turn from start to end, the welcome, the queue after it: `Chats::run`, `welcome` | `application/src/chat/run.rs` |
+| What goes into a prompt; a chat's model; a side question | `application/src/chat/prompt.rs`, `model.rs`, `apart.rs` |
+| Engines kept between turns; listening to one | `infrastructure/src/chat/peers.rs`, `listen.rs` |
+| Side question and model, 6 routes | `api/src/chat.rs` |
+
+- **The port is `Stage`**, a supertrait of `Desk`: what a turn asks of its engine and of the areas that have not moved. There is no separate `Work` trait.
+- **`admit`, `launch`, `stop`, `busy` and `memory` are not methods of `Chats`** as the outline had them: `send::admit` and `Node` already do this.
+- **A lease still holds the `legacy` chat**, not a `TurnChat`.
+- **`StoredChat` keeps `run_id`**, so the test of a broken turn is unchanged. `model` and `effort` stay stored JSON.
+- **`work` calls** the same names with the same signatures as before: `turn::{run, launch, Reservation}`, `turns.admit`, `chat::{ensure, write_message, pick_targets}`.
+- **Not done:** `/spaces/{id}/tree` and `/engines/{id}/test` stay in `legacy/src/http/workspace.rs`, and `turn.rs`, `permission.rs`, `access.rs`, `runs.rs` and `attachments.rs` are not yet folded into one file with `chat.rs`.
+- **The order of the end has no test with fakes**: it asks for a fake of the whole chat store. `tests/turn_end.rs` holds it.
+
 ### Independent review of the four areas
 
 2026-12-24, by agents that did not write the code. They compared old and new line by line, and broke rules on purpose to see whether a test notices.
