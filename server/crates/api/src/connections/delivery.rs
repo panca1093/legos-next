@@ -9,6 +9,7 @@ use application::connections::gateway::{
     unavailable,
 };
 use application::connections::leases::{Leases, Session};
+use application::connections::report::Report;
 use application::connections::trial::{TrialAdapters, Trials, TryIt};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::StatusCode;
@@ -50,6 +51,33 @@ fn no_token() -> ApiError {
         Kind::Unauthenticated,
         "A valid ACP session token is required",
     ))
+}
+
+/// The `chat_kind` of `GET /agents/{id}/capabilities`.
+pub fn chat_kind(query: Option<String>) -> domain::Result<String> {
+    let kind = query.unwrap_or_else(|| "agent_chat".into());
+    if matches!(kind.as_str(), "agent_chat" | "home" | "session" | "issue") {
+        return Ok(kind);
+    }
+    Err(domain::Error::new(
+        domain::Kind::Validation,
+        "chat_kind must be agent_chat, home, session or issue",
+    ))
+}
+
+/// The answer of `GET /agents/{id}/capabilities`.
+pub fn capabilities(agent_id: &str, engine_id: String, chat_kind: &str, report: Report) -> Value {
+    let mut out = json!({
+        "agent_id": agent_id, "engine_id": engine_id, "chat_kind": chat_kind,
+        "items": report.items,
+    });
+    if let Some(harness) = report.harness {
+        out["harness"] = json!(harness);
+    }
+    if let Some(observation) = report.observation {
+        out["native_observation"] = observation;
+    }
+    out
 }
 
 /// `POST /mcp`: Studio as an MCP server, with the token of one session.
