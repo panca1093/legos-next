@@ -29,4 +29,3 @@ pub async fn call(
 pub(crate) async fn pending_human_packets(tx: &mut SqliteConnection) -> Result<Vec<Value>> {
     Ok(packets::asked(&mut work_area::within(tx)).await?)
 }
-

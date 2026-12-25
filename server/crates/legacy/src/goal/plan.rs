@@ -1,4 +1,3 @@
-
 use super::*;
 
 pub async fn propose(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<Value> {
