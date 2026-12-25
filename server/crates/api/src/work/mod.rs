@@ -24,16 +24,6 @@ fn invalid(detail: &str) -> Error {
     Error::new(Kind::Validation, detail)
 }
 
-fn require_version(expected: Option<i64>, version: i64) -> Result<()> {
-    if expected != Some(version) {
-        return Err(Error::new(
-            Kind::PreconditionFailed,
-            "If-Match must match the current ETag",
-        ));
-    }
-    Ok(())
-}
-
 fn listed((items, head): (Vec<Value>, i64)) -> Response {
     snapshot(json!({"items":items,"next_cursor":null}), head, None)
 }
@@ -352,10 +342,7 @@ async fn edit_goal<A: Adapters>(
     req: Request,
 ) -> Answer {
     let input = body(&req)?;
-    let expected = if_match(&req);
-    let (goal, head, version) = work
-        .edit(&id, &input, |version| require_version(expected, version))
-        .await?;
+    let (goal, head, version) = work.edit(&id, &input, if_match(&req)).await?;
     Ok(snapshot(goal, head, Some(version)))
 }
 

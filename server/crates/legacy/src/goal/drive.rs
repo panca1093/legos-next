@@ -1,3 +1,5 @@
+use application::work::deliver::check_name;
+
 use super::*;
 use rules::{MAX_FIX_ROUNDS, MAX_TRANSIENT_RETRIES};
 
@@ -723,10 +725,6 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     Ok(true)
 }
 
-pub(super) fn check_name(check: &Value) -> String {
-    text(&check["spec"], &["run", "url"]).to_owned()
-}
-
 pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next> {
     let id = field(goal, "id");
     let has_candidate = goal["candidate"].is_object();
@@ -796,7 +794,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
         })
         .await?;
         if !ok {
-            return autofix(daemon, &goal, &check_name(check), &evidence).await;
+            return autofix(daemon, &goal, check_name(check), &evidence).await;
         }
     }
     for check in checks

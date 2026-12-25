@@ -58,6 +58,7 @@ pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<V
     Ok(work::issues_of(&mut work_area::within(db), goal).await?)
 }
 
+pub(crate) use work::actions::last_editor;
 pub(super) use work::public;
 pub(crate) use work::state::{drive_state, limit_reached, plan_locked};
 
@@ -274,15 +275,6 @@ pub async fn answer_text(
             "There are {n} proposed goals — press Start goal on the card you want to start."
         )))),
     }
-}
-
-pub(crate) fn last_editor(goal: &Value) -> Option<String> {
-    goal["issues"]
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|issue| issue["kind"] == "edit" && issue["status"] == "done")
-        .map(|issue| field(issue, "agent_id").to_owned())
 }
 
 pub async fn recover() -> Result<()> {

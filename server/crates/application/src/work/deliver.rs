@@ -190,16 +190,21 @@ impl<A: Adapters> Work<A> {
     }
 }
 
+/// What a check is called: its command, or else its address.
+pub fn check_name(check: &Value) -> &str {
+    match text(&check["spec"], "run") {
+        "" => text(&check["spec"], "url"),
+        run => run,
+    }
+}
+
 fn pull_request_text(goal: &Value) -> String {
     let checks: Vec<String> = goal["checks"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|check| {
-            let name = match text(&check["spec"], "run") {
-                "" => text(&check["spec"], "url"),
-                run => run,
-            };
+            let name = check_name(check);
             format!("- {} {name}: {}", text(check, "kind"), text(check, "state"))
         })
         .collect();

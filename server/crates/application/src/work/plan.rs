@@ -9,6 +9,7 @@ use super::ports::{Adapters, Records, Table};
 use super::{Work, create, open_space, tell_goal, text, view};
 use crate::chat::{Author, Part, say};
 use crate::ports::{Changes, Database, Moment, Transaction};
+use crate::require_version;
 
 /// The first of these fields that holds text.
 fn first<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
@@ -137,16 +138,16 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
 }
 
 impl<A: Adapters> Work<A> {
-    /// The user's change of a proposed goal. `check` sees the version before anything changes.
+    /// The user's change of a proposed goal. `expected` is the version they saw.
     pub async fn edit(
         &self,
         id: &str,
         input: &Value,
-        check: impl FnOnce(i64) -> Result<()> + Send,
+        expected: Option<i64>,
     ) -> Result<(Value, i64, i64)> {
         let mut tx = self.db.begin().await?;
         let (goal, version) = tx.get(Table::Goal, id).await?;
-        check(version)?;
+        require_version(expected, version)?;
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
         let body = view(&mut tx, goal).await?;
