@@ -78,7 +78,7 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 
 1. **Claude login into the real home on macOS.** Paperclip's `claude setup-token` yields a long-lived token it writes into an isolated `.credentials.json`; Claude Code normally keeps its login in the macOS Keychain. Which command writes the normal login so the terminal shares it is unverified.
 2. **Login checks without reading credentials.** `codex login status` exists; the equivalent for Claude Code, Antigravity and the wave-1 engines is not verified.
-3. **Model list before a session.** Models are known only from a live ACP session (`server/crates/legacy/src/turn.rs`); the dropdown needs an ACP session opened without a prompt. Confirm this costs no tokens on each engine.
+3. **Model list before a session.** Models are known only from a live ACP session (`server/crates/infrastructure/src/chat/peers.rs`); the dropdown needs an ACP session opened without a prompt. Confirm this costs no tokens on each engine.
 4. **Pins.** Exact versions to pin for every engine (npm today: `claude-agent-acp` 0.116.0, `codex-acp` 2.13.0, `pi-acp` 0.0.35; Paperclip pins older ones).
 5. **Wave-1 logins.** Login recipes for Gemini CLI, Kimi Code and GitHub Copilot.
 6. **OpenCode.** Whether `opencode acp` is a supported ACP mode (Paperclip runs OpenCode as a plain CLI); unverified.
