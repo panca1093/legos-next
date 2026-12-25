@@ -254,7 +254,9 @@ async fn call_tool(
         None
     };
     let allowed_tool = tools.iter().any(|tool| tool["name"] == name);
-    let a2a = if memory.is_none() && allowed_tool && daemon.turns.busy(scope.chat.id()) {
+    let a2a = if memory.is_none()
+        && tool_rules::a2a_ready(allowed_tool, daemon.turns.busy(scope.chat.id()))
+    {
         crate::a2a::call(daemon, scope, name, args).await
     } else {
         None

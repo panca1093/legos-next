@@ -12,6 +12,11 @@ pub fn ready(name: &str, busy: bool, agent_running: bool) -> bool {
     }
 }
 
+/// A tool of agent-to-agent work runs only for the turn that is open.
+pub fn a2a_ready(given: bool, busy: bool) -> bool {
+    given && busy
+}
+
 pub fn unavailable() -> Error {
     Error::new(Kind::Forbidden, "Tool is unavailable in this session")
 }

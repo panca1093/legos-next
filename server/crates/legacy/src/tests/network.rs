@@ -76,9 +76,9 @@ fn bind_address_is_private_or_refused() {
 fn interface_output_is_parsed() {
     let ifconfig = "lo0: flags=8049\n\tinet 127.0.0.1 netmask 0xff000000\nen0:\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255\n";
     let ip_out = "2: eth0    inet 10.0.0.7/24 brd 10.0.0.255 scope global eth0\n3: tailscale0    inet 100.90.1.2/32 scope global tailscale0\n";
-    assert_eq!(node::parse_inet(ifconfig).len(), 1);
+    assert_eq!(infrastructure::process::parse_inet(ifconfig).len(), 1);
     assert_eq!(
-        node::parse_inet(ip_out),
+        infrastructure::process::parse_inet(ip_out),
         [
             "10.0.0.7".parse::<Ipv4Addr>().unwrap(),
             "100.90.1.2".parse().unwrap()
@@ -89,7 +89,7 @@ fn interface_output_is_parsed() {
 #[test]
 fn virtual_interfaces_are_skipped_when_picking_lan() {
     let ip_out = "1: lo    inet 127.0.0.1/8 scope host lo\n2: docker0    inet 172.17.0.1/16 scope global docker0\n3: br-1a2b    inet 172.18.0.1/16 scope global br-1a2b\n4: veth9@if3    inet 172.19.0.1/16 scope global veth9\n5: virbr0    inet 192.168.122.1/24 scope global virbr0\n6: eth0    inet 192.168.1.20/24 scope global eth0\n7: wlan0    inet 10.0.0.7/24 scope global wlan0\n";
-    let local = node::parse_inet(ip_out);
+    let local = infrastructure::process::parse_inet(ip_out);
     assert_eq!(
         local,
         [

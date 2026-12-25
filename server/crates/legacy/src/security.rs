@@ -21,11 +21,11 @@ use crate::{
     spaces,
 };
 
+pub use api::security::bearer;
 #[cfg(test)]
 pub use api::security::is_local_peer;
 #[cfg(test)]
 pub use api::security::same_machine;
-pub use api::security::{bearer, origin_allowed};
 pub use infrastructure::security::token_hash as hash;
 
 pub struct Legacy;

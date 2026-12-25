@@ -1,6 +1,7 @@
 //! The only place that starts a program. `scripts/check-layers.mjs` refuses it anywhere else.
 
 use std::ffi::OsStr;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
@@ -60,6 +61,52 @@ pub fn scrub(cmd: &mut Command, gh_config: &Path) {
 
 pub fn gh_disabled() -> PathBuf {
     std::env::temp_dir().join("legos-gh-disabled")
+}
+
+pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
+    let virtual_iface = |name: &str| {
+        ["docker", "br-", "veth", "virbr"]
+            .iter()
+            .any(|p| name.starts_with(p))
+            || name == "lo"
+            || name.starts_with("lo0")
+    };
+    let mut ifname = String::new();
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let first = words.clone().next()?;
+            if !line.starts_with(char::is_whitespace) {
+                // `ip -o` lines are "2: eth0 inet ..."; ifconfig headers are "en0: flags=..."
+                ifname = if first.ends_with(':')
+                    && first[..first.len() - 1].bytes().all(|b| b.is_ascii_digit())
+                {
+                    words.clone().nth(1)?.to_owned()
+                } else {
+                    first.trim_end_matches(':').to_owned()
+                };
+                ifname = ifname.split('@').next()?.to_owned();
+            }
+            words.find(|w| *w == "inet")?;
+            if virtual_iface(&ifname) {
+                return None;
+            }
+            words.next()?.split('/').next()?.parse().ok()
+        })
+        .collect()
+}
+
+/// The IPv4 addresses of this machine that are not of a virtual interface.
+pub fn local_addrs() -> Vec<Ipv4Addr> {
+    for (cmd, args) in [("ip", &["-4", "-o", "addr"][..]), ("ifconfig", &[][..])] {
+        if let Ok(out) = std_without_tokens(cmd).args(args).output() {
+            let found = parse_inet(&String::from_utf8_lossy(&out.stdout));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    vec![]
 }
 
 #[cfg(test)]
