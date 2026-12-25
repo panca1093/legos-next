@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{Connection, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
 use application::chat::run::{
@@ -15,6 +15,7 @@ use domain::chat::turn::EngineUsage;
 use infrastructure::chat::listen::{self, Listener, RunStats, Scene};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
 use infrastructure::chat::turns;
+use infrastructure::chat::worktrees;
 use infrastructure::db::OwnSession;
 
 #[cfg(test)]
@@ -22,7 +23,7 @@ pub(crate) use infrastructure::chat::files::file_request;
 
 use crate::{
     Daemon, acp,
-    chat::{self, Chat, Kind},
+    chat::{Chat, Kind},
     chat_area,
     http::{Error, Result, workspace},
     hub::{self, ActivityLog, Running},
@@ -182,16 +183,9 @@ pub async fn mark_queued(
     state: &str,
     error: Option<&str>,
 ) {
-    for item in items {
-        if let Ok(Some(mut msg)) = infrastructure::chat::message(tx, &item.message_id, None).await {
-            msg["state"] = json!(state);
-            if let Some(error) = error {
-                msg["error"] = json!(error);
-            }
-            let _ = chat::save_message(tx, &msg).await;
-            let _ = hub::emit(tx, &chat.topic(), "message.completed", &msg).await;
-        }
-    }
+    let ids: Vec<&str> = items.iter().map(|item| item.message_id.as_str()).collect();
+    let topic = chat.topic();
+    infrastructure::chat::end_queued(tx, &ActivityLog, &topic, &ids, state, error).await;
 }
 
 pub(crate) async fn next_queued(
@@ -204,43 +198,8 @@ pub(crate) async fn next_queued(
 }
 
 async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
-    if chat.kind == Kind::Issue {
-        return Ok(PathBuf::from(field(&chat.data, "cwd")));
-    }
-    if chat.kind == Kind::Session
-        && let Some(id) = chat.data["worktree_id"].as_str()
-    {
-        let tree = {
-            let mut db = store::connection().await?;
-            match store::get(&mut db, "worktree", id).await {
-                Ok((tree, _)) => tree,
-                Err(error) if error.kind == domain::Kind::NotFound => {
-                    return Err(Error::conflict("The session worktree is unavailable"));
-                }
-                Err(error) => return Err(error.into()),
-            }
-        };
-        let path = PathBuf::from(field(&tree, "path"));
-        if tree["state"] != "active" || !path.is_dir() {
-            return Err(Error::conflict("The session worktree is unavailable"));
-        }
-        if tree["external"] == true
-            && workspace::git(&path, &["branch", "--show-current"]).await? != tree["branch"]
-        {
-            return Err(Error::conflict(
-                "The attached checkout is no longer on the session branch",
-            ));
-        }
-        return Ok(path);
-    }
-    let path = daemon
-        .config
-        .data
-        .join("scratch")
-        .join(chat.id())
-        .join(agent);
-    tokio::fs::create_dir_all(&path).await?;
-    Ok(path)
+    let kind = chat_area::kind(chat.kind);
+    Ok(worktrees::folder(&daemon.config.data, kind, &chat.data, agent).await?)
 }
 
 /// What a turn gets from the areas that have not moved.
@@ -338,10 +297,7 @@ async fn acquire(
         )
         .await?
     };
-    // The model picker must still open when a required model is missing, or no other can be picked.
-    if !strict && model.is_object() {
-        model["required"] = json!(false);
-    }
+    application::chat::model::optional_unless_strict(&mut model, strict);
     let around = Around {
         daemon,
         chat,
@@ -528,7 +484,7 @@ impl Stage<Tx> for Running {
         let reply = match reply {
             Ok(reply) => {
                 let stop_reason = field(&reply, "stopReason").to_owned();
-                if stop_reason != "end_turn" && stop_reason != "cancelled" {
+                if domain::chat::turn::keeps_stderr(&stop_reason) {
                     stats.stderr_tail = live.peer.stderr_tail();
                 }
                 let usage = engine_usage(&reply["usage"]);
@@ -693,12 +649,8 @@ impl Stage<Tx> for Running {
     }
 
     async fn open_proposals(&self, tx: &mut Tx, chat: &Chat) -> Result<Vec<(String, String)>> {
-        Ok(store::list(tx.conn(), "goal", Some(chat.space()))
-            .await?
-            .iter()
-            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
-            .map(|goal| (field(goal, "id").into(), field(goal, "title").into()))
-            .collect())
+        let goals = store::list(tx.conn(), "goal", Some(chat.space())).await?;
+        Ok(application::work::drafts::proposed_in(&goals, chat.id()))
     }
 
     async fn outcomes(&self, tx: &mut Tx, chat: &str) -> Result<String> {
@@ -791,16 +743,9 @@ struct Telling<'a> {
 
 impl Listener for Telling<'_> {
     async fn delta(&self, msg: &Value, delta: &Value) -> domain::Result<()> {
-        let told = async {
-            let mut db = store::connection().await?;
-            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-            chat::save_message(&mut tx, msg).await?;
-            hub::emit(&mut tx, &self.chat.topic(), "message.delta", delta).await?;
-            tx.commit().await?;
-            hub::notify(self.daemon);
-            Ok::<_, Error>(())
-        };
-        told.await.map_err(chat_area::failed)
+        infrastructure::chat::delta(&ActivityLog, &self.chat.topic(), msg, delta).await?;
+        hub::notify(self.daemon);
+        Ok(())
     }
 
     async fn permission(&self, params: &Value) -> anyhow::Result<Value> {

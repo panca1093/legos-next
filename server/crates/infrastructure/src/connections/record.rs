@@ -1,9 +1,12 @@
 //! A server as stored. Fields that this version does not know are kept, and the record is written whole.
 
+use crate::db::{list, save};
+use domain::Result;
 use domain::connections::servers::{
     Allow, Authority, Install, Pending, Provenance, Sealed, Server, SignIn,
 };
 use domain::connections::{Harnesses, Scope};
+use laravel::db::sqlx::SqliteConnection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -264,4 +267,14 @@ impl Record {
             extra: old.extra,
         }
     }
+}
+
+/// Writes the defaults of `backfill` into the servers that lack them. Idempotent.
+pub async fn migrate(db: &mut SqliteConnection) -> Result<()> {
+    for mut server in list(db, "mcp_server", None).await? {
+        if application::connections::backfill(&mut server) {
+            save(db, &server).await?;
+        }
+    }
+    Ok(())
 }

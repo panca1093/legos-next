@@ -1,7 +1,5 @@
 //! What old code calls of spaces.
 
-use std::path::Path;
-
 use infrastructure::db::Session;
 use infrastructure::spaces::git as repos;
 use laravel::db::sqlx::SqliteConnection;
@@ -24,13 +22,8 @@ pub async fn local_repo(raw: &str) -> Result<Value> {
     Ok(json!(repos::local_repo(raw).await?))
 }
 
-pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
-    Ok(repos::git(path, args).await?)
-}
-
-pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
-    Ok(repos::git_for(path, args, seconds).await?)
-}
+#[cfg(test)]
+pub use repos::git;
 
 #[cfg(test)]
 pub(crate) use repos::{
@@ -38,14 +31,16 @@ pub(crate) use repos::{
 };
 
 #[cfg(test)]
-pub(crate) async fn checked_out_branches(path: &Path) -> Result<std::collections::HashSet<String>> {
+pub(crate) async fn checked_out_branches(
+    path: &std::path::Path,
+) -> Result<std::collections::HashSet<String>> {
     Ok(repos::checked_out_branches(path).await?)
 }
 
 #[cfg(test)]
 pub(crate) async fn guarded_git_clone(
     url: &str,
-    dest: &Path,
+    dest: &std::path::Path,
     timeout_secs: u64,
     max_bytes: u64,
 ) -> Result<()> {

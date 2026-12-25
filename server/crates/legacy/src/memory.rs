@@ -1,6 +1,8 @@
 //! Memory's use cases live in the new crates; this wires them to the code that has not moved.
 
 use std::path::Path;
+
+use infrastructure::spaces::git as repos;
 use std::sync::Arc;
 
 use application::memory::ports::{Adapters, Proof};
@@ -90,16 +92,7 @@ impl Proof for Repository {
         let Some(message) = found else {
             return Ok(vec![]);
         };
-        if message["author"]["kind"] != "user" {
-            return Ok(vec![]);
-        }
-        Ok(message["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| part["type"] == "text")
-            .map(|part| field(part, "text").to_owned())
-            .collect())
+        Ok(application::memory::owners_text(&message))
     }
 
     async fn committed_file(
@@ -114,36 +107,21 @@ impl Proof for Repository {
             store::list(&mut db, "source", Some(space))
                 .await?
                 .into_iter()
-                .find(|found| found["id"] == source && found["kind"] == "repo")
+                .find(|found| application::memory::proving_source(found, source))
         };
         let Some(source) = source else {
             return Ok(None);
         };
         let cwd = Path::new(field(&source, "path"));
-        let branch = format!("refs/heads/{}", field(&source, "base_branch"));
-        let Ok(revision) =
-            http::workspace::git_for(cwd, &["rev-parse", "--verify", &branch], 2).await
-        else {
-            return Ok(None);
-        };
-        let object = format!("{}:{path}", revision.trim());
-        let small = http::workspace::git_for(cwd, &["cat-file", "-s", &object], 2)
-            .await
-            .ok()
-            .and_then(|size| size.trim().parse::<usize>().ok())
-            .is_some_and(|size| size <= max_bytes);
-        if !small {
-            return Ok(None);
-        }
-        let content = http::workspace::git_for(cwd, &["show", &object], 2).await;
-        Ok(content.ok().map(|content| (object, content)))
+        let base = field(&source, "base_branch");
+        Ok(repos::committed(cwd, base, path, max_bytes).await)
     }
 }
 
 pub async fn memory_on(db: &mut SqliteConnection, agent: &str) -> bool {
     store::get(db, "agent", agent)
         .await
-        .is_ok_and(|(agent, _)| agent["memory_on"] != false)
+        .is_ok_and(|(agent, _)| application::memory::switched_on(&agent))
 }
 
 fn caller<'a>(scope: &'a mcp::Scope, plan_mode: Result<bool>) -> Caller<'a> {

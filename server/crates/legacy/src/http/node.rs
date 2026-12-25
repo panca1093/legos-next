@@ -1,7 +1,6 @@
 //! The node itself: health, counts, doctor, and its terminal switch.
 
 use axum::http::StatusCode;
-use domain::security::may_use_terminals;
 use infrastructure::across;
 use laravel::db::sqlx::Connection;
 use laravel::http::Response;
@@ -85,16 +84,8 @@ async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     let enabled = input["terminal"]["enabled"]
         .as_bool()
         .ok_or_else(|| Error::invalid("terminal.enabled must be a boolean"))?;
-    if enabled && config.kind.as_deref() == Some("remote") {
-        return Err(Error::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Enable remote terminals with the node CLI",
-        ));
-    }
-    if enabled {
-        may_use_terminals(true, terminal)?;
-    }
+    let remote = config.kind.as_deref() == Some("remote");
+    domain::security::may_set_terminal(enabled, remote, terminal)?;
     let mut next = config.clone();
     next.terminal.enabled = enabled;
     crate::node::save_config(&next)?;

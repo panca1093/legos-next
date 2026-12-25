@@ -11,6 +11,19 @@ use domain::engines::{
 use domain::{Error, Kind, Result};
 
 pub mod ports;
+/// The page and code of a running sign-in go only to its `waiting` event, and are never stored.
+pub fn waiting_engine(event: &serde_json::Value) -> Option<&str> {
+    event["engine_id"]
+        .as_str()
+        .filter(|_| event["state"] == "waiting")
+}
+
+/// Adds the page and code of a running sign-in to the event.
+pub fn show_page(event: &mut serde_json::Value, url: serde_json::Value, code: serde_json::Value) {
+    event["url"] = url;
+    event["code"] = code;
+}
+
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -442,5 +455,17 @@ impl<A: Adapters> Engines<A> {
             takes_key: true,
             has_key: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_waiting_sign_in_shows_its_page() {
+        let of = |state: &str| serde_json::json!({"engine_id":"e","state":state});
+        assert_eq!(waiting_engine(&of("waiting")), Some("e"));
+        assert_eq!(waiting_engine(&of("done")), None);
     }
 }

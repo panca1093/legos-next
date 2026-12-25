@@ -522,3 +522,30 @@ impl<A: Adapters> Connections<A> {
         Ok(())
     }
 }
+
+/// Gives a server stored before scopes existed the all-agents, all-tools default. True if it changed.
+pub fn backfill(server: &mut serde_json::Value) -> bool {
+    if server["scope"].is_object() && server["tools_allowed"].is_object() {
+        return false;
+    }
+    if !server["scope"].is_object() {
+        server["scope"] = serde_json::json!(domain::connections::Scope::default());
+    }
+    if !server["tools_allowed"].is_object() {
+        server["tools_allowed"] = serde_json::json!({});
+    }
+    true
+}
+
+#[cfg(test)]
+mod backfill_tests {
+    use super::*;
+
+    #[test]
+    fn a_server_without_a_scope_gets_the_default_once() {
+        let mut server = serde_json::json!({});
+        assert!(backfill(&mut server));
+        assert!(server["tools_allowed"].is_object() && server["scope"].is_object());
+        assert!(!backfill(&mut server));
+    }
+}

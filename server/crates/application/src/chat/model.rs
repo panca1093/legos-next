@@ -143,3 +143,25 @@ where
         Ok((offered, head))
     }
 }
+
+/// The model picker must still open when a required model is missing, or no other can be picked.
+pub fn optional_unless_strict(model: &mut serde_json::Value, strict: bool) {
+    if !strict && model.is_object() {
+        model["required"] = serde_json::Value::Bool(false);
+    }
+}
+
+#[cfg(test)]
+mod optional_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_model_stays_required_only_in_a_strict_turn() {
+        let after = |strict| {
+            let mut model = serde_json::json!({"required":true});
+            optional_unless_strict(&mut model, strict);
+            model["required"] == true
+        };
+        assert!(after(true) && !after(false));
+    }
+}

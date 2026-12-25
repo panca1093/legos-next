@@ -457,3 +457,22 @@ impl<A: Adapters> Ops<A> {
         Ok(None)
     }
 }
+
+/// The budget of an archived owner no longer counts.
+pub fn capped(owner: &serde_json::Value) -> bool {
+    owner["archived"] != true
+}
+
+/// A waiting turn still starts only while its goal runs and its issue is yet to be done.
+pub const STARTS_WHILE: [&str; 2] = ["running", "todo"];
+
+#[cfg(test)]
+mod capped_tests {
+    use super::*;
+
+    #[test]
+    fn an_archived_owner_has_no_cap() {
+        assert!(capped(&serde_json::json!({})));
+        assert!(!capped(&serde_json::json!({"archived":true})));
+    }
+}

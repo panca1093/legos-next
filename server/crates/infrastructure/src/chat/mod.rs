@@ -17,11 +17,15 @@ pub use sqlite::{
     write_message,
 };
 
-use application::chat::send::AgentFacts;
+use crate::db::{connection, internal, now, save};
+use crate::events::{Activity, emit};
+use application::chat::send::{AgentFacts, Post};
 use domain::chat::{ChatInfo, ChatKind, Repo};
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use serde_json::Value;
+use serde_json::json;
 
 /// The text of a field, empty when it is missing or not text.
 fn field<'a>(data: &'a Value, key: &str) -> &'a str {
@@ -47,11 +51,7 @@ pub fn info(kind: ChatKind, data: &Value) -> ChatInfo {
         source_id: data["source_id"].as_str().map(Into::into),
         goal_id: field(data, "goal_id").into(),
         access: access(data),
-        read_only: match kind {
-            ChatKind::Issue => data["kind"] != "edit",
-            ChatKind::Agent => true,
-            ChatKind::Session => false,
-        },
+        read_only: domain::chat::read_only(kind, field(data, "kind")),
     }
 }
 
@@ -88,4 +88,154 @@ fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
                 format!("{key} must contain 1–{max} characters"),
             )
         })
+}
+
+/// Gives a session the title its first message suggests.
+pub async fn name_session(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    data: &Value,
+    title: &str,
+) -> Result<()> {
+    let mut data = data.clone();
+    data["title"] = json!(title);
+    data["derived_title"] = json!(false);
+    data["updated_at"] = json!(now());
+    save(db, &data).await?;
+    let topic = format!("space:{}", field(&data, "space_id"));
+    emit(db, activity, &topic, "session.updated", &data).await?;
+    Ok(())
+}
+
+pub async fn change_engine(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    agent: &Value,
+    engine_id: &str,
+) -> Result<()> {
+    let mut updated = agent.clone();
+    updated["engine_id"] = json!(engine_id);
+    save(db, &updated).await?;
+    emit(db, activity, "node", "agent.updated", &updated).await?;
+    Ok(())
+}
+
+pub async fn set_access(db: &mut SqliteConnection, chat: &Value, level: &str) -> Result<()> {
+    let mut data = chat.clone();
+    data["access"] = json!(level);
+    save(db, &data).await
+}
+
+/// Takes back a queued message of this chat; the answer is the message as it is after.
+pub async fn withdraw(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    chat: &str,
+    topic: &str,
+    id: &str,
+) -> Result<Option<String>> {
+    let Some(mut msg) = message(db, id, Some(chat)).await? else {
+        return Ok(None);
+    };
+    msg["state"] = json!("cancelled");
+    msg["withdrawn"] = json!(true);
+    save_message(db, &msg).await?;
+    emit(db, activity, topic, "message.completed", &msg).await?;
+    Ok(Some(msg.to_string()))
+}
+
+/// Records how waiting messages ended. A message that cannot be written is skipped.
+pub async fn end_queued(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    topic: &str,
+    ids: &[&str],
+    state: &str,
+    error: Option<&str>,
+) {
+    for id in ids {
+        if let Ok(Some(mut msg)) = message(db, id, None).await {
+            msg["state"] = json!(state);
+            if let Some(error) = error {
+                msg["error"] = json!(error);
+            }
+            let _ = save_message(db, &msg).await;
+            let _ = emit(db, activity, topic, "message.completed", &msg).await;
+        }
+    }
+}
+
+/// Says that an agent changed; when its files did, also in the chat, the agent chat if none is named.
+pub async fn announce(
+    db: &mut SqliteConnection,
+    activity: &impl sqlite::SpaceHosts,
+    agent: &Value,
+    changed: &[&str],
+    chat: Option<ChatInfo>,
+) -> Result<()> {
+    let mut event = agent.clone();
+    if !changed.is_empty() {
+        event["changed_files"] = json!(changed);
+    }
+    emit(db, activity, "node", "agent.updated", &event).await?;
+    if let Some(text) = application::agents::applied(changed) {
+        let chat = match chat {
+            Some(chat) => chat,
+            None => {
+                let kind = ChatKind::Agent;
+                let data = ensure(db, activity, kind, field(agent, "id")).await?;
+                info(kind, &data)
+            }
+        };
+        let parts = json!([{"type":"text","text":text}]);
+        let author = json!({"kind":"system"});
+        write_message(db, activity, &chat, author, parts, "completed").await?;
+    }
+    Ok(())
+}
+
+/// Writes what was sent to a chat; the answer is the message's id and the message.
+pub async fn post(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    chat: &ChatInfo,
+    post: Post<'_>,
+) -> Result<(String, String)> {
+    let (author, parts, state) = match post {
+        Post::User {
+            device,
+            text,
+            files,
+            queued,
+        } => (
+            json!({"kind":"user","device_id":device}),
+            attachments::parts(text, files),
+            if queued { "queued" } else { "completed" },
+        ),
+        Post::System(text) => (
+            json!({"kind":"system"}),
+            json!([{"type":"text","text":text}]),
+            "completed",
+        ),
+    };
+    let message = write_message(db, activity, chat, author, parts, state).await?;
+    Ok((field(&message, "id").into(), message.to_string()))
+}
+
+/// Keeps a piece of an answer as it grows and tells it, in one transaction.
+pub async fn delta(
+    activity: &impl Activity,
+    topic: &str,
+    msg: &Value,
+    delta: &Value,
+) -> Result<()> {
+    let mut db = connection().await?;
+    let mut tx = (*db)
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(internal)?;
+    save_message(&mut tx, msg).await?;
+    emit(&mut tx, activity, topic, "message.delta", delta).await?;
+    tx.commit().await.map_err(internal)?;
+    Ok(())
 }

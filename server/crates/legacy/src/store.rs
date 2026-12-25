@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::db::{self, sqlx};
-use serde_json::{Value, json};
+use serde_json::Value;
+use sqlx::Sqlite;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
-use sqlx::{Sqlite, SqliteConnection};
 
 use crate::http::Result;
 use crate::node::Config;
@@ -44,9 +44,14 @@ pub async fn migrate(config: &Config) -> Result<()> {
     Ok(())
 }
 
+pub use infrastructure::chat::runs::save_run;
+#[cfg(test)]
+pub use infrastructure::db::save;
 #[cfg(test)]
 pub use infrastructure::db::time;
-pub use infrastructure::db::{add, get, head, list, new_id as id, now, save};
+#[cfg(test)]
+pub use infrastructure::db::{add, new_id as id};
+pub use infrastructure::db::{get, head, list, now};
 use infrastructure::schema;
 
 pub fn parse(data: &str) -> Result<Value> {
@@ -56,48 +61,6 @@ pub fn parse(data: &str) -> Result<Value> {
 pub use api::http::field;
 
 use sqlx::Connection;
-
-#[allow(clippy::too_many_arguments)]
-pub async fn save_run(
-    db: &mut SqliteConnection,
-    issue_id: Option<&str>,
-    session_id: Option<&str>,
-    agent_id: &str,
-    wake_reason: &str,
-    engine: &str,
-    stop_reason: Option<&str>,
-    usage: Option<&Value>,
-    skills: &[Value],
-    elapsed_ms: i64,
-) -> Result<String> {
-    let run_id = id("run");
-    let now = now();
-    let state = match stop_reason {
-        Some("end_turn") => "ended",
-        Some("cancelled") => "cancelled",
-        _ => "failed",
-    };
-    let parent = issue_id.or(session_id).unwrap_or(agent_id);
-    let record = json!({
-        "id": run_id,
-        "issue_id": issue_id,
-        "goal_id": Value::Null,
-        "space_id": Value::Null,
-        "session_id": session_id,
-        "agent_id": agent_id,
-        "state": state,
-        "wake_reason": wake_reason,
-        "engine": engine,
-        "stop_reason": stop_reason,
-        "usage": usage.cloned().unwrap_or(Value::Null),
-        "skills": skills,
-        "elapsed_ms": elapsed_ms,
-        "started_at": now,
-        "created_at": now,
-    });
-    add(db, "run", parent, &record).await?;
-    Ok(run_id)
-}
 
 pub async fn recover() -> Result<()> {
     let mut db = connection().await?;
@@ -141,6 +104,7 @@ pub async fn in_app<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> 
 #[cfg(test)]
 mod recover_tests {
     use super::*;
+    use serde_json::json;
 
     #[tokio::test]
     async fn recover_cancels_streaming_and_queued_messages() {

@@ -34,9 +34,6 @@ impl Kind {
             Self::Issue => format!("issue:{}", field(chat, "id")),
         }
     }
-    pub fn read_only(self) -> bool {
-        matches!(self, Self::Agent)
-    }
 }
 
 #[derive(Clone)]
@@ -55,11 +52,7 @@ impl Chat {
         field(&self.data, "space_id")
     }
     pub fn read_only(&self) -> bool {
-        if self.kind == Kind::Issue {
-            self.data["kind"] != "edit"
-        } else {
-            self.kind.read_only()
-        }
+        domain::chat::read_only(chat_area::kind(self.kind), field(&self.data, "kind"))
     }
 }
 
@@ -68,6 +61,7 @@ pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Re
     Ok(Chat { kind, data })
 }
 
+#[cfg(test)]
 pub async fn write_message(
     db: &mut SqliteConnection,
     chat: &Chat,
@@ -77,10 +71,6 @@ pub async fn write_message(
 ) -> Result<Value> {
     let info = chat_area::info(chat);
     Ok(stored::write_message(db, &ActivityLog, &info, author, parts, state).await?)
-}
-
-pub async fn save_message(db: &mut SqliteConnection, msg: &Value) -> Result<()> {
-    Ok(stored::save_message(db, msg).await?)
 }
 
 /// For a space, which picks a model for its home chat inside its own transaction.

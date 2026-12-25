@@ -657,6 +657,15 @@ pub fn batch(has_files: impl IntoIterator<Item = bool>) -> usize {
     count
 }
 
+/// An agent chat never writes, a session does, an issue only when it is to edit.
+pub fn read_only(kind: ChatKind, issue_kind: &str) -> bool {
+    match kind {
+        ChatKind::Issue => issue_kind != "edit",
+        ChatKind::Agent => true,
+        ChatKind::Session => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

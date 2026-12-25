@@ -492,3 +492,38 @@ async fn make_goal(
     };
     create::goal(tx, from, &plan).await
 }
+
+/// The goals a session proposed that still wait for the owner, as their ids and titles.
+pub fn proposed_in(goals: &[serde_json::Value], session: &str) -> Vec<(String, String)> {
+    let text = |goal: &serde_json::Value, key: &str| goal[key].as_str().unwrap_or("").to_owned();
+    goals
+        .iter()
+        .filter(|goal| goal["status"] == "proposed" && goal["session_id"] == session)
+        .map(|goal| (text(goal, "id"), text(goal, "title")))
+        .collect()
+}
+
+/// The soul of a drafted specialist, and what creating it asks for.
+pub fn specialist(spec: &serde_json::Value, engine_id: &str) -> (String, serde_json::Value) {
+    let text = |key: &str| spec[key].as_str().unwrap_or("");
+    let soul = format!("{}\n\n{}", text("purpose"), text("why"));
+    let input = serde_json::json!({"name":spec["name"],"role":"Specialist",
+        "title":spec["purpose"],"engine_id":engine_id,"soul":soul});
+    (soul, input)
+}
+
+#[cfg(test)]
+mod proposed_tests {
+    use super::*;
+
+    #[test]
+    fn only_open_proposals_of_the_session_are_listed() {
+        let goal = |id: &str, status: &str, session: &str| serde_json::json!({"id":id,"title":"t","status":status,"session_id":session});
+        let goals = [
+            goal("a", "proposed", "s"),
+            goal("b", "running", "s"),
+            goal("c", "proposed", "o"),
+        ];
+        assert_eq!(proposed_in(&goals, "s"), [("a".to_owned(), "t".to_owned())]);
+    }
+}

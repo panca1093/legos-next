@@ -71,21 +71,10 @@ impl Node for Running {
         branch: &str,
         id: &str,
     ) -> domain::Result<(String, String, String)> {
-        let (name, sha) = git::base(repo, base).await?;
-        let parent = self.0.config.data.join("worktrees");
-        tokio::fs::create_dir_all(&parent)
-            .await
-            .map_err(|_| domain::Error::internal())?;
-        let path = parent.join(id).to_string_lossy().into_owned();
-        git::add_worktree(repo, branch, &path, &sha).await?;
-        Ok((path, name, sha))
+        git::add_tree(&self.0.config.data, repo, base, branch, id).await
     }
     async fn scratch(&self, issue: &str) -> domain::Result<PathBuf> {
-        let dir = self.0.config.data.join("scratch").join(issue);
-        tokio::fs::create_dir_all(&dir)
-            .await
-            .map_err(|_| domain::Error::internal())?;
-        Ok(dir)
+        git::scratch(&self.0.config.data, issue).await
     }
     async fn commit(&self, tree: &Path, message: &str) -> domain::Result<String> {
         git::commit(tree, message).await

@@ -2,7 +2,7 @@
 
 mod delivery;
 mod takeover;
-pub use delivery::{StudioTools, gateway, proxy, studio, trial_routes};
+pub use delivery::{StudioTools, capabilities, chat_kind, gateway, proxy, studio, trial_routes};
 pub use takeover::takeover_routes;
 
 use std::collections::BTreeMap;

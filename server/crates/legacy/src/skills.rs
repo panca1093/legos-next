@@ -147,7 +147,7 @@ impl Runs for ChatRuns {
                 .iter()
                 .map(|(slug, hash)| json!({"slug": slug, "hash": hash}))
                 .collect();
-            store::save_run(
+            let id = store::save_run(
                 &mut db,
                 None,
                 None,
@@ -159,8 +159,9 @@ impl Runs for ChatRuns {
                 &skills,
                 run.elapsed_ms,
             )
-            .await
+            .await?;
+            Ok::<_, Error>(id)
         };
-        saved.await.map_err(|_: Error| domain::Error::internal())
+        saved.await.map_err(|_| domain::Error::internal())
     }
 }

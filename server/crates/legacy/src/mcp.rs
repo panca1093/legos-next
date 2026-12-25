@@ -1,4 +1,5 @@
 use domain::chat::ChatKind;
+use domain::work::tools as tool_rules;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,6 @@ use application::connections::leases::{self, Leases, Session};
 use application::connections::ports::{Adapters, Node, Upstreams};
 use application::connections::{self, report::About};
 use application::connections::{Connections, SignIns};
-use domain::connections::Scope as Grants;
 #[cfg(test)]
 use domain::connections::servers::Provenance;
 use domain::connections::servers::Server;
@@ -261,34 +261,28 @@ async fn call_tool(
     };
     if let Some(outcome) = memory.or(a2a) {
         outcome
-    } else if allowed_tool {
+    } else if !allowed_tool {
+        Err(tool_rules::not_given(home).into())
+    } else if !tool_rules::ready(
+        name,
+        daemon.turns.busy(scope.chat.id()),
+        daemon.turns.agent_running(scope.chat.id(), &scope.agent),
+    ) {
+        Err(tool_rules::unavailable().into())
+    } else {
         match name {
-            "instructions_propose" if daemon.turns.agent_running(scope.chat.id(), &scope.agent) => {
-                crate::agents::propose(daemon, scope, args).await
-            }
-            "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
-                crate::draft::propose(daemon, scope, args).await
-            }
+            "instructions_propose" => crate::agents::propose(daemon, scope, args).await,
+            "draft_propose" => crate::draft::propose(daemon, scope, args).await,
             "goal_propose" => crate::goal::propose(daemon, scope, args).await,
             "issue_report" => crate::goal::report(daemon, scope, args).await,
-            "handoff" if daemon.turns.busy(scope.chat.id()) => {
-                crate::goal::handoff::offer_from_mcp(daemon, scope, args).await
-            }
-            "ask_user" if daemon.turns.busy(scope.chat.id()) => {
+            "handoff" => crate::goal::handoff::offer_from_mcp(daemon, scope, args).await,
+            "ask_user" => {
                 let chat = crate::chat_area::info(&scope.chat);
                 let cases = crate::work_area::cases(daemon.clone());
                 Ok(cases.ask_user(&chat, &scope.agent, args).await?)
             }
-            _ => Err(unavailable()),
+            _ => Err(tool_rules::unavailable().into()),
         }
-    } else if home {
-        Err(Error::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "The home chat can only propose drafts; nothing starts until the user accepts a card",
-        ))
-    } else {
-        Err(unavailable())
     }
 }
 
@@ -327,14 +321,6 @@ pub async fn gateway(
     api::connections::gateway(&gateway, &daemon.mcp, &SessionKeys, &server, req).await
 }
 
-fn unavailable() -> Error {
-    Error::new(
-        StatusCode::FORBIDDEN,
-        "forbidden",
-        "Tool is unavailable in this session",
-    )
-}
-
 pub(crate) use application::connections::delivery::negotiated;
 pub(crate) use domain::connections::delivery::{Negotiated, harness_of};
 
@@ -349,16 +335,12 @@ pub(crate) struct Selection {
 /// Studio's own tools, by name, as a chat of this kind has them.
 impl Tools for ActivityLog {
     async fn names(&self, db: &mut SqliteConnection, chat_kind: &str, agent: &str) -> Vec<String> {
-        let mut own = if chat_kind == "home" {
-            api::work::tools::draft_tools()
-        } else {
-            api::work::tools::tools(match chat_kind {
-                "session" => ChatKind::Session,
-                "issue" => ChatKind::Issue,
-                _ => ChatKind::Agent,
-            })
+        let kind = match chat_kind {
+            "session" => ChatKind::Session,
+            "issue" => ChatKind::Issue,
+            _ => ChatKind::Agent,
         };
-        own.push(api::agents::tool());
+        let mut own = api::work::tools::session_tools(kind, chat_kind == "home", false);
         if crate::memory::memory_on(db, agent).await {
             own.extend(api::memory::tools());
         }
@@ -409,15 +391,7 @@ async fn agent_capabilities(
     Params(agent_id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    let chat_kind = http::query(&req, "chat_kind").unwrap_or_else(|| "agent_chat".into());
-    if !matches!(
-        chat_kind.as_str(),
-        "agent_chat" | "home" | "session" | "issue"
-    ) {
-        return Err(Error::invalid(
-            "chat_kind must be agent_chat, home, session or issue",
-        ));
-    }
+    let chat_kind = api::connections::chat_kind(http::query(&req, "chat_kind"))?;
     let home = harness::default_home();
     Ok(json_response(
         StatusCode::OK,
@@ -452,31 +426,22 @@ pub(crate) async fn capability_report(
         },
     )
     .await?;
-    let mut out = json!({
-        "agent_id": agent_id, "engine_id": engine.id(), "chat_kind": chat_kind,
-        "items": report.items,
-    });
-    if let Some(harness) = report.harness {
-        out["harness"] = json!(harness);
-    }
-    if let Some(observation) = report.observation {
-        out["native_observation"] = observation;
-    }
-    Ok(out)
-}
-
-pub(crate) fn default_scope() -> Value {
-    json!(Grants::default())
+    Ok(api::connections::capabilities(
+        agent_id,
+        engine.id().to_string(),
+        chat_kind,
+        report,
+    ))
 }
 
 #[cfg(test)]
 pub(crate) fn import_scope(harness: &str) -> Value {
-    json!(Grants::of_harness(harness))
+    json!(domain::connections::Scope::of_harness(harness))
 }
 
 #[cfg(test)]
 pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
-    json!(Grants::of_agent(allow_agent))
+    json!(domain::connections::Scope::of_agent(allow_agent))
 }
 
 #[cfg(test)]
@@ -534,21 +499,8 @@ pub(crate) async fn credentials_usable(data: &Path, id: &str) -> Result<bool> {
     }))
 }
 
-/// Gives servers stored before scopes existed the all-agents, all-tools default. Idempotent.
 pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
-    for mut server in store::list(db, "mcp_server", None).await? {
-        if server["scope"].is_object() && server["tools_allowed"].is_object() {
-            continue;
-        }
-        if !server["scope"].is_object() {
-            server["scope"] = default_scope();
-        }
-        if !server["tools_allowed"].is_object() {
-            server["tools_allowed"] = json!({});
-        }
-        store::save(db, &server).await?;
-    }
-    Ok(())
+    Ok(infrastructure::connections::record::migrate(db).await?)
 }
 
 #[cfg(test)]

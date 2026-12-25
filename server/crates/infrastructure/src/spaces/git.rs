@@ -562,3 +562,53 @@ pub async fn list_dirs(query: Option<String>) -> Result<DirListing> {
         entries,
     })
 }
+
+/// The object and text of a file as committed on a branch, if it is there and not larger than `max`.
+pub async fn committed(
+    cwd: &Path,
+    branch: &str,
+    path: &str,
+    max: usize,
+) -> Option<(String, String)> {
+    let branch = format!("refs/heads/{branch}");
+    let revision = git_for(cwd, &["rev-parse", "--verify", &branch], 2)
+        .await
+        .ok()?;
+    let object = format!("{}:{path}", revision.trim());
+    let size = git_for(cwd, &["cat-file", "-s", &object], 2).await.ok()?;
+    if size.trim().parse::<usize>().ok()? > max {
+        return None;
+    }
+    let content = git_for(cwd, &["show", &object], 2).await.ok()?;
+    Some((object, content))
+}
+
+#[cfg(test)]
+mod committed_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_committed_file_over_the_limit_proves_nothing() {
+        let dir = std::env::temp_dir().join(crate::db::new_id("committed"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), "12345").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "a"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "a",
+            ],
+        ] {
+            git(&dir, args).await.unwrap();
+        }
+        assert_eq!(committed(&dir, "main", "a", 5).await.unwrap().1, "12345");
+        assert!(committed(&dir, "main", "a", 4).await.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

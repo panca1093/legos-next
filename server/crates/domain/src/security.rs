@@ -191,6 +191,20 @@ pub enum Event {
     Resolved { id: String, state: RequestState },
 }
 
+/// Terminals of a remote node are turned on at the node itself, never over its API.
+pub fn may_set_terminal(enabled: bool, remote: bool, allowed: bool) -> Result<()> {
+    if !enabled {
+        return Ok(());
+    }
+    if remote {
+        return Err(Error::new(
+            Kind::Forbidden,
+            "Enable remote terminals with the node CLI",
+        ));
+    }
+    may_use_terminals(true, allowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +255,18 @@ mod tests {
         assert!(plain.may_revoke("dev_2").is_err());
         assert!(plain.may_change_devices().is_err());
         assert!(plain.may_let_in().is_err());
+    }
+}
+
+#[cfg(test)]
+mod terminal_setting_tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_node_turns_terminals_on_only_at_the_node() {
+        assert!(may_set_terminal(false, true, false).is_ok());
+        assert!(may_set_terminal(true, true, true).is_err());
+        assert!(may_set_terminal(true, false, true).is_ok());
+        assert!(may_set_terminal(true, false, false).is_err());
     }
 }

@@ -91,6 +91,11 @@ pub fn final_text(parts: &[(&str, &str)]) -> String {
         .unwrap_or_default()
 }
 
+/// Only a turn that failed keeps what the engine wrote to its error stream.
+pub fn keeps_stderr(stop_reason: &str) -> bool {
+    TurnState::of(stop_reason) == TurnState::Failed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +142,16 @@ mod tests {
         assert_eq!(final_text(&parts), "Two bugs: A and B");
         assert_eq!(final_text(&[text("Fixed it."), tool]), "Fixed it.");
         assert_eq!(final_text(&[tool]), "");
+    }
+}
+
+#[cfg(test)]
+mod stderr_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_failed_turn_keeps_stderr() {
+        assert!(keeps_stderr("refusal"));
+        assert!(!keeps_stderr("end_turn") && !keeps_stderr("cancelled"));
     }
 }

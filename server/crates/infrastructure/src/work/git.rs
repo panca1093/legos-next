@@ -1,10 +1,11 @@
 //! What a goal does outside the program: its worktree and commits, delivery through `gh`, checks.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use domain::Result;
 use serde_json::Value;
 
+use crate::db::internal;
 use crate::exec;
 use crate::spaces::git::git;
 
@@ -122,6 +123,29 @@ pub async fn http_status(method: &str, url: &str) -> String {
 /// The command of a check: whether it passed, and the end of what it printed.
 pub async fn shell(command: &str, tree: &Path, seconds: u64) -> (bool, String) {
     exec::text("sh", &["-c", command], tree, seconds, false).await
+}
+
+/// A worktree of `repo` under Studio's folder, on a new branch from `base`.
+pub async fn add_tree(
+    data: &Path,
+    repo: &Path,
+    base_branch: &str,
+    branch: &str,
+    id: &str,
+) -> Result<(String, String, String)> {
+    let (name, sha) = base(repo, base_branch).await?;
+    let parent = data.join("worktrees");
+    tokio::fs::create_dir_all(&parent).await.map_err(internal)?;
+    let path = parent.join(id).to_string_lossy().into_owned();
+    add_worktree(repo, branch, &path, &sha).await?;
+    Ok((path, name, sha))
+}
+
+/// The folder of an issue that works on no repository.
+pub async fn scratch(data: &Path, issue: &str) -> Result<PathBuf> {
+    let dir = data.join("scratch").join(issue);
+    tokio::fs::create_dir_all(&dir).await.map_err(internal)?;
+    Ok(dir)
 }
 
 #[cfg(test)]
