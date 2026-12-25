@@ -2659,40 +2659,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
-name = "legacy"
-version = "0.5.4"
-dependencies = [
- "anyhow",
- "api",
- "application",
- "axum",
- "base64 0.22.1",
- "chrono",
- "domain",
- "futures-util",
- "getrandom 0.4.3",
- "infrastructure",
- "keyring",
- "laravel-rust",
- "libc",
- "qrcode",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "toml",
- "toml_edit",
- "tower-http 0.6.11",
- "ulid",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4184,9 +4150,34 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 name = "studio"
 version = "0.5.4"
 dependencies = [
- "legacy",
+ "anyhow",
+ "api",
+ "application",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "domain",
+ "futures-util",
+ "getrandom 0.4.3",
+ "infrastructure",
+ "keyring",
+ "laravel-rust",
+ "libc",
+ "qrcode",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
+ "toml",
+ "toml_edit",
+ "tower-http 0.6.11",
+ "ulid",
+ "url",
+ "uuid",
 ]
 
 [[package]]
