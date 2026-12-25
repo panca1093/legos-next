@@ -1441,7 +1441,7 @@ async fn the_end_of_a_turn_decides_the_issue() {
         );
     }
 
-    // A packet without budget left: the wrong text is a known fault, in the backlog.
+    // A packet without budget left.
     let spent = json!({"status":"todo","token_budget":100,"used_tokens":100});
     let running = json!({"status":"running","phase":"working"});
     let id = seeded(&env, &team, running, &[spent], &[]).await;
@@ -1449,8 +1449,8 @@ async fn the_end_of_a_turn_decides_the_issue() {
         .scope(async || crate::goal::spawn(env.daemon.clone(), id.clone()))
         .await;
     let goal = at_rest(&env, &id).await;
-    assert_eq!(goal["issues"][0]["status"], "todo");
-    assert_eq!(goal["reason"], "A todo issue cannot become blocked");
+    assert_eq!(goal["issues"][0]["status"], "blocked");
+    assert_eq!(goal["reason"], "Packet token budget reached (100 tokens)");
 }
 
 #[tokio::test]

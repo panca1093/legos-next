@@ -29,9 +29,10 @@ fn issue_transitions_follow_the_table() {
     assert!(issue_step("blocked", "todo").is_ok());
     assert!(issue_step("done", "todo").is_err());
     assert!(issue_step("cancelled", "in_progress").is_err());
+    assert!(issue_step("todo", "blocked").is_ok());
     assert_eq!(
-        issue_step("todo", "blocked").unwrap_err().detail,
-        "A todo issue cannot become blocked"
+        issue_step("todo", "done").unwrap_err().detail,
+        "A todo issue cannot become done"
     );
 }
 
