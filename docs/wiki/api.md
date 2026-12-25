@@ -60,7 +60,7 @@ A card part has only the kind of card and a `ref`. The app loads the thing behin
 
 ## Tools of an agent
 
-An agent reaches Studio through an MCP server that comes with each session. The definitions are in `tools()` in `server/crates/legacy/src/mcp.rs`, `a2a.rs` and `draft.rs`, the memory tools in `server/crates/api/src/memory.rs`; `instructions_propose` is in `server/crates/api/src/agents.rs`.
+An agent reaches Studio through an MCP server that comes with each session. The tools of work are defined in `server/crates/api/src/work/tools.rs`, the memory tools in `server/crates/api/src/memory.rs`; `instructions_propose` is in `server/crates/api/src/agents.rs`.
 
 | Tool | For |
 |---|---|
