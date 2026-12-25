@@ -35,17 +35,9 @@ use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.patch("/goals/{id}", api::edit_goal);
-    route.post("/goals/{id}/start", api::start);
-    route.post("/goals/{id}/decline", api::decline);
-    route.post("/goals/{id}/cancel", api::cancel);
-    route.post("/goals/{id}/limits", api::limits);
     route.post("/goals/{id}/accept", deliver::accept);
     route.post("/goals/{id}/publish", deliver::publish);
-    route.post("/goals/{id}/reopen", api::reopen);
-    route.post("/goals/{id}/review-notes/{note}/resolve", api::resolve_note);
-    route.post("/checks/{id}/rerun", api::rerun);
     route.get("/issues/{id}/runs", api::runs);
-    route.post("/issues/{id}/cancel", api::cancel_issue);
     route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);
 }

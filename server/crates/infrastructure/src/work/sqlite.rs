@@ -99,6 +99,15 @@ where
         new_id(prefix)
     }
 
+    async fn cancel_checks(&mut self, goal: &str) -> Result<()> {
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','cancelled') WHERE kind='check' AND parent=? AND json_extract(data,'$.state') IN ('pending','running')")
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn fire(&mut self, routine: &str, at: &str) -> Result<bool> {
         let done = sqlx::query(
             "UPDATE entities

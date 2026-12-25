@@ -1,5 +1,6 @@
 //! Goals, issues, checks, packets and routines. Their records pass through as the stored JSON.
 
+pub mod actions;
 pub mod create;
 pub mod goals;
 pub mod packets;
@@ -15,7 +16,7 @@ use ports::{Adapters, Event, Records, Table};
 
 pub struct Work<A: Adapters> {
     pub db: A::Db,
-    pub changes: A::Changes,
+    pub node: A::Node,
 }
 
 fn text<'a>(record: &'a Value, key: &str) -> &'a str {

@@ -1,5 +1,7 @@
 //! Routes of goals, issues, comments, packets and routines.
 
+use std::collections::BTreeMap;
+
 use application::work::Work;
 use application::work::ports::{Adapters, PacketFilter};
 use axum::extract::Path as Params;
@@ -183,7 +185,104 @@ async fn delete_routine<A: Adapters>(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+async fn start<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::ACCEPTED, work.start(&id).await?))
+}
+
+async fn decline<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::OK, work.decline(&id).await?))
+}
+
+async fn cancel<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::ACCEPTED, work.cancel(&id).await?))
+}
+
+async fn limits<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let wanted: BTreeMap<_, _> = ["minutes", "tokens"]
+        .into_iter()
+        .filter_map(|key| Some((key, input[key].as_i64()?)))
+        .collect();
+    Ok(json_response(
+        StatusCode::OK,
+        work.limits(&id, &wanted).await?,
+    ))
+}
+
+async fn reopen<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let follow_up = required(&input, "text", 20_000)?;
+    let goal = work
+        .reopen(&id, follow_up, input["agent_id"].as_str())
+        .await?;
+    Ok(json_response(StatusCode::OK, goal))
+}
+
+async fn resolve_note<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params((id, note)): Params<(String, String)>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let action = input["action"].as_str().unwrap_or_default();
+    if !matches!(action, "fix" | "accept") {
+        return Err(invalid("action must be fix or accept").into());
+    }
+    let issue = work
+        .resolve_note(&id, &note, action == "fix", input["agent_id"].as_str())
+        .await?;
+    Ok(json_response(StatusCode::OK, json!({"issue":issue})))
+}
+
+async fn rerun<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    work.rerun(&id).await?;
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+async fn cancel_issue<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        work.cancel_issue(&id).await?,
+    ))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.post("/goals/{id}/start", start::<A>);
+    route.post("/goals/{id}/decline", decline::<A>);
+    route.post("/goals/{id}/cancel", cancel::<A>);
+    route.post("/goals/{id}/limits", limits::<A>);
+    route.post("/goals/{id}/reopen", reopen::<A>);
+    route.post("/goals/{id}/review-notes/{note}/resolve", resolve_note::<A>);
+    route.post("/checks/{id}/rerun", rerun::<A>);
+    route.post("/issues/{id}/cancel", cancel_issue::<A>);
     route.get("/goals", goals::<A>);
     route.get("/spaces/{id}/goals", space_goals::<A>);
     route.get("/goals/{id}", goal::<A>);
