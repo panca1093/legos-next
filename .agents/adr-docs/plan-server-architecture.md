@@ -122,7 +122,7 @@ What was left in `legacy` on 2026-12-25: about 6,000 lines of code and 24,000 li
 
 The `studio` crate holds only wiring, the start and the tests over HTTP: rules, use cases and SQL end in the four layers, and `check-layers` is not loosened for it.
 
-**Result:** PR 1 is #106, PR 2 is #107, PR 3 is #108. PR 4 removes the crate. Tests: 582 before Phase 5, 587 after PR 1 and PR 2, 599 after PR 3, 600 after PR 4.
+**Result:** PR 1 is #106, PR 2 is #107, PR 3 is #108. PR 4 removes the crate. Tests: 582 before Phase 5, 587 after PR 1 and PR 2, 599 after PR 3, 604 after PR 4.
 
 ## Risks
 
