@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
+    chat_area,
     http::{self, Error, Result, json_response, snapshot, workspace},
     hub,
     mcp::Scope,
@@ -33,7 +34,6 @@ pub use plan::{normalize, propose, report};
 use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
-    route.patch("/goals/{id}", api::edit_goal);
     route.get("/issues/{id}/runs", api::runs);
     route.post("/issues/{id}/retry", api::retry_issue);
     handoff::routes(route);
@@ -64,15 +64,6 @@ pub(crate) use work::state::{drive_state, plan_locked};
 
 pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
     Ok(work::view(&mut work_area::within(db), goal).await?)
-}
-
-pub(super) async fn emit_goal(
-    db: &mut SqliteConnection,
-    goal: &Value,
-    event: &'static str,
-    data: &Value,
-) -> Result<()> {
-    Ok(work::tell_goal(&mut work_area::within(db), goal, event, data).await?)
 }
 
 pub(crate) async fn emit_changes(

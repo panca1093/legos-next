@@ -78,6 +78,8 @@ pub trait Records: Send {
         path: &str,
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// Removes the issues and checks of a goal.
+    fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
     fn cancel_checks(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
 

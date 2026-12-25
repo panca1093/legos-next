@@ -125,6 +125,15 @@ where
         Ok(())
     }
 
+    async fn clear_plan(&mut self, goal: &str) -> Result<()> {
+        sqlx::query("DELETE FROM entities WHERE kind IN ('issue','check') AND parent=?")
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn cancel_checks(&mut self, goal: &str) -> Result<()> {
         sqlx::query("UPDATE entities SET data=json_set(data,'$.state','cancelled') WHERE kind='check' AND parent=? AND json_extract(data,'$.state') IN ('pending','running')")
             .bind(goal)

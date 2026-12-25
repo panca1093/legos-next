@@ -3,7 +3,7 @@ pub mod session;
 pub mod workspace;
 pub mod worktree;
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use domain::Kind;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::Request;
@@ -97,7 +97,7 @@ impl IntoResponse for Error {
     }
 }
 
-pub use api::http::{etag, json_response, query, snapshot};
+pub use api::http::{json_response, query, snapshot};
 
 pub fn body(req: &Request) -> Result<Value> {
     Ok(api::http::body(req)?)
@@ -105,19 +105,4 @@ pub fn body(req: &Request) -> Result<Value> {
 
 pub fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
     Ok(api::http::required(data, key, max)?)
-}
-
-pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
-    if headers
-        .get("if-match")
-        .and_then(|value| value.to_str().ok())
-        != Some(etag(version).as_str())
-    {
-        return Err(Error::new(
-            StatusCode::PRECONDITION_FAILED,
-            "precondition_failed",
-            "If-Match must match the current ETag",
-        ));
-    }
-    Ok(())
 }

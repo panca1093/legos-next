@@ -1,22 +1,4 @@
-use super::{view, *};
-
-pub(super) async fn edit_goal(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let input = http::body(&req)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (goal, version) = store::get(&mut tx, "goal", &id).await?;
-    http::assert_etag(req.headers(), version)?;
-    let goal = apply_edit(&mut tx, goal, &input).await?;
-    let (_, version) = store::get(&mut tx, "goal", &id).await?;
-    let body = view(&mut tx, goal).await?;
-    tx.commit().await?;
-    hub::notify(&daemon);
-    Ok(snapshot(body, store::head(&mut db).await?, Some(version)))
-}
+use super::*;
 
 pub(super) async fn runs(Params(id): Params<String>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
