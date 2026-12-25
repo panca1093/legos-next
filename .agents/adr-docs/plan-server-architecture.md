@@ -18,7 +18,7 @@ Status: phases 1 to 3 released in v0.5.3, phase 4 being built: five of eight are
 - [x] Phase 4, area 4: `engines`
 - [x] Phase 4, area 5: `connections`. [Outline](#phase-4-connections-outline). Three PRs: [PR 92](https://github.com/panca1093/legos-next/pull/92) settings and [PR 94](https://github.com/panca1093/legos-next/pull/94) delivery, merged on 2026-12-24, and taking over what a harness holds, see [results](#phase-4-connections-taking-over)
 - [x] Phase 4, area 6: `spaces`. Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
-- [ ] Phase 4, area 7: `chat`
+- [ ] Phase 4, area 7: `chat`. Parts 1 and 2 are merged; part 3 is [PR 99](https://github.com/panca1093/legos-next/pull/99), with an [outline](#phase-4-chat-pull-request-3-of-3-outline) and [results](#results-of-pull-request-3); what is left is in the backlog
 - [ ] Phase 4, area 8: `work`. [Outline](#phase-4-work-outline) and PR 1 of 4, the rules, is [PR 97](https://github.com/panca1093/legos-next/pull/97); see [results](#phase-4-work-rules). Part of PR 2, [PR 98](https://github.com/panca1093/legos-next/pull/98), moves git, `gh` and the routine clock; see [results](#phase-4-work-git-gh-and-the-clock). Way: direct, because it is a refactor in a plan the owner asked to be built, with today's behaviour locked by tests
 
 The owner asked on 2026-12-24 to do all areas of phase 4 in one branch and one pull request, [PR 89](https://github.com/panca1093/legos-next/pull/89). Each area is its own group of commits: first the tests on the old code, then the move.
@@ -356,6 +356,184 @@ Moved: sending to a session and to an agent chat, commands, the queue and taking
 - Welcome, side question and the end of a turn stay for part 3.
 - One kind of error is new: `IdempotencyConflict`.
 - **Tests with fakes:** the order in which a text is taken, a busy chat, interrupt, one key, the limits of a turn, `/engine`, the batch of the queue and taking back, in `application/src/chat/send/tests.rs`. Ten rules of sending were broken on purpose; each is noticed.
+
+### Phase 4: chat, pull request 3 of 3, outline
+
+Written on 2026-12-25, before the move. Way: direct, as for the whole area: a refactor in a plan the owner approved, with today's behaviour locked by tests. No route, event, record, table or text changes, and known faults stay.
+
+**What moves where**
+
+| Today | To |
+|---|---|
+| `turn.rs`: `run`, `run_loop`, `run_reported`, `run_turn`, `status`, `run_event`, `spawn_drain`; `chat.rs`: `welcome` | `application/src/chat/run.rs`: one turn from start to end, then the queue |
+| `turn.rs`: `compose_prompt`, and the text of `side_question` and `welcome` | The words in `domain/src/chat/prompt.rs`, the reading of what goes into them in `application/src/chat/prompt.rs` |
+| `turn.rs`: how a stop reason becomes a state, `turn_cost`, `final_text`; the two refusals | `domain/src/chat/turn.rs` |
+| `turn.rs`: `Peers`, `acquire`, `keep_peer`, `apply_model`, the engine half of `side_question`, `configure_model`; the probe of `/engines/{id}/test` | `infrastructure/src/chat/peers.rs`, moved as it is |
+| `turn.rs`: the engine half of `prompt`, `FrameScope`, `Batch`, `fill_tool_title` | `infrastructure/src/chat/listen.rs`, moved as it is: it reads the protocol and writes the parts of a message, which stay stored JSON for now |
+| `model.rs`: saving a choice; `wanted_model` | `application/src/chat/model.rs` |
+| `chat.rs`: `ensure`, `lookup`, `write_message`, `save_message`, `pick_targets`; the SQL of `chat_desk.rs` | `infrastructure/src/chat/sqlite.rs` and `application/src/chat/mod.rs` |
+| `/spaces/{id}/tree`, `/engines/{id}/test`, side question, model: 8 routes | `api/src/chat.rs` |
+| The answers of goals, handoffs, home and questions | Stay in `legacy`, behind `Work`, until `work` moves |
+
+`legacy/src/{turn,model,permission,access,runs,attachments}.rs` and `http/workspace.rs` go. `chat.rs`, `chat_area.rs` and `chat_desk.rs` become one file: the answers of `Work`, and the old names `run`, `launch`, `admit`, `ensure`, `write_message` and `pick_targets` for goals, handoffs, drafts and home. `domain/src/chat.rs` has 786 lines, so the new rules get files of their own beside it.
+
+**The two refusals become one rule.** `admit` and `turn::can_start` both use it, and so do the model route, the side question and starting an engine:
+
+```rust
+/// Reading is checked first, as today.
+pub fn can_start(read_only: bool, engine_reads_only: bool, installed: bool) -> Result<()>
+```
+
+**What `work` calls.** The use cases are functions of `Chats`; the first three run inside the caller's transaction.
+
+```rust
+// application/src/chat/run.rs
+
+/// The chat of an issue. It is not stored: the goal describes it again for each turn.
+pub struct IssueChat {
+    pub issue_id: String,           // also the id of the chat
+    pub space_id: String,
+    pub goal_id: String,
+    pub session_id: Option<String>, // where the goal started
+    pub source_id: Option<String>,
+    pub kind: String,               // only `edit` may change files
+    pub cwd: PathBuf,               // the repository, the goal's worktree or a scratch folder
+    pub run_id: String,             // made by the goal, which stores it on the issue as the turn starts
+    pub wake_reason: String,
+    pub wake: String,               // JSON, put into the run as it is and never read here
+}
+
+/// A session or the chat of an agent, as it was when the message was sent.
+pub struct StoredChat {
+    pub info: ChatInfo,
+    pub lead_agent_id: String,
+    pub worktree_id: Option<String>,
+    pub handoff_id: Option<String>,
+    pub model: Option<ModelChoice>,
+    pub effort: Option<EffortChoice>,
+}
+
+/// What a turn needs to know of its chat.
+pub enum TurnChat { Stored(StoredChat), Issue(IssueChat) }
+
+// domain/src/chat/turn.rs
+
+pub enum TurnState { Completed, Cancelled, Failed }
+
+/// How a turn ended, for whoever waited for it.
+pub struct Ended { pub state: TurnState, pub error: Option<String>, pub usage: Option<EngineUsage> }
+
+/// Counts as the engine sent them. A missing total stays missing, and cached tokens are kept:
+/// a goal counts them as a tenth, which `Usage` of the run cannot tell.
+pub struct EngineUsage { pub input: Option<i64>, pub output: Option<i64>, pub total: Option<i64>, pub cached: Option<i64> }
+
+// application/src/chat/mod.rs and run.rs
+
+pub enum Author<'a> { System, Agent(&'a str), User { device: Option<&'a str> } }
+pub enum Part<'a> { Text(&'a str), Card { card: &'a str, reference: &'a str } }
+
+/// Writes a finished message and tells it. Returns its id.
+pub async fn say(tx: &mut impl ChatStore, chat: &ChatInfo, from: Author<'_>, parts: &[Part<'_>]) -> Result<String>;
+/// The agents that answer this text, the first one first. An empty text means the lead.
+pub async fn answering(tx: &mut impl ChatStore, chat: &StoredChat, text: &str) -> Result<Vec<AgentFacts>>;
+
+impl<A: Adapters> Chats<A> {
+    /// Takes the place of a turn. A `Turn` that is dropped gives the place back, so a caller whose
+    /// transaction fails has nothing to undo.
+    pub async fn admit(&self, tx: &mut Tx<A>, chat: TurnChat, agent: AgentFacts, engine: &Engine) -> Result<Turn<A>, Refusal>;
+    /// Runs it and waits until the end is saved and told and the agent is free. It never fails:
+    /// what went wrong is in `Ended`.
+    pub async fn run(&self, turn: Turn<A>, task: &str) -> Ended;
+    /// The same without waiting. `trigger` is the message it answers.
+    pub fn launch(&self, turn: Turn<A>, task: String, trigger: String);
+    pub fn stop(&self, chat: &str);
+    pub fn busy(&self, chat: &str) -> bool;
+    pub fn memory(&self, chat: &str, agent: &str) -> Option<Arc<memory::Turn>>;
+}
+```
+
+- `IssueChat` has the fields agreed with the `work` session on 2026-12-25.
+- Tried in a small file outside the repo: a generic `Turn<A>` that frees its place when dropped, a `run` that waits, and a queue that goes on in the background through `Node::spawn` compile together, without `tokio` in `application`.
+- `Refusal` is the one of part 2. A goal reacts to three of its cases: a budget card (the issue waits for money), `Busy` or an error of the kind `RateLimited` (try again), anything else (the goal stops).
+- `Turn` holds the chat, the agent, the engine and the place, so nothing can run without having been admitted. Today a caller passes chat and place apart.
+- `say` replaces `card` of part 1. `User` without a device is the author of a handoff whose agent is gone.
+- A finished draft writes to an agent chat that it knows by the id of the chat, not of the agent. `work` needs a lookup for it: `tx.chat(id) -> Option<ChatInfo>`.
+- `Session<C>` of the leases holds a `TurnChat`. The tools of `work` read from it `goal_id`, `source_id` and `handoff_id`.
+
+**What chat asks of `work`,** inside the transaction: `turn_over(chat, agent, state, error, closing words)`, which replaces `on_turn` and `turn_failed`; for the prompt `home`, `roster`, `open_proposals` and `outcomes`; and from part 2 the goal or question that a text answers. `legacy` answers until `work` moves.
+
+**The order of the end,** as it is today. The tests hold it, and `run.rs` keeps it in one function:
+
+1. Close the memory of the turn: a late tool call saves nothing more.
+2. Close the open questions of this agent, in a transaction of their own.
+3. In **one** transaction: the memory receipt and the message; what `work` does (`turn_over`); pieces of replies older than an hour go; tell the message; the run with its cost; the cost of the engine's session; tell the run; the limits; metrics.
+4. Tell the clients. If 3 failed, nothing of it is there, and `turn_over` runs once more by itself with the error.
+5. Free the place, then tell that the agent is idle.
+6. Take the queue. Whoever waits in `run` goes on after this.
+
+**Steps**
+
+| # | Step | Check |
+|---|---|---|
+| 1 | `domain`: `can_start`, how a turn ends, cost, closing words, the texts of the prompt | Unit tests; the tests of `final_text` move along |
+| 2 | Move `peers.rs` and `listen.rs` whole; old code calls them | All tests of `turn*.rs` unchanged |
+| 3 | `say`, `answering` and finding a chat; `Desk` loses what it asked of `legacy` for them | `send/tests.rs`, `tests/chat.rs` |
+| 4 | `prompt.rs`, `run.rs`, welcome, model, side question, with `Work` | `turn*.rs`, `handoff.rs`, `goals.rs`; the order of the end once more with fakes, in milliseconds |
+| 5 | The 8 routes; delete the old files | API lint, `scripts/check.sh`, all journeys, `verify-legos` |
+| 6 | Tell the `work` session the final names | |
+
+**Risks**
+
+| Risk | Answer |
+|---|---|
+| The end gets another order, or falls into two transactions | `tests/turn_end.rs`, below |
+| A message that waited keeps the chat, agent and engine of the moment it was sent, and the turns after it keep the chat of the first | `StoredChat` is a copy and is not read again. The model of an agent's own chat is read fresh, as today |
+| `run_id` is read from any chat today, not only from that of an issue; no released code stores it on a session, but the test of a broken turn does | That test gets another way to break the first write, or `StoredChat` keeps the field |
+| A usage type drops the cached tokens, and goals reach their limit too early | `EngineUsage` keeps them; a test holds 110 for 200 tokens of which 100 were cached |
+| Waiting, stopping and the budget race each other in one `select!` | It moves whole with `listen.rs`; `application` has no `tokio` |
+| `work` moves at the same time and calls the old names | They stay in `legacy` with name and signature until `work` pull request 4 |
+
+**Tests written first,** on the old code: 9, in `tests/turn_end.rs` and `tests/turn_start.rs`; all pass. They read events, records and what the fake engine was asked, and no inner function of `turn.rs`.
+
+| Test | Holds |
+|---|---|
+| `a_finished_turn_reports_then_frees_the_agent_then_takes_the_queue` | Every event from the end of a handed-off turn to the end of the queued one, in order; pieces of replies go after an hour; metrics |
+| `a_stopped_turn_closes_its_question_first_and_counts_its_cost_before_the_queue` | The question, the handoff, the message, the run, the budget card, idle, then the queue that finds the limit used up |
+| `an_end_that_cannot_be_saved_whole_leaves_nothing_but_a_free_agent` | One transaction: when the last part fails, nothing is stored or told, the handoff fails apart, and the queue goes on |
+| `the_memory_closes_before_the_end_is_saved_and_the_agent_is_free_after_it` | Steps 1 and 5, seen from outside while the end is being saved |
+| `a_goal_goes_on_only_when_the_turn_of_its_issue_is_over` | The four topics of a run; the goal changes its issue only after idle; `wake` unread in the run; cached tokens; an error before the first record |
+| `every_way_to_start_an_engine_refuses_with_the_same_words` | Both refusals through a message, the model and a side question, and which comes first |
+| `a_lead_is_told_everything_in_this_order` | The parts of the prompt, as the engine got them |
+| `a_side_question_is_asked_apart_from_the_chat` | Its prompt, its refusals, and that nothing is stored or told |
+| `testing_an_engine_answers_what_it_can_and_lets_its_agent_say_hello` | The whole answer of `/engines/{id}/test`, and when the agent says hello |
+
+28 rules were broken on purpose, one at a time. 26 were noticed at once; two were not (the place given back while the end is being saved, and the note that metrics changed), and have a check now. The older tests of turns, goals, handoffs, permissions and the queue were run against 15 of these: they noticed 6, among them the order of message, run and idle. The new tests are for the other 9.
+
+Not locked: a client that sees the message before the commit (SQLite does not show it), the 10 and 15 minutes limits of an engine, stopping while an engine starts, and an engine that loads an old session.
+
+**Found on the way, not repaired here:** when the end of a turn cannot be saved, its message stays `streaming` and its run `running` until the next start of the server, and its cost is never counted. A test holds it as it is, and it is in the backlog.
+
+**Open questions for the owner:** none that stop the build.
+
+#### Results of pull request 3
+
+Built on 2026-12-25. Steps 1 to 4 are done; step 5 is done in part.
+
+| What | Where it is now |
+|---|---|
+| The words of the prompt, the side question and the welcome; how a turn ends | `domain/src/chat/prompt.rs`, `turn.rs` |
+| One turn from start to end, the welcome, the queue after it: `Chats::run`, `welcome` | `application/src/chat/run.rs` |
+| What goes into a prompt; a chat's model; a side question | `application/src/chat/prompt.rs`, `model.rs`, `apart.rs` |
+| Engines kept between turns; listening to one | `infrastructure/src/chat/peers.rs`, `listen.rs` |
+| Side question and model, 6 routes | `api/src/chat.rs` |
+
+- **The port is `Stage`**, a supertrait of `Desk`: what a turn asks of its engine and of the areas that have not moved. There is no separate `Work` trait.
+- **`admit`, `launch`, `stop`, `busy` and `memory` are not methods of `Chats`** as the outline had them: `send::admit` and `Node` already do this.
+- **A lease still holds the `legacy` chat**, not a `TurnChat`.
+- **`StoredChat` keeps `run_id`**, so the test of a broken turn is unchanged. `model` and `effort` stay stored JSON.
+- **`work` calls** the same names with the same signatures as before: `turn::{run, launch, Reservation}`, `turns.admit`, `chat::{ensure, write_message, pick_targets}`.
+- **Not done:** `/spaces/{id}/tree` and `/engines/{id}/test` stay in `legacy/src/http/workspace.rs`, and `turn.rs`, `permission.rs`, `access.rs`, `runs.rs` and `attachments.rs` are not yet folded into one file with `chat.rs`.
+- **The order of the end has no test with fakes**: it asks for a fake of the whole chat store. `tests/turn_end.rs` holds it.
 
 ### Independent review of the four areas
 

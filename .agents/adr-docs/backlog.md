@@ -34,7 +34,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |
-| The journey `g5-ui` failed once on 2026-12-25 in a full run, on "Continue plan starts exactly one more", and passed when run alone | no |
 | Two tests in `server/crates/legacy/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
 | A repo whose `origin` names a user (`ssh://git@host/…`, `https://name@host/…`) cannot deliver: attaching stores the address without the user, so delivery says `remote_changed`; a clone also writes the shortened address into the repo, so ssh signs in with the wrong name. `git@host:path` works | yes |
 | The text of a pull request lists no checks: `claim` in `deliver.rs` hands the goal over without them | yes |
@@ -58,11 +57,14 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
 | The journey `g11-ui` failed once on 2026-12-24 in a full run, waiting for the alert of a failed save of `SOUL.md`, and passed twice alone | yes |
+| The journey `g11-ui` failed once on 2026-12-25 in CI on `main` after PR 96 (run 51706925902, attempt 1) on the step `Retry native scan` and passed on the rerun. Suspected from reading, not proven: the fake answer for `/capabilities` serves one request only, and a second one gets the real answer, without the button | yes |
 | Messages and the record of an agent chat have no types yet (exception in the spec, 2026-12-25); they get them in a change of their own after part 3 of chat | yes |
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |
-| The two reasons that stop an engine from starting are written twice, in `chat/send.rs` and `turn::can_start`; part 3 of chat makes them one | yes |
+| When the end of a turn cannot be saved, for example because the database fails, its message stays `streaming` and its run `running` until the server starts again, and its cost is never counted. A test holds it as it is | yes |
+| Left of the chat move after part 3: `/spaces/{id}/tree` and `/engines/{id}/test` are still in `legacy/src/http/workspace.rs`; `turn.rs`, `chat.rs`, `chat_area.rs`, `chat_desk.rs`, `permission.rs`, `access.rs`, `runs.rs` and `attachments.rs` are still in `legacy`; the order of a turn's end has no test with fakes | yes |
+| The new use cases of chat still read and write some raw JSON by key (a chat's chosen model and effort, `wake`, the skills and models an engine offers), which the exceptions in the spec do not name. The owner decides between widening the exception and typing them | yes |
 | The server test `terminal_streams_resize_and_replay_without_persisting_bytes` failed once on 2026-12-25 while another build and journeys ran on the same Mac, waiting for terminal output, and passed alone and in the next full run | yes |
-| The journey `g5-ui` failed one step (plan card, `Continue plan` not shown) once on 2026-12-25 with the Mac under load, passed three times alone and in the next full run. Not tried on `main` | yes |
+| The journey `g5-ui` often fails at "Continue plan starts exactly one more": the button never shows and the goal card stays `Working` although the server says `done`. Alone on one Mac on 2026-12-25: 5 of 8 runs failed on `dc3fbe80`, 2 of 5 on the branch of PR 96. Suspected, not proven: the client subscribes to the goal's topic late and misses the event | yes |
 | The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |

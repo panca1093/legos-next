@@ -22,7 +22,6 @@ mod mcp;
 mod mcp_oauth;
 mod mcp_proxy;
 mod memory;
-mod model;
 mod node;
 mod ops;
 mod permission;
@@ -54,7 +53,7 @@ struct Daemon {
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
     turns: turn::Turns,
-    peers: turn::Peers,
+    peers: infrastructure::chat::peers::Peers,
     mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
@@ -114,12 +113,10 @@ fn private(route: &mut Router) {
     http::workspace::routes(route);
     spaces::routes(route);
     agents::routes(route);
-    chat::routes(route);
     goal::routes(route);
     home::routes(route);
     chat_area::routes(route);
     draft::routes(route);
-    model::routes(route);
     memory::routes(route);
     mcp::routes(route);
     api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);

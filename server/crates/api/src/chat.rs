@@ -5,6 +5,7 @@ use std::path::Path;
 
 use application::chat::Chats;
 use application::chat::ports::Adapters;
+use application::chat::run::Stage;
 use application::chat::send::{self, Gate, Incoming, Sent};
 use application::chat::sessions::{Draft, Listed, Patch};
 use application::ports::Database;
@@ -30,8 +31,15 @@ type Answer = std::result::Result<Response, ApiError>;
 
 pub fn routes<A: Adapters>(route: &mut Router)
 where
+    A::Node: Stage<<A::Db as Database>::Tx>,
     Failed<A>: IntoResponse,
 {
+    route.post("/agents/{id}/chat/side-question", agent_aside::<A>);
+    route.post("/sessions/{id}/side-question", session_aside::<A>);
+    route.get("/agents/{id}/chat/model", agent_model::<A>);
+    route.post("/agents/{id}/chat/model", set_agent_model::<A>);
+    route.get("/sessions/{id}/model", session_model::<A>);
+    route.post("/sessions/{id}/model", set_session_model::<A>);
     route.get("/history/external", external::<A>);
     route.get("/agents/{id}/chat", agent_chat::<A>);
     route.get("/agents/{id}/chat/messages", agent_history::<A>);
@@ -126,6 +134,204 @@ fn list(items: impl Serialize) -> Value {
 /// The error of old code that the desk answers with.
 type Failed<A> = <<A as Adapters>::Node as Gate<<<A as Adapters>::Db as Database>::Tx>>::Error;
 type Sending<A> = std::result::Result<Response, Failed<A>>;
+
+/// What a side question carries, checked.
+#[derive(Debug, PartialEq, Eq)]
+struct Question {
+    question: String,
+    quote: Option<String>,
+    /// Each a role and a text.
+    history: Vec<(String, String)>,
+}
+
+const MAX_ASIDE: usize = 4000;
+
+fn parse_question(data: &Value) -> domain::Result<Question> {
+    let long = |text: &str| text.chars().count() > MAX_ASIDE;
+    let said = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let question =
+        said(&data["question"]).ok_or_else(|| invalid("question must be a non-empty string"))?;
+    if long(&question) {
+        return Err(invalid("question exceeds 4,000 characters"));
+    }
+    let quote = match data.get("quote") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| invalid("quote must be a string"))?;
+            if long(text) {
+                return Err(invalid("quote exceeds 4,000 characters"));
+            }
+            Some(text.to_owned())
+        }
+    };
+    if let Some(id) = data.get("message_id").filter(|id| !id.is_null()) {
+        let id = id
+            .as_str()
+            .ok_or_else(|| invalid("message_id must be a string"))?;
+        if id.chars().count() > 128 {
+            return Err(invalid("message_id exceeds 128 characters"));
+        }
+    }
+    let mut history = vec![];
+    if let Some(raw) = data.get("history").filter(|raw| !raw.is_null()) {
+        let rows = raw
+            .as_array()
+            .ok_or_else(|| invalid("history must be an array"))?;
+        if rows.len() > 8 {
+            return Err(invalid("history can include at most 8 turns"));
+        }
+        for row in rows {
+            if !row.is_object() {
+                return Err(invalid("Each history item must be an object"));
+            }
+            let role = match row["role"].as_str() {
+                Some(role @ ("user" | "assistant")) => role,
+                _ => return Err(invalid("history role must be 'user' or 'assistant'")),
+            };
+            let text = said(&row["text"])
+                .ok_or_else(|| invalid("history text must be a non-empty string"))?;
+            if long(&text) {
+                return Err(invalid("history text exceeds 4,000 characters"));
+            }
+            history.push((role.to_owned(), text));
+        }
+    }
+    Ok(Question {
+        question,
+        quote,
+        history,
+    })
+}
+
+async fn aside<A: Adapters>(chats: &Chats<A>, kind: ChatKind, id: &str, req: &Request) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+{
+    let asked = parse_question(&body(req)?)?;
+    let aside = chats
+        .side_question(
+            kind,
+            id,
+            &asked.question,
+            asked.quote.as_deref(),
+            &asked.history,
+        )
+        .await?;
+    Ok(json_response(
+        StatusCode::OK,
+        json!({
+            "answer": aside.answer,
+            "agent_id": aside.agent_id,
+            "engine_id": aside.engine_id,
+        }),
+    ))
+}
+
+async fn agent_aside<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    aside(&chats, ChatKind::Agent, &id, &req).await
+}
+
+async fn session_aside<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    aside(&chats, ChatKind::Session, &id, &req).await
+}
+
+/// `picked`: the body of a change, `None` to only read.
+async fn model<A: Adapters>(
+    chats: &Chats<A>,
+    kind: ChatKind,
+    id: &str,
+    picked: Option<Value>,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+{
+    let select = picked.is_some();
+    let picked = picked.unwrap_or(Value::Null);
+    // An effort may be picked on its own, so that it does not pin the chat to a model.
+    let model = if select && (picked.get("model_id").is_some() || picked.get("effort_id").is_none())
+    {
+        Some(required(&picked, "model_id", 256)?)
+    } else {
+        None
+    };
+    let effort = picked
+        .get("effort_id")
+        .map(|_| required(&picked, "effort_id", 256));
+    let (offered, head) = chats.model(kind, id, model, effort).await?;
+    Ok(snapshot(offered, head, None))
+}
+
+async fn agent_model<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    model(&chats, ChatKind::Agent, &id, None).await
+}
+
+async fn set_agent_model<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    model(&chats, ChatKind::Agent, &id, Some(body(&req)?)).await
+}
+
+async fn session_model<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    model(&chats, ChatKind::Session, &id, None).await
+}
+
+async fn set_session_model<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+    Failed<A>: IntoResponse,
+{
+    model(&chats, ChatKind::Session, &id, Some(body(&req)?)).await
+}
 
 const MAX_FILES: usize = 128;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -648,7 +854,7 @@ async fn run<A: Adapters>(
     Params(id): Params<String>,
     _req: Request,
 ) -> Answer {
-    let (row, head) = chats.run(&id).await?;
+    let (row, head) = chats.stored_run(&id).await?;
     Ok(snapshot(stored(&row)?, head, None))
 }
 

@@ -2,20 +2,26 @@
 
 use domain::chat::{
     ANSWER_SECONDS, Access, ChatInfo, ChatKind, Choice, Decision, Event, ExternalFilter,
-    ExternalSession, Permission, Rule, RunFilter, Search, StoredRule, Tool, choice, decide,
-    typed_answer,
+    ExternalSession, Member, Permission, Rule, RunFilter, Search, StoredRule, Tool, addressed,
+    choice, decide, typed_answer,
 };
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
+use serde_json::json;
 
 use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
+pub mod apart;
+pub mod model;
 pub mod ports;
+pub mod prompt;
+pub mod run;
 pub mod send;
 pub mod sessions;
 
 use ports::{Adapters, ChatStore, Neighbours, Node, Records, Transcripts};
+use send::AgentFacts;
 
 pub struct Chats<A: Adapters> {
     pub db: A::Db,
@@ -32,6 +38,83 @@ pub struct Question {
     pub options: String,
     /// What a yes for good would be stored as.
     pub rule: Option<Rule>,
+}
+
+pub enum Author<'a> {
+    System,
+    Agent(&'a str),
+    /// Without a device: the author of a handoff whose agent is gone.
+    User {
+        device: Option<&'a str>,
+    },
+}
+
+pub enum Part<'a> {
+    Text(&'a str),
+    Card { card: &'a str, reference: &'a str },
+}
+
+/// Writes a finished message and tells it. Returns its id.
+pub async fn say(
+    tx: &mut impl ChatStore,
+    chat: &ChatInfo,
+    from: Author<'_>,
+    parts: &[Part<'_>],
+) -> Result<String> {
+    let author = match from {
+        Author::System => json!({"kind":"system"}),
+        Author::Agent(id) => json!({"kind":"agent","agent_id":id}),
+        Author::User { device: None } => json!({"kind":"user"}),
+        Author::User { device: Some(id) } => json!({"kind":"user","device_id":id}),
+    };
+    let parts = parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => json!({"type":"text","text":text}),
+            Part::Card { card, reference } => {
+                json!({"type":"card","card":card,"ref":reference})
+            }
+        })
+        .collect();
+    let message = tx.post(chat, author, parts, "completed").await?;
+    Ok(message["id"].as_str().unwrap_or_default().into())
+}
+
+/// The agents that answer this text, the first one first. An empty text means the lead.
+/// `lead`: the one the session names; a goal's chat takes the lead of its space.
+pub async fn answering(
+    tx: &mut (impl Neighbours + ?Sized),
+    chat: &ChatInfo,
+    lead: &str,
+    text: &str,
+) -> Result<Vec<AgentFacts>> {
+    if chat.kind == ChatKind::Agent {
+        return Ok(vec![tx.agent(&chat.agent_id).await?]);
+    }
+    let (of_space, members) = tx.space_members(&chat.space_id).await?;
+    let lead = match chat.kind {
+        ChatKind::Session => lead,
+        _ => &of_space,
+    };
+    let roster = match chat.kind {
+        ChatKind::Session => tx.agents().await?,
+        _ => vec![],
+    };
+    let named: Vec<Member> = roster
+        .iter()
+        .map(|agent| Member {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+        })
+        .collect();
+    let mut answering = vec![];
+    for id in addressed(chat.kind, text, &named, &members, lead)? {
+        answering.push(match roster.iter().find(|agent| agent.id == id) {
+            Some(agent) => agent.clone(),
+            None => tx.agent(&id).await?,
+        });
+    }
+    Ok(answering)
 }
 
 /// What applies in this chat now.
@@ -215,7 +298,11 @@ impl<A: Adapters> Chats<A> {
             })
             .await?;
         }
-        tx.card(chat, "permission", &permission.id).await?;
+        let card = Part::Card {
+            card: "permission",
+            reference: &permission.id,
+        };
+        say(&mut tx, chat, Author::System, &[card]).await?;
         tx.commit().await?;
         self.node.turn_waiting(&chat.id, agent, true);
         self.node.notify();
@@ -311,7 +398,7 @@ impl<A: Adapters> Chats<A> {
         Ok((rows, tx.head().await?))
     }
 
-    pub async fn run(&self, id: &str) -> Result<(String, i64)> {
+    pub async fn stored_run(&self, id: &str) -> Result<(String, i64)> {
         let mut tx = self.db.read().await?;
         let row = tx.run(id).await?;
         Ok((row, tx.head().await?))

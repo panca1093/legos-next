@@ -9,8 +9,10 @@ use domain::chat::{
     Summary, WorktreeAsk,
 };
 use domain::ops::Level;
+use serde_json::Value;
 
-use super::send::Desk;
+use super::run::Run;
+use super::send::{AgentFacts, Desk};
 use crate::ops::ports::OpsStore;
 use crate::ports::{Changes, Database, Events, Transaction};
 
@@ -73,6 +75,8 @@ pub trait Records: Send {
         kind: ChatKind,
         external: &str,
     ) -> impl Future<Output = Result<String>> + Send;
+    /// Stores such a record again.
+    fn save_chat(&mut self, record: &Value) -> impl Future<Output = Result<()>> + Send;
     /// Messages of a chat after a number, oldest first; the newest ones when `latest`.
     fn messages(
         &mut self,
@@ -81,6 +85,30 @@ pub trait Records: Send {
         limit: i64,
         latest: bool,
     ) -> impl Future<Output = Result<Vec<String>>> + Send;
+    /// Adds a message and tells it. Returns it with its number.
+    fn post(
+        &mut self,
+        chat: &ChatInfo,
+        author: Value,
+        parts: Value,
+        state: &str,
+    ) -> impl Future<Output = Result<Value>> + Send;
+    fn save_message(&mut self, message: &Value) -> impl Future<Output = Result<()>> + Send;
+    /// Pieces of replies that are older than an hour; the messages have them.
+    fn drop_old_pieces(&mut self) -> impl Future<Output = Result<()>> + Send;
+
+    fn new_run_id(&self) -> String;
+    fn add_run(&mut self, parent: &str, run: &Run) -> impl Future<Output = Result<()>> + Send;
+    fn save_run(&mut self, run: &Run) -> impl Future<Output = Result<()>> + Send;
+    /// The running cost of the engine's session of this chat and agent.
+    fn keep_total(
+        &mut self,
+        chat: &str,
+        agent: &str,
+        engine: &str,
+        native: &str,
+        total: i64,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Sessions whose title or words hold this text, the last changed first.
     fn search(&mut self, filter: &Search) -> impl Future<Output = Result<Vec<String>>> + Send;
 
@@ -155,13 +183,13 @@ pub trait Neighbours: Send {
     fn worktree_live(&mut self, id: &str) -> impl Future<Output = bool> + Send;
     /// Whether a worktree is active and there. Fails when it is unknown.
     fn worktree_usable(&mut self, id: &str) -> impl Future<Output = Result<bool>> + Send;
-    /// A card in the chat, as a message of the system.
-    fn card(
+    fn agent(&mut self, id: &str) -> impl Future<Output = Result<AgentFacts>> + Send;
+    fn agents(&mut self) -> impl Future<Output = Result<Vec<AgentFacts>>> + Send;
+    /// The lead of a space, which may be empty, and its agents. Fails as `space_lead` does.
+    fn space_members(
         &mut self,
-        chat: &ChatInfo,
-        card: &str,
-        reference: &str,
-    ) -> impl Future<Output = Result<()>> + Send;
+        space: &str,
+    ) -> impl Future<Output = Result<(String, Vec<String>)>> + Send;
 }
 
 /// Git of the repositories.

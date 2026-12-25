@@ -1,16 +1,24 @@
-use std::collections::HashMap;
+use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::prelude::Inject;
 use serde_json::{Value, json};
-use tokio::sync::watch;
 
-use infrastructure::chat::turns::{self, Key};
+use application::chat::run::{
+    self as turn_run, Ask, Identity, IssueChat, Measured, Opened, Stage, StoredChat, Turn,
+    TurnChat, Writing,
+};
+use domain::chat::prompt::{Source, Space};
+use domain::chat::turn::EngineUsage;
+use infrastructure::chat::listen::{self, Listener, RunStats, Scene};
+use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
+use infrastructure::chat::turns;
+use infrastructure::db::OwnSession;
 
+#[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
 
 use crate::{
@@ -18,7 +26,8 @@ use crate::{
     chat::{self, Chat, Kind},
     chat_area,
     http::{Error, Result, workspace},
-    hub, mcp, ops, permission, runs,
+    hub::{self, ActivityLog, Running},
+    mcp, ops, permission,
     store::{self, field},
 };
 
@@ -61,6 +70,12 @@ pub struct Reservation {
     engine: acp::Engine,
 }
 
+impl Reservation {
+    pub fn key(&self) -> &turns::Key {
+        self.slot.key()
+    }
+}
+
 impl Turns {
     pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
         Ok(self.place(chat, agent, engine)?)
@@ -87,89 +102,12 @@ impl Turns {
     }
 }
 
-#[derive(Default)]
-pub struct Peers(Mutex<HashMap<Key, IdlePeer>>);
-impl Peers {
-    pub(crate) fn evict(&self, reservation: &Reservation) {
-        self.0.lock().unwrap().remove(reservation.slot.key());
-    }
-
-    pub fn clear(&self) {
-        if let Ok(mut map) = self.0.lock() {
-            map.clear();
-        }
-    }
-}
-struct IdlePeer {
-    peer: acp::Peer,
-    engine: String,
-    tag: String,
-    cwd: PathBuf,
-    _lease: Option<mcp::Lease>,
-    images: bool,
-    delivered_skills: Vec<Value>,
-    config_rev: u64,
-    selection_rev: String,
-    read_only: bool,
-    cumulative_cost: Option<i64>,
-    preamble_hash: Option<String>,
-    model: Value,
-}
-
-/// The chat's own choice (a handoff sets one), else the model in the agent's settings.
-async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
-    let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
-    let mut model = if fits(&chat.data["model"]) {
-        chat.data["model"].clone()
-    } else {
-        let mut db = store::connection().await?;
-        let home = crate::chat::lookup(&mut db, crate::chat::Kind::Agent, agent).await?;
-        home.map(|data| data["model"].clone())
-            .filter(fits)
-            .unwrap_or(Value::Null)
-    };
-    if fits(&chat.data["effort"]) {
-        model["effort_id"] = chat.data["effort"]["id"].clone();
-    }
-    Ok(model)
-}
-
-async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
-    // Outside a job, a saved model or effort the engine no longer offers is skipped.
-    if let Some(id) = model["id"].as_str()
-        && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
-    {
-        infrastructure::engines::models::select(peer, id).await?;
-    }
-    if let Some(effort) = model["effort_id"].as_str()
-        && peer.models.efforts.iter().any(|v| v["id"] == effort)
-    {
-        infrastructure::engines::models::select_effort(peer, effort).await?;
-    }
-    Ok(())
-}
-
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
     let info = chat_area::info(chat);
     domain::chat::strict_read_only(info.kind, info.read_only, engine.read_only(), plan)
 }
 
-// Codex sends MCP approvals without a title; the earlier tool_call update carries it.
-fn fill_tool_title(params: &mut Value, msg: &Value) {
-    let call = &params["toolCall"];
-    if !field(call, "title").is_empty() {
-        return;
-    }
-    let id = field(call, "toolCallId");
-    let title = msg["parts"]
-        .as_array()
-        .and_then(|parts| parts.iter().find(|part| part["tool_call_id"] == id))
-        .map(|part| part["title"].clone());
-    if let Some(title) = title.filter(Value::is_string) {
-        params["toolCall"]["title"] = title;
-    }
-}
-
+#[cfg(test)]
 pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
     let info = chat_area::info(chat);
     domain::chat::ask_mode(info.kind, info.read_only, engine.read_only())
@@ -181,22 +119,14 @@ pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bo
     Ok(strict_read_only(chat, engine, plan))
 }
 
-pub fn read_only_unsupported() -> Error {
-    Error::new(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "engine_unsupported",
-        "The engine cannot enforce read-only mode",
-    )
-}
-
+#[cfg(test)]
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
-    if read_only && !engine.read_only() {
-        return Err(read_only_unsupported());
-    }
-    if crate::exec::executable(Path::new(&engine.command)).is_none() {
-        return Err(Error::engine("Engine executable is missing"));
-    }
-    Ok(())
+    let installed = crate::exec::executable(Path::new(&engine.command)).is_some();
+    Ok(domain::chat::turn::can_start(
+        read_only,
+        engine.read_only(),
+        installed,
+    )?)
 }
 
 pub fn launch(
@@ -225,65 +155,33 @@ pub(crate) fn start(
 pub(crate) fn spawn_drain(daemon: Arc<Daemon>, chat: Chat, agent_id: String) {
     laravel::task::spawn(async move {
         if let Some((reservation, text, trigger)) = next_queued(&daemon, &chat, &agent_id).await {
-            run_loop(daemon, chat, reservation, text, trigger).await;
+            run(&daemon, chat, reservation, &text, &trigger).await;
         }
     });
 }
 
+/// Runs a turn to its end. A goal reads the state, the error and the tokens of the answer.
 pub async fn run(
     daemon: &Arc<Daemon>,
     chat: Chat,
-    mut reservation: Reservation,
+    reservation: Reservation,
     text: &str,
     trigger: &str,
 ) -> Value {
-    let agent = reservation.agent.clone();
-    let outcome = run_reported(daemon, &chat, &mut reservation, text, trigger).await;
-    drop(reservation);
-    let _ = status(daemon, &chat, &agent, false).await;
-    if let Some((next_res, next_text, next_trigger)) = next_queued(daemon, &chat, &agent).await {
-        let daemon = daemon.clone();
-        let chat = chat.clone();
-        laravel::task::spawn(async move {
-            run_loop(daemon, chat, next_res, next_text, next_trigger).await;
-        });
-    }
-    outcome.unwrap_or_else(|error| json!({"state":"failed","error":error.to_string()}))
-}
-
-async fn run_loop(
-    daemon: Arc<Daemon>,
-    chat: Chat,
-    mut reservation: Reservation,
-    mut text: String,
-    mut trigger: String,
-) {
-    loop {
-        let agent = reservation.agent.clone();
-        let _ = run_reported(&daemon, &chat, &mut reservation, &text, &trigger).await;
-        drop(reservation);
-        let _ = status(&daemon, &chat, &agent, false).await;
-        let Some((next_res, next_text, next_trigger)) = next_queued(&daemon, &chat, &agent).await
-        else {
-            break;
-        };
-        reservation = next_res;
-        text = next_text;
-        trigger = next_trigger;
-    }
-}
-
-async fn run_reported(
-    daemon: &Arc<Daemon>,
-    chat: &Chat,
-    reservation: &mut Reservation,
-    task: &str,
-    trigger: &str,
-) -> Result<Value> {
-    let outcome = run_turn(daemon, chat, reservation, task, trigger).await;
-    if let Err(error) = &outcome {
-        let agent = &reservation.agent;
-        let _ = crate::goal::handoff::turn_failed(daemon, chat, agent, &error.to_string()).await;
+    let turn = Turn {
+        chat,
+        place: reservation,
+    };
+    let ended = chat_area::cases(daemon.clone())
+        .run(turn, text, trigger)
+        .await;
+    let usage = ended.usage.map_or(Value::Null, |usage| {
+        json!({"inputTokens":usage.input,"outputTokens":usage.output,
+            "totalTokens":usage.total,"cachedReadTokens":usage.cached})
+    });
+    let mut outcome = json!({"state":ended.state.name(),"usage":usage});
+    if let Some(error) = ended.error {
+        outcome["error"] = json!(error);
     }
     outcome
 }
@@ -321,120 +219,6 @@ pub(crate) async fn next_queued(
 ) -> Option<(Reservation, String, String)> {
     let chats = chat_area::cases(daemon.clone());
     application::chat::send::next(&chats.db, &chats.node, chat, agent_id).await
-}
-
-pub async fn side_question(
-    daemon: &Daemon,
-    agent: &Value,
-    engine: &acp::Engine,
-    question: &str,
-    quote: Option<&str>,
-    history: &[(String, String)],
-) -> Result<String> {
-    // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
-    can_start(engine, true)?;
-    let identity = crate::agents::sync(daemon, field(agent, "id"), None).await?;
-    let cwd = daemon.config.data.join("scratch").join("side-question");
-    tokio::fs::create_dir_all(&cwd).await?;
-    let spawn_read_only = engine.read_only();
-    let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
-        Error::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "keychain_unavailable",
-            err.to_string(),
-        )
-    })?;
-    let mut peer = acp::Peer::spawn_with_auth(engine, &cwd, spawn_read_only, engine_auth.as_ref())
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.initialize(&cwd, true)
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.authenticate(engine_auth.as_ref())
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.session(engine, &cwd, spawn_read_only, json!([]), &[], None)
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
-
-    let mut prompt = format!(
-        "Agent: {} ({})\n{}",
-        field(agent, "name"),
-        field(agent, "role"),
-        crate::agents::prompt(&identity)
-    );
-    prompt.push_str(
-        "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
-    );
-    if let Some(quote) = quote.filter(|q| !q.is_empty()) {
-        prompt.push_str("Quoted excerpt:\n");
-        for line in quote.lines() {
-            prompt.push_str("> ");
-            prompt.push_str(line);
-            prompt.push('\n');
-        }
-        prompt.push('\n');
-    }
-    if !history.is_empty() {
-        prompt.push_str("Side-question history:\n");
-        for (role, text) in history {
-            prompt.push_str(&format!("{role}: {text}\n"));
-        }
-        prompt.push('\n');
-    }
-    prompt.push_str(&format!("Question:\n{question}"));
-
-    let input = json!({
-        "sessionId": peer.native_id,
-        "prompt": [{"type": "text", "text": prompt}]
-    });
-    let answer = Mutex::new(String::new());
-    tokio::time::timeout(
-        Duration::from_secs(60),
-        peer.call("session/prompt", input, |frame| {
-            let answer = &answer;
-            async move {
-                if frame["method"] == "session/update" {
-                    let update = &frame["params"]["update"];
-                    if field(update, "sessionUpdate") == "agent_message_chunk" {
-                        let chunk = field(&update["content"], "text");
-                        if !chunk.is_empty()
-                            && let Ok(mut buf) = answer.lock()
-                        {
-                            buf.push_str(chunk);
-                        }
-                    }
-                    return Ok(acp::IncomingReply::None);
-                }
-                acp::setup(frame).await
-            }
-        }),
-    )
-    .await
-    .map_err(|_| Error::engine("Side question timed out"))?
-    .map_err(|err| Error::engine(err.to_string()))?;
-
-    let text = answer
-        .into_inner()
-        .map_err(|_| Error::internal())?
-        .trim()
-        .to_owned();
-    Ok(text)
-}
-
-async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<()> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    hub::emit(
-        &mut tx,
-        &chat.topic(),
-        "session.typing",
-        &json!({"agent_id":agent,"verb":"Responding","on":on}),
-    )
-    .await?;
-    hub::emit(&mut tx,"node","agent.status",&json!({"agent_id":agent,"status":daemon.turns.status(agent),"doing":if on {"Responding"} else {""}})).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(())
 }
 
 async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
@@ -477,25 +261,82 @@ async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// What a turn gets from the areas that have not moved.
+struct Around<'a> {
+    daemon: &'a Arc<Daemon>,
+    chat: &'a Chat,
+    agent: &'a str,
+    engine: &'a acp::Engine,
+    chat_kind: &'a str,
+}
+
+impl Around<'_> {
+    async fn selection(&self) -> Result<mcp::Selection> {
+        let mut db = store::connection().await?;
+        mcp::select(
+            &mut db,
+            &self.daemon.config.data,
+            &self.engine.key,
+            self.agent,
+            self.chat_kind,
+            mcp::negotiated(&self.engine.key),
+        )
+        .await
+    }
+}
+
+impl Tools for Around<'_> {
+    async fn revision(&self) -> anyhow::Result<String> {
+        Ok(self.selection().await?.revision)
+    }
+
+    async fn deliver(&self, http: bool, skill_dirs: bool) -> anyhow::Result<Delivery> {
+        let selection = self.selection().await?;
+        let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
+        let (skill_dirs, delivered_skills) = if skill_dirs {
+            (
+                crate::skills::skill_dirs(&self.daemon.config.data, &skill_refs),
+                crate::skills::delivered_skill_records(&skill_refs),
+            )
+        } else {
+            (vec![], vec![])
+        };
+        let lease = if http || !extra_mcp.is_empty() {
+            Some(mcp::Lease::issue(
+                self.daemon,
+                mcp::Scope {
+                    chat: self.chat.clone(),
+                    agent: self.agent.into(),
+                },
+                http,
+                extra_mcp,
+                &self.engine.key,
+            )?)
+        } else {
+            None
+        };
+        Ok(Delivery {
+            servers: lease
+                .as_ref()
+                .map_or_else(|| json!([]), |lease| lease.servers.clone()),
+            skill_dirs,
+            delivered_skills,
+            lease: lease.map(|lease| Box::new(lease) as Box<dyn Any + Send + Sync>),
+            revision: selection.revision,
+        })
+    }
+}
+
 async fn acquire(
     daemon: &Arc<Daemon>,
     chat: &Chat,
     reservation: &Reservation,
     cwd: &Path,
-    stats: Option<&Mutex<RunStats>>,
+    stderr: &mut Option<String>,
     strict: bool,
-) -> anyhow::Result<(IdlePeer, bool)> {
-    let canonical_cwd = cwd.canonicalize()?;
-    let identity_root = crate::agents::folders(&daemon.config.data).root()?;
-    if canonical_cwd.starts_with(&identity_root) || identity_root.starts_with(&canonical_cwd) {
-        anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
-    }
+) -> anyhow::Result<(Live, bool)> {
     let engine = &reservation.engine;
-    let engine_key = acp::probe_key(engine);
-    let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat, engine).await?;
-    let fs_read_only = read_only || chat.read_only();
-    can_start(engine, read_only)?;
     let chat_kind = {
         let mut db = store::connection().await?;
         if crate::home::is_home(&mut db, chat).await {
@@ -504,376 +345,415 @@ async fn acquire(
             chat.kind.name()
         }
     };
-    let current_rev = {
+    let mut model = {
         let mut db = store::connection().await?;
-        mcp::select(
-            &mut db,
-            &daemon.config.data,
-            &engine.key,
+        application::chat::model::wanted(
+            &mut chat_area::within(&mut db),
+            &chat.data["model"],
+            &chat.data["effort"],
             &reservation.agent,
-            chat_kind,
-            mcp::negotiated(&engine.key),
+            &engine.id(),
         )
         .await?
-        .revision
     };
-    let mut model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
     // The model picker must still open when a required model is missing, or no other can be picked.
     if !strict && model.is_object() {
         model["required"] = json!(false);
     }
-    let cached = daemon
-        .peers
-        .0
-        .lock()
-        .unwrap()
-        .remove(reservation.slot.key());
-    if let Some(mut cached) = cached
-        && cached.config_rev == config_rev
-        && cached.selection_rev == current_rev
-        && cached.read_only == read_only
-        && cached.engine == engine_key
-        && cached.cwd == cwd
-        && cached.peer.alive()
-    {
-        if cached.model != model {
-            apply_model(&mut cached.peer, &model).await?;
-            cached.model = model;
-        }
-        return Ok((cached, true));
-    }
-    let engine_auth = daemon
-        .apikeys
-        .engine_auth(&engine.key)
-        .map_err(|err| anyhow::anyhow!("{err}"))?;
-    let mut peer = acp::Peer::spawn_with_auth(engine, cwd, read_only, engine_auth.as_ref())?;
-    let caps = match peer.initialize(cwd, fs_read_only).await {
-        Ok(caps) => caps,
-        Err(err) => {
-            if let Some(stats) = stats
-                && let Ok(mut guard) = stats.lock()
-            {
-                guard.stderr_tail = peer.stderr_tail();
-            }
-            return Err(err);
-        }
+    let around = Around {
+        daemon,
+        chat,
+        agent: &reservation.agent,
+        engine,
+        chat_kind,
     };
-    peer.authenticate(engine_auth.as_ref()).await?;
-    let capability = &caps["agentCapabilities"];
-    let allow_http = capability["mcpCapabilities"]["http"] == true;
-    mcp::remember_negotiated(
-        &engine.key,
-        mcp::Negotiated {
-            http: allow_http,
-            skill_dirs: peer.supports_additional_directories(),
-        },
-    );
-    let selection = {
-        let mut db = store::connection().await?;
-        mcp::select(
-            &mut db,
-            &daemon.config.data,
-            &engine.key,
-            &reservation.agent,
-            chat_kind,
-            mcp::negotiated(&engine.key),
-        )
-        .await?
+    let seat = Seat {
+        key: reservation.slot.key(),
+        engine,
+        cwd,
+        data: &daemon.config.data,
+        keys: &daemon.apikeys,
+        config_rev: daemon.config_rev(),
+        read_only,
+        chat_read_only: chat.read_only(),
+        model,
     };
-    let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
-    let (skill_dirs, delivered_skills) = if peer.supports_additional_directories() {
-        (
-            crate::skills::skill_dirs(&daemon.config.data, &skill_refs),
-            crate::skills::delivered_skill_records(&skill_refs),
-        )
-    } else {
-        (vec![], vec![])
-    };
-    let lease = if allow_http || !extra_mcp.is_empty() {
-        Some(mcp::Lease::issue(
-            daemon,
-            mcp::Scope {
-                chat: chat.clone(),
-                agent: reservation.agent.clone(),
-            },
-            allow_http,
-            extra_mcp,
-            &engine.key,
-        )?)
-    } else {
-        None
-    };
-    let servers = lease
-        .as_ref()
-        .map_or_else(|| json!([]), |lease| lease.servers.clone());
-    let saved: Option<(String, Option<i64>)> = if capability["loadSession"] == true {
-        let mut db = store::connection().await?;
-        sqlx::query_as(
-            "SELECT native_id,cumulative_cost FROM engine_sessions WHERE chat_id=? AND agent_id=? AND engine_key=?",
-        )
-        .bind(chat.id())
-        .bind(&reservation.agent)
-        .bind(&engine_key)
-        .fetch_optional(&mut *db)
-        .await?
-    } else {
-        None
-    };
-    let native = saved.as_ref().map(|(id, _)| id.as_str());
-    if let Err(err) = peer
-        .session(engine, cwd, read_only, servers, &skill_dirs, native)
-        .await
-    {
-        if let Some(stats) = stats
-            && let Ok(mut guard) = stats.lock()
-        {
-            guard.stderr_tail = peer.stderr_tail();
-        }
-        return Err(err);
-    }
-    apply_model(&mut peer, &model).await?;
-    let resumed = native == Some(&peer.native_id);
-    let cumulative_cost = saved.filter(|_| resumed).and_then(|(_, cost)| cost);
-    let mut db = store::connection().await?;
-    sqlx::query("INSERT INTO engine_sessions (chat_id,agent_id,engine_key,native_id,cumulative_cost) VALUES (?,?,?,?,?)
-        ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id,cumulative_cost=excluded.cumulative_cost")
-        .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).bind(cumulative_cost)
-        .execute(&mut *db).await?;
-    crate::external_history::remember(&peer.native_id).await?;
-    Ok((
-        IdlePeer {
-            peer,
-            engine: engine_key,
-            tag: store::id("idle"),
-            cwd: cwd.to_path_buf(),
-            _lease: lease,
-            images: capability["promptCapabilities"]["image"] == true,
-            delivered_skills,
-            config_rev,
-            selection_rev: selection.revision,
-            read_only,
-            cumulative_cost,
-            preamble_hash: None,
-            model,
-        },
-        resumed,
-    ))
+    daemon.peers.acquire(seat, &around, stderr).await
 }
 
-pub async fn configure_model(
-    daemon: &Inject<Daemon>,
-    chat: &Chat,
-    reservation: &Reservation,
-    wanted: Option<&str>,
-    effort: Option<&str>,
-) -> Result<Value> {
-    let daemon = Arc::from(daemon.clone());
-    let cwd = cwd(&daemon, chat, &reservation.agent).await?;
-    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None, false)
-        .await
-        .map_err(|error| Error::engine(error.to_string()))?;
-    if let Some(wanted) = wanted {
-        infrastructure::engines::models::select(&mut live.peer, wanted).await?;
-    }
-    if let Some(effort) = effort {
-        infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
-    }
-    let models = live.peer.models.response();
-    keep_peer(&daemon, reservation, live);
-    Ok(models)
-}
-
-fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer) {
-    peer.tag = store::id("idle");
-    let tag = peer.tag.clone();
-    let key = reservation.slot.key().clone();
-    let mut cached = daemon.peers.0.lock().unwrap();
-    let same_engine = cached
-        .iter()
-        .filter(|(_, value)| value.engine == peer.engine)
-        .count();
-    if same_engine >= 2
-        && let Some(oldest) = cached
-            .iter()
-            .filter(|(_, value)| value.engine == peer.engine)
-            .min_by_key(|(_, value)| &value.tag)
-            .map(|(key, _)| key.clone())
-    {
-        cached.remove(&oldest);
-    }
-    cached.insert(key.clone(), peer);
-    let daemon = Arc::downgrade(daemon);
-    laravel::task::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(600)).await;
-        if let Some(daemon) = daemon.upgrade()
-            && let Ok(mut cached) = daemon.peers.0.lock()
-            && cached.get(&key).is_some_and(|peer| peer.tag == tag)
-        {
-            cached.remove(&key);
-        }
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn compose_prompt(
-    daemon: &Daemon,
-    chat: &Chat,
-    agent: &Value,
-    engine: &acp::Engine,
-    task: &str,
-    trigger: &str,
-    resumed: bool,
-    last_preamble_hash: Option<&str>,
-    memory_tools: bool,
-) -> Result<(String, String, Value)> {
-    let mut db = store::connection().await?;
-    let leads = match chat.kind {
-        Kind::Session => agent["can_lead"] == true,
-        Kind::Agent => !crate::home::is_home(&mut db, chat).await,
-        Kind::Issue => false,
-    };
-    let mut static_preamble = String::new();
-    static_preamble.push_str(&format!(
-        "Agent: {} ({})\n{}",
-        field(agent, "name"),
-        field(agent, "role"),
-        crate::agents::prompt(agent)
-    ));
-    if ask_mode(chat, engine) {
-        static_preamble.push_str(
-            "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
-        );
-    } else if chat.read_only() {
-        static_preamble.push_str("This conversation is read-only.\n");
-    }
-    if let Some(directive) = crate::home::directive(&mut db, chat).await? {
-        static_preamble.push_str(&directive);
-    }
-    // The user already approved a handed-off brief, so its session does the work itself.
-    if chat.kind == Kind::Session && agent["can_lead"] == true && chat.data["handoff_id"].is_null()
-    {
-        static_preamble.push_str(
-            "Answer quick read-only requests (listing PRs, a status check, a lookup) directly with your tools. For multi-step work that changes files, work that ends in a PR, or a deep review, call `goal_propose` first and wait for the user to accept the proposal card before executing. A review goal is one issue of kind `review` with no extra `review` check. Propose only what the user asked: never add a write action or state change (marking a PR ready, pushing, merging, commenting) they did not request. Every issue and every `review` check runs a full agent session, so use the fewest issues. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
-        );
-    }
-    if !chat.space().is_empty() {
-        let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
-        static_preamble.push_str(&format!("Space: {}\n", field(&space, "name")));
-        let sources = store::list(&mut db, "source", Some(chat.space())).await?;
-        let session_cwd = if chat.kind == Kind::Session {
-            Some(cwd(daemon, chat, field(agent, "id")).await?)
-        } else {
-            None
-        };
-        if let Some(dir) = &session_cwd {
-            // Engines otherwise `cd` to the main clone path listed below.
-            static_preamble.push_str(&format!(
-                "Your working directory is the session worktree {}. Your shell already starts there: run commands directly and do not prefix them with cd.\n",
-                dir.display()
-            ));
-        }
-        for source in sources {
-            let path = if session_cwd.is_some() && chat.data["source_id"] == source["id"] {
-                ""
-            } else if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
-                field(&source, "path")
-            } else {
-                ""
-            };
-            static_preamble.push_str(&format!(
-                "- {} {} {}\n",
-                field(&source, "name"),
-                path,
-                field(&source, "url")
-            ));
-        }
-    }
-    if leads {
-        let roster =
-            crate::goal::handoff::roster(&mut db, daemon, chat, field(agent, "id")).await?;
-        static_preamble.push_str(&roster);
-    }
-    let learning = if !crate::memory::memory_on(&mut db, field(agent, "id")).await {
-        "disabled"
-    } else if !memory_tools {
-        "unavailable"
-    } else {
-        static_preamble.push_str(domain::memory::REFLECTION);
-        "none"
-    };
-    let preamble_hash = crate::security::hash(&static_preamble);
-
-    let mut prompt = String::new();
-    if last_preamble_hash != Some(preamble_hash.as_str()) {
-        prompt.push_str(&static_preamble);
-    }
-    if chat.kind == Kind::Session && agent["can_lead"] == true && !chat.space().is_empty() {
-        let open: Vec<Value> = store::list(&mut db, "goal", Some(chat.space()))
-            .await?
-            .into_iter()
-            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
-            .collect();
-        if !open.is_empty() {
-            prompt.push_str(
-                "Open proposed goals in this session (pass `goal_id` to `goal_propose` to revise in place):\n",
-            );
-            for goal in open {
-                prompt.push_str(&format!(
-                    "- {} — {}\n",
-                    field(&goal, "id"),
-                    field(&goal, "title")
-                ));
-            }
-        }
-    }
-    if leads {
-        prompt.push_str(&crate::goal::handoff::outcomes(&mut db, chat.id()).await?);
-    }
-    let (notes, retrieval) = crate::memory::of(daemon)
-        .recall(
-            field(agent, "id"),
-            chat.space(),
-            task,
-            application::memory::TOP_K,
-        )
-        .await
-        .map(|found| (found.notes, found.retrieval))
-        .unwrap_or_else(|error| {
-            eprintln!("memory recall failed: {error}");
-            (vec![], "unavailable")
+fn turn_chat(chat: &Chat) -> TurnChat {
+    let data = &chat.data;
+    let text = |key: &str| data[key].as_str().map(str::to_owned);
+    if chat.kind == Kind::Issue {
+        return TurnChat::Issue(IssueChat {
+            issue_id: chat.id().into(),
+            space_id: chat.space().into(),
+            goal_id: field(data, "goal_id").into(),
+            session_id: text("session_id"),
+            source_id: text("source_id"),
+            kind: field(data, "kind").into(),
+            cwd: field(data, "cwd").into(),
+            run_id: field(data, "run_id").into(),
+            wake_reason: field(data, "wake_reason").into(),
+            wake: data.get("wake").cloned().unwrap_or(Value::Null),
         });
-    let (memory, included) = domain::memory::prompt_block(&notes);
-    let included = api::memory::included(&included);
-    prompt.push_str(&memory);
-    if !resumed {
-        let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
-        for message in history {
-            if message["id"] == trigger || message["withdrawn"] == true {
-                continue;
+    }
+    TurnChat::Stored(StoredChat {
+        info: chat_area::info(chat),
+        lead_agent_id: field(data, "lead_agent_id").into(),
+        worktree_id: text("worktree_id"),
+        handoff_id: text("handoff_id"),
+        model: data["model"].clone(),
+        effort: data["effort"].clone(),
+        run_id: text("run_id"),
+    })
+}
+
+fn engine_usage(raw: &Value) -> Option<EngineUsage> {
+    raw.is_object().then(|| EngineUsage {
+        input: raw["inputTokens"].as_i64(),
+        output: raw["outputTokens"].as_i64(),
+        total: raw["totalTokens"].as_i64(),
+        cached: raw["cachedReadTokens"].as_f64().map(|cached| cached as i64),
+    })
+}
+
+/// The transaction of the chat use cases.
+type Tx = OwnSession<ActivityLog>;
+
+impl Stage<Tx> for Running {
+    /// The engine, and whether it remembers the chat.
+    type Open = (Live, bool);
+
+    fn turn_chat(&self, chat: &Chat) -> TurnChat {
+        turn_chat(chat)
+    }
+
+    fn engine_of(&self, reservation: &Reservation) -> acp::Engine {
+        reservation.engine.clone()
+    }
+
+    async fn identity(&self, reservation: &Reservation, chat: &Chat) -> Result<Identity> {
+        let identity = crate::agents::sync(&self.0, &reservation.agent, Some(chat)).await?;
+        let mut profile = reservation.profile.clone();
+        for key in ["soul", "soul_hash", "instructions", "instructions_hash"] {
+            profile[key] = identity[key].clone();
+        }
+        Ok(who(&profile))
+    }
+
+    async fn folder(&self, chat: &Chat, agent: &str) -> Result<PathBuf> {
+        cwd(&self.0, chat, agent).await
+    }
+
+    async fn start(
+        &self,
+        chat: &Chat,
+        reservation: &mut Reservation,
+        folder: &Path,
+        measured: &mut Measured,
+    ) -> Result<Option<(Live, bool)>> {
+        let mut cancelled = reservation.slot.stop.clone();
+        let stderr = &mut measured.stderr_tail;
+        tokio::select! {
+            peer = acquire(&self.0, chat, reservation, folder, stderr, true) => {
+                peer.map(Some).map_err(|error| Error::engine(error.to_string()))
             }
-            for part in message["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| p["type"] == "text")
-            {
-                let text = field(part, "text").chars().take(2500).collect::<String>();
-                prompt.push_str(&format!("{}: {text}\n", field(&message["author"], "kind")));
-            }
+            _ = cancelled.wait_for(|stop| *stop) => Ok(None),
         }
     }
-    prompt.push_str(&format!("\nTask\n{task}"));
-    Ok((
-        prompt,
-        preamble_hash,
-        json!({"retrieval":retrieval,"included":included,"learning":learning}),
-    ))
+
+    fn opened(&self, (live, resumed): &(Live, bool)) -> Opened {
+        Opened {
+            resumed: *resumed,
+            preamble_hash: live.preamble_hash.clone(),
+            studio_tools: live.studio_tools,
+            delivered_skills: live.delivered_skills.clone(),
+        }
+    }
+
+    async fn speak(
+        &self,
+        (mut live, _): (Live, bool),
+        chat: &Chat,
+        reservation: &mut Reservation,
+        mut ask: Ask<'_>,
+        writing: Writing<'_>,
+    ) -> Result<turn_run::Reply> {
+        let delivered = infrastructure::chat::attachments::deliver(
+            &self.0.config.data,
+            ask.trigger,
+            &reservation.agent,
+            live.images,
+            &mut ask.text,
+        )
+        .await;
+        // Nothing reached the engine, so the reply names no memory.
+        if delivered.is_err()
+            && let Some(reply) = writing.message.as_object_mut()
+        {
+            reply.remove("memory");
+        }
+        let images = delivered?;
+        let mut prompt = vec![json!({"type":"text","text":ask.text})];
+        prompt.extend(images);
+        let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
+        let stats = Mutex::new(RunStats {
+            start: Some(std::time::Instant::now()),
+            baseline_cost: live.cumulative_cost,
+            native_id: Some(live.peer.native_id.clone()),
+            ..Default::default()
+        });
+        self.0.turns.set_memory(
+            chat.id(),
+            &reservation.agent,
+            Some(Arc::new(application::memory::Turn::new(
+                field(writing.message, "id"),
+                ask.trigger,
+            ))),
+        );
+        let listener = Telling {
+            daemon: &self.0,
+            chat,
+            agent: &reservation.profile,
+            engine: &reservation.engine,
+        };
+        let scene = Scene {
+            listener: &listener,
+            cwd: ask.folder,
+            read_only: live.read_only || chat.read_only(),
+            budget_headroom: ask.headroom,
+        };
+        let spoken = listen::speak(
+            &mut live.peer,
+            input,
+            writing.message,
+            &stats,
+            &mut reservation.slot.stop,
+            scene,
+        )
+        .await;
+        let mut stats = stats.into_inner().map_err(|_| Error::internal())?;
+        let reply = match spoken {
+            Ok(listen::Reply::Answered(reply)) => Ok(reply),
+            Ok(listen::Reply::OverBudget) => Err("budget"),
+            Ok(listen::Reply::Cancelled) => Err("cancelled"),
+            Err(error) => {
+                writing.measured.take(stats, &reservation.engine);
+                return Err(Error::engine(error.to_string()));
+            }
+        };
+        let reply = match reply {
+            Ok(reply) => {
+                let stop_reason = field(&reply, "stopReason").to_owned();
+                if stop_reason != "end_turn" && stop_reason != "cancelled" {
+                    stats.stderr_tail = live.peer.stderr_tail();
+                }
+                let usage = engine_usage(&reply["usage"]);
+                writing.measured.take(stats, &reservation.engine);
+                live.cumulative_cost = writing
+                    .measured
+                    .total
+                    .as_ref()
+                    .map(|(_, _, total)| *total)
+                    .or(live.cumulative_cost);
+                live.preamble_hash = Some(ask.preamble_hash);
+                self.0.peers.keep(reservation.slot.key(), live);
+                turn_run::Reply { stop_reason, usage }
+            }
+            Err(stopped) => {
+                writing.measured.take(stats, &reservation.engine);
+                turn_run::Reply {
+                    stop_reason: stopped.into(),
+                    usage: None,
+                }
+            }
+        };
+        Ok(reply)
+    }
+
+    async fn offer(
+        &self,
+        chat: &Chat,
+        reservation: &mut Reservation,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<Value> {
+        let folder = cwd(&self.0, chat, &reservation.agent).await?;
+        let (mut live, _) = acquire(&self.0, chat, reservation, &folder, &mut None, false)
+            .await
+            .map_err(|error| Error::engine(error.to_string()))?;
+        if let Some(model) = model {
+            infrastructure::engines::models::select(&mut live.peer, model).await?;
+        }
+        if let Some(effort) = effort {
+            infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
+        }
+        let offered = live.peer.models.response();
+        self.0.peers.keep(reservation.slot.key(), live);
+        Ok(offered)
+    }
+
+    async fn identity_apart(&self, agent: &Value) -> Result<Identity> {
+        let identity = crate::agents::sync(&self.0, field(agent, "id"), None).await?;
+        let mut said = who(agent);
+        said.text = crate::agents::prompt(&identity);
+        Ok(said)
+    }
+
+    async fn ask_apart(&self, engine: &acp::Engine, prompt: String) -> Result<String> {
+        let cwd = self.0.config.data.join("scratch").join("side-question");
+        let auth = self.0.apikeys.engine_auth(&engine.key).map_err(|error| {
+            Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "keychain_unavailable",
+                error.to_string(),
+            )
+        })?;
+        Ok(peers::ask_apart(engine, &cwd, auth, prompt).await?)
+    }
+
+    fn in_space(&self, chat: &mut Chat, space: &str) {
+        chat.data["space_id"] = json!(space);
+    }
+
+    fn close_memory(&self, chat: &str, agent: &str) -> Option<Arc<application::memory::Turn>> {
+        let turn = self.0.turns.memory(chat, agent);
+        self.0.turns.set_memory(chat, agent, None);
+        turn
+    }
+
+    async fn receipt(
+        &self,
+        tx: &mut Tx,
+        turn: Option<&application::memory::Turn>,
+        reading: Value,
+        learning: &str,
+    ) -> Result<Value> {
+        Ok(crate::memory::receipt(tx.conn(), turn, reading, learning).await?)
+    }
+
+    async fn turn_over(
+        &self,
+        tx: &mut Tx,
+        chat: &Chat,
+        agent: &str,
+        state: &str,
+        error: Option<&str>,
+        words: &str,
+    ) -> Result<()> {
+        crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await
+    }
+
+    async fn broke(&self, chat: &Chat, agent: &str, error: &str) {
+        let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
+    }
+
+    async fn metrics_changed(&self, tx: &mut Tx) -> Result<()> {
+        Ok(ops::metrics_changed(tx.conn()).await?)
+    }
+
+    async fn is_home(&self, tx: &mut Tx, chat: &Chat) -> bool {
+        crate::home::is_home(tx.conn(), chat).await
+    }
+
+    async fn directive(&self, tx: &mut Tx, chat: &Chat) -> Result<Option<String>> {
+        crate::home::directive(tx.conn(), chat).await
+    }
+
+    async fn source_names(&self, tx: &mut Tx, space: &str) -> Result<Vec<String>> {
+        let sources = store::list(tx.conn(), "source", Some(space)).await?;
+        Ok(sources
+            .iter()
+            .map(|source| field(source, "name").into())
+            .collect())
+    }
+
+    async fn space(&self, tx: &mut Tx, space: &str) -> Result<Space> {
+        let (stored, _) = workspace::get_space(tx.conn(), space).await?;
+        let sources = store::list(tx.conn(), "source", Some(space))
+            .await?
+            .iter()
+            .map(|source| Source {
+                id: field(source, "id").into(),
+                name: field(source, "name").into(),
+                path: field(source, "path").into(),
+                url: field(source, "url").into(),
+                repo: source["kind"] == "repo",
+            })
+            .collect();
+        Ok(Space {
+            name: field(&stored, "name").into(),
+            sources,
+        })
+    }
+
+    async fn roster(&self, tx: &mut Tx, chat: &Chat, agent: &str) -> Result<String> {
+        crate::goal::handoff::roster(tx.conn(), &self.0, chat, agent).await
+    }
+
+    async fn open_proposals(&self, tx: &mut Tx, chat: &Chat) -> Result<Vec<(String, String)>> {
+        Ok(store::list(tx.conn(), "goal", Some(chat.space()))
+            .await?
+            .iter()
+            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
+            .map(|goal| (field(goal, "id").into(), field(goal, "title").into()))
+            .collect())
+    }
+
+    async fn outcomes(&self, tx: &mut Tx, chat: &str) -> Result<String> {
+        crate::goal::handoff::outcomes(tx.conn(), chat).await
+    }
+
+    async fn memory_on(&self, tx: &mut Tx, agent: &str) -> bool {
+        crate::memory::memory_on(tx.conn(), agent).await
+    }
+
+    async fn recall(&self, agent: &str, space: &str, task: &str) -> (String, Value, &'static str) {
+        let (notes, retrieval) = crate::memory::of(&self.0)
+            .recall(agent, space, task, application::memory::TOP_K)
+            .await
+            .map(|found| (found.notes, found.retrieval))
+            .unwrap_or_else(|error| {
+                eprintln!("memory recall failed: {error}");
+                (vec![], "unavailable")
+            });
+        let (memory, included) = domain::memory::prompt_block(&notes);
+        (memory, json!(api::memory::included(&included)), retrieval)
+    }
+}
+
+fn who(profile: &Value) -> Identity {
+    Identity {
+        name: field(profile, "name").into(),
+        role: field(profile, "role").into(),
+        can_lead: profile["can_lead"] == true,
+        text: crate::agents::prompt(profile),
+    }
+}
+
+/// Adds what the engine's listener measured.
+trait Take {
+    fn take(&mut self, stats: RunStats, engine: &acp::Engine);
+}
+
+impl Take for Measured {
+    fn take(&mut self, stats: RunStats, engine: &acp::Engine) {
+        self.cost = stats.turn_cost();
+        self.ttft_ms = stats.ttft_ms.map(|ms| ms as u64);
+        self.permission_wait_ms = stats.permission_wait_ms as u64;
+        self.stderr_tail = stats.stderr_tail;
+        self.total = stats
+            .cumulative_cost
+            .zip(stats.native_id)
+            .map(|(total, native)| (acp::probe_key(engine), native, total));
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn compose(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     chat: &Chat,
     agent: &Value,
     engine: &acp::Engine,
@@ -882,618 +762,50 @@ pub(crate) async fn compose(
     resumed: bool,
     last_preamble_hash: Option<&str>,
 ) -> Result<(String, String)> {
-    let (prompt, hash, _) = compose_prompt(
-        daemon,
-        chat,
-        agent,
-        engine,
-        task,
-        trigger,
-        resumed,
-        last_preamble_hash,
-        true,
-    )
-    .await?;
-    Ok((prompt, hash))
-}
-
-/// The reply's closing words: what it wrote after its last tool call, else before it.
-fn final_text(parts: &Value) -> String {
-    parts
-        .as_array()
-        .into_iter()
-        .flat_map(|parts| parts.rsplit(|part| part["type"] == "tool"))
-        .map(|run| {
-            run.iter()
-                .filter(|part| part["type"] == "text")
-                .map(|part| field(part, "text"))
-                .collect::<String>()
-        })
-        .find(|text| !text.trim().is_empty())
-        .unwrap_or_default()
-}
-
-async fn run_turn(
-    daemon: &Arc<Daemon>,
-    chat: &Chat,
-    reservation: &mut Reservation,
-    task: &str,
-    trigger: &str,
-) -> Result<Value> {
-    status(daemon, chat, &reservation.agent, true).await?;
-    let started = std::time::Instant::now();
-    let id = chat.data["run_id"]
-        .as_str()
-        .map_or_else(|| store::id("run"), str::to_owned);
-    let issue = (chat.kind == Kind::Issue).then(|| chat.id());
-    let wake_reason = if issue.is_some() {
-        match field(&chat.data, "wake_reason") {
-            "" => "assigned",
-            other => other,
-        }
-    } else {
-        "chat"
-    };
-    let mut record = json!({
-        "id":id,"space_id":chat.space(),"agent_id":reservation.agent,"engine":reservation.engine.id(),
-        "chat_id":chat.id(),"chat_kind":chat.kind.name(),
-        "goal_id":chat.data["goal_id"],"issue_id":issue,
-        "session_id":if chat.kind == Kind::Session {Some(chat.id())} else {chat.data["session_id"].as_str()},
-        "state":"running","wake_reason":wake_reason,"wake":chat.data.get("wake").cloned().unwrap_or(Value::Null),
-        "cost":null,"usage":null,"skills":[],"stop_reason":null,"ttft_ms":null,"permission_wait_ms":null,
-        "elapsed_ms":null,"stderr_tail":null,"created_at":store::now(),
-    });
-    let mut msg = {
-        let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let msg = chat::write_message(
-            &mut tx,
-            chat,
-            json!({"kind":"agent","agent_id":reservation.agent}),
-            json!([]),
-            "streaming",
-        )
-        .await?;
-        store::add(&mut tx, "run", issue.unwrap_or(chat.id()), &record).await?;
-        run_event(&mut tx, chat, &record).await?;
-        tx.commit().await?;
-        hub::notify(daemon);
-        msg
-    };
-    let stats = Mutex::new(RunStats::default());
-    let result = prompt(daemon, chat, reservation, task, trigger, &mut msg, &stats).await;
-    let memory_turn = daemon.turns.memory(chat.id(), &reservation.agent);
-    daemon.turns.set_memory(chat.id(), &reservation.agent, None);
-    let stats = stats.into_inner().map_err(|_| Error::internal())?;
-    let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
-    let (stop, stop_reason, usage, delivered_skills) = match &result {
-        Ok(outcome) => {
-            let stop = if outcome.stop_reason == "cancelled" {
-                "cancelled"
-            } else if outcome.stop_reason == "end_turn" {
-                "completed"
-            } else {
-                "failed"
-            };
-            (
-                stop,
-                Some(outcome.stop_reason.clone()),
-                outcome.usage.clone(),
-                outcome.delivered_skills.clone(),
-            )
-        }
-        Err(_) => ("failed", None, None, vec![]),
-    };
-    msg["state"] = json!(stop);
-    msg["completed_at"] = json!(store::now());
-    let mut outcome = json!({"state": stop, "usage": usage.clone().unwrap_or(Value::Null), "delivered_skills": delivered_skills});
-    let failure = match &result {
-        Err(error) => Some(error.to_string()),
-        Ok(_) if stop == "failed" => stop_reason.clone(),
-        Ok(_) => None,
-    };
-    if let Some(error) = failure {
-        msg["error"] = json!(error);
-        outcome["error"] = json!(error);
-    }
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let reading = msg
-        .get("memory")
-        .cloned()
-        .unwrap_or_else(|| json!({"retrieval":"unavailable","included":[]}));
-    let learning = reading["learning"].as_str().unwrap_or("unavailable");
-    match crate::memory::receipt(&mut tx, memory_turn.as_deref(), reading.clone(), learning).await {
-        Ok(receipt) => msg["memory"] = receipt,
-        Err(error) => {
-            eprintln!("memory receipt failed: {error}");
-            msg["memory"] = json!({"retrieval":reading["retrieval"],"included":reading["included"],"learning":"failed","writes":[]});
-        }
-    }
-    chat::save_message(&mut tx, &msg).await?;
-    let answer = final_text(&msg["parts"]);
-    crate::goal::handoff::on_turn(
-        &mut tx,
-        chat,
-        &reservation.agent,
-        stop,
-        msg["error"].as_str(),
-        &answer,
-    )
-    .await?;
-    sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
-        .execute(&mut *tx)
-        .await?;
-    hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
-    record["state"] = json!(if stop == "completed" { "ended" } else { stop });
-    record["stop_reason"] = json!(stop_reason.as_deref().unwrap_or("error"));
-    record["usage"] = runs::usage(&usage.clone().unwrap_or(Value::Null));
-    record["skills"] = json!(delivered_skills);
-    record["cost"] = json!(stats.turn_cost().map(domain::ops::dollars));
-    record["elapsed_ms"] = json!(started.elapsed().as_millis());
-    record["ttft_ms"] = json!(stats.ttft_ms);
-    record["permission_wait_ms"] = json!(stats.permission_wait_ms);
-    if stop == "failed" {
-        record["stderr_tail"] = json!(stats.stderr_tail);
-    }
-    store::save(&mut tx, &record).await?;
-    if let (Some(amount), Some(native_id)) = (stats.cumulative_cost, stats.native_id) {
-        sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
-            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(acp::probe_key(&reservation.engine)).bind(native_id)
-            .execute(&mut *tx).await?;
-    }
-    run_event(&mut tx, chat, &record).await?;
-    ops::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
-    ops::metrics_changed(&mut tx).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(outcome)
-}
-
-struct TurnOutcome {
-    stop_reason: String,
-    usage: Option<Value>,
-    delivered_skills: Vec<Value>,
-}
-
-async fn run_event(db: &mut SqliteConnection, chat: &Chat, run: &Value) -> Result<()> {
-    let to = field(run, "state");
-    let data = json!({"issue_id":run["issue_id"],"run_id":run["id"],"from":if to == "running" {"queued"} else {"running"},
-        "to":to,"space_id":run["space_id"],"goal_id":run["goal_id"]});
-    hub::emit(db, "node", "run.state_changed", &data).await?;
-    if chat.kind == Kind::Issue {
-        hub::emit(db, &chat.topic(), "run.state_changed", &data).await?;
-        hub::emit(
-            db,
-            &format!("goal:{}", field(run, "goal_id")),
-            "run.state_changed",
-            &data,
-        )
-        .await?;
-        hub::emit(
-            db,
-            &format!("space:{}", chat.space()),
-            "run.state_changed",
-            &data,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-struct RunStats {
-    native_id: Option<String>,
-    start: Option<std::time::Instant>,
-    ttft_ms: Option<u128>,
-    permission_wait_ms: u128,
-    baseline_cost: Option<i64>,
-    cumulative_cost: Option<i64>,
-    stderr_tail: Option<String>,
-}
-
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
-
-pub(crate) fn turn_idle_timeout() -> Duration {
-    std::env::var("LEGOS_TURN_IDLE_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&ms| ms > 0)
-        .map(Duration::from_millis)
-        .unwrap_or(DEFAULT_IDLE_TIMEOUT)
-}
-
-impl RunStats {
-    fn turn_cost(&self) -> Option<i64> {
-        self.cumulative_cost.map(|amount| match self.baseline_cost {
-            Some(baseline) if amount >= baseline => amount - baseline,
-            _ => amount,
-        })
-    }
-}
-
-async fn prompt(
-    daemon: &Arc<Daemon>,
-    chat: &Chat,
-    reservation: &mut Reservation,
-    task: &str,
-    trigger: &str,
-    msg: &mut Value,
-    stats: &Mutex<RunStats>,
-) -> anyhow::Result<TurnOutcome> {
-    let identity = crate::agents::sync(daemon, &reservation.agent, Some(chat)).await?;
-    let cwd = cwd(daemon, chat, &reservation.agent).await?;
-    let mut cancelled = reservation.slot.stop.clone();
-    let (mut live, resumed) = tokio::select! {
-        peer = acquire(daemon,chat,reservation,&cwd,Some(stats), true) => peer?,
-        _ = cancelled.wait_for(|stop| *stop) => return Ok(TurnOutcome {
-            stop_reason: "cancelled".into(),
-            usage: None,
-            delivered_skills: vec![],
-        }),
-    };
-    let delivered_skills = live.delivered_skills.clone();
-    let mut profile = reservation.profile.clone();
-    for key in ["soul", "soul_hash", "instructions", "instructions_hash"] {
-        profile[key] = identity[key].clone();
-    }
-    let memory_tools = live
-        ._lease
-        .as_ref()
-        .and_then(|lease| lease.servers.as_array())
-        .is_some_and(|servers| servers.iter().any(|server| server["name"] == "legos"));
-    let (mut task, preamble_hash, memory) = compose_prompt(
-        daemon,
-        chat,
-        &profile,
-        &reservation.engine,
-        task,
-        trigger,
-        resumed,
-        live.preamble_hash.as_deref(),
-        memory_tools,
-    )
-    .await?;
-    let images = crate::attachments::deliver(
-        &daemon.config.data,
-        trigger,
-        &reservation.agent,
-        live.images,
-        &mut task,
-    )
-    .await?;
-    let mut prompt = vec![json!({"type":"text","text":task})];
-    prompt.extend(images);
-    let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
-    msg["memory"] = memory;
-    let state = tokio::sync::Mutex::new(msg.clone());
-    let budget_headroom = {
-        let mut db = store::connection().await?;
-        ops::headroom(&mut db, chat.space(), &reservation.agent).await?
-    };
-    let (budget_stop, mut budget_rx) = watch::channel(false);
-    {
-        let mut stats = stats.lock().map_err(|_| Error::internal())?;
-        stats.start = Some(std::time::Instant::now());
-        stats.baseline_cost = live.cumulative_cost;
-        stats.native_id = Some(live.peer.native_id.clone());
-    }
-    let scope = FrameScope {
-        daemon,
-        chat,
-        agent: &reservation.profile,
-        engine: &reservation.engine,
-        cwd: &cwd,
-        read_only: live.read_only,
-        message: &state,
-        stats,
-        budget_headroom,
-        budget_stop,
-        batch: tokio::sync::Mutex::new(Batch {
-            pending: None,
-            flushed: std::time::Instant::now(),
-        }),
-    };
-    daemon.turns.set_memory(
-        chat.id(),
-        &reservation.agent,
-        Some(Arc::new(application::memory::Turn::new(
-            field(msg, "id"),
+    let composed = chat_area::cases(daemon.clone())
+        .compose(application::chat::prompt::Wanted {
+            origin: chat,
+            chat: &turn_chat(chat),
+            agent: field(agent, "id"),
+            identity: &who(agent),
+            engine_read_only: engine.read_only(),
+            task,
             trigger,
-        ))),
-    );
-    let idle_timeout = turn_idle_timeout();
-    let result = tokio::select! {
-        biased;
-        _ = reservation.slot.stop.wait_for(|stop| *stop) => None,
-        _ = budget_rx.wait_for(|stop| *stop) => None,
-        reply = tokio::time::timeout(
-            Duration::from_secs(900),
-            live.peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
-        ) => Some(reply),
-    };
-    let budget_exceeded = *budget_rx.borrow();
-    if result.is_some() || budget_exceeded {
-        let mut current = state.lock().await;
-        scope.flush(&mut current).await?;
-    }
-    *msg = state.into_inner();
-    if budget_exceeded {
-        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        if let Ok(mut guard) = stats.lock() {
-            guard.stderr_tail = live.peer.stderr_tail();
-        }
-        return Ok(TurnOutcome {
-            stop_reason: "budget".into(),
-            usage: None,
-            delivered_skills,
-        });
-    }
-    let Some(result) = result else {
-        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        return Ok(TurnOutcome {
-            stop_reason: "cancelled".into(),
-            usage: None,
-            delivered_skills,
-        });
-    };
-    let reply = match result {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(err)) => {
-            if let Ok(mut guard) = stats.lock() {
-                guard.stderr_tail = live.peer.stderr_tail();
-            }
-            return Err(err);
-        }
-        Err(elapsed) => {
-            if let Ok(mut guard) = stats.lock() {
-                guard.stderr_tail = live.peer.stderr_tail();
-            }
-            return Err(elapsed.into());
-        }
-    };
-    let usage = reply.get("usage").filter(|u| !u.is_null()).cloned();
-    let amount = stats.lock().map_err(|_| Error::internal())?.cumulative_cost;
-    live.cumulative_cost = amount.or(live.cumulative_cost);
-    let stop_reason = field(&reply, "stopReason").to_owned();
-    if stop_reason != "end_turn"
-        && stop_reason != "cancelled"
-        && let Ok(mut guard) = stats.lock()
-    {
-        guard.stderr_tail = live.peer.stderr_tail();
-    }
-    live.preamble_hash = Some(preamble_hash);
-    keep_peer(daemon, reservation, live);
-    Ok(TurnOutcome {
-        stop_reason,
-        usage,
-        delivered_skills,
-    })
+            opened: &Opened {
+                resumed,
+                preamble_hash: last_preamble_hash.map(str::to_owned),
+                studio_tools: true,
+                delivered_skills: vec![],
+            },
+        })
+        .await?;
+    Ok((composed.text, composed.preamble_hash))
 }
 
-struct FrameScope<'a> {
+struct Telling<'a> {
     daemon: &'a Arc<Daemon>,
     chat: &'a Chat,
     agent: &'a Value,
     engine: &'a acp::Engine,
-    cwd: &'a Path,
-    read_only: bool,
-    message: &'a tokio::sync::Mutex<Value>,
-    stats: &'a Mutex<RunStats>,
-    budget_headroom: Option<i64>,
-    budget_stop: watch::Sender<bool>,
-    batch: tokio::sync::Mutex<Batch>,
 }
 
-struct Batch {
-    pending: Option<Value>,
-    flushed: std::time::Instant,
-}
-
-const FLUSH_EVERY: Duration = Duration::from_millis(150);
-
-impl FrameScope<'_> {
-    async fn flush(&self, msg: &mut Value) -> Result<()> {
-        let mut batch = self.batch.lock().await;
-        self.write(&mut batch, msg).await
-    }
-
-    async fn write(&self, batch: &mut Batch, msg: &Value) -> Result<()> {
-        batch.flushed = std::time::Instant::now();
-        let Some(delta) = batch.pending.take() else {
-            return Ok(());
+impl Listener for Telling<'_> {
+    async fn delta(&self, msg: &Value, delta: &Value) -> domain::Result<()> {
+        let told = async {
+            let mut db = store::connection().await?;
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+            chat::save_message(&mut tx, msg).await?;
+            hub::emit(&mut tx, &self.chat.topic(), "message.delta", delta).await?;
+            tx.commit().await?;
+            hub::notify(self.daemon);
+            Ok::<_, Error>(())
         };
-        let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        chat::save_message(&mut tx, msg).await?;
-        hub::emit(&mut tx, &self.chat.topic(), "message.delta", &delta).await?;
-        tx.commit().await?;
-        hub::notify(self.daemon);
-        Ok(())
+        told.await.map_err(chat_area::failed)
     }
 
-    async fn incoming(&self, frame: Value) -> anyhow::Result<acp::IncomingReply> {
-        let params = &frame["params"];
-        match field(&frame, "method") {
-            "session/request_permission" => {
-                let mut msg = self.message.lock().await;
-                self.flush(&mut msg).await?;
-                let mut params = params.clone();
-                fill_tool_title(&mut params, &msg);
-                drop(msg);
-                let start = std::time::Instant::now();
-                let answer =
-                    permission::request(self.daemon, self.chat, self.agent, self.engine, &params)
-                        .await;
-                self.stats
-                    .lock()
-                    .map_err(|_| Error::internal())?
-                    .permission_wait_ms += start.elapsed().as_millis();
-                Ok(acp::IncomingReply::Result(answer?))
-            }
-            "fs/read_text_file" | "fs/write_text_file" => match file_request(
-                self.cwd,
-                field(&frame, "method"),
-                params,
-                self.read_only || self.chat.read_only(),
-            )
-            .await
-            {
-                Ok(value) => Ok(acp::IncomingReply::Result(value)),
-                Err(error) => Ok(acp::IncomingReply::Error {
-                    code: -32000,
-                    message: error.to_string(),
-                }),
-            },
-            "session/update" => {
-                let mut msg = self.message.lock().await;
-                self.update(&params["update"], &mut msg).await?;
-                Ok(acp::IncomingReply::None)
-            }
-            _ => Ok(acp::IncomingReply::None),
-        }
-    }
-
-    async fn update(&self, update: &Value, msg: &mut Value) -> Result<()> {
-        let parts = msg["parts"].as_array_mut().ok_or_else(Error::internal)?;
-        let kind = field(update, "sessionUpdate");
-        let delta = match kind {
-            "usage_update" => {
-                let cost = &update["cost"];
-                if cost["currency"] == "USD"
-                    && let Some(amount) = api::ops::amount(cost, "amount")
-                        .ok()
-                        .flatten()
-                        .and_then(|amount| amount.micros())
-                {
-                    let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
-                    if stats
-                        .cumulative_cost
-                        .or(stats.baseline_cost)
-                        .is_some_and(|previous| amount < previous)
-                    {
-                        stats.baseline_cost = None;
-                    }
-                    stats.cumulative_cost = Some(amount);
-                    if let Some(headroom) = self.budget_headroom
-                        && stats.turn_cost().is_some_and(|turn| turn > headroom)
-                    {
-                        self.budget_stop.send_replace(true);
-                    }
-                }
-                return Ok(());
-            }
-
-            "agent_message_chunk" | "agent_thought_chunk" => {
-                let kind = if kind == "agent_message_chunk" {
-                    "text"
-                } else {
-                    "thought"
-                };
-                let append = field(&update["content"], "text");
-                if append.is_empty() {
-                    return Ok(());
-                }
-                let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
-                if stats.ttft_ms.is_none() {
-                    stats.ttft_ms = stats.start.map(|start| start.elapsed().as_millis());
-                }
-                drop(stats);
-                let new = parts.last().is_none_or(|part| part["type"] != kind);
-                if new {
-                    parts.push(json!({"type":kind,"text":""}));
-                }
-                let index = parts.len() - 1;
-                let previous = field(&parts[index], "text");
-                parts[index]["text"] = json!(format!("{previous}{append}"));
-                let mut delta = json!({"message_id":msg["id"],"part_index":index,"append":append});
-                if new {
-                    delta["type"] = json!(kind);
-                }
-                delta
-            }
-            "tool_call" | "tool_call_update" => {
-                let id = field(update, "toolCallId");
-                if id.is_empty() {
-                    return Ok(());
-                }
-                let index = parts
-                    .iter()
-                    .position(|p| p["tool_call_id"] == id)
-                    .unwrap_or_else(|| {
-                        parts.push(json!({"type":"tool","tool_call_id":id}));
-                        parts.len() - 1
-                    });
-                for key in ["kind", "title", "status"] {
-                    if let Some(value) = update.get(key) {
-                        parts[index][key] = value.clone();
-                    }
-                }
-                let part = parts[index].clone();
-                json!({"message_id":msg["id"],"part_index":index,"part":part})
-            }
-            _ => return Ok(()),
-        };
-        let mut batch = self.batch.lock().await;
-        let text = delta.get("append").is_some();
-        let same = batch.pending.as_ref().is_some_and(|p| {
-            text && p.get("append").is_some()
-                && p["part_index"] == delta["part_index"]
-                && delta.get("type").is_none()
-        });
-        if same {
-            let pending = batch.pending.as_mut().ok_or_else(Error::internal)?;
-            let joined = format!("{}{}", field(pending, "append"), field(&delta, "append"));
-            pending["append"] = json!(joined);
-        } else {
-            self.write(&mut batch, msg).await?;
-            batch.pending = Some(delta);
-        }
-        if !text || batch.flushed.elapsed() >= FLUSH_EVERY {
-            self.write(&mut batch, msg).await?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn final_text_is_what_follows_the_last_tool() {
-        let text = |text: &str| json!({"type":"text","text":text});
-        let (tool, thought) = (
-            json!({"type":"tool"}),
-            json!({"type":"thought","text":"hm"}),
-        );
-        let parts = json!([
-            text("Looking."),
-            tool,
-            text("Two bugs: A"),
-            thought,
-            text(" and B")
-        ]);
-        assert_eq!(final_text(&parts), "Two bugs: A and B");
-        assert_eq!(final_text(&json!([text("Fixed it."), tool])), "Fixed it.");
-        assert_eq!(final_text(&json!([tool])), "");
-    }
-
-    #[test]
-    fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {
-        let msg = json!({"parts":[{"type":"text","text":"hi"},
-            {"type":"tool","tool_call_id":"exec-1","title":"mcp.legos.draft_propose"}]});
-        let mut params = json!({"toolCall":{"toolCallId":"exec-1","kind":"execute"},
-            "_meta":{"is_mcp_tool_approval":true}});
-        fill_tool_title(&mut params, &msg);
-        assert_eq!(params["toolCall"]["title"], "mcp.legos.draft_propose");
-
-        let mut titled = json!({"toolCall":{"toolCallId":"exec-1","title":"git status"}});
-        fill_tool_title(&mut titled, &msg);
-        assert_eq!(titled["toolCall"]["title"], "git status");
-
-        let mut unknown = json!({"toolCall":{"toolCallId":"exec-9"}});
-        fill_tool_title(&mut unknown, &msg);
-        assert!(unknown["toolCall"]["title"].is_null());
+    async fn permission(&self, params: &Value) -> anyhow::Result<Value> {
+        let answer =
+            permission::request(self.daemon, self.chat, self.agent, self.engine, params).await?;
+        Ok(answer)
     }
 }

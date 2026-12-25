@@ -3,7 +3,10 @@
 use std::future::Future;
 use std::ops::DerefMut;
 
+use application::chat::answering;
 use application::chat::ports::{Neighbours, Records};
+use application::chat::run::Run;
+use application::chat::send::AgentFacts;
 use application::spaces::space as spaces;
 use domain::chat::{
     ChatInfo, ChatKind, Event, NewSession, Permission, PreparedWorktree, Repo, Rule, RunFilter,
@@ -14,45 +17,21 @@ use domain::{Error, Kind, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::{Value, json};
 
-use super::field;
 use super::record::{PermissionRecord, RuleRecord};
 use super::runs::run_view;
+use super::{agent_facts, field, info};
 use crate::db::{Session, all, internal, new_id, one, put, remove, time};
-use crate::events::{Activity, Stored};
+use crate::events::{Activity, Stored, emit};
 use crate::ops::run_at;
 use crate::spaces::git::worktree_live;
 
 /// Chats, goals and engines of agents, in code that has not moved.
 pub trait Host: Send + Sync {
-    fn ensure(
-        &self,
-        db: &mut SqliteConnection,
-        kind: ChatKind,
-        external: &str,
-    ) -> impl Future<Output = Result<ChatInfo>> + Send;
-    fn find(
-        &self,
-        db: &mut SqliteConnection,
-        kind: ChatKind,
-        external: &str,
-    ) -> impl Future<Output = Result<Option<ChatInfo>>> + Send;
     fn goal_chat(
         &self,
         db: &mut SqliteConnection,
         goal: &str,
     ) -> impl Future<Output = Option<Option<(ChatKind, String)>>> + Send;
-    fn lead_engine(
-        &self,
-        db: &mut SqliteConnection,
-        chat: &ChatInfo,
-    ) -> impl Future<Output = Result<String>> + Send;
-    fn card(
-        &self,
-        db: &mut SqliteConnection,
-        chat: &ChatInfo,
-        card: &str,
-        reference: &str,
-    ) -> impl Future<Output = Result<()>> + Send;
 }
 
 fn session_record(data: String) -> Result<SessionRecord> {
@@ -93,6 +72,91 @@ pub async fn messages(
             Ok(value.to_string())
         })
         .collect()
+}
+
+/// The stored chat of a session, an agent or an issue. A session that is not there is an error.
+pub async fn lookup(
+    db: &mut SqliteConnection,
+    kind: ChatKind,
+    external: &str,
+) -> Result<Option<Value>> {
+    let data: Option<String> = if kind == ChatKind::Session {
+        Some(one(db, "session", external).await?.0)
+    } else {
+        sqlx::query_scalar("SELECT data FROM entities WHERE kind = ? AND parent = ? LIMIT 1")
+            .bind(kind.name())
+            .bind(external)
+            .fetch_optional(db)
+            .await
+            .map_err(internal)?
+    };
+    data.as_deref().map(parse).transpose()
+}
+
+/// `lookup`, but the chat of an agent is made when it is missing, and the space must be open.
+pub async fn ensure(
+    db: &mut SqliteConnection,
+    activity: &impl SpaceHosts,
+    kind: ChatKind,
+    external: &str,
+) -> Result<Value> {
+    if kind == ChatKind::Agent {
+        one(db, "agent", external).await?;
+    }
+    let data = match lookup(db, kind, external).await? {
+        Some(data) => data,
+        None => {
+            let data = json!({"id":new_id("ach"),"created_at":time(0),"agent_id":external});
+            put(db, kind.name(), external, field(&data, "id"), &data).await?;
+            data
+        }
+    };
+    if kind != ChatKind::Agent {
+        let mut tx = Session::within(db, activity.clone());
+        spaces::get(&mut tx, field(&data, "space_id")).await?;
+    }
+    Ok(data)
+}
+
+/// Adds a message to a chat and tells it. `chat.kind` decides which field names the chat.
+pub async fn write_message(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    chat: &ChatInfo,
+    author: Value,
+    parts: Value,
+    state: &str,
+) -> Result<Value> {
+    let mut msg = json!({"id":new_id("msg"),"created_at":time(0),"author":author,"parts":parts,"state":state});
+    let key = match chat.kind {
+        ChatKind::Session => "session_id",
+        _ => "chat_id",
+    };
+    msg[key] = json!(chat.id);
+    if chat.kind == ChatKind::Agent {
+        msg["agent_id"] = json!(chat.agent_id);
+    }
+    let seq: i64 =
+        sqlx::query_scalar("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?) RETURNING seq")
+            .bind(field(&msg, "id"))
+            .bind(&chat.id)
+            .bind(msg.to_string())
+            .fetch_one(&mut *db)
+            .await
+            .map_err(internal)?;
+    msg["seq"] = json!(seq);
+    emit(db, activity, &chat.topic(), "message.created", &msg).await?;
+    Ok(msg)
+}
+
+pub async fn save_message(db: &mut SqliteConnection, msg: &Value) -> Result<()> {
+    sqlx::query("UPDATE messages SET data = ? WHERE id = ?")
+        .bind(msg.to_string())
+        .bind(field(msg, "id"))
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
 }
 
 /// The stored record of a repository attached to this space.
@@ -147,7 +211,7 @@ fn parse<T: serde::de::DeserializeOwned>(data: &str) -> Result<T> {
 impl<C, A> Records for Session<C, A>
 where
     C: DerefMut<Target = SqliteConnection> + Send,
-    A: Send,
+    A: Activity,
 {
     async fn runs(&mut self, filter: &RunFilter) -> Result<Vec<String>> {
         let rows: Vec<String> = sqlx::query_scalar(concat!(
@@ -402,6 +466,85 @@ where
             .ok_or_else(Error::not_found)
     }
 
+    async fn save_chat(&mut self, record: &Value) -> Result<()> {
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(record.to_string())
+            .bind(record["id"].as_str())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn post(
+        &mut self,
+        chat: &ChatInfo,
+        author: Value,
+        parts: Value,
+        state: &str,
+    ) -> Result<Value> {
+        let (conn, activity) = (&mut self.conn, &self.activity);
+        write_message(conn, activity, chat, author, parts, state).await
+    }
+
+    async fn save_message(&mut self, message: &Value) -> Result<()> {
+        save_message(self.conn(), message).await
+    }
+
+    async fn drop_old_pieces(&mut self) -> Result<()> {
+        sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    fn new_run_id(&self) -> String {
+        new_id("run")
+    }
+
+    async fn add_run(&mut self, parent: &str, run: &Run) -> Result<()> {
+        // Not `put`: a second turn under one id must fail, not replace the record of the first.
+        sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, 'run', ?, ?)")
+            .bind(&run.id)
+            .bind(parent)
+            .bind(serde_json::to_string(run).map_err(internal)?)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn save_run(&mut self, run: &Run) -> Result<()> {
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(serde_json::to_string(run).map_err(internal)?)
+            .bind(&run.id)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn keep_total(
+        &mut self,
+        chat: &str,
+        agent: &str,
+        engine: &str,
+        native: &str,
+        total: i64,
+    ) -> Result<()> {
+        sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
+            .bind(total)
+            .bind(chat)
+            .bind(agent)
+            .bind(engine)
+            .bind(native)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn messages(
         &mut self,
         chat: &str,
@@ -524,11 +667,13 @@ where
     A: Host + SpaceHosts,
 {
     async fn ensure(&mut self, kind: ChatKind, external: &str) -> Result<ChatInfo> {
-        self.activity.ensure(&mut self.conn, kind, external).await
+        let data = ensure(&mut self.conn, &self.activity, kind, external).await?;
+        Ok(info(kind, &data))
     }
 
     async fn find(&mut self, kind: ChatKind, external: &str) -> Result<Option<ChatInfo>> {
-        self.activity.find(&mut self.conn, kind, external).await
+        let data = lookup(&mut self.conn, kind, external).await?;
+        Ok(data.map(|data| info(kind, &data)))
     }
 
     async fn goal_chat(&mut self, goal: &str) -> Option<Option<(ChatKind, String)>> {
@@ -536,7 +681,45 @@ where
     }
 
     async fn lead_engine(&mut self, chat: &ChatInfo) -> Result<String> {
-        self.activity.lead_engine(&mut self.conn, chat).await
+        let external = match chat.kind {
+            ChatKind::Agent => &chat.agent_id,
+            _ => &chat.id,
+        };
+        let data = lookup(&mut self.conn, chat.kind, external)
+            .await?
+            .ok_or_else(Error::not_found)?;
+        answering(
+            self,
+            &info(chat.kind, &data),
+            field(&data, "lead_agent_id"),
+            "",
+        )
+        .await?
+        .into_iter()
+        .next()
+        .map(|agent| agent.engine_id)
+        .ok_or_else(Error::not_found)
+    }
+
+    async fn agent(&mut self, id: &str) -> Result<AgentFacts> {
+        Ok(agent_facts(&parse(
+            &one(&mut self.conn, "agent", id).await?.0,
+        )?))
+    }
+
+    async fn agents(&mut self) -> Result<Vec<AgentFacts>> {
+        all(&mut self.conn, "agent", None)
+            .await?
+            .iter()
+            .map(|row| Ok(agent_facts(&parse(row)?)))
+            .collect()
+    }
+
+    async fn space_members(&mut self, space: &str) -> Result<(String, Vec<String>)> {
+        let mut tx = Session::within(&mut self.conn, self.activity.clone());
+        let (space, _) = spaces::get(&mut tx, space).await?;
+        let members = space.agent_ids.into_iter().flatten().flatten().collect();
+        Ok((space.lead_agent_id.unwrap_or_default(), members))
     }
 
     async fn space_lead(&mut self, space: &str) -> Result<String> {
@@ -570,12 +753,6 @@ where
         let (tree, live) = tree(&mut self.conn, id).await?;
         Ok(tree["state"] == "active" && live)
     }
-
-    async fn card(&mut self, chat: &ChatInfo, card: &str, reference: &str) -> Result<()> {
-        self.activity
-            .card(&mut self.conn, chat, card, reference)
-            .await
-    }
 }
 
 impl Stored for Event {
@@ -585,7 +762,12 @@ impl Stored for Event {
             | Self::SessionCreated { topic, .. }
             | Self::SessionUpdated { topic, .. }
             | Self::PermissionRequested { topic, .. }
-            | Self::PermissionResolved { topic, .. } => topic.clone(),
+            | Self::PermissionResolved { topic, .. }
+            | Self::Typing { topic, .. }
+            | Self::MessageCompleted { topic, .. }
+            | Self::RunChanged { topic, .. }
+            | Self::ModelChanged { topic, .. } => topic.clone(),
+            Self::AgentStatus { .. } => "node".into(),
         }
     }
 
@@ -596,6 +778,11 @@ impl Stored for Event {
             Self::SessionUpdated { .. } => "session.updated",
             Self::PermissionRequested { .. } => "permission.requested",
             Self::PermissionResolved { .. } => "permission.resolved",
+            Self::Typing { .. } => "session.typing",
+            Self::AgentStatus { .. } => "agent.status",
+            Self::MessageCompleted { .. } => "message.completed",
+            Self::RunChanged { .. } => "run.state_changed",
+            Self::ModelChanged { .. } => "chat.model_changed",
         }
     }
 
@@ -603,9 +790,29 @@ impl Stored for Event {
         match self {
             Self::AccessChanged { access, .. } => json!({"level":access.level().name(),
                 "source":access.source(),"default":access.default.name()}),
-            Self::SessionCreated { data, .. } | Self::SessionUpdated { data, .. } => {
-                serde_json::from_str(data).unwrap_or(Value::Null)
+            Self::Typing { agent, on, .. } => {
+                json!({"agent_id":agent,"verb":"Responding","on":on})
             }
+            Self::AgentStatus { agent, status, on } => {
+                let doing = if *on { "Responding" } else { "" };
+                json!({"agent_id":agent,"status":status,"doing":doing})
+            }
+            Self::RunChanged {
+                issue_id,
+                run_id,
+                to,
+                space_id,
+                goal_id,
+                ..
+            } => {
+                let from = if to == "running" { "queued" } else { "running" };
+                json!({"issue_id":issue_id,"run_id":run_id,"from":from,"to":to,
+                    "space_id":space_id,"goal_id":goal_id})
+            }
+            Self::SessionCreated { data, .. }
+            | Self::SessionUpdated { data, .. }
+            | Self::MessageCompleted { data, .. }
+            | Self::ModelChanged { data, .. } => serde_json::from_str(data).unwrap_or(Value::Null),
             Self::PermissionRequested { permission, .. } => {
                 PermissionRecord::from(permission.as_ref()).shown()
             }

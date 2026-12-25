@@ -200,10 +200,6 @@ pub async fn blocked(
     ops::blocked(&mut within(db), turn_of(space, agent), engine).await
 }
 
-pub async fn headroom(db: &mut SqliteConnection, space: &str, agent: &str) -> Result<Option<i64>> {
-    ops::headroom(&mut within(db), turn_of(space, agent)).await
-}
-
 pub async fn reconcile(
     db: &mut SqliteConnection,
     space: Option<&str>,

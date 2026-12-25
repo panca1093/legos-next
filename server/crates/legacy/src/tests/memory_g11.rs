@@ -31,7 +31,7 @@ async fn memory_items(env: &Env, query: &str) -> Vec<Value> {
         .clone()
 }
 
-async fn pin(env: &Env, id: &str) -> String {
+pub(super) async fn pin(env: &Env, id: &str) -> String {
     let path = format!("/memory/{id}");
     let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
     let (status, result, new_etag) = env
