@@ -7,7 +7,7 @@ use application::chat::ports::{Neighbours, Records};
 use application::spaces::space as spaces;
 use domain::chat::{
     ChatInfo, ChatKind, Event, NewSession, Permission, PreparedWorktree, Repo, Rule, RunFilter,
-    SessionChanges, SessionRecord, StoredRule, Summary, fork_keeps,
+    Search, SessionChanges, SessionRecord, StoredRule, Summary, fork_keeps,
 };
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
@@ -64,6 +64,35 @@ fn session_record(data: String) -> Result<SessionRecord> {
         title: field(&value, "title").into(),
         data,
     })
+}
+
+/// Messages of a chat, each with the number it was stored under.
+pub async fn messages(
+    db: &mut SqliteConnection,
+    chat: &str,
+    after: i64,
+    limit: i64,
+    latest: bool,
+) -> Result<Vec<String>> {
+    let query = if latest {
+        "SELECT seq,data FROM (SELECT seq,data FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?) ORDER BY seq"
+    } else {
+        "SELECT seq,data FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?"
+    };
+    let rows: Vec<(i64, String)> = sqlx::query_as(query)
+        .bind(chat)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(db)
+        .await
+        .map_err(internal)?;
+    rows.into_iter()
+        .map(|(seq, data)| {
+            let mut value: Value = parse(&data)?;
+            value["seq"] = json!(seq);
+            Ok(value.to_string())
+        })
+        .collect()
 }
 
 /// The stored record of a repository attached to this space.
@@ -357,6 +386,46 @@ where
 
     fn new_session_id(&self) -> String {
         new_id("ses")
+    }
+
+    async fn chat_record(&mut self, kind: ChatKind, external: &str) -> Result<String> {
+        let sql = match kind {
+            ChatKind::Session => "SELECT data FROM entities WHERE kind = ? AND id = ?",
+            _ => "SELECT data FROM entities WHERE kind = ? AND parent = ? LIMIT 1",
+        };
+        sqlx::query_scalar(sql)
+            .bind(kind.name())
+            .bind(external)
+            .fetch_optional(self.conn())
+            .await
+            .map_err(internal)?
+            .ok_or_else(Error::not_found)
+    }
+
+    async fn messages(
+        &mut self,
+        chat: &str,
+        after: i64,
+        limit: i64,
+        latest: bool,
+    ) -> Result<Vec<String>> {
+        messages(self.conn(), chat, after, limit, latest).await
+    }
+
+    async fn search(&mut self, filter: &Search) -> Result<Vec<String>> {
+        sqlx::query_scalar("SELECT s.data FROM entities s JOIN entities p ON s.parent=p.id
+            WHERE s.kind='session' AND json_extract(p.data,'$.archived') IS NOT 1
+            AND (?1 IS NULL OR s.parent=?1) AND (?2 IS NULL OR json_extract(s.data,'$.worktree_id')=?2)
+            AND (instr(lower(json_extract(s.data,'$.title')),lower(?3))>0 OR EXISTS
+            (SELECT 1 FROM messages m,json_each(m.data,'$.parts') part WHERE m.chat_id=s.id AND json_extract(m.data,'$.withdrawn') IS NOT 1 AND instr(lower(json_extract(part.value,'$.text')),lower(?3))>0))
+            ORDER BY json_extract(s.data,'$.updated_at') DESC LIMIT ?4")
+            .bind(&filter.space_id)
+            .bind(&filter.worktree_id)
+            .bind(&filter.text)
+            .bind(filter.limit)
+            .fetch_all(self.conn())
+            .await
+            .map_err(internal)
     }
 
     fn new_permission_id(&self) -> String {

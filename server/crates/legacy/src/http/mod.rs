@@ -121,7 +121,3 @@ pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
     }
     Ok(())
 }
-
-pub fn page(req: &Request) -> Result<(i64, i64, bool)> {
-    Ok(api::http::page(req)?)
-}

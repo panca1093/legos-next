@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 application = { path = "../application" }
 axum = { workspace = true }
+base64 = "0.22"
 chrono = { workspace = true }
 domain = { path = "../domain" }
 laravel = { workspace = true }

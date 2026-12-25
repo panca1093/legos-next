@@ -14,6 +14,8 @@ pub enum Kind {
     KeychainUnavailable,
     EngineUnsupported,
     AlreadyAnswered,
+    /// One key, two different requests.
+    IdempotencyConflict,
     KeyRejected,
     Network,
     OutsideSpace,

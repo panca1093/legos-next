@@ -7,9 +7,10 @@ pub mod permissions;
 mod record;
 pub mod runs;
 mod sqlite;
+pub mod turns;
 pub mod worktrees;
 
-pub use sqlite::{Host, repository_of};
+pub use sqlite::{Host, messages, repository_of};
 
 use domain::chat::Repo;
 use domain::ops::Level;
