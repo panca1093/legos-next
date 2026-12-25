@@ -869,7 +869,7 @@ Built on 2026-12-25 with `ponytail`.
 - **What a client can see:** nothing. No route, record, event, table or error code changed.
 - **New interface:** `Desk`, what accepting a draft asks of spaces and agents inside one transaction. `Node` also names the engines.
 - **Still in `legacy`, because they reserve a turn:** `POST /drafts/{id}/revise` and `POST /handoffs/{id}/accept`. A refused turn answers with its budget card, which the new error type does not carry. They move with the driver or after it.
-- **Also still in `legacy`:** `/issues/{id}/runs`, which is the runs view of chat, and resume of a goal. Then the driver.
+- **Also still in `legacy`:** `/issues/{id}/runs`, which is the runs view of chat. Then the driver.
 - **Tests:** no new ones; the tests of the routes and tools were green before and after.
 
 **Checks.** `scripts/check.sh` and the browser journeys: see the pull request.
@@ -882,11 +882,12 @@ Built on 2026-12-25 with `ponytail`.
 |---|---|---|
 | Driving a goal: issues one at a time, checks, repair rounds | `legacy/src/goal/drive.rs` | `application/src/work/drive.rs` |
 | What an issue is told, and what woke it | `goal/drive.rs` | `application/src/work/prompt.rs` |
+| `/issues/{id}/runs` | `goal/api.rs` | `application/src/work/goals.rs` |
 | The repair after a restart | `goal/mod.rs` | `infrastructure/src/work/sqlite.rs` |
 
 - **What a client can see:** nothing. No route, record, event, message or error text changed.
 - **The driver reaches outward through** `Node` (git, `curl`, a shell, the wait before a retry) and `Desk::admit_issue`, which reserves the turn inside the driver's transaction and hands back the run.
-- **Still in `legacy`:** the note "look again" of a goal that is driven (`goal/mod.rs`, state of the process), the typed "go", `POST /drafts/{id}/revise`, `POST /handoffs/{id}/accept`, `/issues/{id}/runs` and what `work` answers to other areas. So `legacy/src/{goal,a2a,draft,routines,home}` are not gone yet.
+- **Still in `legacy`:** the note "look again" of a goal that is driven (`goal/mod.rs`, state of the process), the typed "go", `POST /drafts/{id}/revise`, `POST /handoffs/{id}/accept` and what `work` answers to other areas. So `legacy/src/{goal,a2a,draft,routines,home}` are not gone yet. Revise and accept need the answer of a refused turn (402 with its budget card) in the new crates, and accept also the worktree and session of a new chat: they move with the removal of `legacy`.
 - **Tests:** no new ones. The test of the scope section moved with it. The tests of goals written first, on the old code, were green before and after.
 - **Not done:** the use-case tests with stores in memory that the records half put off to the driver.
 

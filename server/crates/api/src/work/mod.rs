@@ -377,6 +377,14 @@ async fn complete_packet<A: Adapters>(
     ))
 }
 
+async fn issue_runs<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(listed(work.runs_of_issue(&id).await?))
+}
+
 async fn retry_issue<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -511,6 +519,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.put("/home/name", set_name::<A>);
     route.post("/home/entry", entry::<A>);
     route.post("/issues/{id}/retry", retry_issue::<A>);
+    route.get("/issues/{id}/runs", issue_runs::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);
     route.patch("/goals/{id}", edit_goal::<A>);

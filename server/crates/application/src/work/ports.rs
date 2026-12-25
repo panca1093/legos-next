@@ -95,6 +95,8 @@ pub trait Records: Send {
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
     fn has_messages(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// The runs of an issue as clients see them, oldest first.
+    fn issue_runs(&mut self, issue: &str) -> impl Future<Output = Result<Vec<Value>>> + Send;
     /// Puts an issue in the line of those that wait for money.
     fn queue(&mut self, waiting: &Waiting) -> impl Future<Output = Result<()>> + Send;
     /// Whether the last test of this engine said that it cannot use MCP.

@@ -11,7 +11,7 @@ use crate::{
     Daemon,
     chat::{self, Chat, Kind},
     chat_area,
-    http::{Error, Result, json_response, snapshot, workspace},
+    http::{Error, Result, json_response, workspace},
     hub,
     mcp::Scope,
     store::{self, field},
@@ -21,14 +21,12 @@ use application::chat::run::IssueChat;
 use application::work::ports::{Admitted, Records};
 use application::work::{self, state};
 
-mod api;
 pub mod handoff;
 mod plan;
 
 pub use plan::{propose, report};
 
 pub fn routes(route: &mut Router) {
-    route.get("/issues/{id}/runs", api::runs);
     handoff::routes(route);
 }
 

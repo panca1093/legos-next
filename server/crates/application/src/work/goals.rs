@@ -79,4 +79,11 @@ impl<A: Adapters> Work<A> {
         self.node.notify();
         Ok(comment)
     }
+
+    pub async fn runs_of_issue(&self, id: &str) -> Read<Vec<Value>> {
+        let mut tx = self.db.read().await?;
+        tx.get(Table::Issue, id).await?;
+        let runs = tx.issue_runs(id).await?;
+        Ok((runs, tx.head().await?))
+    }
 }

@@ -151,6 +151,11 @@ where
             .map_err(internal)
     }
 
+    async fn issue_runs(&mut self, issue: &str) -> Result<Vec<Value>> {
+        let rows = parsed(all(self.conn(), "run", Some(issue)).await?)?;
+        Ok(rows.into_iter().map(crate::chat::runs::run_view).collect())
+    }
+
     async fn queue(&mut self, waiting: &Waiting) -> Result<()> {
         crate::ops::wait(self.conn(), waiting).await
     }
