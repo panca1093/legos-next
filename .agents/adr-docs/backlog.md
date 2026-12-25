@@ -58,7 +58,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
 | The journey `g11-ui` failed once on 2026-12-24 in a full run, waiting for the alert of a failed save of `SOUL.md`, and passed twice alone | yes |
-| Messages and the record of an agent chat are passed on as stored JSON text too; the owner's exception in the spec names only session and run records | yes |
+| Messages and the record of an agent chat have no types yet (exception in the spec, 2026-12-25); they get them in a change of their own after part 3 of chat | yes |
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |
 | The two reasons that stop an engine from starting are written twice, in `chat/send.rs` and `turn::can_start`; part 3 of chat makes them one | yes |
 | The server test `terminal_streams_resize_and_replay_without_persisting_bytes` failed once on 2026-12-25 while another build and journeys ran on the same Mac, waiting for terminal output, and passed alone and in the next full run | yes |

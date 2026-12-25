@@ -351,7 +351,7 @@ Moved: sending to a session and to an agent chat, commands, the queue and taking
 
 - **One interface for the use cases, `Desk`,** with `Gate` for what starting a turn needs. `legacy` answers both. It shrinks as part 3 and `work` move.
 - **The registry of turns is in `infrastructure`,** not in `application` as the outline said: it holds the signal that stops a turn, which needs `tokio`. Its rules are in `domain`.
-- **A message is passed on as it is stored,** like the events that carry it. The owner's exception names sessions and runs only.
+- **A message is passed on as it is stored,** like the events that carry it. The spec's exception covers it (owner, 2026-12-25).
 - Who a message goes to is decided in `domain`; `legacy` still reads the agents and the space.
 - Welcome, side question and the end of a turn stay for part 3.
 - One kind of error is new: `IdempotencyConflict`.
