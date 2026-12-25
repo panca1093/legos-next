@@ -115,13 +115,13 @@ fn private(route: &mut Router) {
     agents::routes(route);
     goal::routes(route);
     chat_area::routes(route);
-    draft::routes(route);
     memory::routes(route);
     mcp::routes(route);
     api::connections::sign_in_routes::<mcp::Legacy, mcp_oauth::Legacy>(route);
     harness::routes(route);
     skills::routes(route);
     work_area::routes(route);
+    draft::routes(route);
     ops::routes(route);
     route.get("/questions", mcp::questions);
     engines::routes(route);

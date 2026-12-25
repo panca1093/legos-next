@@ -24,6 +24,8 @@ fn kind(table: Table) -> &'static str {
         Table::Worktree => "worktree",
         Table::Memory => "memory",
         Table::Home => "home",
+        Table::Draft => "draft",
+        Table::AgentChat => "agent_chat",
     }
 }
 

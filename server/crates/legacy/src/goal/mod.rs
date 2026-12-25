@@ -28,8 +28,7 @@ mod drive;
 pub mod handoff;
 mod plan;
 
-pub(crate) use plan::create_goal;
-pub use plan::{normalize, propose, report};
+pub use plan::{propose, report};
 use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
@@ -230,10 +229,6 @@ impl Drop for Release {
 
 pub(crate) async fn begin(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
     Ok(state::begin(&mut work_area::within(db), goal).await?)
-}
-
-pub(crate) async fn begin_step(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
-    Ok(state::begin_step(&mut work_area::within(db), goal).await?)
 }
 
 pub enum AnswerText {

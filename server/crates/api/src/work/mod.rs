@@ -409,7 +409,66 @@ async fn entry<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
     ))
 }
 
+async fn drafts<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let (chat, state) = (query(&req, "chat_id"), query(&req, "state"));
+    Ok(listed(
+        work.drafts(chat.as_deref(), state.as_deref()).await?,
+    ))
+}
+
+async fn draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    let (draft, head) = work.draft(&id).await?;
+    Ok(snapshot(draft, head, None))
+}
+
+async fn accept_draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let revision = input["revision"]
+        .as_i64()
+        .filter(|revision| *revision >= 1)
+        .ok_or_else(|| invalid("revision must be a positive integer"))?;
+    let draft = work
+        .accept_draft(&id, revision, input["repo_path"].as_str())
+        .await?;
+    Ok(json_response(StatusCode::OK, draft))
+}
+
+async fn decline_draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        work.decline_draft(&id).await?,
+    ))
+}
+
+async fn continue_plan<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        work.continue_plan(&id).await?,
+    ))
+}
+
 pub fn routes<A: Adapters>(route: &mut Router) {
+    route.get("/drafts", drafts::<A>);
+    route.get("/drafts/{id}", draft::<A>);
+    route.post("/drafts/{id}/accept", accept_draft::<A>);
+    route.post("/drafts/{id}/decline", decline_draft::<A>);
+    route.post("/drafts/{id}/continue", continue_plan::<A>);
     route.get("/home", home::<A>);
     route.put("/home/name", set_name::<A>);
     route.post("/home/entry", entry::<A>);

@@ -28,6 +28,8 @@ pub enum Table {
     Worktree,
     Memory,
     Home,
+    Draft,
+    AgentChat,
 }
 
 /// An event as it is stored and as clients receive it.
@@ -159,6 +161,27 @@ pub trait Node: Changes {
     ) -> impl Future<Output = std::result::Result<(i64, String), String>> + Send;
 }
 
+/// What accepting a draft asks of spaces and agents, inside one transaction.
+pub trait Desk<T>: Send + Sync {
+    fn create_space(&self, tx: &mut T, input: &Value)
+    -> impl Future<Output = Result<Value>> + Send;
+    fn create_agent(&self, tx: &mut T, spec: &Value) -> impl Future<Output = Result<Value>> + Send;
+    fn join_space(
+        &self,
+        tx: &mut T,
+        agent: &Value,
+        space: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn add_source(
+        &self,
+        tx: &mut T,
+        space: &str,
+        source: &Value,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// The git repository at this folder of the computer.
+    fn local_repo(&self, path: &str) -> impl Future<Output = Result<Value>> + Send;
+}
+
 pub trait Store: Records + ChatStore + Events<Event> + Memories + Moment + Transaction {}
 impl<T: Records + ChatStore + Events<Event> + Memories + Moment + Transaction> Store for T {}
 
@@ -168,5 +191,5 @@ impl<T: Notes + Neighbours + Events<domain::memory::Event>> Memories for T {}
 
 pub trait Adapters: Send + Sync + 'static {
     type Db: Database<Tx: Store>;
-    type Node: Node;
+    type Node: Node + Desk<<Self::Db as Database>::Tx>;
 }

@@ -3,10 +3,8 @@
 use std::path::Path;
 
 use application::spaces::ports::Records;
-use domain::agents::Name;
-use domain::spaces::Given;
 use infrastructure::db::Session;
-use infrastructure::spaces::{git as repos, read_agent};
+use infrastructure::spaces::git as repos;
 use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
@@ -22,32 +20,6 @@ pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i6
     Ok((space.raw, version))
 }
 
-pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) -> Result<Value> {
-    Ok(application::spaces::space::create_in(&mut within(tx), input).await?)
-}
-
-pub(crate) async fn create_agent_in(
-    tx: &mut SqliteConnection,
-    daemon: &Daemon,
-    input: &Value,
-) -> Result<Value> {
-    let soul = match input.get("soul") {
-        None => Given::Absent,
-        Some(text) => {
-            Name::Soul.check(text.as_str())?;
-            Given::Is(text.as_str().unwrap_or_default().to_owned())
-        }
-    };
-    let files = agents::folders(&daemon.config.data);
-    let mut session = within(tx);
-    let agent =
-        application::spaces::agents::create_in(&mut session, &daemon.engines, &files, input, &soul)
-            .await?;
-    Ok(Session::<&mut SqliteConnection, ActivityLog>::record(
-        &agent,
-    ))
-}
-
 pub(crate) async fn ensure_engine_agent(
     db: &mut SqliteConnection,
     daemon: &Daemon,
@@ -61,23 +33,9 @@ pub(crate) async fn ensure_engine_agent(
     ))
 }
 
-pub(crate) async fn link_agent(
-    db: &mut SqliteConnection,
-    agent: &Value,
-    previous: Option<&Value>,
-) -> Result<()> {
-    let previous = previous.map(|agent| read_agent(agent.clone()));
-    let agent = read_agent(agent.clone());
-    Ok(application::spaces::agents::link(&mut within(db), &agent, previous.as_ref()).await?)
-}
-
 /// Path, base branch and redacted origin of the git repo that contains `path`.
 pub async fn local_repo(raw: &str) -> Result<Value> {
     Ok(json!(repos::local_repo(raw).await?))
-}
-
-pub async fn save_source(tx: &mut SqliteConnection, space: &str, data: &Value) -> Result<()> {
-    Ok(application::spaces::sources::save(&mut within(tx), space, data).await?)
 }
 
 pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
