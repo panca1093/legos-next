@@ -115,7 +115,7 @@ pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
 
 pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bool> {
     let mut db = store::connection().await?;
-    let plan = crate::access::level(&mut db, chat).await? == "plan";
+    let plan = domain::chat::plans_only(crate::access::level(&mut db, chat).await?);
     Ok(strict_read_only(chat, engine, plan))
 }
 

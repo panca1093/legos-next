@@ -155,7 +155,7 @@ pub async fn call(
         }
         let mut db = store::connection().await.map_err(failed)?;
         let level = crate::access::level(&mut db, &scope.chat).await;
-        Ok(level.map_err(failed)? == "plan")
+        Ok(domain::chat::plans_only(level.map_err(failed)?))
     };
     let plan = plan.await;
     let done = api::memory::call(&of(daemon), &caller(scope, plan), turn, name, args).await?;

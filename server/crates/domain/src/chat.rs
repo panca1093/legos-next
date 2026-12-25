@@ -666,6 +666,11 @@ pub fn read_only(kind: ChatKind, issue_kind: &str) -> bool {
     }
 }
 
+/// The access level at which a turn may only read and plan.
+pub fn plans_only(level: &str) -> bool {
+    level == "plan"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

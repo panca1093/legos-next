@@ -137,8 +137,7 @@ pub async fn withdraw(
     let Some(mut msg) = message(db, id, Some(chat)).await? else {
         return Ok(None);
     };
-    msg["state"] = json!("cancelled");
-    msg["withdrawn"] = json!(true);
+    application::chat::take_back(&mut msg);
     save_message(db, &msg).await?;
     emit(db, activity, topic, "message.completed", &msg).await?;
     Ok(Some(msg.to_string()))
@@ -182,7 +181,7 @@ pub async fn announce(
         let chat = match chat {
             Some(chat) => chat,
             None => {
-                let kind = ChatKind::Agent;
+                let kind = application::chat::AGENT_NEWS;
                 let data = ensure(db, activity, kind, field(agent, "id")).await?;
                 info(kind, &data)
             }
@@ -201,22 +200,10 @@ pub async fn post(
     chat: &ChatInfo,
     post: Post<'_>,
 ) -> Result<(String, String)> {
-    let (author, parts, state) = match post {
-        Post::User {
-            device,
-            text,
-            files,
-            queued,
-        } => (
-            json!({"kind":"user","device_id":device}),
-            attachments::parts(text, files),
-            if queued { "queued" } else { "completed" },
-        ),
-        Post::System(text) => (
-            json!({"kind":"system"}),
-            json!([{"type":"text","text":text}]),
-            "completed",
-        ),
+    let (author, state) = (post.author(), post.state());
+    let parts = match post {
+        Post::User { text, files, .. } => attachments::parts(text, files),
+        Post::System(text) => json!([{"type":"text","text":text}]),
     };
     let message = write_message(db, activity, chat, author, parts, state).await?;
     Ok((field(&message, "id").into(), message.to_string()))
