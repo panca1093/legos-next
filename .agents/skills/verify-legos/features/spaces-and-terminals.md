@@ -18,7 +18,7 @@ Users make spaces and agents, attach repositories and folders, read the files an
 
 Preconditions: `server/target/fakeengine` is built.
 
-- **Answers, errors, records and events (`SPC-1` to `SPC-4`)**: `cargo test --locked --manifest-path server/Cargo.toml -p legacy --lib -- tests::spaces:: tests::sources:: tests::terminal::` -> all pass.
+- **Answers, errors, records and events (`SPC-1` to `SPC-4`)**: `cargo test --locked --manifest-path server/Cargo.toml -p studio --lib -- tests::spaces:: tests::sources:: tests::terminal::` -> all pass.
 - **Files and diff of a worktree (`SPC-3`)**: `scripts/check.sh journeys f3-ui` -> passes.
 - **Terminal screen (`SPC-4`)**: `scripts/check.sh journeys g10-ui` -> passes.
 

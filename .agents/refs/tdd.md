@@ -31,7 +31,7 @@ A test that never failed proves nothing. For a fix, check that it fails without 
 | A route | HTTP request against the test server | Medium |
 | A whole user journey | `e2e/`, only the important ones | Slow |
 
-Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`server/crates/legacy/src/tests.rs`). In the [new crates](../adr-docs/spec-server-architecture.md), test a use case at the end of its file with a fake of each interface; in old code, put a new rule in a plain function so it can be tested without the server.
+Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`server/crates/studio/src/tests.rs`). In the [new crates](../adr-docs/spec-server-architecture.md), test a use case at the end of its file with a fake of each interface; in old code, put a new rule in a plain function so it can be tested without the server.
 
 ## Habits
 
