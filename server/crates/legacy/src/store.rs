@@ -169,10 +169,6 @@ pub async fn save(db: &mut SqliteConnection, data: &Value) -> Result<()> {
 
 pub use api::http::field;
 
-pub fn items(items: Vec<Value>) -> Value {
-    json!({"items":items,"next_cursor":null})
-}
-
 pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",

@@ -68,7 +68,7 @@ async fn settle(env: &Env, chat_id: &str) {
 
 async fn drivers_idle(env: &Env) {
     wait_for(
-        || async { env.daemon.drivers.lock().unwrap().is_empty() },
+        || async { env.daemon.drivers.is_idle() },
         "goal drivers to stop",
     )
     .await;
@@ -765,7 +765,7 @@ async fn space_keeps_description_and_emblem_color_and_rejects_bad_values() {
 
 #[test]
 fn g5_only_later_plan_steps_are_locked_for_generic_start() {
-    use crate::goal::plan_locked;
+    use application::work::state::plan_locked;
     assert!(!plan_locked(&json!({"origin":null})));
     assert!(!plan_locked(
         &json!({"origin":{"agent_chat_message_id":"m"}})
@@ -1469,9 +1469,7 @@ async fn a_revise_over_budget_answers_its_card_and_keeps_the_draft() {
     let (_, _, etag) = env.call_raw(Method::GET, &cap, None, &[]).await;
     let header = [("if-match", etag.as_deref().unwrap())];
     let body = json!({"budget_monthly_usd":0});
-    let (status, answer, _) = env
-        .call_raw(Method::PATCH, &cap, Some(body), &header)
-        .await;
+    let (status, answer, _) = env.call_raw(Method::PATCH, &cap, Some(body), &header).await;
     assert_eq!(status, 200, "{answer}");
     let path = format!("/drafts/{}", made["id"].as_str().unwrap());
     let refused = env

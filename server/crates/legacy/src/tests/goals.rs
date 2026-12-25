@@ -100,7 +100,7 @@ async fn started(env: &Env, team: &Team, args: Value) -> String {
 pub(super) async fn at_rest(env: &Env, id: &str) -> Value {
     let path = format!("/goals/{id}");
     let stopped = async || {
-        let idle = !env.daemon.drivers.lock().unwrap().contains_key(id);
+        let idle = !env.daemon.drivers.is_driven(id);
         let goal = get(env, &path).await;
         idle && (goal["status"] != "running" || goal["phase"] == "blocked")
     };

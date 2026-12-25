@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{Connection, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -39,10 +39,9 @@ use infrastructure::db::SqliteDatabase;
 
 use crate::{
     Daemon,
-    chat::{self, Chat},
+    chat::Chat,
     harness,
     http::{self, Error, Result, json_response},
-    hub,
     hub::{ActivityLog, Running},
     store::{self, field},
 };
@@ -280,7 +279,11 @@ async fn call_tool(
             "handoff" if daemon.turns.busy(scope.chat.id()) => {
                 crate::goal::handoff::offer_from_mcp(daemon, scope, args).await
             }
-            "ask_user" if daemon.turns.busy(scope.chat.id()) => ask(daemon, scope, args).await,
+            "ask_user" if daemon.turns.busy(scope.chat.id()) => {
+                let chat = crate::chat_area::info(&scope.chat);
+                let cases = crate::work_area::cases(daemon.clone());
+                Ok(cases.ask_user(&chat, &scope.agent, args).await?)
+            }
             _ => Err(unavailable()),
         }
     } else if home {
@@ -335,82 +338,6 @@ fn unavailable() -> Error {
         "forbidden",
         "Tool is unavailable in this session",
     )
-}
-
-async fn ask(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
-    let text = http::required(args, "question", 4000)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    if store::list(&mut tx, "question", Some(scope.chat.id()))
-        .await?
-        .iter()
-        .any(|q| q["state"] == "pending")
-    {
-        return Err(Error::conflict(
-            "A question already awaits an answer in this conversation",
-        ));
-    }
-    let id = store::id("qst");
-    let q = json!({"id":id,"session_id":scope.chat.id(),"agent_id":scope.agent,"question":text,
-        "state":"pending","created_at":store::now(),"options":args["options"].as_array().cloned().unwrap_or_default()});
-    store::add(&mut tx, "question", scope.chat.id(), &q).await?;
-    hub::emit(&mut tx, "needs", "question.requested", &q).await?;
-    chat::write_message(
-        &mut tx,
-        &scope.chat,
-        json!({"kind":"system"}),
-        json!([{"type":"text","text":text},{"type":"card","card":"question","ref":id}]),
-        "completed",
-    )
-    .await?;
-    tx.commit().await?;
-    hub::notify(daemon);
-    Ok(json!({"question_id":id}))
-}
-
-pub async fn pending_question(db: &mut SqliteConnection, chat: &Chat) -> Result<Option<Value>> {
-    let mut pending = store::list(db, "question", Some(chat.id()))
-        .await?
-        .into_iter()
-        .filter(|question| question["state"] == "pending");
-    Ok(pending.next().filter(|_| pending.next().is_none()))
-}
-
-pub async fn answer_question(
-    db: &mut SqliteConnection,
-    mut question: Value,
-    answer: &str,
-) -> Result<String> {
-    question["answer"] = json!(answer);
-    question["state"] = json!("answered");
-    store::save(db, &question).await?;
-    hub::emit(db, "needs", "question.resolved", &question).await?;
-    Ok(field(&question, "id").to_owned())
-}
-
-pub async fn questions(req: Request) -> Result<Response> {
-    let session = crate::http::query(&req, "session_id");
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let mut rows: Vec<Value> = store::list(&mut tx, "question", session.as_deref())
-        .await?
-        .into_iter()
-        .filter(|q| q["state"] == "pending")
-        .collect();
-    if session.is_none() {
-        let now = store::now();
-        rows.extend(
-            store::list(&mut tx, "budget", None)
-                .await?
-                .into_iter()
-                .filter(|card| {
-                    card["state"] == "pending" && field(card, "resets_at") > now.as_str()
-                }),
-        );
-        rows.extend(crate::a2a::pending_human_packets(&mut tx).await?);
-    }
-    Ok(http::snapshot(store::items(rows), seq, None))
 }
 
 pub(crate) use application::connections::delivery::negotiated;

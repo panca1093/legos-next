@@ -436,6 +436,11 @@ async fn accept_handoff<A: Adapters>(
     }
 }
 
+async fn questions<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let session = query(&req, "session_id");
+    Ok(listed(work.questions(session.as_deref()).await?))
+}
+
 async fn retry_issue<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -570,6 +575,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.put("/home/name", set_name::<A>);
     route.post("/home/entry", entry::<A>);
     route.post("/issues/{id}/retry", retry_issue::<A>);
+    route.get("/questions", questions::<A>);
     route.post("/drafts/{id}/revise", revise_draft::<A>);
     route.post("/handoffs/{id}/accept", accept_handoff::<A>);
     route.get("/issues/{id}/runs", issue_runs::<A>);

@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use application::work::packets;
-use laravel::db::sqlx::SqliteConnection;
 use serde_json::Value;
 
 use crate::{Daemon, chat_area, http::Result, mcp::Scope, work_area};
@@ -24,8 +22,4 @@ pub async fn call(
         cases.delegate(&chat, &scope.agent, args).await
     };
     Some(sent.map_err(Into::into))
-}
-
-pub(crate) async fn pending_human_packets(tx: &mut SqliteConnection) -> Result<Vec<Value>> {
-    Ok(packets::asked(&mut work_area::within(tx)).await?)
 }

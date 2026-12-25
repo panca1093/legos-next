@@ -39,6 +39,7 @@ pub enum Table {
     AgentChat,
     Handoff,
     Question,
+    Budget,
     Permission,
     ArchivedAgent,
 }

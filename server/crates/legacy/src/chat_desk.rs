@@ -6,6 +6,7 @@ use std::time::Duration;
 use application::chat::send::{
     About, AgentFacts, Desk, EngineFacts, Gate, GoalReply, Post, Waiting,
 };
+use application::work::{questions, state};
 use domain::chat::{Attachment, ChatKind};
 use domain::ops::Card;
 use infrastructure::db::OwnSession;
@@ -21,6 +22,7 @@ use crate::{
     ops, permission, security,
     store::{self, field},
     turn::{self, QueuedTurn, Reservation, Turns},
+    work_area,
 };
 
 /// The transaction of the chat use cases.
@@ -186,21 +188,19 @@ impl Desk<Tx> for Running {
     }
 
     async fn question(&self, tx: &mut Tx, chat: &Chat) -> Result<Option<(String, Value)>> {
-        let question = crate::mcp::pending_question(tx.conn(), chat).await?;
+        let question = questions::pending(&mut work_area::within(tx.conn()), chat.id()).await?;
         Ok(question.map(|question| (field(&question, "agent_id").into(), question)))
     }
 
     async fn answer_question(&self, tx: &mut Tx, question: Value, text: &str) -> Result<String> {
-        crate::mcp::answer_question(tx.conn(), question, text).await
+        let mut within = work_area::within(tx.conn());
+        Ok(questions::answer(&mut within, question, text).await?)
     }
 
     async fn goal(&self, tx: &mut Tx, chat: &Chat, text: &str) -> Result<Option<GoalReply>> {
-        Ok(goal::answer_text(tx.conn(), chat, text)
-            .await?
-            .map(|answer| match answer {
-                goal::AnswerText::Started(id) => GoalReply::Started(id),
-                goal::AnswerText::Ambiguous(reply) => GoalReply::Ambiguous(reply),
-            }))
+        let info = chat_area::info(chat);
+        let mut within = work_area::within(tx.conn());
+        Ok(state::answer_go(&mut within, &info, text).await?)
     }
 
     async fn reconcile(&self, tx: &mut Tx, chat: &Chat, agent: &str) -> Result<()> {

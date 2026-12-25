@@ -1420,9 +1420,7 @@ async fn an_accept_over_budget_answers_its_card_and_leaves_no_worktree() {
     let (_, _, etag) = env.call_raw(Method::GET, &cap, None, &[]).await;
     let header = [("if-match", etag.as_deref().unwrap())];
     let body = json!({"budget_monthly_usd":0});
-    let (status, answer, _) = env
-        .call_raw(Method::PATCH, &cap, Some(body), &header)
-        .await;
+    let (status, answer, _) = env.call_raw(Method::PATCH, &cap, Some(body), &header).await;
     assert_eq!(status, 200, "{answer}");
     let before = refs_and_trees(repo.path());
     let id = pending["id"].as_str().unwrap();
