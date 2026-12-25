@@ -13,3 +13,4 @@ pub mod process;
 pub mod pty;
 pub mod security;
 pub mod spaces;
+pub mod work;

@@ -41,7 +41,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | An issue whose packet has no budget left stops its goal with "A todo issue cannot become blocked" | yes |
 | A question to the user stays open when its goal is accepted without a candidate | yes |
 | Resolving a review note moves its issue to the front of the goal, and may overwrite a change made at the same moment | first part |
-| The two automatic repairs are counted for the life of a goal: after *Reopen* the first failed check stops it | no |
+| The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
 | `/issues/{id}/cancel` and `/retry` answer the internal field `n` | yes |
 | A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
 

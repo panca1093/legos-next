@@ -597,7 +597,7 @@ Not locked: two drivers for one goal at the same moment, a client that hangs up 
 - An issue whose packet has no budget left stops its goal with the text "A todo issue cannot become blocked" in place of "Packet token budget reached". The table of states does not allow the step. The test holds it as it is.
 - A question to the user stays `awaiting` when its goal is accepted without a candidate. Only the other ways to end a goal close it. Tried.
 - Resolving a review note moves its issue to the front of the goal, because the stored record loses its place `n`. The record is also read before the lock, so a change in between is lost. The first part was tried.
-- The two repairs are counted for the life of a goal. After *Reopen* the first failed check stops it at once.
+- The two repairs are counted for the life of a goal. *Reopen* gives no new ones, so a goal that had used both stops at its first failed check.
 - `/issues/{id}/cancel` and `/retry` answer the internal field `n`; the other routes leave it out.
 - A routine is made, changed and fired without an event, so another open window does not see it. Its title is measured in bytes, so 128 letters with accents are too many.
 
@@ -618,6 +618,19 @@ PR 1 of 4. Built on 2026-12-25 with `ponytail`; no route, record, event or table
 - **What a client can see:** nothing.
 - **Not moved, though the outline lists it:** what comes next for a goal from its issues and checks, and the rules of a draft's state. Both need the typed records of PR 2 and 3. States are still text for the same reason.
 - The unit tests of these rules moved with them; 43 rules were broken on purpose in `domain`, 42 were noticed, and the last one has a case now.
+
+### Phase 4: work, git, gh and the clock
+
+The part of PR 2 that does not wait for the owner's answer on stored records. Built on 2026-12-25 with `ponytail`; no route, record, event or table moved.
+
+| Moved | From | To |
+|---|---|---|
+| Base of a branch, its worktree, commit, push, `gh pr view` and `gh pr create`, a check's command and its `curl` | `legacy/src/goal/{drive,deliver}.rs` | `infrastructure/src/work/git.rs` |
+| The 15 second clock, the minute a routine fires in, matching a cron line | `legacy/src/routines.rs` | `infrastructure/src/work/clock.rs` |
+
+- **What a client can see:** nothing.
+- **Still in `legacy`:** the text of a pull request, the name of a goal's branch, and what is stored after each step.
+- **Still to do of PR 2:** the stores, the reading routes, comments, routines and `create.rs`.
 
 ### Clean-up after four areas
 

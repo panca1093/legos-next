@@ -300,28 +300,12 @@ pub(super) async fn prepare(daemon: &Daemon, id: &str) -> Result<()> {
         "goal/{}-{tail}",
         if slug.is_empty() { "work" } else { &slug }
     );
-    let base = match field(&source, "base_branch") {
-        "" => "HEAD".to_owned(),
-        name => format!("refs/heads/{name}"),
-    };
-    let base_name = match field(&source, "base_branch") {
-        "" => workspace::git(&repo, &["branch", "--show-current"]).await?,
-        name => name.to_owned(),
-    };
-    let sha = workspace::git(
-        &repo,
-        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
-    )
-    .await?;
+    let (base_name, sha) = git::base(&repo, field(&source, "base_branch")).await?;
     let worktree = store::id("wt");
     let parent = daemon.config.data.join("worktrees");
     tokio::fs::create_dir_all(&parent).await?;
     let path = parent.join(&worktree).to_string_lossy().into_owned();
-    workspace::git(
-        &repo,
-        &["worktree", "add", "-b", &branch, "--", &path, &sha],
-    )
-    .await?;
+    git::add_worktree(&repo, &branch, &path, &sha).await?;
     let tree = json!({"id":worktree,"source_id":source_id,"kind":"goal","goal_id":id,"branch":branch,"path":path,
         "external":false,"state":"active","base_sha":sha,"changed_files":0});
     let mut db = store::connection().await?;
@@ -352,22 +336,7 @@ pub(super) async fn commit_candidate(
     message: &str,
 ) -> Result<String> {
     let path = candidate_path(goal).await?;
-    workspace::git(&path, &["add", "-A"]).await?;
-    if !workspace::git(&path, &["status", "--porcelain"])
-        .await?
-        .is_empty()
-    {
-        let identity = workspace::git(&path, &["config", "user.email"])
-            .await
-            .unwrap_or_default();
-        let mut args = vec!["-c", "commit.gpgsign=false"];
-        if identity.is_empty() {
-            args.extend(["-c", "user.name=Legos", "-c", "user.email=legos@localhost"]);
-        }
-        args.extend(["commit", "--no-verify", "-m", message]);
-        workspace::git(&path, &args).await?;
-    }
-    let sha = workspace::git(&path, &["rev-parse", "HEAD"]).await?;
+    let sha = git::commit(&path, message).await?;
     let id = field(goal, "id");
     update_goal(daemon, id, None, |goal| {
         goal["candidate"]["sha"] = json!(sha);
@@ -816,25 +785,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
                 let method = text(spec, &["method"]);
                 let method = if method.is_empty() { "GET" } else { method };
                 let expect = spec["expect_status"].as_i64().unwrap_or(200).to_string();
-                let (_, code) = crate::exec::text(
-                    "curl",
-                    &[
-                        "-s",
-                        "-o",
-                        "/dev/null",
-                        "-m",
-                        "30",
-                        "-X",
-                        method,
-                        "-w",
-                        "%{http_code}",
-                        url,
-                    ],
-                    Path::new("/"),
-                    40,
-                    false,
-                )
-                .await;
+                let code = git::http_status(method, url).await;
                 (
                     code == expect,
                     format!("{method} {url} -> {code}, expected {expect}"),
@@ -842,7 +793,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
             }
             (Some(cwd), _) => {
                 let seconds = spec["timeout_s"].as_u64().unwrap_or(120).clamp(1, 3600);
-                crate::exec::text("sh", &["-c", field(spec, "run")], cwd, seconds, false).await
+                git::shell(field(spec, "run"), cwd, seconds).await
             }
         };
         if current(id).await?["status"] != "running" {

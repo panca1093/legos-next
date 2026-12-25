@@ -1,0 +1,196 @@
+//! What a goal does outside the program: its worktree and commits, delivery through `gh`, checks.
+
+use std::path::Path;
+
+use domain::Result;
+use serde_json::Value;
+
+use crate::exec;
+use crate::spaces::git::git;
+
+/// The name and the commit of the branch a goal starts from; an empty name means the checked out one.
+pub async fn base(repo: &Path, branch: &str) -> Result<(String, String)> {
+    let (name, from) = match branch {
+        "" => (
+            git(repo, &["branch", "--show-current"]).await?,
+            "HEAD".to_owned(),
+        ),
+        name => (name.to_owned(), format!("refs/heads/{name}")),
+    };
+    let sha = git(
+        repo,
+        &["rev-parse", "--verify", &format!("{from}^{{commit}}")],
+    )
+    .await?;
+    Ok((name, sha))
+}
+
+pub async fn add_worktree(repo: &Path, branch: &str, path: &str, sha: &str) -> Result<()> {
+    git(repo, &["worktree", "add", "-b", branch, "--", path, sha]).await?;
+    Ok(())
+}
+
+/// Commits all that changed, if anything did, and names the head.
+pub async fn commit(tree: &Path, message: &str) -> Result<String> {
+    git(tree, &["add", "-A"]).await?;
+    if !git(tree, &["status", "--porcelain"]).await?.is_empty() {
+        let identity = git(tree, &["config", "user.email"])
+            .await
+            .unwrap_or_default();
+        let mut args = vec!["-c", "commit.gpgsign=false"];
+        if identity.is_empty() {
+            args.extend(["-c", "user.name=Legos", "-c", "user.email=legos@localhost"]);
+        }
+        args.extend(["commit", "--no-verify", "-m", message]);
+        git(tree, &args).await?;
+    }
+    git(tree, &["rev-parse", "HEAD"]).await
+}
+
+pub async fn origin_is(repo: &Path, remote: &str) -> bool {
+    git(repo, &["remote", "get-url", "origin"])
+        .await
+        .ok()
+        .as_deref()
+        == Some(remote)
+}
+
+pub async fn push(
+    repo: &Path,
+    remote: &str,
+    sha: &str,
+    branch: &str,
+) -> std::result::Result<(), String> {
+    let refspec = format!("{sha}:refs/heads/{branch}");
+    match exec::text("git", &["push", remote, &refspec], repo, 120, true).await {
+        (true, _) => Ok(()),
+        (false, output) => Err(format!("git push failed: {output}")),
+    }
+}
+
+fn pr_number(url: &str) -> Option<i64> {
+    url.trim().rsplit('/').next()?.parse().ok()
+}
+
+/// The pull request of the branch: the open one, or a new one.
+pub async fn pull_request(
+    repo: &Path,
+    remote: &str,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+) -> std::result::Result<(i64, String), String> {
+    let view = ["pr", "view", branch, "-R", remote, "--json", "number,url"];
+    let (found, shown) = exec::text("gh", &view, repo, 60, true).await;
+    if found
+        && let Ok(pr) = serde_json::from_str::<Value>(&shown)
+        && let Some(number) = pr["number"].as_i64()
+    {
+        return Ok((number, pr["url"].as_str().unwrap_or_default().to_owned()));
+    }
+    let mut args = vec!["pr", "create", "-R", remote, "--head", branch];
+    if !base.is_empty() {
+        args.extend(["--base", base]);
+    }
+    args.extend(["--title", title, "--body", body]);
+    let (created, output) = exec::text("gh", &args, repo, 60, true).await;
+    let url = output.lines().last().unwrap_or_default().to_owned();
+    match (created, pr_number(&url)) {
+        (true, Some(number)) => Ok((number, url)),
+        _ => Err(format!("gh pr create failed: {output}")),
+    }
+}
+
+/// The status code a URL answers, as `curl` writes it.
+pub async fn http_status(method: &str, url: &str) -> String {
+    let args = [
+        "-s",
+        "-o",
+        "/dev/null",
+        "-m",
+        "30",
+        "-X",
+        method,
+        "-w",
+        "%{http_code}",
+        url,
+    ];
+    exec::text("curl", &args, Path::new("/"), 40, false).await.1
+}
+
+/// The command of a check: whether it passed, and the end of what it printed.
+pub async fn shell(command: &str, tree: &Path, seconds: u64) -> (bool, String) {
+    exec::text("sh", &["-c", command], tree, seconds, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pull_request_number_comes_from_the_url() {
+        assert_eq!(pr_number("https://github.com/acme/api/pull/42\n"), Some(42));
+        assert_eq!(pr_number("created"), None);
+    }
+
+    #[tokio::test]
+    async fn a_goal_branches_commits_and_pushes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, bare, tree) = (
+            dir.path().join("repo"),
+            dir.path().join("bare.git"),
+            dir.path().join("tree"),
+        );
+        std::fs::create_dir_all(&repo).unwrap();
+        let remote = bare.to_str().unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+            &["init", "-q", "--bare", remote],
+            &["remote", "add", "origin", remote],
+        ] {
+            git(&repo, args).await.unwrap();
+        }
+
+        let (name, sha) = base(&repo, "").await.unwrap();
+        assert_eq!(name, "main");
+        assert_eq!(base(&repo, "main").await.unwrap(), (name, sha.clone()));
+        assert!(base(&repo, "gone").await.is_err());
+
+        add_worktree(&repo, "goal/x", tree.to_str().unwrap(), &sha)
+            .await
+            .unwrap();
+        assert_eq!(commit(&tree, "nothing").await.unwrap(), sha);
+        std::fs::write(tree.join("new"), "x").unwrap();
+        let head = commit(&tree, "work").await.unwrap();
+        assert_ne!(head, sha);
+
+        assert!(origin_is(&repo, remote).await);
+        assert!(!origin_is(&repo, "elsewhere").await);
+        push(&repo, remote, &head, "goal/x").await.unwrap();
+        assert_eq!(git(&bare, &["rev-parse", "goal/x"]).await.unwrap(), head);
+        let failed = push(&repo, remote, "0000", "goal/y").await.unwrap_err();
+        assert!(failed.starts_with("git push failed: "));
+    }
+
+    #[tokio::test]
+    async fn a_check_command_passes_or_fails_with_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = shell("echo ok", dir.path(), 5).await;
+        assert_eq!(ran, (true, "ok".to_owned()));
+        assert!(!shell("exit 1", dir.path(), 5).await.0);
+    }
+}
