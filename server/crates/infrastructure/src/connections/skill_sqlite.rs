@@ -430,6 +430,12 @@ where
         new_id("sin")
     }
 
+    async fn agent_engine(&mut self, agent: &str) -> Result<Option<String>> {
+        let (data, _) = one(self.conn(), "agent", agent).await?;
+        let agent: Value = serde_json::from_str(&data).map_err(internal)?;
+        Ok(agent["engine_id"].as_str().map(str::to_owned))
+    }
+
     async fn agent_skills(&mut self, agent: &str, harness: Option<&str>) -> Result<Vec<SkillRef>> {
         agent_skills(self.conn(), agent, harness).await
     }

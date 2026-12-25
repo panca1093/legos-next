@@ -306,6 +306,8 @@ pub trait Skills: Send {
     -> impl Future<Output = Result<Option<Input>>> + Send;
     fn remove_input(&mut self, slug: &str, id: &str) -> impl Future<Output = Result<bool>> + Send;
     fn new_input_id(&self) -> String;
+    /// The id of the engine an agent runs on.
+    fn agent_engine(&mut self, agent: &str) -> impl Future<Output = Result<Option<String>>> + Send;
     /// The versions an agent's settings name, as the agent sees them.
     fn agent_skills(
         &mut self,

@@ -17,6 +17,11 @@ pub fn harness_of(engine: &str) -> Option<&str> {
     super::HARNESSES.into_iter().find(|name| *name == engine)
 }
 
+/// The harness of an engine id, `eng_<key>`.
+pub fn harness_of_id(engine_id: &str) -> Option<&str> {
+    harness_of(engine_id.strip_prefix("eng_")?)
+}
+
 /// Skill-directory support checked for each engine (g12-plan §2); `None` means unverified.
 fn known_skill_dirs(harness: Option<&str>) -> Option<bool> {
     match harness? {

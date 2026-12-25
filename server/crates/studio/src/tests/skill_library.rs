@@ -740,3 +740,26 @@ async fn a_skill_scope_of_another_version_survives_a_change() {
         json!({"harnesses":"none","agents":{"kai":"include"}})
     );
 }
+
+#[tokio::test]
+async fn a_skill_limited_to_the_harness_of_an_agent_is_listed_and_confirmed() {
+    let env = server().await;
+    let files = [("scripts/run.sh", json!("#!/bin/sh\n"))];
+    let one = put(&env, "deploy", skill_files_payload("Deploy", "1", &files)).await;
+    let agent = env.new_skill_agent(&["deploy"]).await;
+    let change = json!({"scope_change":{"before":{"harnesses":"all","agents":{}},
+        "after":{"harnesses":["claude"],"agents":{}}}});
+    env.call(Method::PATCH, "/skills/deploy", Some(change), 200)
+        .await;
+    let list = format!("/agents/{agent}/skills");
+    let confirm = format!("{list}/deploy/confirm");
+    let yes = Some(json!({"hash":one["hash"]}));
+    env.call(Method::POST, &confirm, yes.clone(), 404).await;
+    let claude = json!({"name":"Cy","role":"Builder","engine_id":"eng_claude","skills":["deploy"]});
+    let claude = env.call(Method::POST, "/agents", Some(claude), 201).await;
+    let list = format!("/agents/{}/skills", claude["id"].as_str().unwrap());
+    let confirm = format!("{list}/deploy/confirm");
+    let items = env.call(Method::GET, &list, None, 200).await["items"].clone();
+    assert_eq!(items[0]["slug"], "deploy", "{items}");
+    env.call(Method::POST, &confirm, yes, 200).await;
+}
