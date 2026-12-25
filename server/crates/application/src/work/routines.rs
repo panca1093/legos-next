@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::goals::Read;
 use super::ports::{Adapters, Records, Table};
-use super::{Tx, Work, create, open_space, text};
+use super::{Work, create, open_space, text};
 use crate::ports::{Changes, Database, Moment, Transaction};
 use crate::require_version;
 
@@ -159,7 +159,7 @@ impl<A: Adapters> Work<A> {
     }
 
     async fn fire(&self, routine: &Value, at: &str) -> Result<Option<String>> {
-        let mut tx: Tx<A> = self.db.begin().await?;
+        let mut tx = self.db.begin().await?;
         let space_id = text(routine, "space_id");
         let id = text(routine, "id");
         let Ok(space) = open_space(&mut tx, space_id).await else {

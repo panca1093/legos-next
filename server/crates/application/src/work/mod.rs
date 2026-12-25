@@ -9,16 +9,13 @@ pub mod routines;
 use domain::{Error, Result};
 use serde_json::{Value, json};
 
-use crate::ports::{Database, Events};
+use crate::ports::Events;
 use ports::{Adapters, Event, Records, Table};
 
 pub struct Work<A: Adapters> {
     pub db: A::Db,
     pub changes: A::Changes,
 }
-
-/// The stores of a transaction of a use case.
-pub(crate) type Tx<A> = <<A as Adapters>::Db as Database>::Tx;
 
 fn text<'a>(record: &'a Value, key: &str) -> &'a str {
     record[key].as_str().unwrap_or("")
