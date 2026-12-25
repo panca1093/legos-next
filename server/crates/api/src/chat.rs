@@ -9,6 +9,7 @@ use application::chat::run::Stage;
 use application::chat::send::{self, Gate, Incoming, Sent};
 use application::chat::sessions::{Draft, Listed, Patch};
 use application::ports::Database;
+use application::spaces::ports::SpaceStore;
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::chat::{
@@ -26,12 +27,14 @@ use serde_json::{Value, json};
 use crate::error::ApiError;
 use crate::http::{body, field, json_response, page, query, required, snapshot, timestamp};
 use crate::security::device;
+use crate::spaces::space_view;
 
 type Answer = std::result::Result<Response, ApiError>;
 
 pub fn routes<A: Adapters>(route: &mut Router)
 where
     A::Node: Stage<<A::Db as Database>::Tx>,
+    <A::Db as Database>::Tx: SpaceStore<Raw = Value>,
     Failed<A>: IntoResponse,
 {
     route.post("/agents/{id}/chat/side-question", agent_aside::<A>);
@@ -41,6 +44,8 @@ where
     route.get("/sessions/{id}/model", session_model::<A>);
     route.post("/sessions/{id}/model", set_session_model::<A>);
     route.get("/history/external", external::<A>);
+    route.post("/engines/{id}/test", test_engine::<A>);
+    route.get("/spaces/{id}/tree", tree::<A>);
     route.get("/agents/{id}/chat", agent_chat::<A>);
     route.get("/agents/{id}/chat/messages", agent_history::<A>);
     route
@@ -672,6 +677,55 @@ pub fn with_summary(mut row: Value, summary: &Summary) -> Value {
 
 fn listed(item: &Listed) -> domain::Result<Value> {
     Ok(with_summary(stored(&item.record.data)?, &item.summary))
+}
+
+async fn test_engine<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Sending<A>
+where
+    A::Node: Stage<<A::Db as Database>::Tx>,
+{
+    let input = req.json::<Value>().unwrap_or_else(|_| json!({}));
+    if !input.is_object() {
+        return Err(Error::new(Kind::Validation, "Expected a JSON object").into());
+    }
+    let (agent, space) = (input["agent_id"].as_str(), input["space_id"].as_str());
+    let answer = chats.test_engine(&id, agent, space).await?;
+    Ok(json_response(StatusCode::OK, answer))
+}
+
+async fn tree<A: Adapters>(
+    chats: Inject<Chats<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer
+where
+    <A::Db as Database>::Tx: SpaceStore<Raw = Value>,
+{
+    let found = chats.tree(&id).await?;
+    let listed = |sessions: &[Listed]| {
+        sessions
+            .iter()
+            .map(listed)
+            .collect::<domain::Result<Vec<_>>>()
+    };
+    let mut repos = vec![];
+    for repo in found.repos {
+        let mut worktrees = vec![];
+        for (mut worktree, sessions) in repo.worktrees {
+            worktree["sessions"] = json!(listed(&sessions)?);
+            worktrees.push(worktree);
+        }
+        repos.push(json!({"source":repo.source,"worktrees":worktrees}));
+    }
+    Ok(snapshot(
+        json!({"space":space_view(found.space),"repos":repos,"other_sources":found.other,
+            "loose_sessions":listed(&found.loose)?}),
+        found.head,
+        None,
+    ))
 }
 
 async fn sessions<A: Adapters>(

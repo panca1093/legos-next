@@ -12,6 +12,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::NotFound => (StatusCode::NOT_FOUND, "not_found"),
         Kind::InvalidTransition => (StatusCode::CONFLICT, "invalid_transition"),
         Kind::Engine => (StatusCode::BAD_GATEWAY, "engine_error"),
+        Kind::AuthRequired => (StatusCode::BAD_GATEWAY, "auth_required"),
         Kind::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         Kind::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
         Kind::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),

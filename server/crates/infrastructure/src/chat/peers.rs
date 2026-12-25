@@ -11,7 +11,9 @@ use std::time::Duration;
 use application::connections::delivery::remember_negotiated;
 use domain::chat::turn::can_start;
 use domain::connections::delivery::Negotiated;
+use domain::connections::skills::{SkillRef, listing, skill_dirs};
 use domain::engines::Engine;
+use domain::{Error, Kind};
 use serde_json::{Value, json};
 
 use super::field;
@@ -19,8 +21,56 @@ use super::turns::Key;
 use crate::agents::AgentFolders;
 use crate::db::{connection, internal, new_id};
 use crate::engines::keys::ApiKeys;
-use crate::engines::{acp, models};
+use crate::engines::{acp, models, save_probe};
 use crate::exec::executable;
+
+/// Starts an engine in an empty folder, asks what it offers and stores what came of it.
+pub async fn probe(
+    data: &Path,
+    engine: &Engine,
+    keys: &ApiKeys,
+    skills: &[SkillRef],
+) -> domain::Result<Value> {
+    let auth = keys
+        .engine_auth(&engine.key)
+        .map_err(|error| Error::new(Kind::KeychainUnavailable, error.to_string()))?;
+    let dirs = skill_dirs(data, skills);
+    let tmp = tempfile::tempdir_in(data).map_err(internal)?;
+    let run = async {
+        let (mut peer, caps, timings) =
+            acp::probe_with_auth(engine, tmp.path(), &dirs, auth.as_ref()).await?;
+        let supports_dirs = peer.supports_additional_directories();
+        let commands = if supports_dirs && !dirs.is_empty() {
+            peer.collect_available_commands(Duration::from_secs(3))
+                .await
+        } else {
+            vec![]
+        };
+        let listed = listing(skills, &commands, supports_dirs);
+        let agent_caps = caps["agentCapabilities"].clone();
+        anyhow::Ok(json!({
+            "ok": true,
+            "protocol_version": 1,
+            "agent_capabilities": agent_caps,
+            "mcp_http": agent_caps["mcpCapabilities"]["http"] == true,
+            "available_commands": commands,
+            "models": peer.models.response(),
+            "skills": listed,
+            "timings_ms": timings,
+            "welcome_started": false,
+        }))
+    }
+    .await;
+    let result = match &run {
+        Ok(result) => result.clone(),
+        Err(error) => json!({"ok":false,"detail":error.to_string()}),
+    };
+    save_probe(&mut *connection().await?, engine, &result).await?;
+    run.map_err(|error| match error.downcast_ref::<acp::AuthRequired>() {
+        Some(auth) => Error::new(Kind::AuthRequired, auth.to_string()),
+        None => Error::new(Kind::Engine, error.to_string()),
+    })
+}
 
 /// What the servers and skills of an agent are to an engine of one turn.
 pub struct Delivery {

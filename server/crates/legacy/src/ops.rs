@@ -12,7 +12,7 @@ use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::ops::{Host, LocalCalendar};
 use laravel::db::sqlx::{self, SqliteConnection};
 use laravel::prelude::Router;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     Daemon, goal, http,
@@ -174,16 +174,6 @@ fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, ActivityL
     Session::within(db, ActivityLog)
 }
 
-pub async fn spend(
-    db: &mut SqliteConnection,
-    space: Option<&str>,
-    agent: Option<&str>,
-) -> Result<Value> {
-    Ok(json!(
-        ops::spend(&mut within(db), Whose { space, agent }).await?
-    ))
-}
-
 fn turn_of<'a>(space: &'a str, agent: &'a str) -> Whose<'a> {
     Whose {
         space: Some(space),
@@ -283,6 +273,7 @@ pub fn start(daemon: Arc<Daemon>) {
 #[cfg(test)]
 mod tests {
     use application::ops::ports::Ledger;
+    use serde_json::json;
 
     use super::*;
 

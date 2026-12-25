@@ -17,19 +17,6 @@ use crate::{
 
 pub(crate) use domain::chat::PreparedWorktree;
 
-pub(super) async fn summary(
-    db: &mut SqliteConnection,
-    daemon: &Daemon,
-    row: Value,
-) -> Result<Value> {
-    let id = field(&row, "id").to_owned();
-    let worktree = row["worktree_id"].as_str().map(str::to_owned);
-    let mut summary =
-        sessions::summary(&mut chat_area::within(db), &id, worktree.as_deref()).await?;
-    summary.busy = daemon.turns.busy(&id);
-    Ok(api::chat::with_summary(row, &summary))
-}
-
 pub(crate) async fn repository(
     db: &mut SqliteConnection,
     space: &str,

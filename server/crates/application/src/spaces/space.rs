@@ -100,7 +100,10 @@ pub struct Shown<R> {
     pub spend: Spend,
 }
 
-async fn shown<S: SpaceStore>(tx: &mut S, space: &Space<S::Raw>) -> Result<Shown<S::Raw>> {
+pub(crate) async fn shown<S: SpaceStore>(
+    tx: &mut S,
+    space: &Space<S::Raw>,
+) -> Result<Shown<S::Raw>> {
     let whose = Whose {
         space: Some(&space.id),
         agent: None,

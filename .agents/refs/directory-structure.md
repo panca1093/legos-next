@@ -37,7 +37,7 @@ A Cargo workspace, moving to [layered crates](../adr-docs/spec-server-architectu
 |---|---|
 | Start-up, routes, command line | `lib.rs`, `node.rs`, `service.rs` |
 | Database, events | `store.rs`, `hub.rs` |
-| The node itself, `/engines/{id}/test` and the tree of a space | `http/` |
+| The node itself | `http/` |
 | Devices, identity files and spaces, where they meet old code | `security.rs`, `agents.rs`, `spaces.rs`, `http/workspace.rs` |
 | Where moved chat meets old code: what a turn asks of engines, goals and home (moved parts: `chat` in each layer) | `turn.rs`, `chat.rs`, `chat_area.rs`, `chat_desk.rs`, `runs.rs`, `permission.rs`, `access.rs`, `attachments.rs` |
 | Engines, where they meet old code | `engines.rs` |
