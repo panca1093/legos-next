@@ -64,6 +64,8 @@ test('the inner crates depend only on their short lists', () => {
     ['application', '[dependencies.tokio]\nversion = "1"\n'],
     ['domain', "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n"],
     ['domain', '[build-dependencies]\ncc = "1"\n'],
+    ['domain', '[dependencies]\n"sqlx" = "1"\n'],
+    ['domain', '[dependencies]\nserde = { package = "sqlx", version = "1" }\n'],
   ]) {
     const result = check({ [manifest(crate)]: text });
     assert.equal(result.status, 1, `${text}: ${result.output}`);

@@ -52,7 +52,7 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
 - Start every program through `infrastructure::process`. A new route goes into `private` in `crates/studio/src/lib.rs`, which checks the login.
-- Between the new crates, an area may use only areas before it (`scripts/check-layers.mjs`).
+- Between the crates, an area may use only areas before it (`scripts/check-layers.mjs`).
 - WebSockets via axum's `ws` feature. `sqlite-vec` pinned to `=0.1.9`.
 - Stream tickets and tokens are never logged at any level; access logs redact the query on stream URLs.
 - Checks before a PR: `scripts/check.sh`, and `scripts/check.sh journeys` when the server or the app changed.

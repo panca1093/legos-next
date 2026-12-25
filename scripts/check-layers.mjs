@@ -43,8 +43,9 @@ function dependencies(toml) {
       if (table?.[1]) names.push(table[1]);
       inside = Boolean(table) && !table[1];
     } else if (inside) {
-      const name = line.match(/^([\w-]+)\s*[=.]/)?.[1];
-      if (name) names.push(name);
+      const name = line.match(/^"?([\w-]+)"?\s*[=.]/)?.[1];
+      // A renamed entry depends on what `package` names.
+      if (name) names.push(line.match(/\bpackage\s*=\s*"([\w-]+)"/)?.[1] ?? name);
     }
   }
   return names;
