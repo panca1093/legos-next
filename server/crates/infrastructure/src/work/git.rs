@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::db::internal;
 use crate::exec;
 use crate::spaces::git::git;
+use crate::spaces::git::{redact_credentials, redact_url};
 
 /// The name and the commit of the branch a goal starts from; an empty name means the checked out one.
 pub async fn base(repo: &Path, branch: &str) -> Result<(String, String)> {
@@ -48,12 +49,14 @@ pub async fn commit(tree: &Path, message: &str) -> Result<String> {
     git(tree, &["rev-parse", "HEAD"]).await
 }
 
+/// The address of `origin`, when it is `remote` apart from the user it names.
+async fn origin_behind(repo: &Path, remote: &str) -> Option<String> {
+    let origin = git(repo, &["remote", "get-url", "origin"]).await.ok()?;
+    (redact_url(&origin) == remote).then_some(origin)
+}
+
 pub async fn origin_is(repo: &Path, remote: &str) -> bool {
-    git(repo, &["remote", "get-url", "origin"])
-        .await
-        .ok()
-        .as_deref()
-        == Some(remote)
+    origin_behind(repo, remote).await.is_some()
 }
 
 pub async fn push(
@@ -63,9 +66,11 @@ pub async fn push(
     branch: &str,
 ) -> std::result::Result<(), String> {
     let refspec = format!("{sha}:refs/heads/{branch}");
-    match exec::text("git", &["push", remote, &refspec], repo, 120, true).await {
+    let to = origin_behind(repo, remote).await;
+    let args = ["push", to.as_deref().unwrap_or(remote), &refspec];
+    match exec::text("git", &args, repo, 120, true).await {
         (true, _) => Ok(()),
-        (false, output) => Err(format!("git push failed: {output}")),
+        (false, output) => Err(format!("git push failed: {}", redact_credentials(&output))),
     }
 }
 
@@ -208,6 +213,43 @@ mod tests {
         assert_eq!(git(&bare, &["rev-parse", "goal/x"]).await.unwrap(), head);
         let failed = push(&repo, remote, "0000", "goal/y").await.unwrap_err();
         assert!(failed.starts_with("git push failed: "));
+    }
+
+    #[tokio::test]
+    async fn an_origin_that_names_a_user_is_delivered_to_as_that_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, bare) = (dir.path().join("repo"), dir.path().join("bare"));
+        std::fs::create_dir(&repo).unwrap();
+        let to = bare.to_str().unwrap();
+        let named = "ssh://git:pw-leak@studio.invalid/o/r.git";
+        let rewrite = format!("url.{to}.pushInsteadOf");
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+            &["init", "-q", "--bare", to],
+            &["remote", "add", "origin", named],
+            &["config", &rewrite, named],
+        ] {
+            git(&repo, args).await.unwrap();
+        }
+        let shown = "ssh://studio.invalid/o/r.git";
+        assert!(origin_is(&repo, shown).await);
+        push(&repo, shown, "HEAD", "goal/x").await.unwrap();
+        assert!(git(&bare, &["rev-parse", "goal/x"]).await.is_ok());
+        let failed = push(&repo, shown, "0000", "goal/y").await.unwrap_err();
+        assert!(!failed.contains("pw-leak"), "{failed}");
     }
 
     #[tokio::test]
