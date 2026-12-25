@@ -1,6 +1,6 @@
 //! The work use cases live in the new crates; this wires them to old code.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +45,41 @@ pub fn within(db: &mut SqliteConnection) -> Session<&mut SqliteConnection, Activ
 }
 
 impl Node for Running {
+    fn retry_delay(&self) -> Duration {
+        retry_delay()
+    }
+    async fn add_tree(
+        &self,
+        repo: &Path,
+        base: &str,
+        branch: &str,
+        id: &str,
+    ) -> domain::Result<(String, String, String)> {
+        let (name, sha) = git::base(repo, base).await?;
+        let parent = self.0.config.data.join("worktrees");
+        tokio::fs::create_dir_all(&parent)
+            .await
+            .map_err(|_| domain::Error::internal())?;
+        let path = parent.join(id).to_string_lossy().into_owned();
+        git::add_worktree(repo, branch, &path, &sha).await?;
+        Ok((path, name, sha))
+    }
+    async fn scratch(&self, issue: &str) -> domain::Result<PathBuf> {
+        let dir = self.0.config.data.join("scratch").join(issue);
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|_| domain::Error::internal())?;
+        Ok(dir)
+    }
+    async fn commit(&self, tree: &Path, message: &str) -> domain::Result<String> {
+        git::commit(tree, message).await
+    }
+    async fn fetch(&self, method: &str, url: &str) -> String {
+        git::http_status(method, url).await
+    }
+    async fn shell(&self, command: &str, tree: &Path, seconds: u64) -> (bool, String) {
+        git::shell(command, tree, seconds).await
+    }
     fn engines(&self) -> Vec<Harness> {
         crate::goal::handoff::engines(&self.0)
     }
@@ -99,5 +134,21 @@ impl Node for Running {
         body: &str,
     ) -> Result<(i64, String), String> {
         git::pull_request(repo, remote, branch, base, title, body).await
+    }
+}
+
+fn retry_delay() -> Duration {
+    if cfg!(test) {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_test_does_not_wait_before_a_retry() {
+        assert_eq!(super::retry_delay(), std::time::Duration::ZERO);
     }
 }

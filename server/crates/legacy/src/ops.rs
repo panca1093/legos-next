@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use application::ops::ports::{Adapters, Agent, Issue, Limits, Node};
+use application::ops::ports::{Adapters, Agent, Issue, Node};
 use application::ops::{self, Ops};
 use application::ports::Changes;
 use domain::ops::{Cap, Card, Scope, Waiting, Whose};
@@ -196,25 +196,6 @@ pub async fn reconcile(
     agent: Option<&str>,
 ) -> Result<()> {
     ops::reconcile(&mut within(db), Whose { space, agent }).await
-}
-
-pub async fn queue(
-    db: &mut SqliteConnection,
-    goal: &Value,
-    issue: &Value,
-    agent: &Value,
-) -> Result<()> {
-    let waiting = Waiting {
-        goal_id: text(goal, "id"),
-        issue_id: text(issue, "id"),
-        space_id: text(goal, "space_id"),
-        agent_id: text(agent, "id"),
-    };
-    infrastructure::ops::wait(db, &waiting).await
-}
-
-pub async fn unqueue(db: &mut SqliteConnection, issue: &str) -> Result<()> {
-    within(db).stop_waiting(issue).await
 }
 
 pub fn wake_waiting(daemon: Arc<Daemon>) {

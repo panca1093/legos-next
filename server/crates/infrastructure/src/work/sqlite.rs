@@ -3,6 +3,7 @@
 use std::ops::DerefMut;
 
 use application::work::ports::{Event, PacketFilter, Records, Table};
+use domain::ops::Waiting;
 use domain::{Error, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
 use serde_json::Value;
@@ -148,6 +149,55 @@ where
             .fetch_one(self.conn())
             .await
             .map_err(internal)
+    }
+
+    async fn issue_runs(&mut self, issue: &str) -> Result<Vec<Value>> {
+        let rows = parsed(all(self.conn(), "run", Some(issue)).await?)?;
+        Ok(rows.into_iter().map(crate::chat::runs::run_view).collect())
+    }
+
+    async fn queue(&mut self, waiting: &Waiting) -> Result<()> {
+        crate::ops::wait(self.conn(), waiting).await
+    }
+
+    async fn lacks_mcp(&mut self, engine: &str) -> Result<bool> {
+        let probe: Option<String> =
+            sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
+                .bind(engine)
+                .fetch_optional(self.conn())
+                .await
+                .map_err(internal)?;
+        Ok(probe
+            .and_then(|probe| serde_json::from_str::<Value>(&probe).ok())
+            .is_some_and(|probe| probe["mcp_http"] == false))
+    }
+
+    async fn repair_after_restart(&mut self) -> Result<()> {
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','blocked','$.reason','interrupted by a daemon restart') WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review')")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed','$.evidence','interrupted by a daemon restart') WHERE kind='check' AND json_extract(data,'$.state')='running'")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running'")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','failed','$.error','interrupted by a daemon restart') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending')")
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        Ok(())
     }
 
     async fn cancel_checks(&mut self, goal: &str) -> Result<()> {

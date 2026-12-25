@@ -19,7 +19,7 @@ fn first<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
         .unwrap_or_default()
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub(super) fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
         .into_iter()
