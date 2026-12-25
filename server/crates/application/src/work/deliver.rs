@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::ports::{Adapters, Node, Records, Table};
 use super::state::{drive_state, tell_changes, tell_chat};
-use super::{Work, text, view};
+use super::{Work, packets, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 /// The request of a client that may be sent again.
@@ -78,6 +78,7 @@ impl<A: Adapters> Work<A> {
             drive_state(&mut after, None, None);
             let words = format!("Accepted: {}", text(&after, "title"));
             tell_chat(&mut tx, &after, &words).await?;
+            packets::settle(&mut tx, id).await?;
         }
         tx.save(&after).await?;
         tell_changes(&mut tx, &before, &after).await?;

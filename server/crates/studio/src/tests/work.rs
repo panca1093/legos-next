@@ -745,6 +745,31 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
         (&json!("completed"), &json!("Goal closed"), &json!("daemon"))
     );
 
+    // So does one that is accepted with nothing to deliver.
+    let running = json!({"status":"running","phase":"working"});
+    let done = seeded(&env, &team, running, &[], &[]).await;
+    let ask = json!({"type":"ESCALATE_APPROVAL","goal_id":done,"summary":"Go on?"});
+    let open = a2a(&env, &lead, "a2a_send", ask).await.unwrap();
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let set = "UPDATE entities SET data=json_set(data,'$.status','review') WHERE id=?";
+            laravel::db::sqlx::query(set)
+                .bind(&done)
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+    env.call(Method::POST, &format!("/goals/{done}/accept"), None, 200)
+        .await;
+    let open = get(
+        &env,
+        &format!("/packets/{}", store::field(&open, "packet_id")),
+    )
+    .await;
+    assert_eq!(open["status"], "completed", "{open}");
+
     // Somebody who has no part in the goal cannot ask.
     let lead = scope_for(&env, Kind::Session, &team.session, &team.iris).await;
     let ask = json!({"type":"ESCALATE_APPROVAL","goal_id":goal,"summary":"Hm?"});
