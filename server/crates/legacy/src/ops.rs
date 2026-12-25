@@ -1,5 +1,6 @@
 //! The ops use cases live in the new crates; this wires them to the code that has not moved.
 
+use infrastructure::across;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,12 +11,12 @@ use domain::ops::{Cap, Card, Scope, Waiting, Whose};
 use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::ops::{Host, LocalCalendar};
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 use serde_json::Value;
 
 use crate::{
-    Daemon, goal, http,
+    Daemon, goal,
     hub::{ActivityLog, Running},
     store,
     store::field,
@@ -59,7 +60,7 @@ pub fn routes(route: &mut Router) {
     api::ops::routes::<Legacy>(route);
 }
 
-fn failed(_: http::Error) -> Error {
+fn failed(_: Error) -> Error {
     Error::internal()
 }
 
@@ -85,7 +86,7 @@ impl Host for ActivityLog {
     async fn cap(&self, db: &mut SqliteConnection, scope: Scope, id: &str) -> Result<Option<Cap>> {
         let owner = match store::get(db, scope.name(), id).await {
             Ok((owner, _)) => owner,
-            Err(error) if error.1 == "not_found" => return Ok(None),
+            Err(error) if error.kind == domain::Kind::NotFound => return Ok(None),
             Err(error) => return Err(failed(error)),
         };
         if owner["archived"] == true {
@@ -105,7 +106,7 @@ impl Host for ActivityLog {
     async fn agent(&self, db: &mut SqliteConnection, id: &str) -> Result<Option<Agent>> {
         match store::get(db, "agent", id).await {
             Ok((agent, _)) => Ok(Some(measured(&agent))),
-            Err(error) if error.1 == "not_found" => Ok(None),
+            Err(error) if error.kind == domain::Kind::NotFound => Ok(None),
             Err(error) => Err(failed(error)),
         }
     }
@@ -116,15 +117,7 @@ impl Host for ActivityLog {
     }
 
     async fn issues(&self, db: &mut SqliteConnection, from: &str) -> Result<Vec<Issue>> {
-        let rows = sqlx::query_as(
-            "SELECT coalesce(json_extract(data,'$.agent_id'),''), coalesce(json_extract(data,'$.space_id'),''),
-             coalesce(json_extract(data,'$.status'),''), json_extract(data,'$.updated_at')
-             FROM entities WHERE kind='issue' AND json_extract(data,'$.updated_at')>=?",
-        )
-        .bind(from)
-        .fetch_all(db)
-        .await
-        .map_err(|_| Error::internal())?;
+        let rows = across::issues_changed(db, from).await?;
         Ok(rows
             .into_iter()
             .map(|(agent_id, space_id, status, updated_at)| Issue {
@@ -142,15 +135,7 @@ impl Host for ActivityLog {
         from: &str,
         space: Option<&str>,
     ) -> Result<i64> {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM entities WHERE kind='goal' AND json_extract(data,'$.status')='done'
-            AND json_extract(data,'$.closed_at')>=?1 AND (?2 IS NULL OR parent=?2)",
-        )
-        .bind(from)
-        .bind(space)
-        .fetch_one(db)
-        .await
-        .map_err(|_| Error::internal())
+        across::goals_done(db, from, space).await
     }
 
     async fn can_start(&self, db: &mut SqliteConnection, waiting: &Waiting) -> Result<bool> {
@@ -161,7 +146,7 @@ impl Host for ActivityLog {
             match store::get(db, kind, id).await {
                 Ok((found, _)) if found["status"] == status => {}
                 Ok(_) => return Ok(false),
-                Err(error) if error.1 == "not_found" => return Ok(false),
+                Err(error) if error.kind == domain::Kind::NotFound => return Ok(false),
                 Err(error) => return Err(failed(error)),
             }
         }

@@ -1,3 +1,4 @@
+use infrastructure::events;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -8,7 +9,7 @@ use axum::{Extension, extract::Request, middleware::Next, response::Response as 
 use domain::security::STREAM;
 use infrastructure::security::is_paired;
 use laravel::context::Context;
-use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -115,12 +116,7 @@ pub async fn upgrade(
 async fn bounds() -> http::Result<(i64, i64)> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
-    let head = store::head(&mut tx).await?;
-    let oldest: Option<i64> =
-        sqlx::query_scalar("SELECT min(seq) FROM events WHERE at >= unixepoch()-604800")
-            .fetch_one(&mut *tx)
-            .await?;
-    Ok((head, oldest.unwrap_or(head + 1)))
+    Ok(events::bounds(&mut tx).await?)
 }
 
 async fn send(socket: &mut WebSocket, frame: Value) -> bool {
@@ -154,8 +150,7 @@ type EventRow = (i64, String, String, String);
 
 async fn events(after: i64) -> http::Result<Vec<EventRow>> {
     let mut db = store::connection().await?;
-    Ok(sqlx::query_as("SELECT seq,topic,type,data FROM events WHERE seq > ? AND at >= unixepoch()-604800 ORDER BY seq LIMIT 1025")
-        .bind(after).fetch_all(&mut *db).await?)
+    Ok(events::after(&mut db, after).await?)
 }
 
 struct NodeSubGuard {

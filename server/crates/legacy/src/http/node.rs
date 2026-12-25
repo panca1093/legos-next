@@ -2,7 +2,8 @@
 
 use axum::http::StatusCode;
 use domain::security::may_use_terminals;
-use laravel::db::sqlx::{self, Connection};
+use infrastructure::across;
+use laravel::db::sqlx::Connection;
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -29,20 +30,10 @@ async fn node(daemon: Inject<Daemon>, _req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let id: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'node_id'")
-        .fetch_one(&mut *tx)
-        .await?;
-    let ready: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM engine_probes WHERE json_extract(result,'$.ok') = 1",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let spaces: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind = 'space'")
-        .fetch_one(&mut *tx)
-        .await?;
-    let agents: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind = 'agent'")
-        .fetch_one(&mut *tx)
-        .await?;
+    let id = across::node_id(&mut tx).await?;
+    let ready = across::engines_ready(&mut tx).await?;
+    let spaces = across::count(&mut tx, "space").await?;
+    let agents = across::count(&mut tx, "agent").await?;
     let name = daemon.config.name.as_deref().unwrap_or("Local");
     let kind = daemon.config.kind.as_deref().unwrap_or("local");
     Ok(snapshot(

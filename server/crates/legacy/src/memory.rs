@@ -8,7 +8,7 @@ use application::memory::{Caller, Memory, Turn};
 use domain::{Error, Result};
 use infrastructure::db::{Session, SqliteDatabase};
 use infrastructure::memory::{Host, Model};
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::Router;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -60,15 +60,15 @@ impl Host for ActivityLog {
         memory_on(db, agent).await
     }
     async fn require_agent(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "agent", id).await.map_err(failed)?;
+        store::get(db, "agent", id).await?;
         Ok(())
     }
     async fn require_archived_agent(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "archived_agent", id).await.map_err(failed)?;
+        store::get(db, "archived_agent", id).await?;
         Ok(())
     }
     async fn require_any_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "space", id).await.map_err(failed)?;
+        store::get(db, "space", id).await?;
         Ok(())
     }
     async fn require_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
@@ -76,7 +76,7 @@ impl Host for ActivityLog {
         Ok(())
     }
     async fn goal_status(&self, db: &mut SqliteConnection, id: &str) -> Result<String> {
-        let (goal, _) = store::get(db, "goal", id).await.map_err(failed)?;
+        let (goal, _) = store::get(db, "goal", id).await?;
         Ok(field(&goal, "status").into())
     }
 }
@@ -86,17 +86,10 @@ pub struct Repository;
 impl Proof for Repository {
     async fn owner_message(&self, chat: &str, message: &str) -> Result<Vec<String>> {
         let mut db = store::connection().await.map_err(failed)?;
-        let found: Option<String> =
-            sqlx::query_scalar("SELECT data FROM messages WHERE chat_id=? AND id=?")
-                .bind(chat)
-                .bind(message)
-                .fetch_optional(&mut *db)
-                .await
-                .map_err(|_| Error::internal())?;
-        let Some(found) = found else {
+        let found = infrastructure::chat::message(&mut db, message, Some(chat)).await?;
+        let Some(message) = found else {
             return Ok(vec![]);
         };
-        let message = store::parse(&found).map_err(failed)?;
         if message["author"]["kind"] != "user" {
             return Ok(vec![]);
         }
@@ -119,8 +112,7 @@ impl Proof for Repository {
         let source = {
             let mut db = store::connection().await.map_err(failed)?;
             store::list(&mut db, "source", Some(space))
-                .await
-                .map_err(failed)?
+                .await?
                 .into_iter()
                 .find(|found| found["id"] == source && found["kind"] == "repo")
         };
@@ -211,6 +203,7 @@ mod tests {
     use application::memory::{TOP_K, settle_in};
     use domain::memory::Goal;
     use domain::memory::{Draft, Note};
+    use laravel::db::sqlx;
 
     fn unit(axis: usize) -> Vec<f32> {
         let mut v = vec![0.0; embed::DIMS];

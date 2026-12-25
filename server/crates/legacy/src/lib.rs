@@ -245,11 +245,9 @@ pub async fn run() -> anyhow::Result<()> {
             let mut db = store::connection()
                 .await
                 .map_err(|error| laravel::abort_with(500, error.to_string()))?;
-            let node_id: String =
-                laravel::db::sqlx::query_scalar("SELECT value FROM settings WHERE key = 'node_id'")
-                    .fetch_one(&mut *db)
-                    .await
-                    .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            let node_id = infrastructure::across::node_id(&mut db)
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
             app.resolve::<Daemon>()
                 .await
                 .map_err(|error| laravel::abort_with(500, error.to_string()))?

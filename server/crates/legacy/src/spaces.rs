@@ -1,5 +1,6 @@
 //! The use cases of spaces live in the new crates; this wires them to old code.
 
+use infrastructure::across;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -11,7 +12,7 @@ use infrastructure::agents::AgentFolders;
 use infrastructure::db::SqliteDatabase;
 use infrastructure::security::SqliteDevices;
 use infrastructure::spaces::{Folders, Host, Terminals};
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::{Inject, Router};
 use serde_json::{Value, json};
 
@@ -174,14 +175,6 @@ fn known(error: http::Error) -> Error {
     }
 }
 
-async fn exists(db: &mut SqliteConnection, sql: &'static str, id: &str) -> Result<bool> {
-    sqlx::query_scalar(sql)
-        .bind(id)
-        .fetch_one(db)
-        .await
-        .map_err(|_| Error::internal())
-}
-
 impl Host for ActivityLog {
     type Choice = Choice;
     type Reservation = turn::Reservation;
@@ -191,20 +184,15 @@ impl Host for ActivityLog {
     }
 
     async fn is_home_agent(&self, db: &mut SqliteConnection, agent: &str) -> Result<bool> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'home' AND json_extract(data, '$.agent_id') = ?)";
-        exists(db, sql, agent).await
+        across::is_home_agent(db, agent).await
     }
 
     async fn leads_session(&self, db: &mut SqliteConnection, agent: &str) -> Result<bool> {
-        let sql = "SELECT EXISTS (
-            SELECT 1 FROM entities s WHERE s.kind='session' AND json_extract(s.data,'$.lead_agent_id')=?
-            AND NOT EXISTS (SELECT 1 FROM entities r WHERE r.kind='routine' AND json_extract(r.data,'$.session_id')=s.id))";
-        exists(db, sql, agent).await
+        across::leads_session(db, agent).await
     }
 
     async fn owns_routines(&self, db: &mut SqliteConnection, agent: &str) -> Result<bool> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM entities WHERE kind='routine' AND json_extract(data,'$.agent_id')=?)";
-        exists(db, sql, agent).await
+        across::owns_routines(db, agent).await
     }
 
     async fn sessions_in(
@@ -212,29 +200,15 @@ impl Host for ActivityLog {
         db: &mut SqliteConnection,
         worktree: &str,
     ) -> Result<Vec<(String, bool)>> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT id, COALESCE(json_extract(data, '$.in_history'), 0)
-             FROM entities WHERE kind = 'session' AND json_extract(data, '$.worktree_id') = ?",
-        )
-        .bind(worktree)
-        .fetch_all(db)
-        .await
-        .map_err(|_| Error::internal())?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, history)| (id, history != 0))
-            .collect())
+        across::sessions_in(db, worktree).await
     }
 
     async fn goal_runs_on(&self, db: &mut SqliteConnection, worktree: &str) -> Result<bool> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM entities WHERE
-            kind = 'goal' AND json_extract(data, '$.candidate.worktree_id') = ?
-            AND json_extract(data, '$.status') NOT IN ('done', 'discarded'))";
-        exists(db, sql, worktree).await
+        across::goal_runs_on(db, worktree).await
     }
 
     async fn candidate(&self, db: &mut SqliteConnection, goal: &str) -> Result<Candidate> {
-        let (goal, _) = store::get(db, "goal", goal).await.map_err(known)?;
+        let (goal, _) = store::get(db, "goal", goal).await?;
         let candidate = &goal["candidate"];
         Ok(Candidate {
             worktree_id: candidate["worktree_id"].as_str().map(str::to_owned),
@@ -248,7 +222,7 @@ impl Host for ActivityLog {
             .await
             .map_err(known)?;
         chat.data["access"] = json!(level);
-        store::save(db, &chat.data).await.map_err(known)
+        store::save(db, &chat.data).await
     }
 
     async fn use_model(
@@ -257,7 +231,7 @@ impl Host for ActivityLog {
         agent: &str,
         choice: Choice,
     ) -> Result<turn::Reservation> {
-        let (data, _) = store::get(db, "agent", agent).await.map_err(known)?;
+        let (data, _) = store::get(db, "agent", agent).await?;
         let chat = chat::ensure(db, chat::Kind::Agent, field(&data, "id"))
             .await
             .map_err(known)?;

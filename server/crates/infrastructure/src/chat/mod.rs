@@ -12,7 +12,10 @@ mod sqlite;
 pub mod turns;
 pub mod worktrees;
 
-pub use sqlite::{Host, ensure, lookup, messages, repository_of, save_message, write_message};
+pub use sqlite::{
+    Host, ensure, keep, lookup, message, messages, replay, repository_of, save_message,
+    write_message,
+};
 
 use application::chat::send::AgentFacts;
 use domain::chat::{ChatInfo, ChatKind, Repo};
