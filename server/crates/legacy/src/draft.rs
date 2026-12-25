@@ -4,33 +4,24 @@ use std::sync::Arc;
 
 use application::chat::run::IssueChat;
 use application::spaces::ports::Records as _;
-use application::work::drafts;
-use application::work::ports::Admitted;
+use application::work::ports::Admission;
 use application::work::ports::{Desk, Records};
-use axum::http::StatusCode;
+use domain::chat::ChatKind;
 use domain::spaces::Given;
 use domain::{Error as Refused, Kind as Why};
 use infrastructure::db::Session;
 use infrastructure::spaces::read_agent;
-use laravel::db::sqlx::{Connection, SqliteConnection};
-use laravel::http::Response;
-use laravel::prelude::*;
+use laravel::db::sqlx::SqliteConnection;
 use serde_json::{Value, json};
 
 use crate::{
-    Daemon, agents,
-    chat::{self, Kind},
-    chat_area, home,
-    http::{self, Error, Result, json_response, workspace},
-    hub::{self, ActivityLog, Running},
+    Daemon, agents, chat, chat_area,
+    http::{Result, workspace},
+    hub::{ActivityLog, Running},
     mcp,
-    store::{self, field},
-    turn, work_area,
+    store::field,
+    work_area,
 };
-
-pub fn routes(route: &mut Router) {
-    route.post("/drafts/{id}/revise", revise);
-}
 
 pub async fn propose(daemon: &Arc<Daemon>, scope: &mcp::Scope, args: &Value) -> Result<Value> {
     let chat = chat_area::info(&scope.chat);
@@ -76,8 +67,34 @@ where
         tx: &mut Session<C, ActivityLog>,
         chat: &IssueChat,
         agent: &Value,
-    ) -> domain::Result<Admitted> {
+    ) -> Admission {
+        crate::goal::admit(&self.0, tx.conn(), crate::goal::issue_chat(chat), agent).await
+    }
+
+    async fn admit_chat(
+        &self,
+        tx: &mut Session<C, ActivityLog>,
+        kind: ChatKind,
+        chat: &Value,
+        agent: &Value,
+    ) -> Admission {
+        let chat = chat::Chat {
+            kind: chat_area::kind_of(kind),
+            data: chat.clone(),
+        };
         crate::goal::admit(&self.0, tx.conn(), chat, agent).await
+    }
+
+    async fn engine_agent(
+        &self,
+        tx: &mut Session<C, ActivityLog>,
+        engine: &str,
+    ) -> domain::Result<Value> {
+        let engine = self.0.engine(engine).map_err(|_| Refused::not_found())?;
+        let files = agents::folders(&self.0.config.data);
+        let mut session = work_area::within(tx.conn());
+        let made = application::spaces::agents::of_engine(&mut session, &files, engine).await?;
+        Ok(Session::<&mut SqliteConnection, ActivityLog>::record(&made))
     }
 
     async fn create_space(
@@ -141,52 +158,4 @@ where
         found["name"] = json!(name);
         Ok(found)
     }
-}
-
-/// Stays in old code: a turn that may not start is answered with its budget card.
-async fn revise(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    let device = api::security::device(&req)?.id;
-    let input = http::body(&req)?;
-    let reason = http::required(&input, "reason", 2000)?.to_owned();
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut draft, _) = store::get(&mut tx, "draft", &id).await?;
-    if draft["state"] != "proposed" {
-        return Err(Error::conflict("Only a proposed draft can be revised"));
-    }
-    let home = home::load(&mut tx).await?.ok_or_else(Error::not_found)?;
-    let (agent, _) = store::get(&mut tx, "agent", field(&home, "agent_id")).await?;
-    let engine = daemon.engine(field(&agent, "engine_id"))?;
-    let chat = chat::ensure(&mut tx, Kind::Agent, field(&agent, "id")).await?;
-    let reservation = daemon.turns.admit(&mut tx, &chat, &agent, engine).await?;
-    draft["state"] = json!("superseded");
-    draft["revise_reason"] = json!(reason);
-    draft["resolved_at"] = json!(store::now());
-    drafts::changed(&mut work_area::within(&mut tx), &draft).await?;
-    let message = chat::write_message(
-        &mut tx,
-        &chat,
-        json!({"kind":"user","device_id":device}),
-        json!([{"type":"text","text":reason}]),
-        "completed",
-    )
-    .await?;
-    tx.commit().await?;
-    hub::notify(&daemon);
-    let task = format!(
-        "The user asked to revise draft {id} (revision {}): {reason}\nCall draft_propose with draft_id {id} and the revised payload.",
-        draft["revision"]
-    );
-    turn::launch(
-        &daemon,
-        chat,
-        reservation,
-        task,
-        field(&message, "id").to_owned(),
-    );
-    Ok(json_response(StatusCode::ACCEPTED, draft))
 }

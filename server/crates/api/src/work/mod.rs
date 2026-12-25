@@ -5,6 +5,7 @@ pub mod tools;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use application::chat::send::Refusal;
 use application::work::Work;
 use application::work::deliver::Once;
 use application::work::ports::{Adapters, PacketFilter};
@@ -16,7 +17,7 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Request, Router};
 use serde_json::{Value, json};
 
-use crate::error::ApiError;
+use crate::error::{ApiError, problem};
 use crate::http::{body, etag, if_match, json_response, put_header, query, required, snapshot};
 use crate::security;
 
@@ -385,6 +386,56 @@ async fn issue_runs<A: Adapters>(
     Ok(listed(work.runs_of_issue(&id).await?))
 }
 
+/// A turn that may not start is answered with its budget card.
+fn refused(refusal: Refusal<Error>) -> Response {
+    match refusal {
+        Refusal::Budget(card) => {
+            let (detail, extra) = crate::ops::exhausted(&card);
+            problem(
+                StatusCode::PAYMENT_REQUIRED,
+                "budget_exhausted",
+                &detail,
+                Some(extra),
+            )
+        }
+        Refusal::Busy(error) | Refusal::Other(error) => ApiError(error).into_response(),
+    }
+}
+
+async fn revise_draft<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Response {
+    let asked = || -> Result<(String, String)> {
+        let device = security::device(&req)?.id;
+        let input = body(&req)?;
+        Ok((device, required(&input, "reason", 2000)?.to_owned()))
+    };
+    let (device, reason) = match asked() {
+        Ok(asked) => asked,
+        Err(error) => return ApiError(error).into_response(),
+    };
+    match work.revise_draft(&id, &device, &reason).await {
+        Ok(draft) => json_response(StatusCode::ACCEPTED, draft),
+        Err(refusal) => refused(refusal),
+    }
+}
+
+async fn accept_handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Response {
+    // Spawned so a dropped client connection cannot leave a worktree behind.
+    let accepted = laravel::task::spawn(async move { work.accept_handoff(&id).await }).await;
+    match accepted {
+        Ok(Ok(handoff)) => json_response(StatusCode::ACCEPTED, handoff),
+        Ok(Err(refusal)) => refused(refusal),
+        Err(_) => ApiError(Error::internal()).into_response(),
+    }
+}
+
 async fn retry_issue<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -519,6 +570,8 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.put("/home/name", set_name::<A>);
     route.post("/home/entry", entry::<A>);
     route.post("/issues/{id}/retry", retry_issue::<A>);
+    route.post("/drafts/{id}/revise", revise_draft::<A>);
+    route.post("/handoffs/{id}/accept", accept_handoff::<A>);
     route.get("/issues/{id}/runs", issue_runs::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);

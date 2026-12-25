@@ -1402,3 +1402,38 @@ async fn prompt_lists_roster_and_outcomes() {
         "{home}"
     );
 }
+
+#[tokio::test]
+async fn an_accept_over_budget_answers_its_card_and_leaves_no_worktree() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Broke").await;
+    let (repo, source) = add_repo(&env, &space).await;
+    let origin = repo_session(&env, &space, &fake, &source).await;
+    let pending = offer(
+        &env,
+        "session",
+        origin["id"].as_str().unwrap(),
+        json!({"engine_id": "eng_other"}),
+    )
+    .await;
+    let cap = format!("/spaces/{space}");
+    let (_, _, etag) = env.call_raw(Method::GET, &cap, None, &[]).await;
+    let header = [("if-match", etag.as_deref().unwrap())];
+    let body = json!({"budget_monthly_usd":0});
+    let (status, answer, _) = env
+        .call_raw(Method::PATCH, &cap, Some(body), &header)
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let before = refs_and_trees(repo.path());
+    let id = pending["id"].as_str().unwrap();
+    let refused = env
+        .call(Method::POST, &format!("/handoffs/{id}/accept"), None, 402)
+        .await;
+    assert_eq!(refused["code"], "budget_exhausted");
+    assert_eq!(refused["scope"], "space");
+    assert_eq!(refs_and_trees(repo.path()), before);
+    let after = env
+        .call(Method::GET, &format!("/handoffs/{id}"), None, 200)
+        .await;
+    assert_eq!(after["state"], "pending");
+}

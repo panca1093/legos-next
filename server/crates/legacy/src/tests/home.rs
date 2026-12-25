@@ -1455,3 +1455,34 @@ async fn a_session_runs_the_model_from_the_agent_settings() {
         "a warm engine follows"
     );
 }
+
+#[tokio::test]
+async fn a_revise_over_budget_answers_its_card_and_keeps_the_draft() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let made = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    let cap = format!("/agents/{agent}");
+    let (_, _, etag) = env.call_raw(Method::GET, &cap, None, &[]).await;
+    let header = [("if-match", etag.as_deref().unwrap())];
+    let body = json!({"budget_monthly_usd":0});
+    let (status, answer, _) = env
+        .call_raw(Method::PATCH, &cap, Some(body), &header)
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let path = format!("/drafts/{}", made["id"].as_str().unwrap());
+    let refused = env
+        .call(
+            Method::POST,
+            &format!("{path}/revise"),
+            Some(json!({"reason":"Shorter"})),
+            402,
+        )
+        .await;
+    assert_eq!(refused["code"], "budget_exhausted");
+    assert_eq!(
+        (&refused["scope"], &refused["unit"], &refused["limit"]),
+        (&json!("agent"), &json!("usd"), &json!(0.0))
+    );
+    let after = env.call(Method::GET, &path, None, 200).await;
+    assert_eq!(after["state"], "proposed");
+}

@@ -265,6 +265,12 @@ pub enum Refusal<E> {
     Other(E),
 }
 
+impl From<Error> for Refusal<Error> {
+    fn from(error: Error) -> Self {
+        Self::Other(error)
+    }
+}
+
 /// Takes the place of a turn, if the limits, the access level and the engine allow it.
 pub async fn admit<Tx: Send, G: Gate<Tx>>(
     gate: &G,

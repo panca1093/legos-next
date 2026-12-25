@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
-use laravel::prelude::Inject;
 use serde_json::{Value, json};
 
 use application::chat::run::{
@@ -127,16 +126,6 @@ pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
         engine.read_only(),
         installed,
     )?)
-}
-
-pub fn launch(
-    daemon: &Inject<Daemon>,
-    chat: Chat,
-    reservation: Reservation,
-    text: String,
-    trigger: String,
-) {
-    start(Arc::from(daemon.clone()), chat, reservation, text, trigger);
 }
 
 pub(crate) fn start(

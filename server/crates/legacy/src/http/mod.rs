@@ -1,4 +1,5 @@
 pub mod node;
+#[cfg(test)]
 pub mod session;
 pub mod workspace;
 pub mod worktree;

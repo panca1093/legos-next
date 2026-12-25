@@ -6,12 +6,15 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::goals::Read;
-use super::ports::{Adapters, Harness, Node, Records, Table};
+use super::ports::{Adapters, Desk, Harness, Node, Records, Table, Turn};
 use super::{Work, open_space, publish, text};
 use crate::chat::ports::{ChatStore, Neighbours};
+use crate::chat::send::Refusal;
+use crate::chat::sessions::{self, Draft};
 use crate::chat::{Author, Part, answering, level, say};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use crate::required;
+use domain::chat::{PreparedWorktree, Repo, WorktreeAsk};
 
 /// What the offer and the work of accepting need of one transaction.
 pub trait Tx: Records + ChatStore + Moment + Events<super::ports::Event> {}
@@ -701,5 +704,145 @@ impl<A: Adapters> Work<A> {
         tx.commit().await?;
         self.node.notify();
         Ok(view(handoff))
+    }
+
+    /// The user takes an offer: a session starts for the agent with the brief.
+    pub async fn accept_handoff(&self, id: &str) -> std::result::Result<Value, Refusal<Error>> {
+        // Refuse what can be refused before doing any git work.
+        let source = {
+            let mut tx = self.db.read().await?;
+            let handoff = pending(&mut tx, id, "accepted").await?;
+            let (chat, level) = origin(&mut tx, &handoff).await?;
+            let space_id = text(&handoff, "space_id");
+            check_target(
+                &mut tx,
+                &self.node.engines(),
+                space_id,
+                text(&handoff, "from_agent_id"),
+                level,
+                &handoff["target"],
+            )
+            .await?;
+            origin_repo(&mut tx, &chat, space_id).await?
+        };
+        let session_id = self.db.read().await?.new_id("ses");
+        let prepared = match &source {
+            Some(source) => Some(self.node.prepare_worktree(source, &session_id).await?),
+            None => None,
+        };
+        let accepted = {
+            let _trees = self.node.hold_trees().await;
+            self.commit_accept(id, &session_id, source.as_ref(), prepared.as_ref())
+                .await
+        };
+        match accepted {
+            Ok((handoff, turn, brief, message)) => {
+                self.node.notify();
+                turn(brief, message).await;
+                Ok(view(handoff))
+            }
+            Err(error) => {
+                self.node
+                    .discard_worktree(source.as_ref(), prepared.as_ref())
+                    .await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn commit_accept(
+        &self,
+        id: &str,
+        session_id: &str,
+        source: Option<&Repo>,
+        prepared: Option<&PreparedWorktree>,
+    ) -> std::result::Result<(Value, Turn, String, String), Refusal<Error>> {
+        let mut tx = self.db.begin().await?;
+        let mut handoff = pending(&mut tx, id, "accepted").await?;
+        let (_, level) = origin(&mut tx, &handoff).await?;
+        let space_id = text(&handoff, "space_id").to_owned();
+        let from = text(&handoff, "from_agent_id").to_owned();
+        let target = handoff["target"].clone();
+        let engines = self.node.engines();
+        let checked = check_target(&mut tx, &engines, &space_id, &from, level, &target).await?;
+        let mut card = display(&checked, &target);
+        let engine = checked.engine.id;
+        let agent = match checked.agent {
+            Some(agent) => agent,
+            None if target["new_agent"].is_object() => {
+                let mut spec = target["new_agent"].clone();
+                spec["why"] = json!(text(&handoff, "reason"));
+                self.node.create_agent(&mut tx, &spec).await?
+            }
+            None => self.node.engine_agent(&mut tx, &engine).await?,
+        };
+        card["id"] = agent["id"].clone();
+        let draft = Draft {
+            mode: if source.is_some() { "branch" } else { "none" }.into(),
+            title: text(&handoff, "title")
+                .chars()
+                .take(120)
+                .collect::<String>()
+                .trim()
+                .into(),
+            lead_agent_id: agent["id"].as_str().map(Into::into),
+            source_id: None,
+            worktree: WorktreeAsk::default(),
+        };
+        let mut extra = json!({"handoff_id": id, "access": level});
+        if let Some(model) = handoff["model_id"].as_str() {
+            extra["model"] =
+                json!({"id":model,"engine_id":engine,"agent_id":agent["id"],"required":true});
+        }
+        let record = sessions::insert(
+            &mut tx,
+            &space_id,
+            session_id,
+            &draft,
+            source,
+            prepared,
+            Some(extra.to_string()),
+        )
+        .await?;
+        let record: Value = serde_json::from_str(&record).map_err(|_| Error::internal())?;
+        let author = if Records::get(&mut tx, Table::Agent, &from).await.is_ok() {
+            Author::Agent(&from)
+        } else {
+            Author::User { device: None }
+        };
+        let brief = text(&handoff, "brief").to_owned();
+        let chat = tx.ensure(ChatKind::Session, session_id).await?;
+        let message = say(&mut tx, &chat, author, &[Part::Text(&brief)]).await?;
+        let turn = self
+            .node
+            .admit_chat(&mut tx, ChatKind::Session, &record, &agent)
+            .await?;
+        handoff["agent"] = card;
+        handoff["state"] = json!("accepted");
+        handoff["status"] = json!("working");
+        handoff["session_id"] = json!(session_id);
+        handoff["resolved_at"] = json!(tx.now());
+        tx.save(&handoff).await?;
+        tell(&mut tx, &handoff, "handoff.updated").await?;
+        tx.commit().await?;
+        Ok((handoff, turn, brief, message))
+    }
+}
+
+/// The origin session's own repository; an agent chat has one only when the space has exactly one.
+async fn origin_repo(tx: &mut impl Tx, chat: &ChatInfo, space_id: &str) -> Result<Option<Repo>> {
+    let id = if chat.kind == ChatKind::Session {
+        chat.source_id.clone()
+    } else {
+        let mut repos = Records::list(tx, Table::Source, Some(space_id)).await?;
+        repos.retain(|source| source["kind"] == "repo");
+        repos
+            .pop()
+            .filter(|_| repos.is_empty())
+            .map(|source| text(&source, "id").to_owned())
+    };
+    match id {
+        Some(id) => Ok(Some(tx.repository(space_id, &id).await?)),
+        None => Ok(None),
     }
 }

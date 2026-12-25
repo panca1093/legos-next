@@ -100,7 +100,6 @@ fn private(route: &mut Router) {
     security::routes(route);
     spaces::routes(route);
     agents::routes(route);
-    goal::routes(route);
     chat_area::routes(route);
     memory::routes(route);
     mcp::routes(route);
@@ -108,7 +107,6 @@ fn private(route: &mut Router) {
     harness::routes(route);
     skills::routes(route);
     work_area::routes(route);
-    draft::routes(route);
     ops::routes(route);
     route.get("/questions", mcp::questions);
     engines::routes(route);

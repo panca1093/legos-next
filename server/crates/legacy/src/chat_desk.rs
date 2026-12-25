@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::chat::send::{
-    About, AgentFacts, Desk, EngineFacts, Gate, GoalReply, Post, Refusal, Waiting,
+    About, AgentFacts, Desk, EngineFacts, Gate, GoalReply, Post, Waiting,
 };
 use domain::chat::{Attachment, ChatKind};
 use domain::ops::Card;
@@ -26,34 +26,12 @@ use crate::{
 /// The transaction of the chat use cases.
 type Tx = OwnSession<ActivityLog>;
 
-fn refused(refusal: Refusal<Error>) -> Error {
-    match refusal {
-        Refusal::Budget(card) => Error::budget(&card),
-        Refusal::Busy(error) | Refusal::Other(error) => error,
-    }
-}
-
-impl Turns {
-    /// The place of a turn, if the limits, the access level and the engine allow it.
-    pub async fn admit(
-        &self,
-        db: &mut SqliteConnection,
-        chat: &Chat,
-        agent: &Value,
-        engine: &acp::Engine,
-    ) -> Result<Reservation> {
-        application::chat::send::admit(self, db, chat, agent, engine)
-            .await
-            .map_err(refused)
-    }
-}
-
 impl Gate<SqliteConnection> for Turns {
     type Chat = Chat;
     type Agent = Value;
     type Engine = acp::Engine;
     type Slot = Reservation;
-    type Error = Error;
+    type Error = domain::Error;
 
     fn about(&self, chat: &Chat) -> About {
         About {
@@ -79,12 +57,15 @@ impl Gate<SqliteConnection> for Turns {
         chat: &Chat,
         agent: &Value,
         engine: &acp::Engine,
-    ) -> Result<Option<Card>> {
-        Ok(ops::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?)
+    ) -> domain::Result<Option<Card>> {
+        ops::blocked(db, chat.space(), field(agent, "id"), &engine.id())
+            .await
+            .map_err(|_| domain::Error::internal())
     }
 
-    async fn plan_only(&self, db: &mut SqliteConnection, chat: &Chat) -> Result<bool> {
-        Ok(crate::access::level(db, chat).await? == "plan")
+    async fn plan_only(&self, db: &mut SqliteConnection, chat: &Chat) -> domain::Result<bool> {
+        let level = crate::access::level(db, chat).await;
+        Ok(level.map_err(|_| domain::Error::internal())? == "plan")
     }
 
     fn reserve(
@@ -117,10 +98,10 @@ impl Gate<Tx> for Running {
         agent: &Value,
         engine: &acp::Engine,
     ) -> Result<Option<Card>> {
-        self.0.turns.budget(tx.conn(), chat, agent, engine).await
+        Ok(self.0.turns.budget(tx.conn(), chat, agent, engine).await?)
     }
     async fn plan_only(&self, tx: &mut Tx, chat: &Chat) -> Result<bool> {
-        self.0.turns.plan_only(tx.conn(), chat).await
+        Ok(self.0.turns.plan_only(tx.conn(), chat).await?)
     }
     fn reserve(
         &self,
