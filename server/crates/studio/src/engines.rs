@@ -19,9 +19,9 @@ use crate::{
 
 pub use infrastructure::engines::is_installed;
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Programs = EnginePrograms;
     type Node = Running;
@@ -39,7 +39,7 @@ impl Node for Running {
     }
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Engines<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Engines<Wired> {
     Engines {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -56,13 +56,13 @@ pub fn cases(daemon: Arc<Daemon>) -> Engines<Legacy> {
 }
 
 pub fn routes(route: &mut Router) {
-    api::engines::routes::<Legacy>(route);
+    api::engines::routes::<Wired>(route);
 }
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Asks for usage while somebody looks.
-pub fn start(daemon: Arc<Daemon>, engines: Arc<Engines<Legacy>>) {
+pub fn start(daemon: Arc<Daemon>, engines: Arc<Engines<Wired>>) {
     laravel::task::spawn(async move {
         let mut interval = tokio::time::interval(POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

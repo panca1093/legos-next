@@ -20,14 +20,14 @@ use crate::{
     hub::{ActivityLog, Running},
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Work<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Work<Wired> {
     Work {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -37,7 +37,7 @@ pub fn cases(daemon: Arc<Daemon>) -> Work<Legacy> {
 }
 
 pub fn routes(route: &mut Router) {
-    api::work::routes::<Legacy>(route);
+    api::work::routes::<Wired>(route);
 }
 
 /// The stores of work inside a transaction of old code.

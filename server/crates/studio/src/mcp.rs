@@ -46,9 +46,9 @@ use crate::{
     store::{self, field},
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Secrets = NodeSecrets;
     type Harness = HarnessConfigs;
@@ -92,7 +92,7 @@ impl Node for Running {
     }
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Connections<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Connections<Wired> {
     let data = daemon.config.data.clone();
     Connections {
         db: SqliteDatabase {
@@ -117,8 +117,8 @@ fn now() -> i64 {
 
 /// Where the browser returns from a sign-in, with the adapters of this node.
 pub async fn callback(
-    connections: Inject<Connections<Legacy>>,
-    sign_ins: Inject<SignIns<crate::mcp_oauth::Legacy>>,
+    connections: Inject<Connections<Wired>>,
+    sign_ins: Inject<SignIns<crate::mcp_oauth::Wired>>,
     req: Request,
 ) -> Response {
     api::connections::callback(connections, sign_ins, req).await
@@ -126,7 +126,7 @@ pub async fn callback(
 
 pub fn routes(route: &mut Router) {
     route.get("/agents/{agent_id}/capabilities", agent_capabilities);
-    api::connections::routes::<Legacy>(route);
+    api::connections::routes::<Wired>(route);
 }
 
 /// Who a token of Studio's own tools speaks for.
@@ -300,7 +300,7 @@ pub struct ToServers;
 
 impl GatewayAdapters for ToServers {
     type Db = SqliteDatabase<ActivityLog>;
-    type Relay = Pool<SignIns<crate::mcp_oauth::Legacy>>;
+    type Relay = Pool<SignIns<crate::mcp_oauth::Wired>>;
     type Log = ActivityCalls;
 }
 

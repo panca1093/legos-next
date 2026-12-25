@@ -13,9 +13,9 @@ use serde_json::Value;
 
 use crate::{http::Result, hub::ActivityLog};
 
-pub struct Legacy;
+pub struct Wired;
 
-impl SignInAdapters for Legacy {
+impl SignInAdapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Server = OAuth;
 }
@@ -24,7 +24,7 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-pub fn cases_of(data: PathBuf, port: u16) -> SignIns<Legacy> {
+pub fn cases_of(data: PathBuf, port: u16) -> SignIns<Wired> {
     SignIns {
         db: SqliteDatabase {
             activity: ActivityLog,

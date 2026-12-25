@@ -22,16 +22,16 @@ use crate::{
     store::field,
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Model = Model;
     type Proof = Repository;
     type Changes = Stream;
 }
 
-pub fn cases(embedder: Arc<embed::Embedder>, changed: watch::Sender<()>) -> Memory<Legacy> {
+pub fn cases(embedder: Arc<embed::Embedder>, changed: watch::Sender<()>) -> Memory<Wired> {
     Memory {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -42,12 +42,12 @@ pub fn cases(embedder: Arc<embed::Embedder>, changed: watch::Sender<()>) -> Memo
     }
 }
 
-pub fn of(daemon: &Daemon) -> Memory<Legacy> {
+pub fn of(daemon: &Daemon) -> Memory<Wired> {
     cases(daemon.embedder.clone(), daemon.changed.clone())
 }
 
 pub fn routes(route: &mut Router) {
-    api::memory::routes::<Legacy>(route);
+    api::memory::routes::<Wired>(route);
 }
 
 fn failed(error: http::Error) -> Error {

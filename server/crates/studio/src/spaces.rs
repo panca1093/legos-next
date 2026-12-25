@@ -24,9 +24,9 @@ use crate::{
     turn,
 };
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
     type Files = AgentFolders;
@@ -35,7 +35,7 @@ impl Adapters for Legacy {
     type Devices = SqliteDevices;
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Spaces<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Spaces<Wired> {
     Spaces {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -49,16 +49,16 @@ pub fn cases(daemon: Arc<Daemon>) -> Spaces<Legacy> {
 }
 
 pub fn public_routes(route: &mut Router) {
-    api::spaces::public_routes::<Legacy>(route);
+    api::spaces::public_routes::<Wired>(route);
 }
 
 pub fn routes(route: &mut Router) {
-    api::spaces::routes::<Legacy>(route);
+    api::spaces::routes::<Wired>(route);
 }
 
 /// The use cases of the running application, for old code that only has the daemon.
-pub async fn current() -> http::Result<Inject<Spaces<Legacy>>> {
-    Ok(laravel::container::resolve::<Spaces<Legacy>>().await?)
+pub async fn current() -> http::Result<Inject<Spaces<Wired>>> {
+    Ok(laravel::container::resolve::<Spaces<Wired>>().await?)
 }
 
 pub async fn record_closed(closed: Vec<(String, String)>) -> Result<()> {

@@ -24,9 +24,9 @@ use crate::{
 
 pub use infrastructure::ops::metrics_changed;
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Node = Running;
     type Calendar = LocalCalendar;
@@ -46,7 +46,7 @@ impl Node for Running {
     }
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Ops<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Ops<Wired> {
     Ops {
         db: SqliteDatabase {
             activity: ActivityLog,
@@ -57,7 +57,7 @@ pub fn cases(daemon: Arc<Daemon>) -> Ops<Legacy> {
 }
 
 pub fn routes(route: &mut Router) {
-    api::ops::routes::<Legacy>(route);
+    api::ops::routes::<Wired>(route);
 }
 
 fn failed(_: Error) -> Error {

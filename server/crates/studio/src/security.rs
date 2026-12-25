@@ -28,9 +28,9 @@ pub use api::security::is_local_peer;
 pub use api::security::same_machine;
 pub use infrastructure::security::token_hash as hash;
 
-pub struct Legacy;
+pub struct Wired;
 
-impl Adapters for Legacy {
+impl Adapters for Wired {
     type Db = SqliteDatabase<ActivityLog>;
     type Devices = SqliteDevices;
     type Random = OsRandom;
@@ -71,7 +71,7 @@ impl Node for Running {
     }
 }
 
-pub fn cases(daemon: Arc<Daemon>) -> Security<Legacy> {
+pub fn cases(daemon: Arc<Daemon>) -> Security<Wired> {
     Security {
         db: database(),
         devices: SqliteDevices,
@@ -88,11 +88,11 @@ fn database() -> SqliteDatabase<ActivityLog> {
 }
 
 pub fn public_routes(route: &mut Router) {
-    api::security::public_routes::<Legacy>(route);
+    api::security::public_routes::<Wired>(route);
 }
 
 pub fn routes(route: &mut Router) {
-    api::security::routes::<Legacy>(route);
+    api::security::routes::<Wired>(route);
 }
 
 #[cfg(test)]

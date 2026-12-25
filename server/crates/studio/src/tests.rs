@@ -3687,7 +3687,7 @@ async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
 
 async fn security_cases(
     env: &Env,
-) -> Inject<application::security::Security<crate::security::Legacy>> {
+) -> Inject<application::security::Security<crate::security::Wired>> {
     env.app.resolve().await
 }
 
