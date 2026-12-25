@@ -29,7 +29,7 @@ Use v0.4.1 (`14c7497`) as the implementation baseline. The [G11](plan-agent-mana
 | Workspace policies, terminal gates, device management, connectors and skills | [SettingsView](../../web/src/components/SettingsView.tsx), [budget enforcement](../../server/crates/application/src/ops/mod.rs) |
 | Read-only discovery, verified Copy and Move, install ownership and startup reconciliation | [Harness service](../../server/crates/studio/src/harness.rs), [assignment controls](../../web/src/components/HarnessAssignments.tsx) |
 | Session selection, agent overrides and skill approval by content hash | [MCP](../../server/crates/studio/src/mcp.rs), [skills](../../server/crates/studio/src/skills.rs) |
-| Per-agent gateway policy and separate harness proxy authorization | [Session gateway](https://github.com/panca1093/legos-next/blob/14c7497/server/crates/studio/src/mcp_gateway.rs), [installed proxy](../../server/crates/studio/src/mcp_proxy.rs) |
+| Per-agent gateway policy and separate harness proxy authorization | [Session gateway](https://github.com/panca1093/legos-next/blob/14c7497/server/crates/legacy/src/mcp_gateway.rs), [installed proxy](../../server/crates/studio/src/mcp_proxy.rs) |
 
 Keep current ownership and synchronization semantics. Do not introduce automatic imports, two-way mirroring, unattended removal of native configuration, new permission defaults, or isolated engine homes. This row covers settings and capability visibility. Onboarding, agent creation recipes and heartbeat scheduling are outside its scope.
 
