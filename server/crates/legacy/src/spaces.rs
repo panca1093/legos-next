@@ -134,7 +134,7 @@ impl Node for Running {
     }
 
     fn evict(&self, reservation: turn::Reservation) {
-        self.0.peers.evict(&reservation);
+        self.0.peers.evict(reservation.key());
     }
 
     async fn hold_paths(&self) -> Self::Paths<'_> {

@@ -1,17 +1,18 @@
-use std::collections::HashMap;
+use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::prelude::Inject;
 use serde_json::{Value, json};
-use tokio::sync::watch;
 
 use domain::chat::turn::TurnState;
-use infrastructure::chat::turns::{self, Key};
+use infrastructure::chat::listen::{self, Listener, Reply, RunStats, Scene};
+use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
+use infrastructure::chat::turns;
 
+#[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
 
 use crate::{
@@ -62,6 +63,12 @@ pub struct Reservation {
     engine: acp::Engine,
 }
 
+impl Reservation {
+    pub fn key(&self) -> &turns::Key {
+        self.slot.key()
+    }
+}
+
 impl Turns {
     pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
         Ok(self.place(chat, agent, engine)?)
@@ -88,35 +95,6 @@ impl Turns {
     }
 }
 
-#[derive(Default)]
-pub struct Peers(Mutex<HashMap<Key, IdlePeer>>);
-impl Peers {
-    pub(crate) fn evict(&self, reservation: &Reservation) {
-        self.0.lock().unwrap().remove(reservation.slot.key());
-    }
-
-    pub fn clear(&self) {
-        if let Ok(mut map) = self.0.lock() {
-            map.clear();
-        }
-    }
-}
-struct IdlePeer {
-    peer: acp::Peer,
-    engine: String,
-    tag: String,
-    cwd: PathBuf,
-    _lease: Option<mcp::Lease>,
-    images: bool,
-    delivered_skills: Vec<Value>,
-    config_rev: u64,
-    selection_rev: String,
-    read_only: bool,
-    cumulative_cost: Option<i64>,
-    preamble_hash: Option<String>,
-    model: Value,
-}
-
 /// The chat's own choice (a handoff sets one), else the model in the agent's settings.
 async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
     let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
@@ -135,40 +113,9 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
     Ok(model)
 }
 
-async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
-    // Outside a job, a saved model or effort the engine no longer offers is skipped.
-    if let Some(id) = model["id"].as_str()
-        && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
-    {
-        infrastructure::engines::models::select(peer, id).await?;
-    }
-    if let Some(effort) = model["effort_id"].as_str()
-        && peer.models.efforts.iter().any(|v| v["id"] == effort)
-    {
-        infrastructure::engines::models::select_effort(peer, effort).await?;
-    }
-    Ok(())
-}
-
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
     let info = chat_area::info(chat);
     domain::chat::strict_read_only(info.kind, info.read_only, engine.read_only(), plan)
-}
-
-// Codex sends MCP approvals without a title; the earlier tool_call update carries it.
-fn fill_tool_title(params: &mut Value, msg: &Value) {
-    let call = &params["toolCall"];
-    if !field(call, "title").is_empty() {
-        return;
-    }
-    let id = field(call, "toolCallId");
-    let title = msg["parts"]
-        .as_array()
-        .and_then(|parts| parts.iter().find(|part| part["tool_call_id"] == id))
-        .map(|part| part["title"].clone());
-    if let Some(title) = title.filter(Value::is_string) {
-        params["toolCall"]["title"] = title;
-    }
 }
 
 pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
@@ -327,8 +274,6 @@ pub async fn side_question(
     can_start(engine, true)?;
     let identity = crate::agents::sync(daemon, field(agent, "id"), None).await?;
     let cwd = daemon.config.data.join("scratch").join("side-question");
-    tokio::fs::create_dir_all(&cwd).await?;
-    let spawn_read_only = engine.read_only();
     let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
         Error::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -336,17 +281,6 @@ pub async fn side_question(
             err.to_string(),
         )
     })?;
-    let mut peer = acp::Peer::spawn_with_auth(engine, &cwd, spawn_read_only, engine_auth.as_ref())
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.initialize(&cwd, true)
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.authenticate(engine_auth.as_ref())
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
-    peer.session(engine, &cwd, spawn_read_only, json!([]), &[], None)
-        .await
-        .map_err(|err| Error::engine(err.to_string()))?;
 
     let mut prompt = format!(
         "Agent: {} ({})\n{}",
@@ -374,43 +308,7 @@ pub async fn side_question(
         prompt.push('\n');
     }
     prompt.push_str(&format!("Question:\n{question}"));
-
-    let input = json!({
-        "sessionId": peer.native_id,
-        "prompt": [{"type": "text", "text": prompt}]
-    });
-    let answer = Mutex::new(String::new());
-    tokio::time::timeout(
-        Duration::from_secs(60),
-        peer.call("session/prompt", input, |frame| {
-            let answer = &answer;
-            async move {
-                if frame["method"] == "session/update" {
-                    let update = &frame["params"]["update"];
-                    if field(update, "sessionUpdate") == "agent_message_chunk" {
-                        let chunk = field(&update["content"], "text");
-                        if !chunk.is_empty()
-                            && let Ok(mut buf) = answer.lock()
-                        {
-                            buf.push_str(chunk);
-                        }
-                    }
-                    return Ok(acp::IncomingReply::None);
-                }
-                acp::setup(frame).await
-            }
-        }),
-    )
-    .await
-    .map_err(|_| Error::engine("Side question timed out"))?
-    .map_err(|err| Error::engine(err.to_string()))?;
-
-    let text = answer
-        .into_inner()
-        .map_err(|_| Error::internal())?
-        .trim()
-        .to_owned();
-    Ok(text)
+    Ok(peers::ask_apart(engine, &cwd, engine_auth, prompt).await?)
 }
 
 async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<()> {
@@ -469,6 +367,72 @@ async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// What a turn gets from the areas that have not moved.
+struct Around<'a> {
+    daemon: &'a Arc<Daemon>,
+    chat: &'a Chat,
+    agent: &'a str,
+    engine: &'a acp::Engine,
+    chat_kind: &'a str,
+}
+
+impl Around<'_> {
+    async fn selection(&self) -> Result<mcp::Selection> {
+        let mut db = store::connection().await?;
+        mcp::select(
+            &mut db,
+            &self.daemon.config.data,
+            &self.engine.key,
+            self.agent,
+            self.chat_kind,
+            mcp::negotiated(&self.engine.key),
+        )
+        .await
+    }
+}
+
+impl Tools for Around<'_> {
+    async fn revision(&self) -> anyhow::Result<String> {
+        Ok(self.selection().await?.revision)
+    }
+
+    async fn deliver(&self, http: bool, skill_dirs: bool) -> anyhow::Result<Delivery> {
+        let selection = self.selection().await?;
+        let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
+        let (skill_dirs, delivered_skills) = if skill_dirs {
+            (
+                crate::skills::skill_dirs(&self.daemon.config.data, &skill_refs),
+                crate::skills::delivered_skill_records(&skill_refs),
+            )
+        } else {
+            (vec![], vec![])
+        };
+        let lease = if http || !extra_mcp.is_empty() {
+            Some(mcp::Lease::issue(
+                self.daemon,
+                mcp::Scope {
+                    chat: self.chat.clone(),
+                    agent: self.agent.into(),
+                },
+                http,
+                extra_mcp,
+                &self.engine.key,
+            )?)
+        } else {
+            None
+        };
+        Ok(Delivery {
+            servers: lease
+                .as_ref()
+                .map_or_else(|| json!([]), |lease| lease.servers.clone()),
+            skill_dirs,
+            delivered_skills,
+            lease: lease.map(|lease| Box::new(lease) as Box<dyn Any + Send + Sync>),
+            revision: selection.revision,
+        })
+    }
+}
+
 async fn acquire(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -476,18 +440,9 @@ async fn acquire(
     cwd: &Path,
     stats: Option<&Mutex<RunStats>>,
     strict: bool,
-) -> anyhow::Result<(IdlePeer, bool)> {
-    let canonical_cwd = cwd.canonicalize()?;
-    let identity_root = crate::agents::folders(&daemon.config.data).root()?;
-    if canonical_cwd.starts_with(&identity_root) || identity_root.starts_with(&canonical_cwd) {
-        anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
-    }
+) -> anyhow::Result<(Live, bool)> {
     let engine = &reservation.engine;
-    let engine_key = acp::probe_key(engine);
-    let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat, engine).await?;
-    let fs_read_only = read_only || chat.read_only();
-    can_start(engine, read_only)?;
     let chat_kind = {
         let mut db = store::connection().await?;
         if crate::home::is_home(&mut db, chat).await {
@@ -496,160 +451,38 @@ async fn acquire(
             chat.kind.name()
         }
     };
-    let current_rev = {
-        let mut db = store::connection().await?;
-        mcp::select(
-            &mut db,
-            &daemon.config.data,
-            &engine.key,
-            &reservation.agent,
-            chat_kind,
-            mcp::negotiated(&engine.key),
-        )
-        .await?
-        .revision
-    };
     let mut model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
     // The model picker must still open when a required model is missing, or no other can be picked.
     if !strict && model.is_object() {
         model["required"] = json!(false);
     }
-    let cached = daemon
-        .peers
-        .0
-        .lock()
-        .unwrap()
-        .remove(reservation.slot.key());
-    if let Some(mut cached) = cached
-        && cached.config_rev == config_rev
-        && cached.selection_rev == current_rev
-        && cached.read_only == read_only
-        && cached.engine == engine_key
-        && cached.cwd == cwd
-        && cached.peer.alive()
+    let around = Around {
+        daemon,
+        chat,
+        agent: &reservation.agent,
+        engine,
+        chat_kind,
+    };
+    let mut stderr = None;
+    let seat = Seat {
+        key: reservation.slot.key(),
+        engine,
+        cwd,
+        data: &daemon.config.data,
+        keys: &daemon.apikeys,
+        config_rev: daemon.config_rev(),
+        read_only,
+        chat_read_only: chat.read_only(),
+        model,
+    };
+    let live = daemon.peers.acquire(seat, &around, &mut stderr).await;
+    if stderr.is_some()
+        && let Some(stats) = stats
+        && let Ok(mut guard) = stats.lock()
     {
-        if cached.model != model {
-            apply_model(&mut cached.peer, &model).await?;
-            cached.model = model;
-        }
-        return Ok((cached, true));
+        guard.stderr_tail = stderr;
     }
-    let engine_auth = daemon
-        .apikeys
-        .engine_auth(&engine.key)
-        .map_err(|err| anyhow::anyhow!("{err}"))?;
-    let mut peer = acp::Peer::spawn_with_auth(engine, cwd, read_only, engine_auth.as_ref())?;
-    let caps = match peer.initialize(cwd, fs_read_only).await {
-        Ok(caps) => caps,
-        Err(err) => {
-            if let Some(stats) = stats
-                && let Ok(mut guard) = stats.lock()
-            {
-                guard.stderr_tail = peer.stderr_tail();
-            }
-            return Err(err);
-        }
-    };
-    peer.authenticate(engine_auth.as_ref()).await?;
-    let capability = &caps["agentCapabilities"];
-    let allow_http = capability["mcpCapabilities"]["http"] == true;
-    mcp::remember_negotiated(
-        &engine.key,
-        mcp::Negotiated {
-            http: allow_http,
-            skill_dirs: peer.supports_additional_directories(),
-        },
-    );
-    let selection = {
-        let mut db = store::connection().await?;
-        mcp::select(
-            &mut db,
-            &daemon.config.data,
-            &engine.key,
-            &reservation.agent,
-            chat_kind,
-            mcp::negotiated(&engine.key),
-        )
-        .await?
-    };
-    let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
-    let (skill_dirs, delivered_skills) = if peer.supports_additional_directories() {
-        (
-            crate::skills::skill_dirs(&daemon.config.data, &skill_refs),
-            crate::skills::delivered_skill_records(&skill_refs),
-        )
-    } else {
-        (vec![], vec![])
-    };
-    let lease = if allow_http || !extra_mcp.is_empty() {
-        Some(mcp::Lease::issue(
-            daemon,
-            mcp::Scope {
-                chat: chat.clone(),
-                agent: reservation.agent.clone(),
-            },
-            allow_http,
-            extra_mcp,
-            &engine.key,
-        )?)
-    } else {
-        None
-    };
-    let servers = lease
-        .as_ref()
-        .map_or_else(|| json!([]), |lease| lease.servers.clone());
-    let saved: Option<(String, Option<i64>)> = if capability["loadSession"] == true {
-        let mut db = store::connection().await?;
-        sqlx::query_as(
-            "SELECT native_id,cumulative_cost FROM engine_sessions WHERE chat_id=? AND agent_id=? AND engine_key=?",
-        )
-        .bind(chat.id())
-        .bind(&reservation.agent)
-        .bind(&engine_key)
-        .fetch_optional(&mut *db)
-        .await?
-    } else {
-        None
-    };
-    let native = saved.as_ref().map(|(id, _)| id.as_str());
-    if let Err(err) = peer
-        .session(engine, cwd, read_only, servers, &skill_dirs, native)
-        .await
-    {
-        if let Some(stats) = stats
-            && let Ok(mut guard) = stats.lock()
-        {
-            guard.stderr_tail = peer.stderr_tail();
-        }
-        return Err(err);
-    }
-    apply_model(&mut peer, &model).await?;
-    let resumed = native == Some(&peer.native_id);
-    let cumulative_cost = saved.filter(|_| resumed).and_then(|(_, cost)| cost);
-    let mut db = store::connection().await?;
-    sqlx::query("INSERT INTO engine_sessions (chat_id,agent_id,engine_key,native_id,cumulative_cost) VALUES (?,?,?,?,?)
-        ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id,cumulative_cost=excluded.cumulative_cost")
-        .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).bind(cumulative_cost)
-        .execute(&mut *db).await?;
-    crate::external_history::remember(&peer.native_id).await?;
-    Ok((
-        IdlePeer {
-            peer,
-            engine: engine_key,
-            tag: store::id("idle"),
-            cwd: cwd.to_path_buf(),
-            _lease: lease,
-            images: capability["promptCapabilities"]["image"] == true,
-            delivered_skills,
-            config_rev,
-            selection_rev: selection.revision,
-            read_only,
-            cumulative_cost,
-            preamble_hash: None,
-            model,
-        },
-        resumed,
-    ))
+    live
 }
 
 pub async fn configure_model(
@@ -671,39 +504,8 @@ pub async fn configure_model(
         infrastructure::engines::models::select_effort(&mut live.peer, effort).await?;
     }
     let models = live.peer.models.response();
-    keep_peer(&daemon, reservation, live);
+    daemon.peers.keep(reservation.slot.key(), live);
     Ok(models)
-}
-
-fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer) {
-    peer.tag = store::id("idle");
-    let tag = peer.tag.clone();
-    let key = reservation.slot.key().clone();
-    let mut cached = daemon.peers.0.lock().unwrap();
-    let same_engine = cached
-        .iter()
-        .filter(|(_, value)| value.engine == peer.engine)
-        .count();
-    if same_engine >= 2
-        && let Some(oldest) = cached
-            .iter()
-            .filter(|(_, value)| value.engine == peer.engine)
-            .min_by_key(|(_, value)| &value.tag)
-            .map(|(key, _)| key.clone())
-    {
-        cached.remove(&oldest);
-    }
-    cached.insert(key.clone(), peer);
-    let daemon = Arc::downgrade(daemon);
-    laravel::task::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(600)).await;
-        if let Some(daemon) = daemon.upgrade()
-            && let Ok(mut cached) = daemon.peers.0.lock()
-            && cached.get(&key).is_some_and(|peer| peer.tag == tag)
-        {
-            cached.remove(&key);
-        }
-    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1061,34 +863,6 @@ async fn run_event(db: &mut SqliteConnection, chat: &Chat, run: &Value) -> Resul
     Ok(())
 }
 
-#[derive(Default)]
-struct RunStats {
-    native_id: Option<String>,
-    start: Option<std::time::Instant>,
-    ttft_ms: Option<u128>,
-    permission_wait_ms: u128,
-    baseline_cost: Option<i64>,
-    cumulative_cost: Option<i64>,
-    stderr_tail: Option<String>,
-}
-
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
-
-pub(crate) fn turn_idle_timeout() -> Duration {
-    std::env::var("LEGOS_TURN_IDLE_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&ms| ms > 0)
-        .map(Duration::from_millis)
-        .unwrap_or(DEFAULT_IDLE_TIMEOUT)
-}
-
-impl RunStats {
-    fn turn_cost(&self) -> Option<i64> {
-        domain::chat::turn::turn_cost(self.cumulative_cost, self.baseline_cost)
-    }
-}
-
 async fn prompt(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -1114,11 +888,7 @@ async fn prompt(
     for key in ["soul", "soul_hash", "instructions", "instructions_hash"] {
         profile[key] = identity[key].clone();
     }
-    let memory_tools = live
-        ._lease
-        .as_ref()
-        .and_then(|lease| lease.servers.as_array())
-        .is_some_and(|servers| servers.iter().any(|server| server["name"] == "legos"));
+    let memory_tools = live.studio_tools;
     let (mut task, preamble_hash, memory) = compose_prompt(
         daemon,
         chat,
@@ -1143,34 +913,16 @@ async fn prompt(
     prompt.extend(images);
     let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
     msg["memory"] = memory;
-    let state = tokio::sync::Mutex::new(msg.clone());
     let budget_headroom = {
         let mut db = store::connection().await?;
         ops::headroom(&mut db, chat.space(), &reservation.agent).await?
     };
-    let (budget_stop, mut budget_rx) = watch::channel(false);
     {
         let mut stats = stats.lock().map_err(|_| Error::internal())?;
         stats.start = Some(std::time::Instant::now());
         stats.baseline_cost = live.cumulative_cost;
         stats.native_id = Some(live.peer.native_id.clone());
     }
-    let scope = FrameScope {
-        daemon,
-        chat,
-        agent: &reservation.profile,
-        engine: &reservation.engine,
-        cwd: &cwd,
-        read_only: live.read_only,
-        message: &state,
-        stats,
-        budget_headroom,
-        budget_stop,
-        batch: tokio::sync::Mutex::new(Batch {
-            pending: None,
-            flushed: std::time::Instant::now(),
-        }),
-    };
     daemon.turns.set_memory(
         chat.id(),
         &reservation.agent,
@@ -1179,54 +931,39 @@ async fn prompt(
             trigger,
         ))),
     );
-    let idle_timeout = turn_idle_timeout();
-    let result = tokio::select! {
-        biased;
-        _ = reservation.slot.stop.wait_for(|stop| *stop) => None,
-        _ = budget_rx.wait_for(|stop| *stop) => None,
-        reply = tokio::time::timeout(
-            Duration::from_secs(900),
-            live.peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
-        ) => Some(reply),
+    let listener = Telling {
+        daemon,
+        chat,
+        agent: &reservation.profile,
+        engine: &reservation.engine,
     };
-    let budget_exceeded = *budget_rx.borrow();
-    if result.is_some() || budget_exceeded {
-        let mut current = state.lock().await;
-        scope.flush(&mut current).await?;
-    }
-    *msg = state.into_inner();
-    if budget_exceeded {
-        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        if let Ok(mut guard) = stats.lock() {
-            guard.stderr_tail = live.peer.stderr_tail();
-        }
-        return Ok(TurnOutcome {
-            stop_reason: "budget".into(),
-            usage: None,
-            delivered_skills,
-        });
-    }
-    let Some(result) = result else {
-        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        return Ok(TurnOutcome {
-            stop_reason: "cancelled".into(),
-            usage: None,
-            delivered_skills,
-        });
+    let scene = Scene {
+        listener: &listener,
+        cwd: &cwd,
+        read_only: live.read_only || chat.read_only(),
+        budget_headroom,
     };
-    let reply = match result {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(err)) => {
-            if let Ok(mut guard) = stats.lock() {
-                guard.stderr_tail = live.peer.stderr_tail();
-            }
-            return Err(err);
-        }
-        Err(elapsed) => {
-            if let Ok(mut guard) = stats.lock() {
-                guard.stderr_tail = live.peer.stderr_tail();
-            }
-            return Err(elapsed.into());
+    let reply = listen::speak(
+        &mut live.peer,
+        input,
+        msg,
+        stats,
+        &mut reservation.slot.stop,
+        scene,
+    )
+    .await?;
+    let reply = match reply {
+        Reply::Answered(reply) => reply,
+        stopped => {
+            let stop_reason = match stopped {
+                Reply::OverBudget => "budget",
+                _ => "cancelled",
+            };
+            return Ok(TurnOutcome {
+                stop_reason: stop_reason.into(),
+                usage: None,
+                delivered_skills,
+            });
         }
     };
     let usage = reply.get("usage").filter(|u| !u.is_null()).cloned();
@@ -1240,7 +977,7 @@ async fn prompt(
         guard.stderr_tail = live.peer.stderr_tail();
     }
     live.preamble_hash = Some(preamble_hash);
-    keep_peer(daemon, reservation, live);
+    daemon.peers.keep(reservation.slot.key(), live);
     Ok(TurnOutcome {
         stop_reason,
         usage,
@@ -1248,210 +985,30 @@ async fn prompt(
     })
 }
 
-struct FrameScope<'a> {
+struct Telling<'a> {
     daemon: &'a Arc<Daemon>,
     chat: &'a Chat,
     agent: &'a Value,
     engine: &'a acp::Engine,
-    cwd: &'a Path,
-    read_only: bool,
-    message: &'a tokio::sync::Mutex<Value>,
-    stats: &'a Mutex<RunStats>,
-    budget_headroom: Option<i64>,
-    budget_stop: watch::Sender<bool>,
-    batch: tokio::sync::Mutex<Batch>,
 }
 
-struct Batch {
-    pending: Option<Value>,
-    flushed: std::time::Instant,
-}
-
-const FLUSH_EVERY: Duration = Duration::from_millis(150);
-
-impl FrameScope<'_> {
-    async fn flush(&self, msg: &mut Value) -> Result<()> {
-        let mut batch = self.batch.lock().await;
-        self.write(&mut batch, msg).await
-    }
-
-    async fn write(&self, batch: &mut Batch, msg: &Value) -> Result<()> {
-        batch.flushed = std::time::Instant::now();
-        let Some(delta) = batch.pending.take() else {
-            return Ok(());
+impl Listener for Telling<'_> {
+    async fn delta(&self, msg: &Value, delta: &Value) -> domain::Result<()> {
+        let told = async {
+            let mut db = store::connection().await?;
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+            chat::save_message(&mut tx, msg).await?;
+            hub::emit(&mut tx, &self.chat.topic(), "message.delta", delta).await?;
+            tx.commit().await?;
+            hub::notify(self.daemon);
+            Ok::<_, Error>(())
         };
-        let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        chat::save_message(&mut tx, msg).await?;
-        hub::emit(&mut tx, &self.chat.topic(), "message.delta", &delta).await?;
-        tx.commit().await?;
-        hub::notify(self.daemon);
-        Ok(())
+        told.await.map_err(chat_area::failed)
     }
 
-    async fn incoming(&self, frame: Value) -> anyhow::Result<acp::IncomingReply> {
-        let params = &frame["params"];
-        match field(&frame, "method") {
-            "session/request_permission" => {
-                let mut msg = self.message.lock().await;
-                self.flush(&mut msg).await?;
-                let mut params = params.clone();
-                fill_tool_title(&mut params, &msg);
-                drop(msg);
-                let start = std::time::Instant::now();
-                let answer =
-                    permission::request(self.daemon, self.chat, self.agent, self.engine, &params)
-                        .await;
-                self.stats
-                    .lock()
-                    .map_err(|_| Error::internal())?
-                    .permission_wait_ms += start.elapsed().as_millis();
-                Ok(acp::IncomingReply::Result(answer?))
-            }
-            "fs/read_text_file" | "fs/write_text_file" => match file_request(
-                self.cwd,
-                field(&frame, "method"),
-                params,
-                self.read_only || self.chat.read_only(),
-            )
-            .await
-            {
-                Ok(value) => Ok(acp::IncomingReply::Result(value)),
-                Err(error) => Ok(acp::IncomingReply::Error {
-                    code: -32000,
-                    message: error.to_string(),
-                }),
-            },
-            "session/update" => {
-                let mut msg = self.message.lock().await;
-                self.update(&params["update"], &mut msg).await?;
-                Ok(acp::IncomingReply::None)
-            }
-            _ => Ok(acp::IncomingReply::None),
-        }
-    }
-
-    async fn update(&self, update: &Value, msg: &mut Value) -> Result<()> {
-        let parts = msg["parts"].as_array_mut().ok_or_else(Error::internal)?;
-        let kind = field(update, "sessionUpdate");
-        let delta = match kind {
-            "usage_update" => {
-                let cost = &update["cost"];
-                if cost["currency"] == "USD"
-                    && let Some(amount) = api::ops::amount(cost, "amount")
-                        .ok()
-                        .flatten()
-                        .and_then(|amount| amount.micros())
-                {
-                    let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
-                    if stats
-                        .cumulative_cost
-                        .or(stats.baseline_cost)
-                        .is_some_and(|previous| amount < previous)
-                    {
-                        stats.baseline_cost = None;
-                    }
-                    stats.cumulative_cost = Some(amount);
-                    if let Some(headroom) = self.budget_headroom
-                        && stats.turn_cost().is_some_and(|turn| turn > headroom)
-                    {
-                        self.budget_stop.send_replace(true);
-                    }
-                }
-                return Ok(());
-            }
-
-            "agent_message_chunk" | "agent_thought_chunk" => {
-                let kind = if kind == "agent_message_chunk" {
-                    "text"
-                } else {
-                    "thought"
-                };
-                let append = field(&update["content"], "text");
-                if append.is_empty() {
-                    return Ok(());
-                }
-                let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
-                if stats.ttft_ms.is_none() {
-                    stats.ttft_ms = stats.start.map(|start| start.elapsed().as_millis());
-                }
-                drop(stats);
-                let new = parts.last().is_none_or(|part| part["type"] != kind);
-                if new {
-                    parts.push(json!({"type":kind,"text":""}));
-                }
-                let index = parts.len() - 1;
-                let previous = field(&parts[index], "text");
-                parts[index]["text"] = json!(format!("{previous}{append}"));
-                let mut delta = json!({"message_id":msg["id"],"part_index":index,"append":append});
-                if new {
-                    delta["type"] = json!(kind);
-                }
-                delta
-            }
-            "tool_call" | "tool_call_update" => {
-                let id = field(update, "toolCallId");
-                if id.is_empty() {
-                    return Ok(());
-                }
-                let index = parts
-                    .iter()
-                    .position(|p| p["tool_call_id"] == id)
-                    .unwrap_or_else(|| {
-                        parts.push(json!({"type":"tool","tool_call_id":id}));
-                        parts.len() - 1
-                    });
-                for key in ["kind", "title", "status"] {
-                    if let Some(value) = update.get(key) {
-                        parts[index][key] = value.clone();
-                    }
-                }
-                let part = parts[index].clone();
-                json!({"message_id":msg["id"],"part_index":index,"part":part})
-            }
-            _ => return Ok(()),
-        };
-        let mut batch = self.batch.lock().await;
-        let text = delta.get("append").is_some();
-        let same = batch.pending.as_ref().is_some_and(|p| {
-            text && p.get("append").is_some()
-                && p["part_index"] == delta["part_index"]
-                && delta.get("type").is_none()
-        });
-        if same {
-            let pending = batch.pending.as_mut().ok_or_else(Error::internal)?;
-            let joined = format!("{}{}", field(pending, "append"), field(&delta, "append"));
-            pending["append"] = json!(joined);
-        } else {
-            self.write(&mut batch, msg).await?;
-            batch.pending = Some(delta);
-        }
-        if !text || batch.flushed.elapsed() >= FLUSH_EVERY {
-            self.write(&mut batch, msg).await?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {
-        let msg = json!({"parts":[{"type":"text","text":"hi"},
-            {"type":"tool","tool_call_id":"exec-1","title":"mcp.legos.draft_propose"}]});
-        let mut params = json!({"toolCall":{"toolCallId":"exec-1","kind":"execute"},
-            "_meta":{"is_mcp_tool_approval":true}});
-        fill_tool_title(&mut params, &msg);
-        assert_eq!(params["toolCall"]["title"], "mcp.legos.draft_propose");
-
-        let mut titled = json!({"toolCall":{"toolCallId":"exec-1","title":"git status"}});
-        fill_tool_title(&mut titled, &msg);
-        assert_eq!(titled["toolCall"]["title"], "git status");
-
-        let mut unknown = json!({"toolCall":{"toolCallId":"exec-9"}});
-        fill_tool_title(&mut unknown, &msg);
-        assert!(unknown["toolCall"]["title"].is_null());
+    async fn permission(&self, params: &Value) -> anyhow::Result<Value> {
+        let answer =
+            permission::request(self.daemon, self.chat, self.agent, self.engine, params).await?;
+        Ok(answer)
     }
 }

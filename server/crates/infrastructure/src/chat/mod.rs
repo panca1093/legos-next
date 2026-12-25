@@ -3,6 +3,8 @@
 pub mod attachments;
 pub mod external;
 pub mod files;
+pub mod listen;
+pub mod peers;
 pub mod permissions;
 mod record;
 pub mod runs;

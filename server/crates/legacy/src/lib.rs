@@ -54,7 +54,7 @@ struct Daemon {
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
     turns: turn::Turns,
-    peers: turn::Peers,
+    peers: infrastructure::chat::peers::Peers,
     mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,

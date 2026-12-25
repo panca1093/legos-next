@@ -451,7 +451,7 @@ pub async fn questions(req: Request) -> Result<Response> {
     Ok(http::snapshot(store::items(rows), seq, None))
 }
 
-pub(crate) use application::connections::delivery::{negotiated, remember_negotiated};
+pub(crate) use application::connections::delivery::negotiated;
 pub(crate) use domain::connections::delivery::{Negotiated, harness_of};
 
 pub(crate) struct Selection {
