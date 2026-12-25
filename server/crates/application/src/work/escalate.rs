@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::ports::{Adapters, Event, Records, Table};
 use super::state::{change_issue, drive_state, tell_changes, tell_chat};
-use super::{Work, create, issues_of, packets, text};
+use super::{Work, create, issues_of, open_space, packets, text};
 use crate::chat::ports::ChatStore;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
@@ -428,7 +428,7 @@ impl<A: Adapters> Work<A> {
             .to_owned();
 
         let mut tx = self.db.begin().await?;
-        let (space, _) = tx.get(Table::Space, text(goal, "space_id")).await?;
+        let space = open_space(&mut tx, text(goal, "space_id")).await?;
         let (agent, _) = tx.get(Table::Agent, text(issue, "agent_id")).await?;
         let (stored, _) = tx.get(Table::Issue, text(issue, "id")).await?;
         let asked = Question {
