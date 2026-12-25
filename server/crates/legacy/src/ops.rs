@@ -15,7 +15,7 @@ use laravel::prelude::Router;
 use serde_json::Value;
 
 use crate::{
-    Daemon, goal, http,
+    Daemon, goal,
     hub::{ActivityLog, Running},
     store,
     store::field,
@@ -59,7 +59,7 @@ pub fn routes(route: &mut Router) {
     api::ops::routes::<Legacy>(route);
 }
 
-fn failed(_: http::Error) -> Error {
+fn failed(_: Error) -> Error {
     Error::internal()
 }
 
@@ -85,7 +85,7 @@ impl Host for ActivityLog {
     async fn cap(&self, db: &mut SqliteConnection, scope: Scope, id: &str) -> Result<Option<Cap>> {
         let owner = match store::get(db, scope.name(), id).await {
             Ok((owner, _)) => owner,
-            Err(error) if error.1 == "not_found" => return Ok(None),
+            Err(error) if error.kind == domain::Kind::NotFound => return Ok(None),
             Err(error) => return Err(failed(error)),
         };
         if owner["archived"] == true {
@@ -105,7 +105,7 @@ impl Host for ActivityLog {
     async fn agent(&self, db: &mut SqliteConnection, id: &str) -> Result<Option<Agent>> {
         match store::get(db, "agent", id).await {
             Ok((agent, _)) => Ok(Some(measured(&agent))),
-            Err(error) if error.1 == "not_found" => Ok(None),
+            Err(error) if error.kind == domain::Kind::NotFound => Ok(None),
             Err(error) => Err(failed(error)),
         }
     }
@@ -161,7 +161,7 @@ impl Host for ActivityLog {
             match store::get(db, kind, id).await {
                 Ok((found, _)) if found["status"] == status => {}
                 Ok(_) => return Ok(false),
-                Err(error) if error.1 == "not_found" => return Ok(false),
+                Err(error) if error.kind == domain::Kind::NotFound => return Ok(false),
                 Err(error) => return Err(failed(error)),
             }
         }

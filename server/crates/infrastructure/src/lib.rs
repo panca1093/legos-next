@@ -11,6 +11,7 @@ pub mod memory;
 pub mod ops;
 pub mod process;
 pub mod pty;
+pub mod schema;
 pub mod security;
 pub mod spaces;
 pub mod work;

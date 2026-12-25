@@ -85,6 +85,59 @@ pub(crate) async fn put(
     Ok(())
 }
 
+fn parse(data: &str) -> Result<Value> {
+    serde_json::from_str(data).map_err(internal)
+}
+
+/// A record and its version, as JSON.
+pub async fn get(db: &mut SqliteConnection, kind: &str, id: &str) -> Result<(Value, i64)> {
+    let (data, version) = one(db, kind, id).await?;
+    Ok((parse(&data)?, version))
+}
+
+/// The records of a kind, of one parent or of all, as JSON.
+pub async fn list(
+    db: &mut SqliteConnection,
+    kind: &str,
+    parent: Option<&str>,
+) -> Result<Vec<Value>> {
+    let records = all(db, kind, parent).await?;
+    records.iter().map(|data| parse(data)).collect()
+}
+
+pub async fn add(db: &mut SqliteConnection, kind: &str, parent: &str, data: &Value) -> Result<()> {
+    sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, ?, ?, ?)")
+        .bind(data["id"].as_str())
+        .bind(kind)
+        .bind(parent)
+        .bind(data.to_string())
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+/// Writes a whole record over the stored one and raises its version.
+pub async fn save(db: &mut SqliteConnection, data: &Value) -> Result<()> {
+    sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+        .bind(data.to_string())
+        .bind(data["id"].as_str())
+        .execute(db)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+/// The number of the newest event.
+pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
+    sqlx::query_scalar(
+        "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
+    )
+    .fetch_one(db)
+    .await
+    .map_err(internal)
+}
+
 /// The stored records of a kind, of one parent or of all, by id.
 pub(crate) async fn all(
     db: &mut SqliteConnection,

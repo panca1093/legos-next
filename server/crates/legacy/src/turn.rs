@@ -214,10 +214,10 @@ async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
             let mut db = store::connection().await?;
             match store::get(&mut db, "worktree", id).await {
                 Ok((tree, _)) => tree,
-                Err(error) if error.0 == axum::http::StatusCode::NOT_FOUND => {
+                Err(error) if error.kind == domain::Kind::NotFound => {
                     return Err(Error::conflict("The session worktree is unavailable"));
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
         };
         let path = PathBuf::from(field(&tree, "path"));

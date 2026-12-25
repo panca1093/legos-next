@@ -60,15 +60,15 @@ impl Host for ActivityLog {
         memory_on(db, agent).await
     }
     async fn require_agent(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "agent", id).await.map_err(failed)?;
+        store::get(db, "agent", id).await?;
         Ok(())
     }
     async fn require_archived_agent(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "archived_agent", id).await.map_err(failed)?;
+        store::get(db, "archived_agent", id).await?;
         Ok(())
     }
     async fn require_any_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
-        store::get(db, "space", id).await.map_err(failed)?;
+        store::get(db, "space", id).await?;
         Ok(())
     }
     async fn require_space(&self, db: &mut SqliteConnection, id: &str) -> Result<()> {
@@ -76,7 +76,7 @@ impl Host for ActivityLog {
         Ok(())
     }
     async fn goal_status(&self, db: &mut SqliteConnection, id: &str) -> Result<String> {
-        let (goal, _) = store::get(db, "goal", id).await.map_err(failed)?;
+        let (goal, _) = store::get(db, "goal", id).await?;
         Ok(field(&goal, "status").into())
     }
 }
@@ -119,8 +119,7 @@ impl Proof for Repository {
         let source = {
             let mut db = store::connection().await.map_err(failed)?;
             store::list(&mut db, "source", Some(space))
-                .await
-                .map_err(failed)?
+                .await?
                 .into_iter()
                 .find(|found| found["id"] == source && found["kind"] == "repo")
         };

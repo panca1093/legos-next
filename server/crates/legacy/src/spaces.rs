@@ -234,7 +234,7 @@ impl Host for ActivityLog {
     }
 
     async fn candidate(&self, db: &mut SqliteConnection, goal: &str) -> Result<Candidate> {
-        let (goal, _) = store::get(db, "goal", goal).await.map_err(known)?;
+        let (goal, _) = store::get(db, "goal", goal).await?;
         let candidate = &goal["candidate"];
         Ok(Candidate {
             worktree_id: candidate["worktree_id"].as_str().map(str::to_owned),
@@ -248,7 +248,7 @@ impl Host for ActivityLog {
             .await
             .map_err(known)?;
         chat.data["access"] = json!(level);
-        store::save(db, &chat.data).await.map_err(known)
+        store::save(db, &chat.data).await
     }
 
     async fn use_model(
@@ -257,7 +257,7 @@ impl Host for ActivityLog {
         agent: &str,
         choice: Choice,
     ) -> Result<turn::Reservation> {
-        let (data, _) = store::get(db, "agent", agent).await.map_err(known)?;
+        let (data, _) = store::get(db, "agent", agent).await?;
         let chat = chat::ensure(db, chat::Kind::Agent, field(&data, "id"))
             .await
             .map_err(known)?;

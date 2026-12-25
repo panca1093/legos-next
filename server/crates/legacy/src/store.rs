@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
 use sqlx::{Sqlite, SqliteConnection};
 
-use crate::http::{Error, Result};
+use crate::http::Result;
 use crate::node::Config;
 
 pub async fn connection() -> Result<sqlx::pool::PoolConnection<Sqlite>> {
@@ -32,78 +32,10 @@ pub fn configure(data: &std::path::Path) -> Database {
 pub async fn migrate(config: &Config) -> Result<()> {
     let mut db = connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
-        .execute(&mut *tx)
-        .await?;
-    for (version, migration) in [
-        (
-            1,
-            include_str!("../../../database/migrations/0001_workspace.sql"),
-        ),
-        (
-            2,
-            include_str!("../../../database/migrations/0002_mcp_skills_routines.sql"),
-        ),
-        (
-            3,
-            include_str!("../../../database/migrations/0003_observability.sql"),
-        ),
-        (
-            4,
-            include_str!("../../../database/migrations/0004_packets.sql"),
-        ),
-        (
-            5,
-            include_str!("../../../database/migrations/0005_pair_requests.sql"),
-        ),
-        (
-            6,
-            include_str!("../../../database/migrations/0006_pair_request_peer.sql"),
-        ),
-        (
-            7,
-            include_str!("../../../database/migrations/0007_harness_sync.sql"),
-        ),
-        (
-            8,
-            include_str!("../../../database/migrations/0008_capability_scope.sql"),
-        ),
-        (
-            9,
-            include_str!("../../../database/migrations/0009_harness_ledger.sql"),
-        ),
-        (
-            10,
-            include_str!("../../../database/migrations/0010_external_sessions.sql"),
-        ),
-        (
-            11,
-            include_str!("../../../database/migrations/0011_import_baselines.sql"),
-        ),
-    ] {
-        let applied = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
-        )
-        .bind(version)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !applied {
-            sqlx::raw_sql(migration).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO schema_migrations VALUES (?)")
-                .bind(version)
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
-    sqlx::query("INSERT OR IGNORE INTO settings VALUES ('node_id', ?)")
-        .bind(id("nod"))
-        .execute(&mut *tx)
-        .await?;
+    schema::migrate(&mut tx).await?;
     crate::agents::migrate(&mut tx, &config.data).await?;
     crate::mcp::migrate(&mut tx).await?;
-    sqlx::query("DELETE FROM events WHERE at < unixepoch() - 604800")
-        .execute(&mut *tx)
-        .await?;
+    schema::prune_events(&mut tx).await?;
     tx.commit().await?;
     std::fs::set_permissions(
         config.data.join("legos-rs.db"),
@@ -114,68 +46,14 @@ pub async fn migrate(config: &Config) -> Result<()> {
 
 #[cfg(test)]
 pub use infrastructure::db::time;
-pub use infrastructure::db::{new_id as id, now};
+pub use infrastructure::db::{add, get, head, list, new_id as id, now, save};
+use infrastructure::schema;
 
 pub fn parse(data: &str) -> Result<Value> {
     Ok(serde_json::from_str(data)?)
 }
 
-pub async fn get(db: &mut SqliteConnection, kind: &str, id: &str) -> Result<(Value, i64)> {
-    let (data, version): (String, i64) =
-        sqlx::query_as("SELECT data, version FROM entities WHERE id = ? AND kind = ?")
-            .bind(id)
-            .bind(kind)
-            .fetch_optional(db)
-            .await?
-            .ok_or_else(Error::not_found)?;
-    Ok((parse(&data)?, version))
-}
-
-pub async fn list(
-    db: &mut SqliteConnection,
-    kind: &str,
-    parent: Option<&str>,
-) -> Result<Vec<Value>> {
-    let records: Vec<String> = sqlx::query_scalar(
-        "SELECT data FROM entities WHERE kind = ? AND (? IS NULL OR parent = ?) ORDER BY id",
-    )
-    .bind(kind)
-    .bind(parent)
-    .bind(parent)
-    .fetch_all(db)
-    .await?;
-    records.iter().map(|data| parse(data)).collect()
-}
-
-pub async fn add(db: &mut SqliteConnection, kind: &str, parent: &str, data: &Value) -> Result<()> {
-    sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, ?, ?, ?)")
-        .bind(data["id"].as_str())
-        .bind(kind)
-        .bind(parent)
-        .bind(data.to_string())
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
-pub async fn save(db: &mut SqliteConnection, data: &Value) -> Result<()> {
-    sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
-        .bind(data.to_string())
-        .bind(data["id"].as_str())
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 pub use api::http::field;
-
-pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
-    )
-    .fetch_one(db)
-    .await?)
-}
 
 use sqlx::Connection;
 
@@ -224,10 +102,7 @@ pub async fn save_run(
 pub async fn recover() -> Result<()> {
     let mut db = connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("UPDATE entities SET data = json_set(data, '$.state', 'resolved', '$.outcome', 'cancelled') WHERE kind = 'permission' AND json_extract(data, '$.state') = 'pending'").execute(&mut *tx).await?;
-    sqlx::query("UPDATE messages SET data = json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state') IN ('streaming','queued')")
-        .execute(&mut *tx)
-        .await?;
+    schema::recover(&mut tx).await?;
     tx.commit().await?;
     Ok(())
 }
