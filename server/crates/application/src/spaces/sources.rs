@@ -368,3 +368,16 @@ fn inside(path: &str, root_allowed: bool) -> Result<()> {
         ))
     }
 }
+
+/// Longer than any path a disk holds.
+pub fn repo_path_fits(path: &str) -> bool {
+    path.chars().count() <= 4096
+}
+
+/// A repository found on disk is named after its folder.
+pub fn name_of(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(
+        || "repo".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}

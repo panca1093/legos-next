@@ -254,3 +254,8 @@ impl<A: Adapters> Agents<A> {
         Ok(proposal)
     }
 }
+
+/// What the chat is told after files of its agent changed.
+pub fn applied(changed: &[&str]) -> Option<String> {
+    (!changed.is_empty()).then(|| format!("Updated {} applied.", changed.join(" and ")))
+}

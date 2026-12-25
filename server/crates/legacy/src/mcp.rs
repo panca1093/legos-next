@@ -20,7 +20,6 @@ use application::connections::leases::{self, Leases, Session};
 use application::connections::ports::{Adapters, Node, Upstreams};
 use application::connections::{self, report::About};
 use application::connections::{Connections, SignIns};
-use domain::connections::Scope as Grants;
 #[cfg(test)]
 use domain::connections::servers::Provenance;
 use domain::connections::servers::Server;
@@ -439,18 +438,14 @@ pub(crate) async fn capability_report(
     ))
 }
 
-pub(crate) fn default_scope() -> Value {
-    json!(Grants::default())
-}
-
 #[cfg(test)]
 pub(crate) fn import_scope(harness: &str) -> Value {
-    json!(Grants::of_harness(harness))
+    json!(domain::connections::Scope::of_harness(harness))
 }
 
 #[cfg(test)]
 pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
-    json!(Grants::of_agent(allow_agent))
+    json!(domain::connections::Scope::of_agent(allow_agent))
 }
 
 #[cfg(test)]
@@ -508,21 +503,8 @@ pub(crate) async fn credentials_usable(data: &Path, id: &str) -> Result<bool> {
     }))
 }
 
-/// Gives servers stored before scopes existed the all-agents, all-tools default. Idempotent.
 pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
-    for mut server in store::list(db, "mcp_server", None).await? {
-        if server["scope"].is_object() && server["tools_allowed"].is_object() {
-            continue;
-        }
-        if !server["scope"].is_object() {
-            server["scope"] = default_scope();
-        }
-        if !server["tools_allowed"].is_object() {
-            server["tools_allowed"] = json!({});
-        }
-        store::save(db, &server).await?;
-    }
-    Ok(())
+    Ok(infrastructure::connections::record::migrate(db).await?)
 }
 
 #[cfg(test)]

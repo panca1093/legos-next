@@ -1,5 +1,4 @@
 use std::ops::DerefMut;
-use std::path::Path;
 use std::sync::Arc;
 
 use application::chat::run::IssueChat;
@@ -41,9 +40,7 @@ pub(crate) async fn make_agent(
     if !crate::engines::is_installed(engine) {
         return Err(Refused::new(Why::InvalidEngine, "engine is not installed"));
     }
-    let soul = format!("{}\n\n{}", field(spec, "purpose"), field(spec, "why"));
-    let input = json!({"name":spec["name"],"role":"Specialist","title":spec["purpose"],
-        "engine_id":engine.id(),"soul":soul});
+    let (soul, input) = application::work::drafts::specialist(spec, &engine.id());
     let files = agents::folders(&daemon.config.data);
     let mut session = work_area::within(tx);
     let soul = Given::Is(soul);
@@ -147,14 +144,11 @@ where
                 "repo_path must be an existing folder inside a git repository",
             )
         };
-        if path.chars().count() > 4096 {
+        if !application::spaces::sources::repo_path_fits(path) {
             return Err(invalid());
         }
         let mut found = workspace::local_repo(path).await.map_err(|_| invalid())?;
-        let name = Path::new(field(&found, "path")).file_name().map_or_else(
-            || "repo".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let name = application::spaces::sources::name_of(field(&found, "path"));
         found["name"] = json!(name);
         Ok(found)
     }

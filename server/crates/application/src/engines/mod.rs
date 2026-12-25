@@ -11,6 +11,13 @@ use domain::engines::{
 use domain::{Error, Kind, Result};
 
 pub mod ports;
+/// The page and code of a running sign-in go only to its `waiting` event, and are never stored.
+pub fn waiting_engine(event: &serde_json::Value) -> Option<&str> {
+    event["engine_id"]
+        .as_str()
+        .filter(|_| event["state"] == "waiting")
+}
+
 #[cfg(test)]
 mod tests;
 mod usage;

@@ -90,16 +90,7 @@ impl Proof for Repository {
         let Some(message) = found else {
             return Ok(vec![]);
         };
-        if message["author"]["kind"] != "user" {
-            return Ok(vec![]);
-        }
-        Ok(message["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| part["type"] == "text")
-            .map(|part| field(part, "text").to_owned())
-            .collect())
+        Ok(application::memory::owners_text(&message))
     }
 
     async fn committed_file(

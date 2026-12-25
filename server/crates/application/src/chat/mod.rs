@@ -484,3 +484,8 @@ impl<A: Adapters> Chats<A> {
         Ok((Page { items, next }, self.transcripts.indexing()))
     }
 }
+
+/// A session still under the title taken from its first words.
+pub fn unnamed(kind: ChatKind, data: &serde_json::Value) -> bool {
+    kind == ChatKind::Session && data["derived_title"] == true
+}

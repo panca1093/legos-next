@@ -17,11 +17,15 @@ pub use sqlite::{
     write_message,
 };
 
+use crate::db::{now, save};
+use crate::events::{Activity, emit};
 use application::chat::send::AgentFacts;
 use domain::chat::{ChatInfo, ChatKind, Repo};
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
+use laravel::db::sqlx::SqliteConnection;
 use serde_json::Value;
+use serde_json::json;
 
 /// The text of a field, empty when it is missing or not text.
 fn field<'a>(data: &'a Value, key: &str) -> &'a str {
@@ -88,4 +92,79 @@ fn required<'a>(data: &'a Value, key: &str, max: usize) -> Result<&'a str> {
                 format!("{key} must contain 1–{max} characters"),
             )
         })
+}
+
+/// Gives a session the title its first message suggests.
+pub async fn name_session(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    data: &Value,
+    title: &str,
+) -> Result<()> {
+    let mut data = data.clone();
+    data["title"] = json!(title);
+    data["derived_title"] = json!(false);
+    data["updated_at"] = json!(now());
+    save(db, &data).await?;
+    let topic = format!("space:{}", field(&data, "space_id"));
+    emit(db, activity, &topic, "session.updated", &data).await?;
+    Ok(())
+}
+
+pub async fn change_engine(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    agent: &Value,
+    engine_id: &str,
+) -> Result<()> {
+    let mut updated = agent.clone();
+    updated["engine_id"] = json!(engine_id);
+    save(db, &updated).await?;
+    emit(db, activity, "node", "agent.updated", &updated).await?;
+    Ok(())
+}
+
+pub async fn set_access(db: &mut SqliteConnection, chat: &Value, level: &str) -> Result<()> {
+    let mut data = chat.clone();
+    data["access"] = json!(level);
+    save(db, &data).await
+}
+
+/// Takes back a queued message of this chat; the answer is the message as it is after.
+pub async fn withdraw(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    chat: &str,
+    topic: &str,
+    id: &str,
+) -> Result<Option<String>> {
+    let Some(mut msg) = message(db, id, Some(chat)).await? else {
+        return Ok(None);
+    };
+    msg["state"] = json!("cancelled");
+    msg["withdrawn"] = json!(true);
+    save_message(db, &msg).await?;
+    emit(db, activity, topic, "message.completed", &msg).await?;
+    Ok(Some(msg.to_string()))
+}
+
+/// Records how waiting messages ended. A message that cannot be written is skipped.
+pub async fn end_queued(
+    db: &mut SqliteConnection,
+    activity: &impl Activity,
+    topic: &str,
+    ids: &[&str],
+    state: &str,
+    error: Option<&str>,
+) {
+    for id in ids {
+        if let Ok(Some(mut msg)) = message(db, id, None).await {
+            msg["state"] = json!(state);
+            if let Some(error) = error {
+                msg["error"] = json!(error);
+            }
+            let _ = save_message(db, &msg).await;
+            let _ = emit(db, activity, topic, "message.completed", &msg).await;
+        }
+    }
 }

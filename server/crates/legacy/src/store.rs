@@ -46,10 +46,12 @@ pub async fn migrate(config: &Config) -> Result<()> {
 
 pub use infrastructure::chat::runs::save_run;
 #[cfg(test)]
+pub use infrastructure::db::save;
+#[cfg(test)]
 pub use infrastructure::db::time;
 #[cfg(test)]
 pub use infrastructure::db::{add, new_id as id};
-pub use infrastructure::db::{get, head, list, now, save};
+pub use infrastructure::db::{get, head, list, now};
 use infrastructure::schema;
 
 pub fn parse(data: &str) -> Result<Value> {

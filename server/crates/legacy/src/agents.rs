@@ -87,7 +87,7 @@ pub async fn announce(
         event["changed_files"] = json!(changed);
     }
     hub::emit(db, "node", "agent.updated", &event).await?;
-    if !changed.is_empty() {
+    if let Some(text) = agents::applied(changed) {
         let standing;
         let chat = match chat {
             Some(chat) => chat,
@@ -96,7 +96,6 @@ pub async fn announce(
                 &standing
             }
         };
-        let text = format!("Updated {} applied.", changed.join(" and "));
         chat::write_message(
             db,
             chat,

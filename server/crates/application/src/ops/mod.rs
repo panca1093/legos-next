@@ -457,3 +457,8 @@ impl<A: Adapters> Ops<A> {
         Ok(None)
     }
 }
+
+/// The budget of an archived owner no longer counts.
+pub fn capped(owner: &serde_json::Value) -> bool {
+    owner["archived"] != true
+}

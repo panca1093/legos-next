@@ -183,16 +183,9 @@ pub async fn mark_queued(
     state: &str,
     error: Option<&str>,
 ) {
-    for item in items {
-        if let Ok(Some(mut msg)) = infrastructure::chat::message(tx, &item.message_id, None).await {
-            msg["state"] = json!(state);
-            if let Some(error) = error {
-                msg["error"] = json!(error);
-            }
-            let _ = chat::save_message(tx, &msg).await;
-            let _ = hub::emit(tx, &chat.topic(), "message.completed", &msg).await;
-        }
-    }
+    let ids: Vec<&str> = items.iter().map(|item| item.message_id.as_str()).collect();
+    let topic = chat.topic();
+    infrastructure::chat::end_queued(tx, &ActivityLog, &topic, &ids, state, error).await;
 }
 
 pub(crate) async fn next_queued(
@@ -304,10 +297,7 @@ async fn acquire(
         )
         .await?
     };
-    // The model picker must still open when a required model is missing, or no other can be picked.
-    if !strict && model.is_object() {
-        model["required"] = json!(false);
-    }
+    application::chat::model::optional_unless_strict(&mut model, strict);
     let around = Around {
         daemon,
         chat,
@@ -494,7 +484,7 @@ impl Stage<Tx> for Running {
         let reply = match reply {
             Ok(reply) => {
                 let stop_reason = field(&reply, "stopReason").to_owned();
-                if stop_reason != "end_turn" && stop_reason != "cancelled" {
+                if domain::chat::turn::keeps_stderr(&stop_reason) {
                     stats.stderr_tail = live.peer.stderr_tail();
                 }
                 let usage = engine_usage(&reply["usage"]);
@@ -659,12 +649,8 @@ impl Stage<Tx> for Running {
     }
 
     async fn open_proposals(&self, tx: &mut Tx, chat: &Chat) -> Result<Vec<(String, String)>> {
-        Ok(store::list(tx.conn(), "goal", Some(chat.space()))
-            .await?
-            .iter()
-            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
-            .map(|goal| (field(goal, "id").into(), field(goal, "title").into()))
-            .collect())
+        let goals = store::list(tx.conn(), "goal", Some(chat.space())).await?;
+        Ok(application::work::drafts::proposed_in(&goals, chat.id()))
     }
 
     async fn outcomes(&self, tx: &mut Tx, chat: &str) -> Result<String> {

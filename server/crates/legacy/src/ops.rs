@@ -89,7 +89,7 @@ impl Host for ActivityLog {
             Err(error) if error.kind == domain::Kind::NotFound => return Ok(None),
             Err(error) => return Err(failed(error)),
         };
-        if owner["archived"] == true {
+        if !application::ops::capped(&owner) {
             return Ok(None);
         }
         let limit = api::ops::amount(&owner, "budget_monthly_usd");

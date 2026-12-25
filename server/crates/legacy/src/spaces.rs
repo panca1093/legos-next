@@ -14,7 +14,7 @@ use infrastructure::security::SqliteDevices;
 use infrastructure::spaces::{Folders, Host, Terminals};
 use laravel::db::sqlx::SqliteConnection;
 use laravel::prelude::{Inject, Router};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     Daemon, acp, agents, chat, engines, http,
@@ -218,11 +218,10 @@ impl Host for ActivityLog {
     }
 
     async fn start_with(&self, db: &mut SqliteConnection, agent: &str, level: &str) -> Result<()> {
-        let mut chat = chat::ensure(db, chat::Kind::Agent, agent)
+        let chat = chat::ensure(db, chat::Kind::Agent, agent)
             .await
             .map_err(known)?;
-        chat.data["access"] = json!(level);
-        store::save(db, &chat.data).await
+        infrastructure::chat::set_access(db, &chat.data, level).await
     }
 
     async fn use_model(

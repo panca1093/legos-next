@@ -191,6 +191,20 @@ pub enum Event {
     Resolved { id: String, state: RequestState },
 }
 
+/// Terminals of a remote node are turned on at the node itself, never over its API.
+pub fn may_set_terminal(enabled: bool, remote: bool, allowed: bool) -> Result<()> {
+    if !enabled {
+        return Ok(());
+    }
+    if remote {
+        return Err(Error::new(
+            Kind::Forbidden,
+            "Enable remote terminals with the node CLI",
+        ));
+    }
+    may_use_terminals(true, allowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

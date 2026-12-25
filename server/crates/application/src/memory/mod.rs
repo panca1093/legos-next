@@ -695,3 +695,17 @@ impl<A: Adapters> Memory<A> {
         Ok(None)
     }
 }
+
+/// The text the owner wrote in a message, which is what a memory may be proven by.
+pub fn owners_text(message: &serde_json::Value) -> Vec<String> {
+    if message["author"]["kind"] != "user" {
+        return vec![];
+    }
+    message["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "text")
+        .map(|part| part["text"].as_str().unwrap_or("").to_owned())
+        .collect()
+}

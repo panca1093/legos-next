@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     acp, attachments,
-    chat::{self, Chat, Kind},
+    chat::{self, Chat},
     chat_area, goal,
     http::{Error, Result},
     hub::{self, ActivityLog, Running},
@@ -41,7 +41,7 @@ impl Gate<SqliteConnection> for Turns {
             id: chat.id().into(),
             kind: chat_area::info(chat).kind,
             read_only: chat.read_only(),
-            unnamed: chat.kind == Kind::Session && chat.data["derived_title"] == true,
+            unnamed: application::chat::unnamed(chat_area::kind(chat.kind), &chat.data),
         }
     }
 
@@ -222,27 +222,11 @@ impl Desk<Tx> for Running {
     }
 
     async fn name_session(&self, tx: &mut Tx, chat: &Chat, title: &str) -> Result<()> {
-        let mut data = chat.data.clone();
-        data["title"] = json!(title);
-        data["derived_title"] = json!(false);
-        data["updated_at"] = json!(store::now());
-        store::save(tx.conn(), &data).await?;
-        hub::emit(
-            tx.conn(),
-            &format!("space:{}", chat.space()),
-            "session.updated",
-            &data,
-        )
-        .await?;
-        Ok(())
+        Ok(stored::name_session(tx.conn(), &ActivityLog, &chat.data, title).await?)
     }
 
     async fn change_engine(&self, tx: &mut Tx, agent: &Value, engine_id: &str) -> Result<()> {
-        let mut updated = agent.clone();
-        updated["engine_id"] = json!(engine_id);
-        store::save(tx.conn(), &updated).await?;
-        hub::emit(tx.conn(), "node", "agent.updated", &updated).await?;
-        Ok(())
+        Ok(stored::change_engine(tx.conn(), &ActivityLog, agent, engine_id).await?)
     }
 
     async fn finish(
@@ -261,14 +245,8 @@ impl Desk<Tx> for Running {
     }
 
     async fn withdraw(&self, tx: &mut Tx, chat: &Chat, message: &str) -> Result<Option<String>> {
-        let Some(mut msg) = stored::message(tx.conn(), message, Some(chat.id())).await? else {
-            return Ok(None);
-        };
-        msg["state"] = json!("cancelled");
-        msg["withdrawn"] = json!(true);
-        chat::save_message(tx.conn(), &msg).await?;
-        hub::emit(tx.conn(), &chat.topic(), "message.completed", &msg).await?;
-        Ok(Some(msg.to_string()))
+        let topic = chat.topic();
+        Ok(stored::withdraw(tx.conn(), &ActivityLog, chat.id(), &topic, message).await?)
     }
 
     fn engine(&self, id: &str) -> Result<acp::Engine> {
