@@ -138,6 +138,7 @@ answer JSON  <- DTO <- model <- record <- SQLite
 - Free-form content, such as tool arguments from an agent, may stay JSON.
 - **Exception for now: session and run records** (owner, 2026-12-24). Use cases hand them on as the stored JSON text, because several areas write fields into them that the contract does not list, such as `wake`, `model` and `derived_title`, and a typed answer would drop them. They get types once the owner has decided which of those fields the contract lists.
 - **Exception for now: messages and the record of an agent chat** (owner, 2026-12-25). Use cases hand them on as the stored JSON text, as the server did before this work. They get types in a change of their own, after part 3 of chat.
+- **Exception for now: records of work** (owner, 2026-12-25). Goals, issues, checks, packets, drafts and routines may pass through use cases as the stored JSON, without a type of their own. These records only. They get types in a change of their own, later.
 
 This costs three types for one thing. In return, a database change does not change the API by accident, and an internal field does not leak to a client.
 

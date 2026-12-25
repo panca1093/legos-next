@@ -1,0 +1,254 @@
+//! The work interfaces on one SQLite connection.
+
+use std::ops::DerefMut;
+
+use application::work::ports::{Event, PacketFilter, Records, Table};
+use domain::{Error, Result};
+use laravel::db::sqlx::{self, SqliteConnection};
+use serde_json::Value;
+
+use crate::db::{Session, all, internal, new_id, one};
+use crate::events::Stored;
+
+fn kind(table: Table) -> &'static str {
+    match table {
+        Table::Goal => "goal",
+        Table::Issue => "issue",
+        Table::Check => "check",
+        Table::Comment => "comment",
+        Table::Routine => "routine",
+        Table::Space => "space",
+        Table::Agent => "agent",
+        Table::Session => "session",
+    }
+}
+
+fn parse(data: &str) -> Result<Value> {
+    serde_json::from_str(data).map_err(internal)
+}
+
+fn parsed(rows: Vec<String>) -> Result<Vec<Value>> {
+    rows.iter().map(|data| parse(data)).collect()
+}
+
+fn text<'a>(record: &'a Value, key: &str) -> &'a str {
+    record[key].as_str().unwrap_or("")
+}
+
+impl Stored for Event {
+    fn topic(&self) -> String {
+        self.topic.clone()
+    }
+
+    fn kind(&self) -> &'static str {
+        self.name
+    }
+
+    fn payload(&self) -> Value {
+        self.data.clone()
+    }
+}
+
+impl<C, A> Records for Session<C, A>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+    A: Send,
+{
+    async fn list(&mut self, table: Table, parent: Option<&str>) -> Result<Vec<Value>> {
+        parsed(all(self.conn(), kind(table), parent).await?)
+    }
+
+    async fn get(&mut self, table: Table, id: &str) -> Result<(Value, i64)> {
+        let (data, version) = one(self.conn(), kind(table), id).await?;
+        Ok((parse(&data)?, version))
+    }
+
+    async fn add(&mut self, table: Table, parent: &str, record: &Value) -> Result<()> {
+        sqlx::query("INSERT INTO entities(id, kind, parent, data) VALUES (?, ?, ?, ?)")
+            .bind(record["id"].as_str())
+            .bind(kind(table))
+            .bind(parent)
+            .bind(record.to_string())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn save(&mut self, record: &Value) -> Result<()> {
+        sqlx::query("UPDATE entities SET data = ?, version = version + 1 WHERE id = ?")
+            .bind(record.to_string())
+            .bind(record["id"].as_str())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn remove(&mut self, table: Table, id: &str) -> Result<bool> {
+        let done = sqlx::query("DELETE FROM entities WHERE id = ? AND kind = ?")
+            .bind(id)
+            .bind(kind(table))
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    fn new_id(&self, prefix: &str) -> String {
+        new_id(prefix)
+    }
+
+    async fn fire(&mut self, routine: &str, at: &str) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE entities
+             SET data = json_set(data, '$.last_run_at', ?1)
+             WHERE id = ?2 AND kind = 'routine' AND COALESCE(json_extract(data, '$.last_run_at'), '') < ?1",
+        )
+        .bind(at)
+        .bind(routine)
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn log_routine(
+        &mut self,
+        space: &str,
+        actor: &str,
+        action: &str,
+        routine: &str,
+        data: &Value,
+    ) -> Result<()> {
+        crate::ops::append(
+            self.conn(),
+            space,
+            actor,
+            action,
+            "routine",
+            routine,
+            Some(data),
+        )
+        .await
+    }
+
+    async fn packets(&mut self, filter: &PacketFilter) -> Result<Vec<(i64, Value)>> {
+        let rows: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT seq, data FROM packets
+             WHERE (?1 IS NULL OR space_id = ?1)
+               AND (?2 IS NULL OR goal_id = ?2)
+               AND (?3 IS NULL OR from_agent_id = ?3 OR to_agent_id = ?3)
+               AND (?4 IS NULL OR type = ?4)
+               AND (?5 IS NULL OR status = ?5)
+               AND (?6 IS NULL OR seq < ?6)
+             ORDER BY seq DESC
+             LIMIT ?7",
+        )
+        .bind(&filter.space_id)
+        .bind(&filter.goal_id)
+        .bind(&filter.agent_id)
+        .bind(&filter.kind)
+        .bind(&filter.status)
+        .bind(filter.cursor)
+        .bind(filter.limit + 1)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        rows.into_iter()
+            .map(|(seq, data)| Ok((seq, parse(&data)?)))
+            .collect()
+    }
+
+    async fn packet(&mut self, id: &str) -> Result<Value> {
+        let data: String = sqlx::query_scalar("SELECT data FROM packets WHERE id = ?")
+            .bind(id)
+            .fetch_optional(self.conn())
+            .await
+            .map_err(internal)?
+            .ok_or_else(Error::not_found)?;
+        parse(&data)
+    }
+
+    async fn add_packet(&mut self, packet: &Value) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO packets (id, type, from_kind, from_agent_id, to_kind, to_agent_id, goal_id, space_id, status, created_at, updated_at, data)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(text(packet, "id"))
+        .bind(text(packet, "type"))
+        .bind(text(&packet["from"], "kind"))
+        .bind(packet["from"]["agent_id"].as_str())
+        .bind(text(&packet["to"], "kind"))
+        .bind(packet["to"]["agent_id"].as_str())
+        .bind(text(packet, "goal_id"))
+        .bind(text(packet, "space_id"))
+        .bind(text(packet, "status"))
+        .bind(text(packet, "created_at"))
+        .bind(text(packet, "updated_at"))
+        .bind(packet.to_string())
+        .execute(self.conn())
+        .await
+        .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn save_packet(&mut self, packet: &Value) -> Result<()> {
+        sqlx::query("UPDATE packets SET status = ?, updated_at = ?, data = ? WHERE id = ?")
+            .bind(text(packet, "status"))
+            .bind(text(packet, "updated_at"))
+            .bind(packet.to_string())
+            .bind(text(packet, "id"))
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn waiting_for_user(&mut self, goal: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT id FROM packets WHERE goal_id = ? AND to_kind = 'human' AND status = 'awaiting'",
+        )
+        .bind(goal)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)
+    }
+
+    async fn asked_of_user(&mut self) -> Result<Vec<Value>> {
+        let rows = sqlx::query_scalar(
+            "SELECT p.data FROM packets p
+             JOIN entities g ON g.id = p.goal_id AND g.kind = 'goal'
+             WHERE p.to_kind = 'human' AND p.status = 'awaiting'
+               AND json_extract(g.data, '$.status') = 'running'
+             ORDER BY p.seq ASC",
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        parsed(rows)
+    }
+
+    async fn packets_to(&mut self, goal: &str, agent: &str) -> Result<Vec<Value>> {
+        let rows = sqlx::query_scalar(
+            "SELECT data FROM packets WHERE goal_id = ? AND to_kind = 'agent' AND to_agent_id = ? ORDER BY seq ASC",
+        )
+        .bind(goal)
+        .bind(agent)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        parsed(rows)
+    }
+
+    async fn escalations(&mut self, goal: &str) -> Result<Vec<Value>> {
+        let rows = sqlx::query_scalar(
+            "SELECT data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL' ORDER BY seq ASC",
+        )
+        .bind(goal)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        parsed(rows)
+    }
+}

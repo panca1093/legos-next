@@ -18,8 +18,9 @@ use crate::{
     mcp::Scope,
     ops,
     store::{self, field},
-    turn,
+    turn, work_area,
 };
+use application::work;
 
 mod api;
 mod deliver;
@@ -33,9 +34,6 @@ pub use plan::{normalize, propose, report};
 use {drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
-    route.get("/goals", api::workspace_goals);
-    route.get("/spaces/{id}/goals", api::space_goals);
-    route.get("/goals/{id}", api::get_goal);
     route.patch("/goals/{id}", api::edit_goal);
     route.post("/goals/{id}/start", api::start);
     route.post("/goals/{id}/decline", api::decline);
@@ -46,10 +44,6 @@ pub fn routes(route: &mut Router) {
     route.post("/goals/{id}/reopen", api::reopen);
     route.post("/goals/{id}/review-notes/{note}/resolve", api::resolve_note);
     route.post("/checks/{id}/rerun", api::rerun);
-    route.get("/spaces/{id}/issues", api::space_issues);
-    route.get("/issues/{id}", api::get_issue);
-    route.get("/issues/{id}/comments", api::comments);
-    route.post("/issues/{id}/comments", api::comment);
     route.get("/issues/{id}/runs", api::runs);
     route.post("/issues/{id}/cancel", api::cancel_issue);
     route.post("/issues/{id}/retry", api::retry_issue);
@@ -72,63 +66,23 @@ pub(super) fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn merge(target: &mut Value, extra: Value) {
-    if let (Some(target), Value::Object(extra)) = (target.as_object_mut(), extra) {
-        target.extend(extra);
-    }
-}
-
 pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<Vec<Value>> {
-    let mut issues = store::list(db, "issue", Some(goal)).await?;
-    issues.sort_by_key(|issue| issue["n"].as_i64().unwrap_or_default());
-    Ok(issues)
+    Ok(work::issues_of(&mut work_area::within(db), goal).await?)
 }
 
-pub(super) fn public(mut item: Value) -> Value {
-    if let Some(object) = item.as_object_mut() {
-        object.remove("n");
-    }
-    item
-}
+pub(super) use work::public;
 
-pub(super) async fn view(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
-    let id = field(&goal, "id").to_owned();
-    let issues = issues_of(db, &id).await?;
-    let done = issues
-        .iter()
-        .filter(|issue| issue["status"] == "done")
-        .count();
-    goal["progress"] = json!(if issues.is_empty() {
-        0.0
-    } else {
-        done as f64 / issues.len() as f64
-    });
-    let mut checks = store::list(db, "check", Some(&id)).await?;
-    checks.sort_by_key(|check| check["n"].as_i64().unwrap_or_default());
-    goal["checks"] = json!(checks.into_iter().map(public).collect::<Vec<_>>());
-    goal["issues"] = json!(issues.into_iter().map(public).collect::<Vec<_>>());
-    Ok(goal)
+pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
+    Ok(work::view(&mut work_area::within(db), goal).await?)
 }
 
 pub(super) async fn emit_goal(
     db: &mut SqliteConnection,
     goal: &Value,
-    event: &str,
+    event: &'static str,
     data: &Value,
 ) -> Result<()> {
-    let mut topics = vec![
-        format!("goal:{}", field(goal, "id")),
-        format!("space:{}", field(goal, "space_id")),
-    ];
-    if !field(goal, "session_id").is_empty() {
-        topics.push(format!("session:{}", field(goal, "session_id")));
-    } else if !field(goal, "agent_chat_agent_id").is_empty() {
-        topics.push(format!("agent:{}", field(goal, "agent_chat_agent_id")));
-    }
-    for topic in topics {
-        hub::emit(db, &topic, event, data).await?;
-    }
-    Ok(())
+    Ok(work::tell_goal(&mut work_area::within(db), goal, event, data).await?)
 }
 
 pub(super) fn status_payload(before: &Value, after: &Value) -> Value {
@@ -167,17 +121,10 @@ pub(crate) async fn emit_changes(
 pub(super) async fn emit_issue(
     db: &mut SqliteConnection,
     issue: &Value,
-    event: &str,
+    event: &'static str,
     data: &Value,
 ) -> Result<()> {
-    for topic in [
-        format!("issue:{}", field(issue, "id")),
-        format!("goal:{}", field(issue, "goal_id")),
-        format!("space:{}", field(issue, "space_id")),
-    ] {
-        hub::emit(db, &topic, event, data).await?;
-    }
-    Ok(())
+    Ok(work::tell_issue(&mut work_area::within(db), issue, event, data).await?)
 }
 
 pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Option<Chat>> {
@@ -326,32 +273,7 @@ pub(crate) async fn add_issue_in(
     goal: &Value,
     spec: Value,
 ) -> Result<Value> {
-    let next = issues_of(tx, field(goal, "id"))
-        .await?
-        .iter()
-        .map(|issue| issue["n"].as_i64().unwrap_or_default())
-        .max()
-        .map_or(0, |n| n + 1);
-    let mut issue = json!({
-        "id": store::id("iss"),
-        "goal_id": goal["id"],
-        "space_id": goal["space_id"],
-        "n": next,
-        "parent_id": null,
-        "escalates": null,
-        "worktree_id": null,
-        "status": "todo",
-        "run_id": null,
-        "reason": null,
-        "attempt": 0,
-        "report": null,
-        "review_notes": [],
-        "blocked_by": [],
-    });
-    merge(&mut issue, spec);
-    store::add(tx, "issue", field(goal, "id"), &issue).await?;
-    emit_issue(tx, &issue, "issue.created", &public(issue.clone())).await?;
-    Ok(issue)
+    Ok(work::create::issue(&mut work_area::within(tx), goal, spec).await?)
 }
 
 pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Result<Value> {

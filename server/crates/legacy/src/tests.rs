@@ -262,6 +262,9 @@ sys.exit(proc.wait())
                     app.singleton(async |app| {
                         Ok(crate::spaces::cases(app.resolve::<Daemon>().await?))
                     });
+                    app.singleton(async |app| {
+                        Ok(crate::work_area::cases(app.resolve::<Daemon>().await?))
+                    });
                     app.singleton(async |app| Ok(mcp::cases(app.resolve::<Daemon>().await?)));
                     app.singleton(async |app| {
                         let daemon = app.resolve::<Daemon>().await?;

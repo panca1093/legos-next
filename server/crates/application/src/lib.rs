@@ -9,6 +9,7 @@ pub mod ops;
 pub mod ports;
 pub mod security;
 pub mod spaces;
+pub mod work;
 
 use domain::{Error, Kind, Result};
 

@@ -1,4 +1,5 @@
 use super::{view, *};
+use application::work;
 use domain::work::plan as rules_of_plan;
 
 /// The agents there are, and which of them this space lists.
@@ -87,26 +88,6 @@ pub async fn normalize(db: &mut SqliteConnection, space_id: &str, input: &Value)
     )
 }
 
-pub(super) async fn save_plan(db: &mut SqliteConnection, goal: &Value, plan: &Value) -> Result<()> {
-    for (n, issue) in plan["issues"].as_array().into_iter().flatten().enumerate() {
-        let mut issue = issue.clone();
-        let extra = json!({"id":store::id("iss"),"goal_id":goal["id"],"space_id":goal["space_id"],"n":n,
-            "parent_id":null,"escalates":null,"worktree_id":null,"status":"todo","run_id":null,
-            "reason":null,"attempt":0,"report":null,"review_notes":[]});
-        merge(&mut issue, extra);
-        store::add(db, "issue", field(goal, "id"), &issue).await?;
-    }
-    for (n, check) in plan["checks"].as_array().into_iter().flatten().enumerate() {
-        let mut check = check.clone();
-        merge(
-            &mut check,
-            json!({"id":store::id("chk"),"n":n,"goal_id":goal["id"],"state":"pending","candidate_sha":null,"evidence":""}),
-        );
-        store::add(db, "check", field(goal, "id"), &check).await?;
-    }
-    Ok(())
-}
-
 pub(super) async fn apply_edit(
     db: &mut SqliteConnection,
     mut goal: Value,
@@ -128,7 +109,7 @@ pub(super) async fn apply_edit(
         .bind(&id)
         .execute(&mut *db)
         .await?;
-    save_plan(db, &goal, &plan).await?;
+    work::create::contents(&mut work_area::within(db), &goal, &plan).await?;
     for key in ["title", "type", "limits"] {
         goal[key] = plan[key].clone();
     }
@@ -199,15 +180,13 @@ pub(crate) async fn create_goal(
     origin: Value,
     plan: &Value,
 ) -> Result<Value> {
-    let goal = json!({"id":store::id("gol"),"space_id":space,"session_id":session_id,
-        "title":plan["title"],"type":plan["type"],"status":"proposed","phase":null,"proposed_by":proposed_by,
-        "origin":origin,"limits":plan["limits"],"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
-        "delivery":null,"fix_rounds":0,"reason":null,"started_at":null,"closed_at":null,"created_at":store::now()});
-    store::add(tx, "goal", space, &goal).await?;
-    save_plan(tx, &goal, plan).await?;
-    let data = view(tx, goal.clone()).await?;
-    emit_goal(tx, &goal, "goal.proposed", &data).await?;
-    Ok(goal)
+    let from = work::create::Proposal {
+        space_id: space,
+        session_id,
+        proposed_by,
+        origin,
+    };
+    Ok(work::create::goal(&mut work_area::within(tx), from, plan).await?)
 }
 
 pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {

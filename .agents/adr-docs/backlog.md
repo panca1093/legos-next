@@ -17,6 +17,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Terminal scope (D38 against its spec) and two theme switches | [Design system](plan-design-system.md) | no |
 | May the lead start a goal without asking when all its checks only read? | [Goals](spec-goals.md) | no |
 | Click through the native *Choose folder* dialog by hand | [Goals](plan-goals.md) | no |
+| Comments on an issue pass through the use cases as stored JSON, but the exception for records of work does not name them. Add them to the exception, or give them a type | [Server architecture](spec-server-architecture.md) | yes |
 
 ## Goals and work
 

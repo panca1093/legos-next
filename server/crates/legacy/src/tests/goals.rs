@@ -108,7 +108,7 @@ pub(super) async fn at_rest(env: &Env, id: &str) -> Value {
     get(env, &path).await
 }
 
-fn read_issue(key: &str, agent: &str, needs: Value) -> Value {
+pub(super) fn read_issue(key: &str, agent: &str, needs: Value) -> Value {
     json!({"key":key,"agent":agent,"kind":"read","title":key,"brief":format!("Read {key}"),"blocked_by":needs})
 }
 
