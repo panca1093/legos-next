@@ -5,6 +5,7 @@ pub mod goals;
 pub mod packets;
 pub mod ports;
 pub mod routines;
+pub mod state;
 
 use domain::{Error, Result};
 use serde_json::{Value, json};

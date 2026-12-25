@@ -38,6 +38,7 @@ pub fn status(kind: Kind) -> (StatusCode, &'static str) {
         Kind::PreconditionFailed => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
         Kind::PlanInvalid => (StatusCode::UNPROCESSABLE_ENTITY, "plan_invalid"),
         Kind::DraftInvalid => (StatusCode::UNPROCESSABLE_ENTITY, "draft_invalid"),
+        Kind::PlanStepLocked => (StatusCode::CONFLICT, "plan_step_locked"),
     }
 }
 

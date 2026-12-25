@@ -1455,11 +1455,6 @@ pub(crate) async fn maybe_escalate_blocked(
     Ok(matches!(outcome, EscalationOutcome::ToAgent { .. }))
 }
 
-/// Settles any awaiting human packets when a goal closes (`done` or `discarded`).
-pub(crate) async fn settle_goal_packets(tx: &mut SqliteConnection, goal_id: &str) -> Result<()> {
-    Ok(packets::settle(&mut work_area::within(tx), goal_id).await?)
-}
-
 pub(crate) async fn pending_human_packets(tx: &mut SqliteConnection) -> Result<Vec<Value>> {
     Ok(packets::asked(&mut work_area::within(tx)).await?)
 }

@@ -20,7 +20,7 @@ use crate::{
     store::{self, field},
     turn, work_area,
 };
-use application::work;
+use application::work::{self, state};
 
 mod api;
 mod deliver;
@@ -71,6 +71,7 @@ pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<V
 }
 
 pub(super) use work::public;
+pub(crate) use work::state::{drive_state, plan_locked};
 
 pub(super) async fn view(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
     Ok(work::view(&mut work_area::within(db), goal).await?)
@@ -85,46 +86,12 @@ pub(super) async fn emit_goal(
     Ok(work::tell_goal(&mut work_area::within(db), goal, event, data).await?)
 }
 
-pub(super) fn status_payload(before: &Value, after: &Value) -> Value {
-    let delivery = &after["delivery"];
-    let mut data = json!({"goal_id":after["id"],"from":before["status"],"to":after["status"],"phase":after["phase"]});
-    for (key, value) in [
-        ("outcome", after["outcome"].clone()),
-        ("candidate_sha", after["candidate"]["sha"].clone()),
-        ("pr_number", delivery["pr_number"].clone()),
-        ("pr_url", delivery["pr_url"].clone()),
-    ] {
-        if !value.is_null() {
-            data[key] = value;
-        }
-    }
-    data
-}
-
-/// Emits the contracted goal events for what changed between two versions of a goal.
 pub(crate) async fn emit_changes(
     db: &mut SqliteConnection,
     before: &Value,
     after: &Value,
 ) -> Result<()> {
-    if before["status"] != after["status"] || before["phase"] != after["phase"] {
-        let data = status_payload(before, after);
-        emit_goal(db, after, "goal.status_changed", &data).await?;
-    }
-    if before["delivery"] != after["delivery"] {
-        let data = json!({"goal_id":after["id"],"delivery":after["delivery"]});
-        emit_goal(db, after, "goal.delivery_updated", &data).await?;
-    }
-    Ok(())
-}
-
-pub(super) async fn emit_issue(
-    db: &mut SqliteConnection,
-    issue: &Value,
-    event: &'static str,
-    data: &Value,
-) -> Result<()> {
-    Ok(work::tell_issue(&mut work_area::within(db), issue, event, data).await?)
+    Ok(state::tell_changes(&mut work_area::within(db), before, after).await?)
 }
 
 pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Option<Chat>> {
@@ -156,26 +123,11 @@ pub(super) async fn update_goal(
     daemon: &Daemon,
     id: &str,
     to: Option<&str>,
-    change: impl FnOnce(&mut Value),
+    change: impl FnOnce(&mut Value) + Send,
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (before, _) = store::get(&mut tx, "goal", id).await?;
-    let mut goal = before.clone();
-    if let Some(to) = to {
-        transition(&goal, to)?;
-        goal["status"] = json!(to);
-    }
-    change(&mut goal);
-    rules::delivery_change(
-        field(&before["delivery"], "state"),
-        field(&goal["delivery"], "state"),
-    )?;
-    store::save(&mut tx, &goal).await?;
-    emit_changes(&mut tx, &before, &goal).await?;
-    if matches!(to, Some("done" | "discarded")) {
-        crate::a2a::settle_goal_packets(&mut tx, id).await?;
-    }
+    let goal = state::change_goal(&mut work_area::within(&mut tx), id, to, change).await?;
     tx.commit().await?;
     hub::notify(daemon);
     if let Some(end @ ("done" | "discarded")) = to {
@@ -188,24 +140,24 @@ pub(super) fn transition(goal: &Value, to: &str) -> Result<()> {
     Ok(rules::goal_step(field(goal, "status"), to)?)
 }
 
-/// Rerun and note fixes only make sense while the goal still works or waits for review.
-pub(crate) fn editable(goal: &Value) -> Result<()> {
-    Ok(rules::editable(
-        field(goal, "status"),
-        field(&goal["delivery"], "state"),
-    )?)
+pub(super) async fn set_check_in(
+    db: &mut SqliteConnection,
+    id: &str,
+    change: impl FnOnce(&mut Value) + Send,
+) -> Result<()> {
+    Ok(state::change_check(&mut work_area::within(db), id, change).await?)
 }
 
-pub(crate) fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
-    goal["phase"] = json!(phase);
-    goal["reason"] = json!(reason);
+/// Rerun and note fixes only make sense while the goal still works or waits for review.
+pub(crate) fn editable(goal: &Value) -> Result<()> {
+    Ok(state::editable(goal)?)
 }
 
 pub(super) async fn set_issue(
     daemon: &Daemon,
     id: &str,
     to: &str,
-    change: impl FnOnce(&mut Value),
+    change: impl FnOnce(&mut Value) + Send,
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -219,52 +171,21 @@ pub(crate) async fn set_issue_in(
     db: &mut SqliteConnection,
     id: &str,
     to: &str,
-    change: impl FnOnce(&mut Value),
+    change: impl FnOnce(&mut Value) + Send,
 ) -> Result<Value> {
-    let (mut issue, _) = store::get(db, "issue", id).await?;
-    rules::issue_step(field(&issue, "status"), to)?;
-    let from = field(&issue, "status").to_owned();
-    issue["status"] = json!(to);
-    change(&mut issue);
-    issue["updated_at"] = json!(store::now());
-    store::save(db, &issue).await?;
-    let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"],
-        "space_id":issue["space_id"],"agent_id":issue["agent_id"],"goal_id":issue["goal_id"]});
-    emit_issue(db, &issue, "issue.state_changed", &data).await?;
-    Ok(issue)
+    Ok(state::change_issue(&mut work_area::within(db), id, to, change).await?)
 }
 
 pub(super) async fn set_check(
     daemon: &Daemon,
     id: &str,
-    change: impl FnOnce(&mut Value),
+    change: impl FnOnce(&mut Value) + Send,
 ) -> Result<()> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     set_check_in(&mut tx, id, change).await?;
     tx.commit().await?;
     hub::notify(daemon);
-    Ok(())
-}
-
-async fn set_check_in(
-    db: &mut SqliteConnection,
-    id: &str,
-    change: impl FnOnce(&mut Value),
-) -> Result<()> {
-    let (mut check, _) = store::get(db, "check", id).await?;
-    let (goal, _) = store::get(db, "goal", field(&check, "goal_id")).await?;
-    editable(&goal)?;
-    change(&mut check);
-    store::save(db, &check).await?;
-    hub::emit(
-        db,
-        &format!("goal:{}", field(&check, "goal_id")),
-        "check.updated",
-        &json!({"check_id":check["id"],"state":check["state"],
-            "candidate_sha":check["candidate_sha"],"evidence":check["evidence"]}),
-    )
-    .await?;
     Ok(())
 }
 
@@ -334,36 +255,12 @@ impl Drop for Release {
     }
 }
 
-/// A later plan step starts only through Continue plan, which checks the order and updates the plan.
-pub(crate) fn plan_locked(goal: &Value) -> bool {
-    rules::plan_locked(
-        field(&goal["origin"], "draft_id"),
-        goal["origin"]["step"].as_u64().unwrap_or(0),
-    )
-}
-
 pub(crate) async fn begin(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
-    if plan_locked(&goal) {
-        return Err(Error::new(
-            StatusCode::CONFLICT,
-            "plan_step_locked",
-            "Start this plan step with Continue plan",
-        ));
-    }
-    begin_step(db, goal).await
+    Ok(state::begin(&mut work_area::within(db), goal).await?)
 }
 
-pub(crate) async fn begin_step(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
-    transition(&goal, "running")?;
-    let before = goal.clone();
-    goal["status"] = json!("running");
-    goal["started_at"] = json!(store::now());
-    drive_state(&mut goal, Some("working"), None);
-    store::save(db, &goal).await?;
-    emit_changes(db, &before, &goal).await?;
-    let title = field(&goal, "title").to_owned();
-    say(db, &goal, words(&format!("Started: {title}"))).await?;
-    Ok(goal)
+pub(crate) async fn begin_step(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
+    Ok(state::begin_step(&mut work_area::within(db), goal).await?)
 }
 
 pub enum AnswerText {
@@ -431,22 +328,4 @@ pub async fn recover() -> Result<()> {
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_payload_follows_the_contract() {
-        let before = json!({"status":"review"});
-        let after = json!({"id":"gol_1","status":"done","phase":null,"outcome":"pr_opened",
-            "candidate":{"sha":"abc"},"delivery":{"pr_number":42,"pr_url":"https://x/pull/42"}});
-        let data = status_payload(&before, &after);
-        assert_eq!(data["from"], "review");
-        assert_eq!(data["to"], "done");
-        assert_eq!(data["pr_number"], 42);
-        assert_eq!(data["candidate_sha"], "abc");
-        assert!(data.get("goal_id").is_some());
-    }
 }

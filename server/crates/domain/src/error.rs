@@ -30,6 +30,7 @@ pub enum Kind {
     DestinationConflict,
     CopyVerificationFailed,
     PlanInvalid,
+    PlanStepLocked,
     DraftInvalid,
     Internal,
 }
