@@ -1,5 +1,7 @@
 //! Routes of goals, issues, comments, packets and routines.
 
+pub mod tools;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

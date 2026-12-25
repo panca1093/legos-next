@@ -1,3 +1,4 @@
+use domain::chat::ChatKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,7 +39,7 @@ use infrastructure::db::SqliteDatabase;
 
 use crate::{
     Daemon,
-    chat::{self, Chat, Kind},
+    chat::{self, Chat},
     harness,
     http::{self, Error, Result, json_response},
     hub,
@@ -193,9 +194,9 @@ async fn session_tools(scope: &Scope) -> Result<(Vec<Value>, bool)> {
         crate::home::is_home(&mut db, &scope.chat).await
     };
     let mut tools = if home {
-        crate::draft::tools()
+        api::work::tools::draft_tools()
     } else {
-        tools(scope.chat.kind)
+        api::work::tools::tools(crate::chat_area::kind(scope.chat.kind))
     };
     // The user already approved a handoff's brief, so its session does the work itself.
     if !scope.chat.data["handoff_id"].is_null() {
@@ -336,45 +337,6 @@ fn unavailable() -> Error {
     )
 }
 
-fn tools(kind: Kind) -> Vec<Value> {
-    let ask = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
-        "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
-    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place. Use it for deep reviews and for work that changes files or ends in a PR; answer quick read-only requests directly. A review is one `review` issue. Do not add issues or checks that change anything the user did not ask for.",
-        "inputSchema":{"type":"object","required":["title","issues"],"properties":{
-        "goal_id":{"type":"string","description":"Optional id of an existing proposed goal to revise in place instead of creating a new one"},
-        "title":{"type":"string"},
-        "type":{"enum":["code","doc","research","decision","ops","data"]},
-        "checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},
-            "spec":{"type":"object","description":"command: {run (required), timeout_s}; http: {url (required), method, expect_status}; review: {agent}"}}}},
-        "issues":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},
-            "kind":{"enum":["edit","review","read"]},"source":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},
-            "blocked_by":{"type":"array","items":{"type":"string"}}}}},
-        "limits":{"type":"object","properties":{"minutes":{"type":"integer"},"tokens":{"type":"integer"}}}}}});
-    let report = json!({"name":"issue_report","description":"Report the result of your issue before you end your turn.",
-        "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
-        "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
-        "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
-    let handoff = json!({"name":"handoff","description":"Offer to hand off separate work to another agent. Pass exactly one of agent, new_agent or engine. Posts an offer card; nothing starts until the user accepts it, and accepting opens a new session led by that agent in its own branch, which cannot see unmerged work.",
-        "inputSchema":{"type":"object","required":["title","summary","brief","reason"],"properties":{
-            "agent":{"type":"string","description":"Name or id of an existing agent"},
-            "new_agent":{"type":"object","required":["name","purpose","engine"],"properties":{
-                "name":{"type":"string"},"purpose":{"type":"string","description":"At most 80 characters"},
-                "engine":{"type":"string","description":"Engine id, key, or name"}}},
-            "engine":{"type":"string","description":"Engine id, key, or name, when no particular agent is needed"},
-            "model":{"type":"string","description":"Optional model id advertised by the target engine"},
-            "title":{"type":"string"},
-            "summary":{"type":"string","description":"One sentence for the user: what is handed off"},
-            "reason":{"type":"string","description":"Why this agent"},
-            "brief":{"type":"string","description":"The full instruction for the agent; it sees nothing else from this chat"}}}});
-    let mut list = match kind {
-        Kind::Session => vec![propose, ask, handoff],
-        Kind::Issue => vec![report],
-        Kind::Agent => vec![handoff],
-    };
-    list.extend(crate::a2a::tools(kind));
-    list
-}
-
 async fn ask(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
     let text = http::required(args, "question", 4000)?;
     let mut db = store::connection().await?;
@@ -466,12 +428,12 @@ pub(crate) struct Selection {
 impl Tools for ActivityLog {
     async fn names(&self, db: &mut SqliteConnection, chat_kind: &str, agent: &str) -> Vec<String> {
         let mut own = if chat_kind == "home" {
-            crate::draft::tools()
+            api::work::tools::draft_tools()
         } else {
-            tools(match chat_kind {
-                "session" => Kind::Session,
-                "issue" => Kind::Issue,
-                _ => Kind::Agent,
+            api::work::tools::tools(match chat_kind {
+                "session" => ChatKind::Session,
+                "issue" => ChatKind::Issue,
+                _ => ChatKind::Agent,
             })
         };
         own.push(api::agents::tool());

@@ -31,17 +31,6 @@ pub fn routes(route: &mut Router) {
     route.post("/drafts/{id}/revise", revise);
 }
 
-pub fn tools() -> Vec<Value> {
-    let goal = json!({"type":"object","properties":{"title":{"type":"string"},"outcome":{"type":"string"},"scope":{"type":"string"},
-        "done_criteria":{"type":"array","items":{"type":"string"}},"type":{"enum":["code","doc","research","decision","ops","data"]},
-        "space_id":{"type":"string","description":"Existing space; omit it and accepting creates one (a code goal then gets its repo folder from the user in the card)"}}});
-    vec![json!({"name":"draft_propose",
-        "description":"Propose a goal, a plan of 2-4 ordered goals, or a specialist agent as a card. Nothing is created or started until the user accepts. Pass draft_id to supersede an earlier draft with a revision.",
-        "inputSchema":{"type":"object","required":["kind","title","payload"],"properties":{
-            "kind":{"enum":["goal","plan","agent"]},"title":{"type":"string"},"draft_id":{"type":"string"},
-            "payload":{"type":"object","description":"goal: {title,outcome,scope,done_criteria[],type?,space_id?}; plan: {title,goals:[same as goal],space_id?}; agent: {name,purpose,why,engine_id}","properties":{"goals":{"type":"array","items":goal}}}}}})]
-}
-
 pub async fn propose(daemon: &Arc<Daemon>, scope: &mcp::Scope, args: &Value) -> Result<Value> {
     let chat = chat_area::info(&scope.chat);
     Ok(work_area::cases(daemon.clone())
