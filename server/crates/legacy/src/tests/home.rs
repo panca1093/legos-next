@@ -1460,6 +1460,10 @@ async fn a_session_runs_the_model_from_the_agent_settings() {
 async fn a_revise_over_budget_answers_its_card_and_keeps_the_draft() {
     let env = server().await;
     let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(json!({"Mira":[[{"text":"Revising."}]]}));
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
     let made = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
     let cap = format!("/agents/{agent}");
     let (_, _, etag) = env.call_raw(Method::GET, &cap, None, &[]).await;
