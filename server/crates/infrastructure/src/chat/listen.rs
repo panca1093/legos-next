@@ -98,6 +98,7 @@ pub async fn speak<L: Listener>(
             Duration::from_secs(900),
             peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
         ) => Some(reply),
+        error = scope.flush_in_pauses() => Some(Ok(Err(error.into()))),
     };
     let budget_exceeded = *budget_rx.borrow();
     if result.is_some() || budget_exceeded {
@@ -152,6 +153,16 @@ impl<L: Listener> FrameScope<'_, L> {
     async fn flush(&self, msg: &mut Value) -> Result<()> {
         let mut batch = self.batch.lock().await;
         self.write(&mut batch, msg).await
+    }
+
+    /// Tells what still waits when the engine falls silent; ends only when that fails.
+    async fn flush_in_pauses(&self) -> Error {
+        loop {
+            tokio::time::sleep(FLUSH_EVERY).await;
+            if let Err(error) = self.flush(&mut *self.message.lock().await).await {
+                return error;
+            }
+        }
     }
 
     async fn write(&self, batch: &mut Batch, msg: &Value) -> Result<()> {
