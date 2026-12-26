@@ -90,7 +90,9 @@ pub async fn speak<L: Listener>(
         }),
     };
     let idle_timeout = idle_timeout();
-    let result = tokio::select! {
+    let (over, prompt_over) = watch::channel(false);
+    let prompt = async {
+        let result = tokio::select! {
         biased;
         _ = stop.wait_for(|stop| *stop) => None,
         _ = budget_rx.wait_for(|stop| *stop) => None,
@@ -98,8 +100,12 @@ pub async fn speak<L: Listener>(
             Duration::from_secs(900),
             peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
         ) => Some(reply),
-        error = scope.flush_in_pauses() => Some(Ok(Err(error.into()))),
+        };
+        over.send_replace(true);
+        result
     };
+    // Joined, not raced: a piece that is being told when the prompt ends is told to the end.
+    let (result, ()) = tokio::join!(prompt, scope.flush_in_pauses(prompt_over));
     let budget_exceeded = *budget_rx.borrow();
     if result.is_some() || budget_exceeded {
         let mut current = state.lock().await;
@@ -155,13 +161,14 @@ impl<L: Listener> FrameScope<'_, L> {
         self.write(&mut batch, msg).await
     }
 
-    /// Tells what still waits when the engine falls silent; ends only when that fails.
-    async fn flush_in_pauses(&self) -> Error {
-        loop {
-            tokio::time::sleep(FLUSH_EVERY).await;
-            if let Err(error) = self.flush(&mut *self.message.lock().await).await {
-                return error;
-            }
+    /// Tells what still waits when the engine falls silent. What fails here waits for the next
+    /// flush, which reports it.
+    async fn flush_in_pauses(&self, mut prompt_over: watch::Receiver<bool>) {
+        while tokio::time::timeout(FLUSH_EVERY, prompt_over.wait_for(|over| *over))
+            .await
+            .is_err()
+        {
+            let _ = self.flush(&mut *self.message.lock().await).await;
         }
     }
 
@@ -170,7 +177,11 @@ impl<L: Listener> FrameScope<'_, L> {
         let Some(delta) = batch.pending.take() else {
             return Ok(());
         };
-        self.scene.listener.delta(msg, &delta).await
+        let told = self.scene.listener.delta(msg, &delta).await;
+        if told.is_err() {
+            batch.pending = Some(delta);
+        }
+        told
     }
 
     async fn incoming(&self, frame: Value) -> anyhow::Result<acp::IncomingReply> {
