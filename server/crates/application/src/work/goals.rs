@@ -4,7 +4,7 @@ use domain::Result;
 use serde_json::{Value, json};
 
 use super::ports::{Adapters, Records, Table};
-use super::{Work, issues_of, open_space, public, tell_issue, view};
+use super::{Work, comments_of, issues_of, open_space, public, tell_issue, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 /// The answer and the newest event it includes.
@@ -62,7 +62,7 @@ impl<A: Adapters> Work<A> {
     pub async fn comments(&self, issue: &str) -> Read<Vec<Value>> {
         let mut tx = self.db.read().await?;
         tx.get(Table::Issue, issue).await?;
-        let items = tx.list(Table::Comment, Some(issue)).await?;
+        let items = comments_of(&mut tx, issue).await?;
         Ok((items, tx.head().await?))
     }
 

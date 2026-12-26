@@ -1872,3 +1872,25 @@ async fn an_issue_waits_for_a_free_turn_on_its_engine() {
     let goal = at_rest(&env, &id).await;
     assert_eq!(column(&goal, "issues", "status"), ["done"]);
 }
+
+#[tokio::test]
+async fn comments_are_listed_in_the_order_they_were_made() {
+    let env = server().await;
+    let team = team(&env).await;
+    let id = seeded(&env, &team, json!({}), &[json!({})], &[]).await;
+    let issue = get(&env, &format!("/goals/{id}")).await["issues"][0]["id"].clone();
+    let issue = issue.as_str().unwrap();
+    // Two of one millisecond: the ids do not say which came first.
+    for (seq, id) in [(1, "cmt_b"), (2, "cmt_a")] {
+        let comment = json!({"id":id,"seq":seq,"issue_id":issue,"author":"user","body":"x","created_at":"2026"});
+        put(&env, "comment", issue, comment).await;
+    }
+    let listed = get(&env, &format!("/issues/{issue}/comments")).await;
+    let ids: Vec<&Value> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| &comment["id"])
+        .collect();
+    assert_eq!(ids, ["cmt_b", "cmt_a"]);
+}
