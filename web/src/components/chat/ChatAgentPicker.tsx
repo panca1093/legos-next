@@ -43,7 +43,7 @@ export function ChatAgentPicker({ agents, engines, value, spaceName, spaceAgentI
 /** Levels come from the engine, which is only asked once the control is opened. */
 export function ChatEffortPicker({ api, modelPath, value, disabled, onPick }: {
   api: Client; modelPath: string; disabled?: boolean;
-  /** Given before a session exists: the choice is held by the caller instead of saved. */
+  /** The saved level, shown until the engine is asked. With `onPick` there is no session yet, and the caller holds the choice. */
   value?: string; onPick?: (effortId: string) => void;
 }) {
   const [models, setModels] = useState<Schema['ChatModels']>();
@@ -72,7 +72,7 @@ export function ChatEffortPicker({ api, modelPath, value, disabled, onPick }: {
   return <>
     <EffortPicker disabled={disabled} note={error || undefined}
       options={models && (models.efforts || []).flatMap((item) => item.id ? [{ id: item.id, name: item.name || item.id }] : [])}
-      value={value || models?.current_effort_id}
+      value={onPick ? value || models?.current_effort_id : models?.current_effort_id || value}
       onOpen={() => void request()}
       onChange={(id) => { if (onPick) onPick(id); else void request(id); }} />
     {error && models && <p role="alert" className="form-error">{error}</p>}

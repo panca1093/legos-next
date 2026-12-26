@@ -3236,6 +3236,19 @@ export interface components {
              * @default false
              */
             in_history: boolean;
+            /** @description The effort picked on its own in this session, with the agent and engine it was picked for. It counts only while both are the same */
+            effort?: {
+                id: string;
+                agent_id: string;
+                engine_id: string;
+            };
+            /** @description The model picked in this session, with the effort the engine had then. It counts only for the same agent and engine */
+            model?: {
+                id: string;
+                agent_id: string;
+                engine_id: string;
+                effort_id?: string;
+            };
         };
         Session: components["schemas"]["SessionSummary"] & {
             space_id?: string;

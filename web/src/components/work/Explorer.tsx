@@ -37,7 +37,7 @@ export function Explorer({ api, worktree, diff, refresh, selected, onOpen, choic
       <span className="code-branch" title={`${branchOf(worktree)} · ${worktree.external ? 'your local checkout' : 'a copy made by Studio'}`}>
         <Icon name="branch" size={13} />
         {choices.length > 1
-          ? <Select label="Branch" align="left" value={worktree.id || ''} onChange={onChoose}
+          ? <Select className="quiet-select" label="Branch" align="left" value={worktree.id || ''} onChange={onChoose}
               options={choices.map((choice) => ({ id: choice.id || '', label: branchOf(choice), note: choice.repo }))} />
           : <span className="truncate">{branchOf(worktree)}</span>}
       </span>

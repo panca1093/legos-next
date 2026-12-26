@@ -53,7 +53,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | While a permission question waits, other messages of that engine are not read | yes |
 | A permission question is not announced to a screen reader | yes |
 | `access` is missing from the session in the API contract | yes |
-| Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
+| Sessions also answer `source_id` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
 | Some records are passed on as stored JSON without a type (exceptions in the [spec](spec-server-architecture.md)); see [issue 111](https://github.com/panca1093/legos-next/issues/111) | yes |
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |

@@ -20,6 +20,7 @@ import { Explorer } from '../work/Explorer';
 import { BoardView } from '../work/BoardView';
 import type { HomeContext } from '../chat/HomeCards';
 import { StudioTour } from './StudioTour';
+import { sessionEffort } from '../../lib/effort';
 import type { Theme } from '../../lib/theme';
 import { NavRail, type View } from './NavRail';
 import { ResizeHandle } from '../ui/ResizeHandle';
@@ -377,6 +378,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
                   effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
+                    value={sessionEffort(activeSession, lead)}
                     modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
                   onStop={() => void api.request(conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/stop` : `/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
@@ -506,7 +508,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
+              {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} sessions={sessions} agents={agents} engines={engines}
                 visible={!settingsOpen && view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>

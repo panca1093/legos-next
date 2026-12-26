@@ -1037,13 +1037,12 @@ button.home-tile:hover { border-color: var(--line-strong); }
   gap: var(--space-2);
 }
 .explorer-title { position: relative; min-height: var(--control-lg); }
-.explorer-title .lx-select { position: static; }
-.explorer-title .lx-menu { left: 0; right: 0; width: auto; max-width: none; margin-top: 0; }
+.quiet-select.lx-select { position: static; }
+.quiet-select .lx-menu { left: 0; right: 0; width: auto; max-width: none; margin-top: 0; }
 .explorer-title h2 { font-size: var(--type-heading-size); font-weight: 600; }
 .explorer-title .code-branch { flex: 1 1 35%; gap: var(--space-1); }
-.explorer-title .lx-select-trigger { min-width: 0; height: var(--control-sm); gap: var(--space-1); padding-inline: 0 var(--space-1); border: 0; background: transparent; color: inherit; font: inherit; }
-.explorer-title .lx-select-trigger:hover { color: var(--ink); }
-.explorer-title .lx-menu-name { overflow-wrap: anywhere; }
+.quiet-select .lx-select-trigger { min-width: 0; height: var(--control-sm); gap: var(--space-1); padding-inline: 0 var(--space-1); border: 0; background: transparent; color: inherit; font: inherit; }
+.quiet-select .lx-select-trigger:hover { color: var(--ink); }
 .explorer-changed { flex: none; }
 .code-branch, .code-metadata {
   color: var(--muted);
@@ -1229,6 +1228,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .terminal-divider:has([aria-orientation="horizontal"]) { z-index: 11; }
 .terminal-pane {
   position: relative;
+  container-type: size;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1244,6 +1244,7 @@ a.explorer-source:hover { background: var(--surface-3); }
   outline: calc(var(--space-1) / 2) solid var(--accent-tint);
 }
 .terminal-pane-header {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1254,16 +1255,7 @@ a.explorer-source:hover { background: var(--surface-3); }
   font: var(--type-mono-sm-size)/var(--type-mono-sm-line) var(--font-mono);
 }
 .terminal-pane-header strong { color: var(--ink); }
-.terminal-pane-header select {
-  min-width: 0;
-  max-width: calc(var(--space-8) * 7);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border-radius: var(--ds-radius-radius-sm);
-  background: var(--surface);
-  color: var(--muted);
-}
-.terminal-pane-header select:hover, .terminal-pane-header select:focus { color: var(--ink); }
+.terminal-pane-header .quiet-select .lx-menu { inset-inline: var(--space-2); max-height: calc(100cqh - var(--control-md) - var(--space-2)); }
 .terminal-actions { display: flex; align-items: center; gap: calc(var(--space-1) / 2); opacity: 0; }
 .terminal-pane:hover .terminal-actions, .terminal-pane:focus-within .terminal-actions { opacity: 1; }
 .terminal-actions .icon-button { display: grid; place-items: center; width: var(--space-6); height: var(--space-6); padding: 0; }

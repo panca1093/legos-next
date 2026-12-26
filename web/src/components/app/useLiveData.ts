@@ -243,7 +243,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       if (['worktree.updated', 'goal.status_changed', 'message.completed'].includes(frame.type)) {
         setCodeTick((value) => value + 1);
       }
-      if (frame.seq > workspaceFloor && (['worktree.updated', 'goal.status_changed', 'goal.delivery_updated'].includes(frame.type)
+      if (frame.seq > workspaceFloor && (['worktree.updated', 'goal.status_changed', 'goal.delivery_updated', 'chat.model_changed'].includes(frame.type)
         || /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type))) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
       }

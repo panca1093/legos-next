@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Columns2, Maximize2, Minimize2, Plus, Rows2, SquareTerminal, X } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { Select } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { streamUrl } from '../../lib/stream';
 import { terminalTheme } from '../../lib/theme';
@@ -302,12 +303,10 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     <header className="terminal-pane-header">
       <SquareTerminal size={12} aria-hidden />
       <strong>{title}</strong>
-      <select aria-label="Worktree" value={pane.target.id} onChange={(event) => {
-        const target = options.find(({ id }) => id === event.target.value);
+      <Select className="quiet-select" label="Worktree" align="left" value={pane.target.id} options={options} onChange={(id) => {
+        const target = options.find((option) => option.id === id);
         if (target) onTarget(target);
-      }}>
-        {options.map((target) => <option key={target.id} value={target.id}>{target.label}</option>)}
-      </select>
+      }} />
       <span className="flex-1" />
       <div className="terminal-actions">
         <button type="button" className="icon-button" title="Split right" aria-label="Split right" onClick={() => onSplit('right')}><Columns2 size={14} aria-hidden /></button>

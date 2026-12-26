@@ -6,7 +6,7 @@ import github from '@lobehub/icons-static-svg/icons/github.svg';
 import zapier from '@lobehub/icons-static-svg/icons/zapier-color.svg';
 import google from '@lobehub/icons-static-svg/icons/google-color.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
-import { siAirtable, siBitbucket, siConfluence, siDatadog, siHubspot, siJira, siNewrelic, siSentry, type SimpleIcon } from 'simple-icons';
+import { siAirtable, siBitbucket, siConfluence, siDatadog, siHubspot, siJira, siNetlify, siNewrelic, siPosthog, siSentry, type SimpleIcon } from 'simple-icons';
 import {
   Atlassian, ClickUp, Discord, GitLab, GranolaDark, GranolaLight, Grafana, Linear, Neon, Netlify, Playwright, PostgreSQL, PostHog, Slack,
   Stripe, Supabase, Todoist,
@@ -27,12 +27,17 @@ const ICONS: Record<string, string> = {
 // Brands whose own mark is black; dark mode inverts them.
 const MONO = new Set([vercel, notion, github, intercom]);
 
-const brand = (icon: SimpleIcon, hex = icon.hex) => ({ className = '' }: { className?: string }) =>
+type Mark = ComponentType<{ className?: string }>;
+const brand = (icon: SimpleIcon, hex = icon.hex): Mark => ({ className = '' }) =>
   <svg viewBox="0 0 24 24" className={`brand-mark ${className}`} style={{ '--brand': `#${hex}` } as CSSProperties}><path d={icon.path} /></svg>;
 
-const MARKS: Record<string, ComponentType<{ className?: string }>> = {
-  slack: Slack, postgres: PostgreSQL, grafana: Grafana, playwright: Playwright, supabase: Supabase, neon: Neon, netlify: Netlify, gitlab: GitLab,
-  sentry: brand(siSentry), datadog: brand(siDatadog), posthog: PostHog, discord: Discord, atlassian: Atlassian, clickup: ClickUp, todoist: Todoist, stripe: Stripe, linear: Linear,
+// Marks with a part too dark for the dark theme.
+const themed = (Light: Mark, Dark: Mark): Mark => () => <><Light className="h-5 w-5 dark:hidden" /><Dark className="hidden h-5 w-5 dark:block" /></>;
+const plain = (icon: SimpleIcon): Mark => ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d={icon.path} /></svg>;
+
+const MARKS: Record<string, Mark> = {
+  slack: Slack, postgres: PostgreSQL, grafana: Grafana, playwright: Playwright, supabase: Supabase, neon: Neon, netlify: themed(Netlify, plain(siNetlify)), gitlab: GitLab,
+  sentry: brand(siSentry), datadog: brand(siDatadog), posthog: themed(PostHog, plain(siPosthog)), granola: themed(GranolaLight, GranolaDark), discord: Discord, atlassian: Atlassian, clickup: ClickUp, todoist: Todoist, stripe: Stripe, linear: Linear,
   airtable: brand(siAirtable), hubspot: brand(siHubspot), newrelic: brand(siNewrelic), jira: brand(siJira), bitbucket: brand(siBitbucket),
   // The icon set has a navy that looks black here; the product shares the blue of Jira.
   confluence: brand(siConfluence, siJira.hex),
@@ -47,7 +52,6 @@ export function AppTile({ name }: { name: string }) {
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
       {Mark ? <Mark className="h-5 w-5" />
-        : whole === 'granola' ? <><GranolaLight className="h-5 w-5 dark:hidden" /><GranolaDark className="hidden h-5 w-5 dark:block" /></>
         : icon ? <img src={icon} alt="" className={`h-5 w-5 ${MONO.has(icon) ? 'dark:invert' : ''}`} /> : name[0]}
     </span>
   );

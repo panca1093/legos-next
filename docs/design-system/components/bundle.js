@@ -293,8 +293,21 @@
       p.menu && h(Icon, { name: "chevronDown", size: 13 }));
   }
 
+  /* Room for a menu beside its trigger, inside every parent that would cut it off. */
+  function menuRoom(root) {
+    var box = root.getBoundingClientRect(), top = 0, bottom = window.innerHeight;
+    for (var el = root.parentElement; el; el = el.parentElement) {
+      if (getComputedStyle(el).overflowY === "visible") continue;
+      var r = el.getBoundingClientRect(); top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
+    }
+    var above = box.top - top, below = bottom - box.bottom, down = above < 320 && below > above;
+    return { down: down, height: Math.min(320, (down ? below : above) - 16) };
+  }
+
   function ComposerMenu(p) {
     var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
+    var rs = R.useState(null), room = rs[0], setRoom = rs[1];
+    R.useLayoutEffect(function () { if (open) setRoom(menuRoom(ref.current)); }, [open]);
     R.useEffect(function () {
       if (!open) return;
       function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
@@ -302,9 +315,13 @@
       document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
       return function () { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
     }, [open]);
+    R.useEffect(function () {
+      var on = open && ref.current.querySelector('[aria-checked="true"]');
+      if (on) on.scrollIntoView({ block: "nearest" });
+    }, [open, room]);
     return h("div", { ref: ref, className: "lx-menu-root" },
       h(ComposerChip, { icon: p.icon, label: p.label, detail: p.detail, menu: true, disabled: p.disabled, ariaLabel: p.title, expanded: open, onClick: function () { setOpen(!open); } }),
-      open && h("div", { role: "menu", "aria-label": p.title, className: cx("lx-menu", p.align === "right" && "lx-menu-right") }, p.options.map(function (o) {
+      open && h("div", { role: "menu", "aria-label": p.title, className: cx("lx-menu", "lx-menu-scroll", room && room.down && "lx-menu-down", p.align === "right" && "lx-menu-right"), style: room ? { maxHeight: room.height } : undefined }, p.options.map(function (o) {
         return h("button", { key: o.id, type: "button", role: "menuitemradio", "aria-checked": p.value === o.id, disabled: o.disabled, className: "lx-menu-item", onClick: function () { p.onChange(o.id); setOpen(false); } },
           h("span", { className: "lx-menu-main" }, h("span", null, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
           p.value === o.id && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
@@ -380,7 +397,7 @@
     var options = p.options && EFFORTS.map(function (id) { return p.options.filter(function (o) { return o.id.toLowerCase() === id; })[0]; }).filter(Boolean);
     var current = p.options && p.options.filter(function (o) { return o.id === p.value; })[0];
     function title(o) { var s = o.name || o.id; return s.charAt(0).toUpperCase() + s.slice(1); }
-    var label = current ? title(current) : "Effort";
+    var label = current ? title(current) : p.value && !p.options ? title({ id: p.value }) : "Effort";
     R.useEffect(function () {
       if (!open) return;
       function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
