@@ -54,3 +54,12 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 
 - **Depends on:** G11 recommended, not required
 - **Verify:** `cargo test` (CP-1–CP-7), `e2e/g12-ui.mjs` (CP-8), owner-run real-engine check (CP-9, small token cost)
+
+### Skills did not reach real engines
+
+**Status:** repaired 2026-12-26, not released
+
+Way: owner review; the owner approved it on 2026-12-26, because agents now get skills that they did not get before. An engine announces that it takes skill folders with `"additionalDirectories": {}`, as ACP v1 defines it. Studio counted only the value `true`, so a skill was shown as delivered and never sent. The Codex and Claude Code adapters installed on the owner's Mac both announce `{}` (read in their code). No test saw it, because the fake engines announced `true` or nothing.
+
+- **Verify:** with fake engines that announce `{}`, 8 server tests and the journey `tools` failed; after the repair they pass.
+- **Not verified:** a turn with a real engine. It spends tokens, so only after the owner's OK.

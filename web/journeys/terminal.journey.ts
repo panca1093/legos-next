@@ -14,6 +14,7 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   };
 
   await toggle.click();
+  await expect(screen).toContainText('$');
   await run('pwd > where.txt; echo first-$((40+2))');
   await expect(screen).toContainText('first-42');
   expect(realpathSync(fileIn(folder, 'where.txt')!.trim())).toBe(realpathSync(folder));
