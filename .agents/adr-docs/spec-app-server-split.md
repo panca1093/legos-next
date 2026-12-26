@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), the rest not started · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 are being built · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -16,7 +16,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 |---|---|
 | S1 | **Server as a background service.** The app installs it on first start. `studio init --service` already writes the service file; today nobody loads it |
 | S2 | **Closing or quitting the app leaves the server running.** A separate menu item, "Quit and stop background work", stops both and warns when something is running |
-| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts |
+| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts. Open terminals never hold it up: the dialog counts them and ends them (owner, 2026-12-26) |
 | S4 | **One app, one local server.** Settings shows **This Mac** and **Other servers**, such as a VPS. The owner switches between them; each keeps its own data |
 | S5 | **Clean device list** (see below) |
 | S6 | **Terminals survive closing the app** (see below) |
@@ -49,7 +49,24 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 | 4 | Opening the same browser again adds no new device |
 | 5 | Close the app with a running command in a terminal: it still runs, and the output is there after opening |
 | 6 | An update never cuts a run without asking |
+| 7 | A second server on the same data folder stops with a clear message and changes nothing |
+| 8 | A server started by the service finds the same programs as one started by the app |
+| 9 | A device without the `terminal` permission cannot stop the server |
 
-## Open for the owner
+## Background service (S1 to S3)
 
-Start the server when the Mac starts? *Recommended: yes. Otherwise schedules miss their time until the app is opened.*
+Decided by the owner on 2026-12-26: the server starts at login; an update warns about open terminals and then ends them. The rest of this section is proposed and waits for the review.
+
+| Topic | Rule |
+|---|---|
+| Service | On a Mac the app writes `~/Library/LaunchAgents/dev.legos.studio.plist` and loads it. It starts at login and again after a crash, and stays stopped after a clean stop |
+| `PATH` | The service file carries the `PATH` of the owner's interactive shell and no other variable. launchd gives only the system folders, and the server alone reads the login shell without `.zshrc` |
+| A service file the owner wrote | Never changed. The app loads it as it is |
+| No service possible | The app runs the server as its child, as before, and says so. Also when it runs from a disk image or a quarantine folder, whose path is gone later |
+| One server per data folder | A server holds a lock on its data folder. A second one stops at once and says why, also on another port |
+| Stopping | `POST /node/stop` refuses with `409 confirmation_required` and the numbers of running turns, goals and open terminals, unless the caller agreed to end them. It needs the `terminal` permission, because it ends work on the machine. From the moment it agrees, no new turn starts |
+| Quit | *Quit* leaves the server running. *Quit and stop background work* asks when something runs |
+| Update | Download, stop the server, install, start the new server, reopen. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
+| Older server | The app compares versions with the server on this Mac. If they differ it offers to restart it, through the same question |
+
+macOS counts the background server as part of the app: measured on macOS 27.3 on 2026-12-26 with a throw-away app, the permission subject was the app around the program, not the program itself.

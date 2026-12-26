@@ -1,10 +1,10 @@
 # Plan: App and server apart
 
-Status: step 3 is built, the others can start · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
+Status: step 3 is built, steps 1 and 2 are being proven · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 on a test account, not on the owner's running app |
+| 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 and 7 to 9, with an isolated copy: own service name, port and data folder in the owner's account (owner, 2026-12-26) |
 | 2 | Update app and server together; an older server is replaced (S3) | Acceptance 6 |
 | 3 | Device list: browser stays paired, real names and last seen (S5). Built apart: [plan-devices-and-pairing.md](plan-devices-and-pairing.md) | Acceptance 4 |
 | 4 | List of open terminals; closing the view only detaches (S6) | Acceptance 5 |
@@ -22,6 +22,35 @@ It touches mostly the app shell and web, so it can run next to the server archit
 | The service does not start | The app starts the server itself, as today, and says so |
 | It runs forever unnoticed | A menu item stops it, and Settings shows that it runs |
 
+## Progress (steps 1 and 2)
+
+- Way: owner review, because closing the app behaves differently, the API gets a route, and app updates change
+- [x] 1 Understand
+- [ ] 2 Prove: red in "test: one server per data folder, and stopping it without losing work"; waits for the owner
+- [ ] 3 Build
+- [ ] 4 Review
+
 ## Results
 
-None yet.
+### Experiment: folder access under launchd (2026-12-26)
+
+A throw-away app with a helper, started by launchd under its own name, opened `~/Documents`.
+
+| Question | Result |
+|---|---|
+| Whose permission does macOS ask for? | The app around the helper, by its bundle identifier. So the permission of Legos Studio should carry over; not yet seen with a real build |
+| Which `PATH` does launchd give? | `/usr/bin:/bin:/usr/sbin:/sbin` |
+
+### Red tests (2026-12-26)
+
+| Test | Why it is red |
+|---|---|
+| `stopping`: work and terminals end only when the caller agreed to each | The rule is `todo!()` |
+| `the_mac_service_finds_programs_and_stays_stopped_after_a_clean_stop` | The service file has no `PATH` and always restarts |
+| `a_second_server_on_the_same_data_folder_stops_and_says_why` | The second server keeps running |
+| `stopping_asks_about_an_open_terminal_and_then_ends_cleanly` | `/node/stop` answers 404 |
+| `a_device_without_the_terminal_permission_cannot_stop_the_server` | `/node/stop` answers 404 |
+
+`a_server_that_was_killed_does_not_block_the_next_one` is green on purpose: it guards the lock.
+
+Without a red test yet: that no turn starts after a stop was agreed, the choice of the app between service and child, and the order of an update. Each gets its test first in step 3. Acceptance 1, 2 and 6 are shown with the isolated build.
