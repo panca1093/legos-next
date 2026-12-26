@@ -16,6 +16,7 @@ import (
 
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}; "<agent name>/home" scripts that agent's home chat (G5) instead. The Nth prompt runs the Nth turn; the last repeats.
 // LEGOS_FAKE_AUTH_LOG records the credentials that arrived: "authenticate <methodId> <_meta.apiKey>" and, at session/new, "env <NAME>=<value>" for each name in LEGOS_FAKE_AUTH_ENV (comma separated).
+// LEGOS_FAKE_SKILL_DIRS makes the engine say that it takes skill folders.
 // LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
 // Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
@@ -110,7 +111,9 @@ func runScripted() {
 		}
 		switch msg.Method {
 		case "initialize":
-			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
+			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
+				"mcpCapabilities":     map[string]any{"http": true},
+				"sessionCapabilities": map[string]any{"additionalDirectories": os.Getenv("LEGOS_FAKE_SKILL_DIRS") != ""}}})})
 		case "authenticate":
 			var auth struct {
 				MethodID string `json:"methodId"`

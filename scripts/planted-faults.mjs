@@ -73,7 +73,7 @@ const option = (name) => process.argv.indexOf(`--${name}`);
 const old = option('old') > 0;
 const only = option('only') > 0 ? process.argv[option('only') + 1] : undefined;
 
-if (resolve(process.argv[1]) === import.meta.filename) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
   if (!faults.length) throw new Error(`no fault is written for ${only}`);
   // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
