@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Inventory of interactive elements and design-system component use in web/ and prototype/, as compact markdown.
+// Inventory of interactive elements and design-system component use in web/, as compact markdown.
 // Usage (from the repo root): node scripts/ui-inventory.mjs [--full] [--top N]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,12 +9,12 @@ import { openingTags, walk } from './jsx.mjs';
 const root = resolve(import.meta.dirname, '..');
 const full = process.argv.includes('--full');
 const top = Number(process.argv[process.argv.indexOf('--top') + 1]) || 3;
-const PACKAGES = ['web/src', 'prototype/src'];
+const PACKAGES = ['web/src'];
 const KINDS = new Set(['button', 'input', 'select', 'textarea', 'a']);
 const VISUAL = /^-?(text|bg|border|rounded|shadow|font|p[xytrblse]?|h|min-h|gap|opacity|ring|outline|leading|tracking)-|^(border|rounded|shadow|outline|uppercase|lowercase|underline)$/;
 
 // The design system's component list is its published API; design-system.json has no component index.
-const dsComponents = [...readFileSync(join(root, 'design/system/components/index.d.ts'), 'utf8').matchAll(/export interface (\w+)Props\b/g)].map((m) => m[1]);
+const dsComponents = [...readFileSync(join(root, 'docs/design-system/components/index.d.ts'), 'utf8').matchAll(/export interface (\w+)Props\b/g)].map((m) => m[1]);
 const DS_IMPORT = /import\s*\{([^}]*)\}\s*from\s*['"]virtual:legos-design-system['"]/;
 
 function attrValue(body, name) {

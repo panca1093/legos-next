@@ -32,6 +32,12 @@ journeys() {
   (cd server && cargo build --locked && scripts/build-fakeengine.sh)
   npm --prefix web run build
   npm --prefix web run journeys -- "$@"
+  # The sample data for looking at screens still fits the server.
+  verify=.agents/skills/verify-legos/scripts/verify-env.mjs
+  trap 'node $verify cleanup --run-id "check-$$" >/dev/null 2>&1 || :; rm -rf "${TMPDIR:-/tmp}/legos-verify-evidence-check-$$"' EXIT
+  trap 'exit 130' INT TERM
+  node $verify launch --run-id "check-$$" --sample >/dev/null
+  echo "sample data: ok"
 }
 
 docs() {
@@ -45,8 +51,6 @@ web() {
   npm --prefix web run lint
   npm --prefix web run api:lint
   npm --prefix web run build
-  packages prototype
-  npm --prefix prototype run lint
 }
 
 app() {

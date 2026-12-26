@@ -13,13 +13,14 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 
 const cases = [
   { name: 'only documents', files: ['README.md', 'docs/wiki/index.md', '.agents/refs/tdd.md'], server: false, web: false, app: false },
-  { name: 'the design system, which the app is built from', files: ['design/system/components/bundle.js'], server: false, web: true, app: false },
+  { name: 'the design system, which the app is built from', files: ['docs/design-system/components/bundle.js'], server: false, web: true, app: false },
   { name: 'only server code', files: ['server/crates/studio/src/chat.rs'], server: true, web: false, app: false },
-  { name: 'only app code', files: ['web/src/App.tsx', 'prototype/src/App.tsx'], server: false, web: true, app: false },
+  { name: 'only app code', files: ['web/src/App.tsx'], server: false, web: true, app: false },
   { name: 'documents next to server code', files: ['README.md', 'server/Cargo.lock'], server: true, web: false, app: false },
   { name: 'the contract touches both', files: ['api/openapi.yaml'], server: true, web: true, app: false },
   { name: 'the checks themselves', files: ['.github/workflows/ci.yml'], server: true, web: true, app: false },
   { name: 'a script', files: ['scripts/check-ds.mjs'], server: true, web: true, app: false },
+  { name: 'the sample data and its server start', files: ['.agents/skills/verify-legos/scripts/sample.mjs'], server: true, web: true, app: false },
   { name: 'an unknown place', files: ['new-folder/file.txt'], server: true, web: true, app: false },
   { name: 'nothing listed', files: [], server: true, web: true, app: false },
   { name: 'the Mac window', files: ['src-tauri/src/lib.rs'], server: false, web: true, app: true },
@@ -111,7 +112,7 @@ echo new > src-tauri/binaries/studio-aarch64-apple-darwin
 echo new > "\${LEGOS_APP_OUT:-dist}/legos-studio-aarch64-apple-darwin.dmg"`);
   put('target/debug/studio', 'new');
   put('dist/marker', 'old');
-  for (const project of ['web', 'prototype']) {
+  for (const project of ['web']) {
     put(`${project}/package.json`, '{}');
     put(`${project}/package-lock.json`, '{}');
     put(`${project}/node_modules/.package-lock.json`, '{}');

@@ -2,7 +2,7 @@
 
 Status: everything below is built. Open points are in the [backlog](backlog.md). · Moved from the v0.3.0 plan on 2026-12-24
 
-The rules are in [AGENTS.md](../../AGENTS.md), the system itself in [design/system](../../design/system/README.md).
+The rules are in [AGENTS.md](../../AGENTS.md), the system itself in [docs/design-system](../../docs/design-system/README.md).
 
 ## Built
 

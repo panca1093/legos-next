@@ -45,7 +45,7 @@ Everything here is released. The plan says in which version, and what was left i
 | Skills and MCP | [spec](spec-skills-and-mcp.md) | [plan](plan-skills-and-mcp.md) |
 | Studio settings | [spec](spec-studio-settings.md) | [plan](plan-studio-settings.md) |
 | Desktop app, installer and releases | - | [plan](plan-desktop-app.md) |
-| Design system and prototype | [design system](../../design/system/README.md) | [plan](plan-design-system.md) |
+| Design system and prototype | [design system](../../docs/design-system/README.md) | [plan](plan-design-system.md) |
 | Home and activity | [spec](spec-home-and-activity.md) | - |
 | Budgets | [spec](spec-budgets.md) | - |
 | Usage in the status bar | [spec](spec-usage-status-bar.md) | [plan](plan-managed-engines.md#subscription-usage) |

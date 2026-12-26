@@ -33,7 +33,7 @@ Claude, Codex and other agents are strong at different things. Using several of 
 
 ## Words
 
-The words of the screens are in the [design system](../../design/system/README.md#product-model). These are used in code and documents as well:
+The words of the screens are in the [design system](../design-system/README.md#product-model). These are used in code and documents as well:
 
 | Word | Meaning |
 |---|---|

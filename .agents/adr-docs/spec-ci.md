@@ -33,7 +33,7 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 | Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
 |---|---|---|---|
 | Format, clippy, server tests | Yes, on a Mac with the Keychain tests | Ubuntu, if server code changed | macOS, before the app build |
-| Web unit tests, web and prototype lint, API contract, web build | Yes | If app code changed | - |
+| Web unit tests, lint, API contract, web build | Yes | If app code changed | - |
 | Links and wiki headers of the documents | Yes | Always | - |
 | Browser journeys (`scripts/check.sh journeys`) | All, if server or app code changed | On Ubuntu, if server or app code changed (owner, 2026-12-26; before that `main` only) | - |
 | Trial build of the app | If the app shell, its packages or its build changed | No | - |

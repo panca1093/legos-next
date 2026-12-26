@@ -1,4 +1,4 @@
-/* Legos Studio: generated from design/tokens.json by scripts/build-tokens.mjs. Do not edit. */
+/* Legos Studio: generated from docs/design-system/tokens.json by web/scripts/build-tokens.mjs. Do not edit. */
 :root {
   --canvas: #f2f5f5;
   --surface: #ffffff;
@@ -29,14 +29,8 @@
   --code-fn: #0b5f8a;
   --code-cm: #5f7071;
   --scrim: #0e1b1d66;
-  --term-os: #b9bcc4;
-  --term-os-ink: #1b1c1f;
   --term-dir: #2f6fb8;
   --term-dir-ink: #ffffff;
-  --term-clean: #1f7a35;
-  --term-clean-ink: #ffffff;
-  --term-dirty: #d9a21b;
-  --term-dirty-ink: #1b1c1f;
   --emblem-teal: #0f766e;
   --emblem-blue: #0369a1;
   --emblem-indigo: #4338ca;

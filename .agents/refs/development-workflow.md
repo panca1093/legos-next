@@ -54,7 +54,7 @@ architecture (big ideas only, discussed outside this workflow)
 
 - It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
 - It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
-- The result looks different from the approved prototype.
+- The result looks different from the approved design.
 - Something could not be tested, or is still not green after three review rounds.
 
 Releases and tags are always the owner's.

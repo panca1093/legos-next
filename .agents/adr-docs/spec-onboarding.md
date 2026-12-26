@@ -40,7 +40,7 @@ These win over the baseline.
 
 | # | Topic | Decision | Paperclip reference | Why for Legos | Changes |
 |---|---|---|---|---|---|
-| D26 | Onboarding shape | Keep `studio init`, the node connection and local pairing. The wizard ends by choosing **one agent**: an engine tile, then its name (prefilled with a suggestion, so no typing is needed) and a model. No organization, no space or repo step. Finishing opens that agent's standing chat. *Revised 2026-12-10 by the owner: naming is back in the wizard; the agent appears as its animated character from the agent lineup (`design/agent-lineup`), chosen in the agent's settings, not in the wizard* | Wizard: organization name → agent name → adapter and model → "Let's get started", then the agent's standing chat | The old ending ("Open Claude Code") handed the user a tool, not a teammate. One identity leading the first chat is what makes Paperclip's start feel alive; the organization adds nothing for a single owner, while a name and a face make the agent a teammate | Replaces the "first space" step of D1. Keeps D20: the agent is the chosen engine's implicit agent, not a custom agent |
+| D26 | Onboarding shape | Keep `studio init`, the node connection and local pairing. The wizard ends by choosing **one agent**: an engine tile, then its name (prefilled with a suggestion, so no typing is needed) and a model. No organization, no space or repo step. Finishing opens that agent's standing chat. *Revised 2026-12-10 by the owner: naming is back in the wizard; the agent appears as its animated character from the agent lineup (`docs/design-system/agent-lineup`), chosen in the agent's settings, not in the wizard* | Wizard: organization name → agent name → adapter and model → "Let's get started", then the agent's standing chat | The old ending ("Open Claude Code") handed the user a tool, not a teammate. One identity leading the first chat is what makes Paperclip's start feel alive; the organization adds nothing for a single owner, while a name and a face make the agent a teammate | Replaces the "first space" step of D1. Keeps D20: the agent is the chosen engine's implicit agent, not a custom agent |
 | D36 | Ending copy | Ready screen: the agent's animated character, "{Name} is ready." / "Your orchestrator. It plans the work with you and runs it." with the engine and model as small metadata. Button: **Start chatting →** | "Let's get started… X is ready to work!" / "Get started →" | The agent, not the engine, is the point of the screen | Replaces "Your studio is set up." and "Open Claude Code" |
 
 ### 1. Onboarding (D26, D36)
@@ -50,7 +50,7 @@ These win over the baseline.
 **Create your first agent**
 
 - The agent's character (large), "Create your first agent", one line on what it is ("Your orchestrator: it plans the work with you and runs it. You can build more agents later."), and an **Agent name** field prefilled with a suggestion (Rhea). **Next →** needs a non-empty name.
-- The character is one of the four lineup characters (Mechanic, Planner, Flyer, Maker) from `design/agent-lineup`, rendered by its `lineup.py`. The orchestrator starts as Planner. The wizard shows the character and offers no choice; it is changed in the agent's settings.
+- The character is one of the four lineup characters (Mechanic, Planner, Flyer, Maker) from `docs/design-system/agent-lineup`, rendered by its `lineup.py`. The orchestrator starts as Planner. The wizard shows the character and offers no choice; it is changed in the agent's settings.
 
 **Connect a model**
 

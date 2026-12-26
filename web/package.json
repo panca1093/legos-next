@@ -14,6 +14,7 @@
     "api:lint": "redocly lint ../api/openapi.yaml --config ../api/redocly.yaml",
     "api:types": "openapi-typescript ../api/openapi.yaml -o src/lib/schema.ts",
     "journeys": "playwright test",
+    "tokens": "node scripts/build-tokens.mjs",
     "tauri": "cd .. && tauri"
   },
   "dependencies": {

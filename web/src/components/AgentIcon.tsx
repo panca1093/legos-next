@@ -1,13 +1,13 @@
 import { AgentCharacter, Icon } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
-import mechanic from '../../../design/system/assets/Agents/mechanic.png';
-import mechanicAnim from '../../../design/system/assets/Agents/mechanic.webp';
-import planner from '../../../design/system/assets/Agents/planner.png';
-import plannerAnim from '../../../design/system/assets/Agents/planner.webp';
-import flyer from '../../../design/system/assets/Agents/flyer.png';
-import flyerAnim from '../../../design/system/assets/Agents/flyer.webp';
-import maker from '../../../design/system/assets/Agents/maker.png';
-import makerAnim from '../../../design/system/assets/Agents/maker.webp';
+import mechanic from '../../../docs/design-system/assets/Agents/mechanic.png';
+import mechanicAnim from '../../../docs/design-system/assets/Agents/mechanic.webp';
+import planner from '../../../docs/design-system/assets/Agents/planner.png';
+import plannerAnim from '../../../docs/design-system/assets/Agents/planner.webp';
+import flyer from '../../../docs/design-system/assets/Agents/flyer.png';
+import flyerAnim from '../../../docs/design-system/assets/Agents/flyer.webp';
+import maker from '../../../docs/design-system/assets/Agents/maker.png';
+import makerAnim from '../../../docs/design-system/assets/Agents/maker.webp';
 
 export const characters = [
   { id: 'mechanic', label: 'Mechanic', src: mechanic, anim: mechanicAnim },

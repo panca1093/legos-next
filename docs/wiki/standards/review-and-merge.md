@@ -20,7 +20,7 @@ The owner's attention goes to what is **hard to undo** or **a matter of choice**
 |---|---|---|
 | A list is sorted wrongly; the spec says how | Go on | Agent |
 | Moving the memory code, in the approved plan | Go on | Agent |
-| A new button | Owner | Agent, if it looks like the approved prototype |
+| A new button | Owner | Agent, if it looks like the approved design |
 | A new database column | Owner | Owner, because of the migration |
 | Faster CI by skipping a check | Owner | Owner |
 | A new page in the wiki | Go on | Agent |
@@ -35,7 +35,7 @@ The owner reads it in a minute and answers with one sentence. The same page is u
 |---|---|---|
 | **1. Headline** | One sentence, and how many decisions are needed | The same |
 | **2. What changes** | Now and later, side by side | Promised and delivered |
-| **3. Picture** | Diagram, or prototype in light and dark | Screenshots of the real app |
+| **3. Picture** | Diagram, or the screen with sample data in light and dark | Screenshots of the real app |
 | **4. Decisions** | Options, with one recommended | Usually only "merge?" |
 | **5. Proof** | Each acceptance point and its red test | Each point and its result, CI, findings |
 | **6. Risks** | What can go wrong and what limits it | The same, and how to undo it |
