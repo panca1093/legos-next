@@ -64,7 +64,7 @@ export async function fill({ api, call, state, dir }) {
   mkdirSync(repo);
   writeFileSync(join(repo, 'main.go'), 'package main\n\nfunc main() {}\n');
   writeFileSync(join(repo, 'README.md'), '# payments-api\n\nTakes payments and pays back.\n');
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=Sample', '-c', 'user.email=sample@example.test', ...args], { cwd: repo, stdio: 'ignore' });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Sample', '-c', 'user.email=sample@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
   git('init', '-b', 'main');
   git('add', '.');
   git('commit', '-m', 'Start payments-api');

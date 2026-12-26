@@ -35,7 +35,7 @@ Writing the test before the code shows early that a spec is vague: what cannot b
 | Spec and plan | What and in which steps |
 | Code outline | Types and signatures that compile. It shows whether the design fits |
 | One or more red tests per acceptance point | The definition of "done" |
-| Prototype, when the UI changes | The owner judges a screen, not a description |
+| The screen with sample data, when the UI changes | The owner judges a screen, not a description |
 
 **What red tests do not prove:** that the plan will work. They prove that the spec can be tested and that the feature is missing. So the riskiest assumption gets a small experiment in this step.
 
@@ -58,7 +58,7 @@ A fresh agent that did not build it runs `pr-review`. Whoever wrote the code ten
 |---|---|---|
 | Until 2026-12 | A general workflow in three parts: brief, build loop, ship. It kept its state outside the repo | Plans existed twice, and the owner was not asked to approve the spec |
 | PR 75[^pr-75] | A separate reviewer found a wrong handoff result. A browser test then found a card wider than a phone screen, after the review had approved | Keep the separate reviewer. Test in the app **before** the review |
-| PR 74[^pr-74] | 23 tasks in one PR, 9 of them added after its final check. Approval of the design was added by hand | One phase is one PR. Prototype approval is part of step 2 |
+| PR 74[^pr-74] | 23 tasks in one PR, 9 of them added after its final check. Approval of the design was added by hand | One phase is one PR. Approval of the look is part of step 2 |
 | 2026-12-24 | The owner defined these four steps and when an agent may go on or merge[^owner] | |
 
 [^pr-74]: Task list of its workflow run.

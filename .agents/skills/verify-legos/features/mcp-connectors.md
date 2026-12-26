@@ -45,7 +45,7 @@ CP-9 (a gateway server in one real Codex and one real Claude Code session, with 
 
 ## G13 Phase A verification
 
-The expected outcomes below are checks to run and record. See [Agent manager](agent-manager.md) for navigation, General, memory, identity and shared visual checks. Run the desktop and narrow web comparisons with the accepted prototype in both themes.
+The expected outcomes below are checks to run and record. See [Agent manager](agent-manager.md) for navigation, General, memory, identity and shared visual checks. Look at desktop and narrow widths in both themes, on a run launched with `--sample`.
 
 | Requirements and design check | Fixture, action and expected evidence | Driver |
 | --- | --- | --- |

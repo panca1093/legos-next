@@ -87,7 +87,7 @@ No hex, `rgb()` or pixel literal for type, spacing, radius, colour or shadow, in
 
 The design system is the one standard; every new look goes into it, not only into a screen.
 
-1. **Build it in `web/` on a branch**, with sample data and with tokens only, reusing what exists (`Composer`, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
+1. **Build it in `web/` on a branch**, with sample data and with tokens only, and show it to the owner before you build the rest. Reuse what exists (`Composer`, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
 2. **Put it in the design system in the same change.** In the artifact (*Legos Studio Design System*): the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`; images as assets with a group `README.md`; the index `design-system.json` last, with `lastChange`. Mirror every changed file into `design/system/` and commit it.
 3. **Generated art is regenerated, never hand-edited:** agent characters come from `design/agent-lineup` (`lineup.py icons`, `lineup.py animate`), then copied to `design/system/assets/Agents/` and the artifact's Agents group.
 4. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.

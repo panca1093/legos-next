@@ -20,6 +20,7 @@ const cases = [
   { name: 'the contract touches both', files: ['api/openapi.yaml'], server: true, web: true, app: false },
   { name: 'the checks themselves', files: ['.github/workflows/ci.yml'], server: true, web: true, app: false },
   { name: 'a script', files: ['scripts/check-ds.mjs'], server: true, web: true, app: false },
+  { name: 'the sample data and its server start', files: ['.agents/skills/verify-legos/scripts/sample.mjs'], server: true, web: true, app: false },
   { name: 'an unknown place', files: ['new-folder/file.txt'], server: true, web: true, app: false },
   { name: 'nothing listed', files: [], server: true, web: true, app: false },
   { name: 'the Mac window', files: ['src-tauri/src/lib.rs'], server: false, web: true, app: true },

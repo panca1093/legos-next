@@ -89,7 +89,7 @@ export class Studio {
 
   /** In the repository that sessions and goals start from. */
   git(...args: string[]) {
-    return execFileSync('git', ['-c', 'user.name=Journey', '-c', 'user.email=journey@example.test', ...args], { cwd: join(this.dir, 'repo'), encoding: 'utf8', stdio: 'pipe' });
+    return execFileSync('git', ['-c', 'user.name=Journey', '-c', 'user.email=journey@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: join(this.dir, 'repo'), encoding: 'utf8', stdio: 'pipe' });
   }
 
   /** The folders of the worktrees that Studio made, oldest first. */

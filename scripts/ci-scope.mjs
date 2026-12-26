@@ -3,7 +3,8 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const NOTHING = /\.md$|^(docs|\.agents|\.claude)\//;
+// The scripts of verify-legos start a server with sample data, which the journeys check covers.
+const NOTHING = /\.md$|^(docs|\.claude)\/|^\.agents\/(?!skills\/verify-legos\/scripts\/)/;
 const SERVER = /^server\//;
 const WEB = /^(web|design|src-tauri)\//;
 const APP = /^src-tauri\/|^web\/package(-lock)?\.json$|^scripts\/build-app\.sh$|^\.github\/workflows\/release\.yml$/;
