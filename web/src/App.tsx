@@ -3,7 +3,7 @@ import { AppUpdateCard, useAppUpdate } from './components/app/AppUpdate';
 import { Onboarding } from './components/onboarding/Onboarding';
 import { Workbench } from './components/app/Workbench';
 import { isDark, parseTheme, useSystemDark, type Theme } from './lib/theme';
-import { ApiError, Client, errorText, loadNodes, normalizeNode, removeNode, saveNodes, upsertNode, type NodeStore, type Page, type PairedNode, type Schema } from './lib/client';
+import { activateNode, ApiError, Client, errorText, forgetNode, loadNodes, normalizeNode, removeNode, upsertNode, type NodeStore, type Page, type PairedNode, type Schema } from './lib/client';
 
 function hasSetup(agent: Schema['Agent']) {
   return Boolean(agent.ready || agent.character);
@@ -46,7 +46,8 @@ export default function App() {
     }).catch(async (reason) => {
       if (!alive) return;
       if (reason instanceof ApiError && reason.status === 401 && stored) {
-        const remaining = await removeNode(stored.activeId);
+        const refused = stored.nodes.find((node) => node.id === stored?.activeId);
+        const remaining = await removeNode(stored.activeId, refused?.token);
         if (!alive) return;
         setNodeStore(remaining);
         setWizard(!remaining);
@@ -69,7 +70,6 @@ export default function App() {
     const target = nodeStore.nodes.find((node) => node.id === nodeId);
     if (!target) return;
     const gen = ++nodeGen.current;
-    const next = { ...nodeStore, activeId: nodeId };
     let nextWizard = wizard;
     let nextError = '';
     if (wizard) {
@@ -82,7 +82,7 @@ export default function App() {
       }
       if (gen !== nodeGen.current) return;
     }
-    await saveNodes(next);
+    const next = await activateNode(nodeId);
     if (gen !== nodeGen.current) return;
     setNodeStore(next);
     setWizard(nextWizard);
@@ -127,7 +127,7 @@ export default function App() {
       onTheme={setTheme} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
       disconnect={async () => {
         const gen = ++nodeGen.current;
-        const remaining = await removeNode(activeNode.id);
+        const remaining = await forgetNode(activeNode.id);
         if (gen !== nodeGen.current) return;
         setNodeStore(remaining);
         setError('');

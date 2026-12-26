@@ -34,6 +34,8 @@ pub trait Store: Send {
         terminal: bool,
         token: &str,
     ) -> impl Future<Output = Result<Paired>> + Send;
+    /// Makes this the one app on the node's own machine, and returns the paired ones that it replaces.
+    fn make_local(&mut self, id: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
     fn devices(&mut self) -> impl Future<Output = Result<Vec<Paired>>> + Send;
     /// False when there is no such device, or it is revoked already.
     fn revoke(&mut self, id: &str) -> impl Future<Output = Result<bool>> + Send;

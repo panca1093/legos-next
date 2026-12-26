@@ -56,6 +56,10 @@ pub async fn migrate(db: &mut SqliteConnection) -> Result<()> {
             11,
             include_str!("../../../database/migrations/0011_import_baselines.sql"),
         ),
+        (
+            12,
+            include_str!("../../../database/migrations/0012_local_device.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",

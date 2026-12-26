@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23, not started · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), the rest not started · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -25,7 +25,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 
 ### Devices
 
-The list can show several entries named "Legos Studio on Mac". One is the app, the others come from approved pairing requests.
+**Built since;** the rules are in [spec-devices-and-pairing.md](spec-devices-and-pairing.md). Before that, the list could show several entries named "Legos Studio on Mac". One was the app, the others came from approved pairing requests.
 
 - **Why they pile up:** a browser keeps its pairing only for that tab, so a new tab must pair again and becomes a new "device". Whether each one was a browser tab cannot be seen from the data.
 - **Why they look the same:** the name is always "Legos Studio on Mac", also for a browser.

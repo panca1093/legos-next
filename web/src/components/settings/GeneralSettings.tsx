@@ -3,6 +3,7 @@ import { ChevronDown, Laptop, Lock, Network, Server, ShieldCheck, Smartphone, Sq
 import { Button, Segmented, Select, Switch } from 'virtual:legos-design-system';
 import { ACCESS_LEVELS, type AccessLevel } from '../../lib/accessLevels';
 import { errorText, type Client, type Schema } from '../../lib/client';
+import { lastSeen } from '../../lib/device';
 import { THEMES, type Theme } from '../../lib/theme';
 import { UpdateRow, type AppUpdate } from '../app/AppUpdate';
 import { PairRequestPrompt, type usePendingPairRequests } from '../app/PairRequestPrompt';
@@ -45,10 +46,6 @@ const accessOptions = ACCESS_LEVELS.map(({ id, label }) => ({
   id, label, note: id === 'plan' ? `${accessNotes[id]}. Engines without a read-only mode ask before each change.` : accessNotes[id],
 }));
 
-// last_seen_at is written once, at pairing.
-const paired = (device: Schema['Device']) => device.last_seen_at
-  ? `Paired ${new Date(device.last_seen_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
-  : 'Paired date unknown';
 const whenOn = ' · allowed once the terminal is on';
 const deviceIcon = (device: Schema['Device']) => /ios|iphone|ipad|android/i.test(device.platform ?? '') ? Smartphone : Laptop;
 
@@ -103,7 +100,7 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
 
   const removeButton = (device: Schema['Device']) => (
     <Button variant="quiet" size="sm" disabled={saving} onClick={() => setRevokingId(device.id)}>
-      Remove<span className="sr-only"> {device.name}, {paired(device).replace('Paired', 'paired')}</span>
+      Remove<span className="sr-only"> {device.name}, {lastSeen(device).replace('Last', 'last')}</span>
     </Button>
   );
   const confirmRemove = (device: Schema['Device']) => (
@@ -157,10 +154,10 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
               <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                 {others.map((device) => (
                   <li key={device.id}>
-                    <SettingsRow icon={deviceIcon(device)} label={device.name} detail={`${paired(device)}${permitted(device) && !enabled ? whenOn : ''}`}>
+                    <SettingsRow icon={deviceIcon(device)} label={device.name} detail={`${lastSeen(device)}${permitted(device) && !enabled ? whenOn : ''}`}>
                       {canGrant && <>
                         {removeButton(device)}
-                        <Switch label={`Terminal for ${device.name}, ${paired(device).replace('Paired', 'paired')}`}
+                        <Switch label={`Terminal for ${device.name}, ${lastSeen(device).replace('Last', 'last')}`}
                           checked={permitted(device)} disabled={saving}
                           onChange={(next) => void updateTerminal(next, device.id)} />
                       </>}

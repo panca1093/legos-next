@@ -131,7 +131,7 @@ export class Studio {
   }
 
   async open(page: Page) {
-    await page.addInitScript((value) => sessionStorage.getItem('legos.pairing') || sessionStorage.setItem('legos.pairing', value), JSON.stringify(this.pairing));
+    await page.addInitScript((value) => localStorage.getItem('legos.pairing') || localStorage.setItem('legos.pairing', value), JSON.stringify(this.pairing));
     await page.goto(this.origin);
     await page.getByRole('button', { name: 'Sessions & code' }).click();
   }
@@ -158,7 +158,7 @@ export class Studio {
 
   /** The token that a page keeps after it was paired. */
   async tokenOf(page: Page) {
-    const kept = JSON.parse(await page.evaluate(() => sessionStorage.getItem('legos.pairing') ?? '{}'));
+    const kept = JSON.parse(await page.evaluate(() => localStorage.getItem('legos.pairing') ?? '{}'));
     return (kept.nodes ? kept.nodes[0] : kept).token as string;
   }
 
@@ -193,6 +193,12 @@ export async function pair(page: Page, studio: Studio, code: string) {
   await page.getByRole('button', { name: 'I have a pairing code' }).click();
   await page.getByLabel('Code character 1').fill(code);
   await page.getByRole('button', { name: /^Pair/ }).click();
+}
+
+export async function forgetNode(page: Page) {
+  await page.getByTitle(/^Daemon · /).click();
+  await page.getByRole('button', { name: /^Forget .*…$/ }).click();
+  await page.getByRole('button', { name: 'Forget', exact: true }).click();
 }
 
 export async function openSettings(page: Page, section: string) {

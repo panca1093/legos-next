@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { describeDevice } from './device.ts';
 import type { components } from './schema';
 
 export type Schema = components['schemas'];
@@ -111,7 +112,7 @@ export function normalizeNode(raw: Pairing): PairedNode {
 }
 
 export async function loadNodes(): Promise<NodeStore | null> {
-  const value = isTauri() ? await invoke<string | null>('load_pairing') : sessionStorage.getItem(PAIRING_KEY);
+  const value = isTauri() ? await invoke<string | null>('load_pairing') : localStorage.getItem(PAIRING_KEY);
   if (!value) return null;
   const parsed = JSON.parse(value) as NodeStore | Pairing;
   if ('nodes' in parsed && Array.isArray(parsed.nodes)) {
@@ -127,7 +128,11 @@ export async function loadNodes(): Promise<NodeStore | null> {
 export async function saveNodes(store: NodeStore) {
   const serialized = JSON.stringify(store);
   if (isTauri()) await invoke('save_pairing', { value: serialized });
-  else sessionStorage.setItem(PAIRING_KEY, serialized);
+  else localStorage.setItem(PAIRING_KEY, serialized);
+}
+
+function revokeOwnDevice({ origin, token, deviceId }: PairedNode) {
+  if (deviceId) void new Client(origin, token).request(`/devices/${deviceId}`, 'DELETE', undefined, undefined, true).catch(() => {});
 }
 
 export async function upsertNode(node: PairedNode): Promise<NodeStore> {
@@ -136,13 +141,31 @@ export async function upsertNode(node: PairedNode): Promise<NodeStore> {
   const others = (current?.nodes || []).filter((item) => item.id !== normalized.id && item.origin !== normalized.origin);
   const next: NodeStore = { activeId: normalized.id, nodes: [...others, normalized] };
   await saveNodes(next);
+  for (const old of current?.nodes || []) {
+    if (!others.includes(old) && old.token !== normalized.token) revokeOwnDevice(old);
+  }
   return next;
 }
 
-export async function removeNode(nodeId: string): Promise<NodeStore | null> {
+/** Another tab may have changed the list since this one read it. */
+export async function activateNode(nodeId: string): Promise<NodeStore | null> {
+  const current = await loadNodes();
+  if (!current?.nodes.some((item) => item.id === nodeId)) return current;
+  const next = { ...current, activeId: nodeId };
+  await saveNodes(next);
+  return next;
+}
+
+export async function forgetNode(nodeId: string): Promise<NodeStore | null> {
+  const kept = (await loadNodes())?.nodes.find((item) => item.id === nodeId);
+  if (kept) revokeOwnDevice(kept);
+  return removeNode(nodeId);
+}
+
+export async function removeNode(nodeId: string, token?: string): Promise<NodeStore | null> {
   const current = await loadNodes();
   if (!current) return null;
-  const remaining = current.nodes.filter((item) => item.id !== nodeId);
+  const remaining = current.nodes.filter((item) => item.id !== nodeId || (token && item.token !== token));
   if (!remaining.length) {
     await clearPairing();
     return null;
@@ -155,12 +178,7 @@ export async function removeNode(nodeId: string): Promise<NodeStore | null> {
   return next;
 }
 
-const devicePlatform = () => /iPhone|iPad/.test(navigator.userAgent) ? 'ios' : /Android/.test(navigator.userAgent) ? 'android'
-  : /mac/i.test(navigator.platform) ? 'macos' : /win/i.test(navigator.platform) ? 'windows' : 'cli';
-const deviceName = () => {
-  const label = { ios: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', android: 'Android', macos: 'Mac', windows: 'Windows', cli: 'browser' }[devicePlatform()];
-  return `Legos Studio on ${label}`.slice(0, 64);
-};
+const thisDevice = () => describeDevice(navigator.userAgent, navigator.platform, isTauri());
 
 export class LocalTokenError extends Error {}
 
@@ -168,8 +186,8 @@ export async function pairNode(address: string, code: string): Promise<PairedNod
   const origin = daemonUrl(address);
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair', 'POST', {
     code: code.trim().toUpperCase(),
-    device_name: deviceName(),
-    platform: devicePlatform(),
+    device_name: thisDevice().name,
+    platform: thisDevice().platform,
   });
   const api = new Client(origin, data.token);
   const nodeInfo = await api.request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
@@ -187,8 +205,8 @@ export async function pairByApproval(address: string, onCode: (code: string) => 
   const origin = daemonUrl(address);
   const anon = new Client(origin);
   const { data: request } = await anon.request<{ id: string; secret: string; code: string; expires_at: string }>('/pair-requests', 'POST', {
-    device_name: deviceName(),
-    platform: devicePlatform(),
+    device_name: thisDevice().name,
+    platform: thisDevice().platform,
   });
   onCode(request.code);
   let failures = 0;
@@ -218,8 +236,8 @@ export async function pairLocal(address: string): Promise<PairedNode> {
   const token = await invoke<string>('read_local_token').catch((reason) => { throw new LocalTokenError(String(reason)); });
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair/local', 'POST', {
     token,
-    device_name: deviceName(),
-    platform: devicePlatform(),
+    device_name: thisDevice().name,
+    platform: thisDevice().platform,
   });
   const nodeInfo = await new Client(origin, data.token).request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
   return normalizeNode({ id: nodeInfo?.id, name: nodeInfo?.name, kind: nodeInfo?.kind, origin, token: data.token, deviceId: data.device.id });
@@ -236,7 +254,7 @@ export async function savePairing(value: Pairing) {
 
 export async function clearPairing() {
   if (isTauri()) await invoke('clear_pairing');
-  else sessionStorage.removeItem(PAIRING_KEY);
+  else localStorage.removeItem(PAIRING_KEY);
 }
 
 /** Holds a decision button's spinner long enough to see before the request goes out. */
