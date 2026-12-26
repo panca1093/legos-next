@@ -74,8 +74,8 @@ const old = option('old') > 0;
 const only = option('only') > 0 ? process.argv[option('only') + 1].split(',') : undefined;
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const faults = FAULTS.filter((fault) => fault.file && (!only || only.includes(fault.journey)));
-  if (!faults.length) throw new Error(`no fault is written for ${only}`);
+  const faults = FAULTS.filter((fault) => !only || only.includes(fault.journey));
+  if (!faults.length) throw new Error(`no such journey: ${only}`);
   // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
   process.on('SIGINT', () => {});
   const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
@@ -122,7 +122,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       writeFileSync(path, good);
       restored = [file];
     }
-    console.log(`\n${caught} of ${faults.length} caught; ${FAULTS.filter((fault) => !fault.file).length} not written yet`);
+    console.log(`\n${caught} of ${faults.length} caught`);
     process.exitCode = caught === faults.length ? 0 : 1;
   } finally {
     git('worktree', 'remove', '--force', copy);

@@ -184,6 +184,7 @@ pub async fn select(
         items.push(item);
     }
     let skills = tx.agent_skills(agent, harness).await?;
+    let mut sent = Vec::new();
     for skill in &skills {
         let private = tx.policy(&skill.slug).await?.private_agent_id.as_deref() == Some(agent);
         let installed = tx.owned("skill", &skill.slug, engine).await?.is_some();
@@ -201,6 +202,10 @@ pub async fn select(
             item.skill_directory = Some(folder.to_string_lossy().into_owned());
         }
         revision.push_str(&format!("{:?}\n", (&skill.slug, &skill.hash, delivery)));
+        // The harness finds an installed skill by itself; sent as well, it would have it twice.
+        if !installed {
+            sent.push(skill.clone());
+        }
         items.push(item);
     }
     let (delivery, reason) = delivery::studio(negotiated);
@@ -209,7 +214,7 @@ pub async fn select(
     items.insert(0, studio);
     Ok(Selection {
         servers,
-        skills,
+        skills: sent,
         items,
         revision: keys.hash(&revision),
     })

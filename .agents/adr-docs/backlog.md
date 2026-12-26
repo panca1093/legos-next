@@ -12,6 +12,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Confirm decisions D40 to D58 as decided, except D50's default and D56, which D60 and D63 replaced. Their features are released, but the specs still call them proposed | [Agent manager](spec-agent-manager.md), [Skills and MCP](spec-skills-and-mcp.md) | yes |
 | Approve sign-in with an API key as a product decision. It was built with the engines of the first wave | [Managed engines](plan-managed-engines.md) | no |
 | Real Codex and Claude Code check of the gateway (CP-9). Small token cost | [Skills and MCP](plan-skills-and-mcp.md) | no |
+| See that real Codex and Claude Code list a skill of Studio, by opening a session without a prompt; the same for OpenCode and Antigravity | [Skills and MCP](plan-skills-and-mcp.md#skills-did-not-reach-real-engines) | yes |
 | Live provider and real engine checks of the settings | [Studio settings](plan-studio-settings.md) | no |
 | Headless `agy --print` allow rule for Studio MCP tools | [Skills and MCP](plan-skills-and-mcp.md) | no |
 | Terminal scope (D38 against its spec) and two theme switches | [Design system](plan-design-system.md) | no |
@@ -33,6 +34,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Remove the worktree of a discarded goal after some days | no |
 | A *Browse* button over the server's folders for a remote server | no |
 | The local path of a repo check is in the query of `/node/doctor`, so it appears in the access log | no |
+| Run the new browser journeys 10 times on GitHub and count false alarms ([M2](spec-browser-journeys.md#measurement)) | yes |
+| Two server tests fail now and then: `a_terminal_is_opened_listed_renamed_and_ends` (7 of 12 runs of the terminal tests alone, on `main`; an ended terminal of another test is still listed) and `closing_pane_kills_login_shell_that_ignores_hangup` (2 of 4 full runs on the Mac on 2026-12-26; cause not found) | yes |
 | The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |

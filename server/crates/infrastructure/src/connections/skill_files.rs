@@ -141,6 +141,34 @@ impl SkillFiles for SkillLibrary {
     }
 }
 
+/// Where the copies that engines get live, beside the library. Emptied when the server starts.
+pub const LENT: &str = "skill-copies";
+
+/// Copies versions of skills for one running engine, in the folders where Codex and Claude Code
+/// look. Never the library itself: Codex may write to what it is given. Gone when dropped.
+pub async fn lend(versions: &[PathBuf]) -> Result<Option<tempfile::TempDir>> {
+    // <data>/skills/<slug>/<hash>
+    let Some(data) = versions.first().and_then(|dir| dir.ancestors().nth(3)) else {
+        return Ok(None);
+    };
+    let (home, versions) = (data.join(LENT), versions.to_vec());
+    let copy = move || {
+        fs::create_dir_all(&home).map_err(internal)?;
+        let lent = tempfile::tempdir_in(home).map_err(internal)?;
+        for version in versions {
+            let slug = version.parent().and_then(Path::file_name);
+            let slug = slug.ok_or_else(Error::internal)?;
+            for harness in [".agents", ".claude"] {
+                let target = lent.path().join(harness).join("skills").join(slug);
+                fs::create_dir_all(&target).map_err(internal)?;
+                copy_skill(&version, &target)?;
+            }
+        }
+        Ok(Some(lent))
+    };
+    tokio::task::spawn_blocking(copy).await.map_err(internal)?
+}
+
 fn copy_skill(src: &Path, dst: &Path) -> Result<()> {
     let root = fs::canonicalize(src).map_err(|_| invalid("path must be an existing folder"))?;
     if !root.is_dir() {
@@ -255,4 +283,44 @@ fn hash_skill(dir: &Path) -> Result<(String, String)> {
         .map(|b| format!("{b:02x}"))
         .collect();
     Ok((digest, trust.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_engine_gets_a_copy_where_it_looks_and_the_library_stays() {
+        let data = tempfile::tempdir().unwrap();
+        let version = data.path().join("skills/notes/abc");
+        fs::create_dir_all(version.join("scripts")).unwrap();
+        fs::write(version.join("SKILL.md"), "tidy").unwrap();
+        fs::write(version.join("scripts/run.sh"), "run").unwrap();
+        fs::set_permissions(
+            version.join("scripts/run.sh"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        assert!(lend(&[]).await.unwrap().is_none());
+
+        let lent = lend(std::slice::from_ref(&version)).await.unwrap().unwrap();
+        let place = lent.path().to_path_buf();
+        assert!(!place.starts_with(data.path().join("skills")));
+        for harness in [".agents", ".claude"] {
+            let skill = place.join(harness).join("skills/notes");
+            assert_eq!(fs::read_to_string(skill.join("SKILL.md")).unwrap(), "tidy");
+            let mode = fs::metadata(skill.join("scripts/run.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0o100, "a script stays a script");
+            fs::write(skill.join("SKILL.md"), "spoiled").unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(version.join("SKILL.md")).unwrap(),
+            "tidy"
+        );
+        drop(lent);
+        assert!(!place.exists());
+    }
 }

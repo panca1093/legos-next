@@ -521,6 +521,8 @@ async fn a_skill_in_a_session_and_why_not() {
         ("claude", None, "session_skills", Value::Null),
         ("claude", Some(false), "omitted", explicit.clone()),
         ("gemini", None, "omitted", explicit),
+        ("antigravity", Some(true), "uncertain", unverified.clone()),
+        ("opencode", None, "uncertain", unverified.clone()),
         ("pi", None, "uncertain", unverified.clone()),
         ("fake", None, "uncertain", unverified),
     ] {
@@ -605,7 +607,7 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
     assert!(!shared.exists());
 
     let copy = home.dir.path().join(".claude/skills").join(slug);
-    let mut selected = env
+    let selected = env
         .app
         .scope(async || {
             let agent = env.new_skill_agent(&[slug]).await;
@@ -617,10 +619,13 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
             mcp::select(&mut db, &env.data, "claude", &agent, "agent_chat", full)
                 .await
                 .unwrap()
-                .items
         })
         .await;
-    assert_eq!(selected.pop().unwrap()["delivery"], "harness_install");
+    assert_eq!(
+        selected.items.last().unwrap()["delivery"],
+        "harness_install"
+    );
+    assert!(selected.skills.is_empty(), "the harness has it already");
 
     let path = format!("/skills/{slug}");
     fs::write(copy.join("SKILL.md"), "mine").unwrap();

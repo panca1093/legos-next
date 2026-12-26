@@ -17,6 +17,7 @@ pub struct Turn {
     peer: acp::Peer,
     // The folder goes when the turn is over.
     _scratch: tempfile::TempDir,
+    _skill: Option<tempfile::TempDir>,
 }
 
 fn engine_error(error: impl std::fmt::Display) -> Error {
@@ -39,7 +40,9 @@ impl Runner for EngineRunner {
         let mut peer = acp::Peer::spawn(engine, cwd, true).map_err(engine_error)?;
         peer.initialize(cwd, true).await.map_err(engine_error)?;
         let delivered = skill.is_some() && peer.supports_additional_directories();
-        let dirs: Vec<PathBuf> = skill.filter(|_| delivered).into_iter().collect();
+        let version: Vec<PathBuf> = skill.filter(|_| delivered).into_iter().collect();
+        let lent = super::skill_files::lend(&version).await?;
+        let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
         peer.session(engine, cwd, true, json!([]), &dirs, None)
             .await
             .map_err(engine_error)?;
@@ -49,6 +52,7 @@ impl Runner for EngineRunner {
             turn: Turn {
                 peer,
                 _scratch: scratch,
+                _skill: lent,
             },
         })
     }

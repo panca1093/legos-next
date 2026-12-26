@@ -791,8 +791,8 @@ async fn test_exec_skill_waits_for_confirmation_and_run_names_versions() {
 
     env.skill_turn(&agent_id, space_id).await;
     let data = fs::read_to_string(&log_path).unwrap();
-    assert!(data.contains(&format!("skills/notes/{}", text["hash"].as_str().unwrap())));
-    assert!(!data.contains("skills/deploy"));
+    assert!(data.contains(r#""notes":"#));
+    assert!(!data.contains(r#""deploy":"#));
 
     env.call(
         Method::POST,
@@ -811,7 +811,7 @@ async fn test_exec_skill_waits_for_confirmation_and_run_names_versions() {
 
     env.skill_turn(&agent_id, space_id).await;
     let data = fs::read_to_string(&log_path).unwrap();
-    assert!(data.contains(&format!("skills/deploy/{}", exec["hash"].as_str().unwrap())));
+    assert!(data.contains(r#""deploy":"#));
 
     let runs = env.runs_of(&agent_id, 2).await;
     for r in runs {
@@ -1564,7 +1564,7 @@ async fn test_skill_compare_and_exec_test_and_error_guards() {
         )
         .await;
     assert_eq!(before["delivered"], false);
-    assert!(!before["text"].as_str().unwrap().contains("skills/deploy"));
+    assert!(!before["text"].as_str().unwrap().contains("skill deploy"));
     env.call(
         Method::POST,
         &format!("/agents/{dep_agent}/skills/deploy/confirm"),
@@ -1581,12 +1581,7 @@ async fn test_skill_compare_and_exec_test_and_error_guards() {
         )
         .await;
     assert_eq!(after["delivered"], true);
-    assert!(
-        after["text"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("skills/deploy/{}", dep["hash"].as_str().unwrap()))
-    );
+    assert!(after["text"].as_str().unwrap().contains("skill deploy: "));
 
     // Refused while shutting down
     env.daemon.shutting_down.store(true, Ordering::Release);
@@ -2941,7 +2936,7 @@ async fn g13_runtime_skill_directories_negotiated_before_send_or_record() {
     let version = env.data.join("skills/guide").join(hash).join("SKILL.md");
     let text = fs::read_to_string(&version).unwrap();
     let _spoil = set_fake_script(
-        json!({"Kai": [[{"spoil_skills": true}, {"skills": true}, {"text": " ok"}]]}),
+        json!({"Kai": [[{"spoil_skills": true}, {"skills": true}, {"text": " ok"}]], "NoSkillBot": [[{"text": "ok"}]]}),
     );
     env.skill_turn(&supported_agent, space_id).await;
     let told = json!(events(&env, "message.completed").await).to_string();
@@ -3293,15 +3288,13 @@ async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
     }
 
     let note_dir = write_skill_dir("Guide", "g", &[]);
-    let note = env
-        .call(
-            Method::POST,
-            "/skills/import",
-            Some(json!({"path": note_dir.path()})),
-            201,
-        )
-        .await;
-    let hash = note["hash"].as_str().unwrap().to_owned();
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": note_dir.path()})),
+        201,
+    )
+    .await;
 
     let space = env
         .call(
