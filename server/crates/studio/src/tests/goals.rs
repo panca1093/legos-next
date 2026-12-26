@@ -1899,7 +1899,8 @@ async fn comments_are_listed_in_the_order_they_were_made() {
 async fn resolving_a_review_note_leaves_the_order_of_the_issues() {
     let env = server().await;
     let team = team(&env).await;
-    let note = json!({"review_notes":[{"id":"note_1","text":"Fix","state":"open"}]});
+    let note = json!({"review_notes":[{"id":"note_1","text":"Fix","state":"open"},
+        {"id":"note_2","text":"Fix","state":"open"}]});
     let id = seeded(&env, &team, json!({}), &[json!({}), json!({}), note], &[]).await;
     let path = format!("/goals/{id}/review-notes/note_1/resolve");
     env.call(Method::POST, &path, Some(json!({"action":"accept"})), 200)
@@ -1907,6 +1908,12 @@ async fn resolving_a_review_note_leaves_the_order_of_the_issues() {
     let goal = get(&env, &format!("/goals/{id}")).await;
     assert_eq!(column(&goal, "issues", "key"), ["i0", "i1", "i2"]);
     assert_eq!(goal["issues"][2]["review_notes"][0]["state"], "accepted");
+
+    let path = format!("/goals/{id}/review-notes/note_2/resolve");
+    let answer = env
+        .call(Method::POST, &path, Some(json!({"action":"fix"})), 200)
+        .await;
+    assert!(answer["issue"].get("n").is_none(), "{answer}");
 }
 
 #[tokio::test]

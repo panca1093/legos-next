@@ -323,6 +323,6 @@ impl<A: Adapters> Work<A> {
             .await?;
         }
         self.resume(id).await?;
-        Ok(issue)
+        Ok(public(issue))
     }
 }
