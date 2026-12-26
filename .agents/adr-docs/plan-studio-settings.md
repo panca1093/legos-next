@@ -25,9 +25,9 @@ Use v0.4.1 (`14c7497`) as the implementation baseline. The [G11](plan-agent-mana
 
 | Existing behavior to preserve | Implementation |
 |---|---|
-| Shared agent profile and settings, identity files, memory and next-session capabilities | [AgentInspector](../../web/src/components/AgentInspector.tsx), [AgentSettings](../../web/src/components/AgentSettings.tsx) |
-| Workspace policies, terminal gates, device management, connectors and skills | [SettingsView](../../web/src/components/SettingsView.tsx), [budget enforcement](../../server/crates/application/src/ops/mod.rs) |
-| Read-only discovery, verified Copy and Move, install ownership and startup reconciliation | [Harness service](../../server/crates/studio/src/harness.rs), [assignment controls](../../web/src/components/HarnessAssignments.tsx) |
+| Shared agent profile and settings, identity files, memory and next-session capabilities | [AgentInspector](../../web/src/components/agents/AgentInspector.tsx), [AgentSettings](../../web/src/components/agents/AgentSettings.tsx) |
+| Workspace policies, terminal gates, device management, connectors and skills | [SettingsView](../../web/src/components/settings/SettingsView.tsx), [budget enforcement](../../server/crates/application/src/ops/mod.rs) |
+| Read-only discovery, verified Copy and Move, install ownership and startup reconciliation | [Harness service](../../server/crates/studio/src/harness.rs), [assignment controls](../../web/src/components/connections/HarnessAssignments.tsx) |
 | Session selection, agent overrides and skill approval by content hash | [MCP](../../server/crates/studio/src/mcp.rs), [skills](../../server/crates/studio/src/skills.rs) |
 | Per-agent gateway policy and separate harness proxy authorization | [Session gateway](https://github.com/panca1093/legos-next/blob/14c7497/server/crates/legacy/src/mcp_gateway.rs), [installed proxy](../../server/crates/studio/src/mcp_proxy.rs) |
 
