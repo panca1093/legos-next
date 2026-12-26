@@ -1,6 +1,6 @@
 # Plan: Automatic memory
 
-Status: planned, right after the memory area has moved · Spec: [spec-auto-memory.md](spec-auto-memory.md) · PRs: none yet
+Status: planned, can start: the memory area has moved · Spec: [spec-auto-memory.md](spec-auto-memory.md) · PRs: none yet
 
 Needs: phases 1 to 3 of [plan-server-architecture.md](plan-server-architecture.md). Build with the `ponytail` skill, as the owner asked for the refactor.
 

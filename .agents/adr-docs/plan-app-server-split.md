@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: planned, starts after PR #74 and its follow-up · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
+Status: planned, can start · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
 
 | Step | Work | Done when |
 |---|---|---|
@@ -12,7 +12,7 @@ Status: planned, starts after PR #74 and its follow-up · Spec: [spec-app-server
 
 Steps 1 and 2 are one release: a server that keeps running must also be replaced correctly by an update.
 
-It touches mostly the app shell and web, so it can run next to the server architecture work. Step 3 waits while the `security` area moves, and step 4 while `spaces` moves.
+It touches mostly the app shell and web, so it can run next to the server architecture work. The `security` and `spaces` areas, which steps 3 and 4 need, have moved.
 
 ## Risks
 

@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Row 7 has started before row 5, as the owner asked on 2026-12-24.**
+Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. Its changes are on `main` and not released yet. Next: rows 5, 6 and 8. All can start; row 8 needs two of the open decisions below on the way.
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -13,12 +13,12 @@ Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Row 7 has star
 | 0 | [PR #74](https://github.com/panca1093/legos-next/pull/74) and [PR #77](https://github.com/panca1093/legos-next/pull/77) | In those PRs | | Merged 2026-12-24 |
 | 1 | Finish the document move. **Done 2026-12-24** | [plan-work-records.md](plan-work-records.md) | 0 | Docs |
 | 2 | Safety net, CI and clean-up. **Done 2026-12-24** | [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) | 0 | Refactor |
-| 3 | Updates that show up and reopen | [plan-update-reopen.md](plan-update-reopen.md) | 0 | Repair |
-| 4 | Server: workspace, shared base, memory moved | [plan-server-architecture.md](plan-server-architecture.md) phases 1 to 3 | 2 | Refactor |
-| | **Stop: the owner looks at the new structure** | | | |
+| 3 | Updates that show up and reopen. **Done 2026-12-24**, except the part that waits for row 6 | [plan-update-reopen.md](plan-update-reopen.md) | 0 | Repair |
+| 4 | Server: workspace, shared base, memory moved. **Done 2026-12-24** | [plan-server-architecture.md](plan-server-architecture.md) phases 1 to 3 | 2 | Refactor |
+| | **Stop: the owner looks at the new structure.** Done 2026-12-24 | | | |
 | 5 | Automatic memory, phase 1 | [plan-auto-memory.md](plan-auto-memory.md) | 4 | Repair |
 | 6 | App and server apart | [plan-app-server-split.md](plan-app-server-split.md) | 3 | Repair |
-| 7 | Server: the other eight areas. **`ops`, `security`, `agents` and `engines` moved** | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
+| 7 | Server: the other eight areas, and `legacy` removed. **Done 2026-12-25** | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
 | 8 | One web source, smaller screens | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
 | 9 | Automatic memory, phases 2 to 4 | [plan-auto-memory.md](plan-auto-memory.md) | 5 and its gate | Feature |
 | 10 | Scheduler | [spec-scheduler.md](spec-scheduler.md) | 6, 7 | Feature |
@@ -32,7 +32,7 @@ Status: planning · Started 2026-12-23 · **Rows 0 to 4 are done. Row 7 has star
 0 -> 3 -> 6 -> 10
 ```
 
-Memory comes first on purpose, so notes start collecting while the rest of the server moves. 6 and 8 can run next to the server work, because they touch other files. Two PRs never change the same area at once.
+Memory comes next on purpose: its later phases wait for two weeks of real use. 6 and 8 can run next to it, because they touch other files. Two PRs never change the same area at once.
 
 ## Rules for every step
 
