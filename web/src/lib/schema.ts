@@ -4028,7 +4028,7 @@ export interface components {
             managed?: components["schemas"]["ManagedCapabilityRef"];
             /** @description Source identity for independent native access when known */
             source_id?: string;
-            /** @description Additional directory for a session-delivered skill */
+            /** @description Library folder of the version whose copy a session gets */
             skill_directory?: string;
             /** @description Redacted delivery explanation including omitted or uncertain delivery and independent native access */
             reason?: string;

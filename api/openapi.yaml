@@ -3324,7 +3324,7 @@ components:
         delivery: {type: string, enum: [gateway_http, gateway_stdio, session_skills, harness_install, inherited, builtin, omitted, uncertain]}
         managed: {$ref: "#/components/schemas/ManagedCapabilityRef"}
         source_id: {type: string, description: Source identity for independent native access when known}
-        skill_directory: {type: string, description: Additional directory for a session-delivered skill}
+        skill_directory: {type: string, description: Library folder of the version whose copy a session gets}
         reason: {type: string, description: Redacted delivery explanation including omitted or uncertain delivery and independent native access}
         tools: {type: array, items: {type: string}, description: Tool names when known for the next session}
         tool_policy:

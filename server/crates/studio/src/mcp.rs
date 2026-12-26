@@ -329,6 +329,7 @@ pub(crate) use domain::connections::delivery::{Negotiated, harness_of};
 pub(crate) struct Selection {
     pub servers: Vec<Value>,
     pub skills: Vec<crate::skills::SkillRef>,
+    pub installed: Vec<crate::skills::SkillRef>,
     #[cfg(test)]
     pub items: Vec<Value>,
     pub revision: String,
@@ -352,6 +353,14 @@ impl Tools for ActivityLog {
     }
 }
 
+/// For looking at installed skills only; the port matters to servers.
+fn skill_installs(data: &Path) -> HarnessConfigs {
+    HarnessConfigs {
+        data: data.to_owned(),
+        port: 0,
+    }
+}
+
 /// One selection feeds both the session and GET /agents/{id}/capabilities.
 pub(crate) async fn select(
     db: &mut SqliteConnection,
@@ -365,6 +374,7 @@ pub(crate) async fn select(
     let selection = delivery::select(
         &mut tx,
         &SessionKeys,
+        &skill_installs(data),
         data,
         delivery::Ask {
             engine,
@@ -384,6 +394,7 @@ pub(crate) async fn select(
         #[cfg(test)]
         items: selection.items.iter().map(|item| json!(item)).collect(),
         skills: selection.skills,
+        installed: selection.installed,
         revision: selection.revision,
     })
 }
@@ -417,6 +428,7 @@ pub(crate) async fn capability_report(
         &SessionKeys,
         &harness::sources_at(daemon, at),
         &harness::supported,
+        &skill_installs(&daemon.config.data),
         &daemon.config.data,
         About {
             engine: &engine.key,

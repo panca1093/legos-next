@@ -1,0 +1,27 @@
+import { expect, send, test } from './studio';
+
+const offer = (title: string) => ({ mcp: 'handoff', args: { agent: 'Kai', title, summary: `${title}.`, reason: 'Kai knows it.', brief: `${title} and report.` } });
+
+test('handoff: a declined offer starts nothing, an accepted one works apart and reports back', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([[offer('Paint the shed')], [offer('Audit the login')]]);
+  studio.script([[{ text: 'The login is sound.' }]], 'Kai');
+  await studio.open(page);
+  const { id } = await studio.startSession(page, 'give work away');
+  const card = (title: string) => page.getByTestId('handoff-card').filter({ hasText: title });
+  const sessions = async () => (await studio.api(`/spaces/${studio.space}/sessions`)).items;
+
+  await card('Paint the shed').getByRole('button', { name: 'Decline' }).click();
+  await expect(card('Paint the shed')).toContainText('Declined');
+  expect(await sessions()).toHaveLength(1);
+
+  await send(page, 'offer the audit');
+  await card('Audit the login').getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(card('Audit the login')).toContainText('The login is sound.');
+  await expect(page.getByText(/^Kai finished/)).toBeVisible();
+
+  const made = (await sessions()).filter((session: { id: string }) => session.id !== id);
+  expect(made).toEqual([expect.objectContaining({ lead_agent_id: kai.id })]);
+  expect(studio.worktrees()).toHaveLength(2);
+  expect(JSON.stringify(await studio.api(`/sessions/${id}/messages`))).toContain('Kai finished');
+});

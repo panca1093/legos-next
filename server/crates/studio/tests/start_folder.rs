@@ -149,3 +149,16 @@ fn a_dotenv_file_in_the_start_folder_changes_nothing() {
         assert!(answer.starts_with("HTTP/1.1 400"), "{dotenv}: {answer}");
     }
 }
+
+#[test]
+fn a_start_removes_the_copies_of_skills_that_a_crash_left() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write(tmp.path(), &[("project/a", "")]);
+    drop(start(tmp.path(), None));
+    let version = "data/skills/notes/abc/SKILL.md";
+    let left = "data/skill-copies/old/.agents/skills/notes/SKILL.md";
+    write(tmp.path(), &[(left, "old"), (version, "kept")]);
+    let _server = start(tmp.path(), None);
+    assert!(!tmp.path().join("data/skill-copies").exists());
+    assert!(tmp.path().join(version).exists());
+}

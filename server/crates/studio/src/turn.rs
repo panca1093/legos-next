@@ -234,13 +234,12 @@ impl Tools for Around<'_> {
     async fn deliver(&self, http: bool, skill_dirs: bool) -> anyhow::Result<Delivery> {
         let selection = self.selection().await?;
         let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
-        let (skill_dirs, delivered_skills) = if skill_dirs {
-            (
-                crate::skills::skill_dirs(&self.daemon.config.data, &skill_refs),
-                crate::skills::delivered_skill_records(&skill_refs),
-            )
+        let mut delivered_skills = crate::skills::delivered_skill_records(&selection.installed);
+        let skill_dirs = if skill_dirs {
+            delivered_skills.extend(crate::skills::delivered_skill_records(&skill_refs));
+            crate::skills::skill_dirs(&self.daemon.config.data, &skill_refs)
         } else {
-            (vec![], vec![])
+            vec![]
         };
         let lease = if http || !extra_mcp.is_empty() {
             Some(mcp::Lease::issue(

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Plants one bug at a time in a throw-away copy of HEAD and checks that the browser journeys turn red.
-// Usage: node scripts/planted-faults.mjs [--only chat] [--old]     --old measures e2e/ instead
+// Usage: node scripts/planted-faults.mjs [--only chat,goal] [--old]     --old measures e2e/ instead
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 const APP = 'web/src/App.tsx';
 const ASK = 'server/crates/application/src/chat/mod.rs';
 
-// Written on 2026-12-26, before the journeys. A fault without `file` gets its code with its journey, in phase 2.
+// Written on 2026-12-26, before the journeys. The fault about skills is the bug that the tools journey found.
 export const FAULTS = [
   { journey: 'chat', where: 'screen', what: 'only the first piece of a growing reply is shown',
     file: 'web/src/lib/conversations.ts', find: "(previous?.text || '') + (delta.append || '')", put: "previous?.text || delta.append || ''" },
@@ -24,37 +24,58 @@ export const FAULTS = [
   { journey: 'permission', where: 'events', what: 'a question is shown only after a reload',
     file: APP, find: "if (frame.type === 'permission.requested') {", put: "if (frame.type === 'permission.request') {" },
 
-  { journey: 'first-start', where: 'server', what: 'a pairing code works twice' },
-  { journey: 'first-start', where: 'screen', what: 'the chosen engine is not the one the first agent gets' },
-  { journey: 'first-start', where: 'events', what: 'the first reply appears only after a reload' },
-  { journey: 'goal', where: 'server', what: 'a goal is delivered although a check failed' },
-  { journey: 'goal', where: 'server', what: 'accepting pushes the branch but opens no pull request' },
-  { journey: 'goal', where: 'screen', what: 'the diff shown is not the one of the checked commit' },
-  { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen' },
-  { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked' },
-  { journey: 'handoff', where: 'screen', what: 'declining starts the work' },
-  { journey: 'terminal', where: 'server', what: 'the shell ends when its view closes' },
-  { journey: 'terminal', where: 'events', what: 'output made while away is lost on return' },
-  { journey: 'terminal', where: 'screen', what: 'a new terminal opens outside the worktree of its session' },
-  { journey: 'tools', where: 'server', what: 'an agent gets a server that was not given to it' },
-  { journey: 'tools', where: 'server', what: 'a skill that is switched on does not reach the engine' },
-  { journey: 'tools', where: 'screen', what: 'the switch shows on although saving failed' },
-  { journey: 'budget', where: 'server', what: 'a turn starts above the limit' },
-  { journey: 'budget', where: 'server', what: 'raising the limit does not wake what waits' },
-  { journey: 'budget', where: 'events', what: 'the card stays after the limit was raised' },
-  { journey: 'second-device', where: 'server', what: 'a revoked device can still read' },
-  { journey: 'second-device', where: 'events', what: 'an answer on one device leaves the question open on the other' },
-  { journey: 'second-device', where: 'screen', what: 'revoking removes the row but sends nothing' },
+  { journey: 'first-start', where: 'server', what: 'a pairing code works twice',
+    file: 'server/crates/infrastructure/src/security/sqlite.rs', find: 'DELETE FROM pair_codes WHERE hash = ? AND', put: 'UPDATE pair_codes SET hash = hash WHERE hash = ? AND' },
+  { journey: 'first-start', where: 'screen', what: 'the chosen engine is not the one the first agent gets',
+    file: 'web/src/components/FirstAgent.tsx', find: 'id: engineId, modelId,', put: 'id: engines[0]?.id ?? engineId, modelId,' },
+  { journey: 'first-start', where: 'events', what: 'the first reply appears only after a reload',
+    file: 'server/crates/domain/src/chat.rs', find: 'format!("agent:{}", self.agent_id)', put: 'format!("agent:{}", self.id)' },
+  { journey: 'goal', where: 'server', what: 'a goal is delivered although a check failed',
+    file: 'server/crates/application/src/work/drive.rs', find: 'self.node.shell(text(spec, "run"), cwd, seconds).await', put: '(true, self.node.shell(text(spec, "run"), cwd, seconds).await.1)' },
+  { journey: 'goal', where: 'server', what: 'accepting pushes the branch but opens no pull request',
+    file: 'server/crates/application/src/work/deliver.rs', find: 'self.node\n                            .pull_request(&repo, remote, branch, base, title, &body)\n                            .await', put: 'let _ = (base, title, body);\n                        Ok::<_, String>((42, "https://github.com/acme/repo/pull/42".to_owned()))' },
+  { journey: 'goal', where: 'screen', what: 'the diff shown is not the one of the checked commit',
+    file: 'web/src/App.tsx', find: `tab?.kind === 'diff' ? { candidate: 'true' } : undefined`, put: 'undefined' },
+  { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen',
+    file: 'server/crates/application/src/work/handoff.rs', find: 'lead_agent_id: agent["id"].as_str()', put: 'lead_agent_id: handoff["from_agent_id"].as_str()' },
+  { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked',
+    file: 'server/crates/application/src/work/handoff.rs', find: 'if let Some(origin) = origin {', put: 'if let Some(origin) = origin.filter(|_| false) {' },
+  { journey: 'handoff', where: 'screen', what: 'declining starts the work',
+    file: 'web/src/components/HandoffCard.tsx', find: `(action === 'accept' ? onAccept : onDecline)(id)`, put: 'onAccept(id)' },
+  { journey: 'terminal', where: 'server', what: 'the shell ends when its view closes',
+    file: 'server/crates/api/src/spaces/stream.rs', find: 'Some(Ok(Message::Close(_)) | Err(_)) | None => return,', put: 'Some(Ok(Message::Close(_)) | Err(_)) | None => {\n                    view.write(b"exit\\r").await;\n                    return;\n                }' },
+  { journey: 'terminal', where: 'events', what: 'output made while away is lost on return',
+    file: 'server/crates/infrastructure/src/spaces/terminals.rs', find: '(output.end - replay, replay)', put: '(output.end, replay - replay)' },
+  { journey: 'terminal', where: 'screen', what: 'a new terminal opens outside the worktree of its session',
+    file: 'web/src/App.tsx', find: 'scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0]', put: `scopedTerminalTargets.find(({ kind }) => kind === 'source_id')` },
+  { journey: 'tools', where: 'server', what: 'an agent gets a server that was not given to it',
+    file: 'server/crates/domain/src/connections/delivery.rs', find: 'if !server.scope.allows(harness, agent) {', put: 'if !server.scope.allows(harness, agent) && agent.is_empty() {' },
+  { journey: 'tools', where: 'server', what: 'a skill that is switched on does not reach the engine',
+    file: 'server/crates/infrastructure/src/engines/acp.rs', find: 'dirs.is_object() || **dirs == true', put: '**dirs == true' },
+  { journey: 'tools', where: 'screen', what: 'the switch shows on although saving failed',
+    file: 'web/src/components/SkillLibrary.tsx', find: 'const isAssigned = assigned.includes(id);', put: 'const isAssigned = assigned.includes(id) || !!error;' },
+  { journey: 'budget', where: 'server', what: 'a turn starts above the limit',
+    file: 'server/crates/application/src/ops/mod.rs', find: 'Ok(reached(tx, whose, Some(engine)).await?.into_iter().next())', put: 'Ok(reached(tx, whose, Some(engine)).await?.into_iter().nth(9))' },
+  { journey: 'budget', where: 'server', what: 'raising the limit does not wake what waits',
+    file: 'server/crates/application/src/ops/mod.rs', find: 'self.node.start_goal(&waiting.goal_id);', put: '' },
+  { journey: 'budget', where: 'server', what: 'the card stays after the limit was raised',
+    file: 'server/crates/application/src/ops/mod.rs', find: 'card.open = false;', put: '' },
+  { journey: 'second-device', where: 'server', what: 'a revoked device can still read',
+    file: 'server/crates/infrastructure/src/security/mod.rs', find: 'WHERE hash = ? AND revoked_at IS NULL', put: 'WHERE hash = ?' },
+  { journey: 'second-device', where: 'events', what: 'an answer on one device leaves the question open on the other',
+    file: 'web/src/App.tsx', find: `if (frame.type === 'permission.resolved') {`, put: `if (frame.type === 'permission.answered') {` },
+  { journey: 'second-device', where: 'screen', what: 'revoking removes the row but sends nothing',
+    file: 'web/src/components/GeneralSettings.tsx', find: `await api.request(\`/devices/\${id}\`, 'DELETE');`, put: '' },
 ];
 
 const root = resolve(import.meta.dirname, '..');
 const option = (name) => process.argv.indexOf(`--${name}`);
 const old = option('old') > 0;
-const only = option('only') > 0 ? process.argv[option('only') + 1] : undefined;
+const only = option('only') > 0 ? process.argv[option('only') + 1].split(',') : undefined;
 
-if (resolve(process.argv[1]) === import.meta.filename) {
-  const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
-  if (!faults.length) throw new Error(`no fault is written for ${only}`);
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  const faults = FAULTS.filter((fault) => !only || only.includes(fault.journey));
+  if (!faults.length) throw new Error(`no such journey: ${only}`);
   // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
   process.on('SIGINT', () => {});
   const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
@@ -101,7 +122,7 @@ if (resolve(process.argv[1]) === import.meta.filename) {
       writeFileSync(path, good);
       restored = [file];
     }
-    console.log(`\n${caught} of ${faults.length} caught; ${FAULTS.filter((fault) => !fault.file).length} not written yet`);
+    console.log(`\n${caught} of ${faults.length} caught`);
     process.exitCode = caught === faults.length ? 0 : 1;
   } finally {
     git('worktree', 'remove', '--force', copy);

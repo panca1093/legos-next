@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::field;
 use super::turns::Key;
 use crate::agents::AgentFolders;
+use crate::connections::skill_files::lend;
 use crate::db::{connection, internal, new_id};
 use crate::engines::keys::ApiKeys;
 use crate::engines::{acp, models, save_probe};
@@ -34,9 +35,10 @@ pub async fn probe(
     let auth = keys
         .engine_auth(&engine.key)
         .map_err(|error| Error::new(Kind::KeychainUnavailable, error.to_string()))?;
-    let dirs = skill_dirs(data, skills);
     let tmp = tempfile::tempdir_in(data).map_err(internal)?;
     let run = async {
+        let lent = lend(&skill_dirs(data, skills)).await?;
+        let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
         let (mut peer, caps, timings) =
             acp::probe_with_auth(engine, tmp.path(), &dirs, auth.as_ref()).await?;
         let supports_dirs = peer.supports_additional_directories();
@@ -117,6 +119,7 @@ pub struct Live {
     tag: String,
     cwd: PathBuf,
     _lease: Option<Box<dyn Any + Send + Sync>>,
+    _skills: Option<tempfile::TempDir>,
     pub images: bool,
     /// It can reach Studio's own tools.
     pub studio_tools: bool,
@@ -261,15 +264,10 @@ impl Peers {
             None
         };
         let native = saved.as_ref().map(|(id, _)| id.as_str());
+        let lent = lend(&delivery.skill_dirs).await?;
+        let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
         if let Err(err) = peer
-            .session(
-                engine,
-                cwd,
-                read_only,
-                delivery.servers,
-                &delivery.skill_dirs,
-                native,
-            )
+            .session(engine, cwd, read_only, delivery.servers, &dirs, native)
             .await
         {
             *stderr = peer.stderr_tail();
@@ -291,6 +289,7 @@ impl Peers {
                 tag: new_id("idle"),
                 cwd: cwd.to_path_buf(),
                 _lease: delivery.lease,
+                _skills: lent,
                 images: capability["promptCapabilities"]["image"] == true,
                 studio_tools,
                 delivered_skills: delivery.delivered_skills,

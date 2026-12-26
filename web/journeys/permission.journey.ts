@@ -1,4 +1,4 @@
-import { expect, fileIn, test } from './studio';
+import { expect, fileIn, send, test } from './studio';
 
 const wants = (name: string, kind: 'execute' | 'edit' = 'execute') =>
   ({ permission: { kind, title: `Write ${name}`, write: { path: name, content: 'written' } } });
@@ -11,10 +11,6 @@ test('permission: an allowed command runs, a refused one does not, and Plan allo
   await studio.open(page);
   const { folder } = await studio.startSession(page, 'write a file');
   const question = page.getByText('Allow Rhea to run a command?');
-  const send = async (text: string) => {
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
-    await page.getByRole('button', { name: 'Send message' }).click();
-  };
 
   await expect(question).toBeVisible();
   expect(fileIn(folder, 'allowed.txt')).toBeUndefined();
@@ -23,7 +19,7 @@ test('permission: an allowed command runs, a refused one does not, and Plan allo
   await expect(question).toBeHidden();
   expect(fileIn(folder, 'allowed.txt')).toBe('written');
 
-  await send('write another');
+  await send(page, 'write another');
   await expect(question).toBeVisible();
   await page.getByRole('button', { name: 'Reject' }).click();
   await expect(page.getByText('Second turn over.')).toBeVisible();
@@ -35,7 +31,7 @@ test('permission: an allowed command runs, a refused one does not, and Plan allo
   await page.keyboard.press('Escape');
   // Another level starts the engine again, and its script with it.
   studio.script([[wants('planned.txt', 'edit'), { text: 'Third turn over.' }]]);
-  await send('and a third');
+  await send(page, 'and a third');
   await expect(page.getByText('Third turn over.')).toBeVisible();
   expect(fileIn(folder, 'planned.txt')).toBeUndefined();
 });

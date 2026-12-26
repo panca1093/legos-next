@@ -1,4 +1,4 @@
-import { expect, test } from './studio';
+import { expect, send, test } from './studio';
 
 test('chat: a reply grows, one is stopped, and history is there once', async ({ page, studio }) => {
   studio.script([
@@ -19,9 +19,7 @@ test('chat: a reply grows, one is stopped, and history is there once', async ({ 
   await expect(reply).toContainText('First piece. Second piece. The end.');
   await expect(working).toBeHidden();
 
-  const message = page.getByRole('textbox', { name: 'Message', exact: true });
-  await message.fill('now do it');
-  await page.getByRole('button', { name: 'Send message' }).click();
+  await send(page, 'now do it');
   await expect(reply).toContainText('Working on it.');
   await page.getByRole('button', { name: /^Stop/ }).click();
   await expect(reply).toContainText('Stopped');
@@ -29,8 +27,7 @@ test('chat: a reply grows, one is stopped, and history is there once', async ({ 
   studio.script([[{ text: 'Still here.' }]]);
   studio.release('never');
 
-  await message.fill('are you there?');
-  await page.getByRole('button', { name: 'Send message' }).click();
+  await send(page, 'are you there?');
   await expect(reply).toContainText('Still here.');
   await expect(working).toBeHidden();
 

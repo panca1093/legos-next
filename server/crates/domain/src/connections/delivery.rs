@@ -22,10 +22,10 @@ pub fn harness_of_id(engine_id: &str) -> Option<&str> {
     harness_of(engine_id.strip_prefix("eng_")?)
 }
 
-/// Skill-directory support checked for each engine (g12-plan §2); `None` means unverified.
+/// Engines whose place for skills Studio knows; `None` means unverified.
 fn known_skill_dirs(harness: Option<&str>) -> Option<bool> {
     match harness? {
-        "claude" | "codex" | "antigravity" | "opencode" => Some(true),
+        "claude" | "codex" => Some(true),
         "gemini" => Some(false),
         _ => None,
     }
@@ -109,12 +109,15 @@ pub fn skill(
         .map(|n| n.skill_dirs)
         .or_else(|| known_skill_dirs(harness));
     match dirs {
-        Some(true) => ("session_skills", None),
+        // They take folders, but nobody saw them find a skill in the ones that Studio makes.
+        Some(true) if !matches!(harness, Some("antigravity" | "opencode")) => {
+            ("session_skills", None)
+        }
         Some(false) => (
             "omitted",
             Some("This harness needs an explicit skill install"),
         ),
-        None => (
+        _ => (
             "uncertain",
             Some("Skill directory support is not verified for this harness"),
         ),

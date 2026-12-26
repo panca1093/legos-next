@@ -321,6 +321,10 @@ pub async fn run() -> anyhow::Result<()> {
                     println!("Pair another device with: studio pair");
                 }
             }
+            let lent = config
+                .data
+                .join(infrastructure::connections::skill_files::LENT);
+            let _ = std::fs::remove_dir_all(lent);
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;

@@ -10,14 +10,14 @@
 
 ### 3.7 Skills library and Skill Studio (D7, D19) — PRD AG-1, AG-4
 
-A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routing logic) plus optional `references/`, `scripts/`, `assets/`. ACP v1 `session/new.additionalDirectories` is stable, and Claude Code and Codex discover skills under added directories, so delivery needs no adapter-specific code. Skills stay with the agent when its engine changes (PRD AG-4).
+A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routing logic) plus optional `references/`, `scripts/`, `assets/`. ACP v1 `session/new.additionalDirectories` is stable, and Claude Code and Codex discover skills under added directories, each in a place of its own (`.claude/skills`, `.agents/skills`). So a running engine gets a folder with both, holding copies of the versions, never the library itself. Skills stay with the agent when its engine changes (PRD AG-4).
 
 | Rule | P |
 |---|---|
 | Library at `<data>/skills/<slug>/<content-hash>/`; a version is immutable; editing creates a new hash | P1 |
 | Import from a folder or a git URL pinned to a commit; reject symlinks out of the folder | P1 |
 | Trust: `text` (only markdown) or `exec` (has `scripts/` or executable files); `exec` skills need your confirmation per agent | P1 |
-| Agents select skills; each turn passes the selected versions' directories in `additionalDirectories`; the run row records slug + hash | P1 |
+| Agents select skills; each session gets copies of the selected versions through `additionalDirectories`; the run row records slug + hash | P1 |
 | Per-engine check: `engine:test` reports whether the engine lists the skill in `available_commands_update` | P1 |
 | Settings → Skills lists each skill with category, version, trigger, requires approval and assigned agents | P1 |
 | **Skill Studio:** edit, saved test inputs, run a test turn in a scratch space, compare outputs of two versions, restore | P2 |

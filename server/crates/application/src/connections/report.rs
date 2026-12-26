@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::delivery::{Ask, DeliveryStore, Item, Keys, select};
 use super::installs::state_of_server;
+use super::ports::HarnessFiles;
 use super::takeover::{Scan, Sources, TakeoverStore};
 
 pub struct Report {
@@ -37,12 +38,14 @@ pub async fn capability_report(
     keys: &impl Keys,
     sources: &impl Sources,
     writable: &impl Fn(&str) -> bool,
+    files: &impl HarnessFiles,
     data: &Path,
     about: About<'_>,
 ) -> Result<Report> {
     let mut items = select(
         tx,
         keys,
+        files,
         data,
         Ask {
             engine: about.engine,

@@ -54,3 +54,31 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 
 - **Depends on:** G11 recommended, not required
 - **Verify:** `cargo test` (CP-1–CP-7), `e2e/g12-ui.mjs` (CP-8), owner-run real-engine check (CP-9, small token cost)
+
+### Skills did not reach real engines
+
+**Status:** built 2026-12-26, seen in real Codex and Claude Code, not released · PR: [#115](https://github.com/panca1093/legos-next/pull/115)
+
+Way: owner review; the owner approved the design on 2026-12-26. Two things kept every skill from Codex and Claude Code, while Studio said "delivered":
+
+| Cause | Repair |
+|---|---|
+| An engine announces that it takes folders with `"additionalDirectories": {}`, as ACP v1 defines it. Studio counted only `true` | Both count |
+| Studio gave the folder of the skill itself. Codex looks in `<folder>/.agents/skills`, Claude Code in `<folder>/.claude/skills` | A folder with both places |
+
+- **A copy, never the library.** codex-acp lets the agent write to every folder it gets, and a version is immutable. Each running engine gets its own copy in `<data>/skill-copies/`; it goes when the engine stops, and what a crash left goes when the server starts. At *Full access* an agent may write anywhere, so also to the library; this does not change that.
+- **A skill that is installed in the harness is not sent as well,** if the copy there is the agent's version. Studio looks at the files, because the copy can be older (the skill was edited later), newer (the agent is pinned to an old version) or gone (someone deleted it). In those cases the agent's version is sent. The engine may then see two skills of one name; which one it takes was not tried. A run names a skill that is there already, too.
+- **A version that is missing from the library** stops the session with an error that names the skill, so that nobody believes the agent has it.
+- **Seen, not changed:** the engine test says `delivered` when the engine takes folders, and `listed` when it names the skill; the second is the proof.
+- **OpenCode and Antigravity** take folders too, but nobody saw them find a skill there. They still get the copy, and Studio says "not verified" in place of "delivered".
+- **How others do it:** Orca notes that ACP has no standard skill delivery and handles each engine its own way; it and T3 Code read an engine's announcement as "is it there", not "is it `true`".
+- **Verify:** the fake engine now finds skills only where Codex looks, and can overwrite them. Server tests and the journey `tools` failed with it before the repair and pass now.
+- **Real engines, 2026-12-26,** with the owner's OK: a session was opened without a prompt, by a small script that sent the same folders as Studio, and the listed commands were read.
+
+  | | Folder with both places | The folder of the skill itself, as before |
+  |---|---|---|
+  | Codex (codex-acp 2.6.0) | Listed, as `$name` | Not listed |
+  | Claude Code (claude-agent-acp) | Listed | Not listed |
+
+  Studio looked only for `/name` and `name`, so its engine test would have called the skill of Codex "not listed". It knows `$name` now.
+- **Not verified:** that an agent uses the skill in a turn, a session of Studio itself with a real engine, and OpenCode and Antigravity.

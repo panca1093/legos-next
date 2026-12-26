@@ -460,17 +460,19 @@ fn an_engine_says_which_skills_it_lists() {
     let refs = [
         skill("slug", "text", true),
         skill("named", "text", true),
+        skill("codex", "text", true),
         skill("silent", "text", true),
         skill("off", "text", false),
         skill("program", "exec", true),
     ];
-    let commands = ["/slug", "Named Name", "off", "program"].map(str::to_owned);
+    let commands = ["/slug", "Named Name", "$codex", "off", "program"].map(str::to_owned);
     let row = |slug: &str, delivered: bool, listed: bool| json!({"slug":slug,"hash":"h","delivered":delivered,"listed":listed});
     assert_eq!(
         skills::skill_listing(&refs, &commands, true),
         [
             row("slug", true, true),
             row("named", true, true),
+            row("codex", true, true),
             row("silent", true, false),
             row("off", false, false),
             row("program", false, false)
@@ -481,7 +483,7 @@ fn an_engine_says_which_skills_it_lists() {
         skills::skill_listing(&refs, &commands, false),
         Vec::from_iter(none)
     );
-    let given = ["slug", "named", "silent"];
+    let given = ["slug", "named", "codex", "silent"];
     assert_eq!(
         skills::skill_dirs(Path::new("/d"), &refs),
         given.map(|slug| PathBuf::from(format!("/d/skills/{slug}/h")))
@@ -521,6 +523,8 @@ async fn a_skill_in_a_session_and_why_not() {
         ("claude", None, "session_skills", Value::Null),
         ("claude", Some(false), "omitted", explicit.clone()),
         ("gemini", None, "omitted", explicit),
+        ("antigravity", Some(true), "uncertain", unverified.clone()),
+        ("opencode", None, "uncertain", unverified.clone()),
         ("pi", None, "uncertain", unverified.clone()),
         ("fake", None, "uncertain", unverified),
     ] {
@@ -605,23 +609,45 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
     assert!(!shared.exists());
 
     let copy = home.dir.path().join(".claude/skills").join(slug);
-    let mut selected = env
-        .app
-        .scope(async || {
-            let agent = env.new_skill_agent(&[slug]).await;
-            let mut db = store::connection().await.unwrap();
-            let full = Some(mcp::Negotiated {
-                http: true,
-                skill_dirs: true,
-            });
-            mcp::select(&mut db, &env.data, "claude", &agent, "agent_chat", full)
-                .await
-                .unwrap()
-                .items
-        })
+    let selected = session_selection(&env, slug).await;
+    assert_eq!(
+        selected.items.last().unwrap()["delivery"],
+        "harness_install"
+    );
+    assert!(selected.skills.is_empty(), "the harness has it already");
+    assert_eq!(selected.installed[0].slug, slug);
+    let space = json!({"name":"Installed"});
+    let space = env.call(Method::POST, "/spaces", Some(space), 201).await;
+    let agent = json!({"name":"Ada","role":"Builder","engine_id":"eng_claude","can_lead":true,
+        "skills":[slug],"space_ids":[space["id"]]});
+    let agent = env.call(Method::POST, "/agents", Some(agent), 201).await;
+    let agent = agent["id"].as_str().unwrap();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sessions", space["id"].as_str().unwrap()),
+            Some(json!({"mode":"none","lead_agent_id":agent})),
+            201,
+        )
         .await;
-    assert_eq!(selected.pop().unwrap()["delivery"], "harness_install");
-
+    let messages = format!("/sessions/{}/messages", session["id"].as_str().unwrap());
+    let key = store::id("idem");
+    let hello = Some(json!({"text":"go"}));
+    let sent = env
+        .call_raw(Method::POST, &messages, hello, &[("Idempotency-Key", &key)])
+        .await;
+    assert_eq!(sent.0, 202, "{}", sent.1);
+    super::wait_for(
+        || async { env.daemon.turns.status(agent) == "idle" },
+        "the turn to end",
+    )
+    .await;
+    let run = env.runs_of(agent, 1).await.remove(0);
+    assert_eq!(
+        run["skills"],
+        json!([{"slug":slug,"hash":made["hash"]}]),
+        "a run names a skill that the harness has already"
+    );
     let path = format!("/skills/{slug}");
     fs::write(copy.join("SKILL.md"), "mine").unwrap();
     assert_eq!(states().await, ["claude drift"]);
@@ -762,4 +788,61 @@ async fn a_skill_limited_to_the_harness_of_an_agent_is_listed_and_confirmed() {
     let items = env.call(Method::GET, &list, None, 200).await["items"].clone();
     assert_eq!(items[0]["slug"], "deploy", "{items}");
     env.call(Method::POST, &confirm, yes, 200).await;
+}
+
+/// What a session of a new agent with this skill gets on Claude Code.
+async fn session_selection(env: &Env, skill: &str) -> mcp::Selection {
+    env.app
+        .scope(async || {
+            let agent = env.new_skill_agent(&[skill]).await;
+            let mut db = store::connection().await.unwrap();
+            let full = Some(mcp::Negotiated {
+                http: true,
+                skill_dirs: true,
+            });
+            mcp::select(&mut db, &env.data, "claude", &agent, "agent_chat", full)
+                .await
+                .unwrap()
+        })
+        .await
+}
+
+#[tokio::test]
+async fn an_installed_skill_that_is_not_the_agents_version_is_sent() {
+    let env = server().await;
+    let home = Home::new(&env);
+    let slug = "drifting-notes";
+    let version = async |text: &str| {
+        let made = put(&env, slug, skill_files_payload("Drifting Notes", text, &[])).await;
+        made["hash"].as_str().unwrap().to_owned()
+    };
+    let install = format!("/skills/{slug}/install/claude");
+    let sent = async |skill: &str| {
+        let selected = session_selection(&env, skill).await;
+        let hashes = selected.skills.into_iter().map(|skill| skill.hash);
+        hashes.collect::<Vec<_>>()
+    };
+    let one = version("one").await;
+    let on = || Some(json!({"enabled":true}));
+    env.call(Method::PUT, &install, on(), 204).await;
+    assert!(sent(slug).await.is_empty(), "installed as it is");
+
+    let two = version("two").await;
+    assert_eq!(
+        sent(slug).await,
+        std::slice::from_ref(&two),
+        "edited after it was installed"
+    );
+    let pinned = format!("{slug}@{one}");
+    assert!(
+        sent(&pinned).await.is_empty(),
+        "the harness still has this one"
+    );
+
+    env.call(Method::PUT, &install, on(), 204).await;
+    assert!(sent(slug).await.is_empty(), "installed again");
+    assert_eq!(sent(&pinned).await, [one], "the installed one is newer");
+
+    fs::remove_dir_all(home.dir.path().join(".claude/skills").join(slug)).unwrap();
+    assert_eq!(sent(slug).await, [two], "somebody deleted it");
 }
