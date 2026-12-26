@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: building, phases 1 to 6 are built; 5 and 6 are in review · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3)
+Status: building, phases 1 to 6 are built; 5 and 6 are in review · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3), [#118](https://github.com/panca1093/legos-next/pull/118) (phases 5 and 6)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
