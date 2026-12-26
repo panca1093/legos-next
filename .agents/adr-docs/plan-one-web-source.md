@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: building, phases 1 to 4 are done · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3)
+Status: building, phases 1 to 6 are built; 5 and 6 are in review · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
@@ -23,7 +23,7 @@ Status: building, phases 1 to 4 are done · Spec for phases 1 to 3: [spec-browse
 
 ## Phases
 
-One phase is one pull request.
+One phase is one pull request. Phases 5 and 6 are one, by the owner's word of 2026-12-26.
 
 | Phase | Work | Done when |
 |---|---|---|
@@ -33,7 +33,7 @@ One phase is one pull request.
 | 3 | Remove `e2e/` and `scripts/journeys.mjs`; journeys on pull requests; the installer check moves to `scripts/`; `verify-legos`, `AGENTS.md`, refs and wiki follow | Acceptance 2 to 5 of the spec |
 | 4 | Sample data for every screen in the `verify-legos` start. Move what still lives in or reads `prototype/`: tokens, agent pictures, design checks. New design rules in `AGENTS.md`. Delete `prototype/`, `scripts/ui-render-diff.mjs` and the Prototype page | No path to it is left, and every screen opens with sample data |
 | 5 | Sort `web/src/components` into folders: app, chat, work, agents, connections, spaces, settings, onboarding, ui | Moves only; journeys unchanged |
-| 6 | Split the largest screens, one pull request each: `App.tsx` (1,667 lines), `AgentsView.tsx` (1,462) | Journeys unchanged |
+| 6 | Split the largest screens: `App.tsx` (1,667 lines), `AgentsView.tsx` (1,462) | Journeys unchanged |
 
 The new journeys come first, because phases 5 and 6 change the code that only a browser test protects.
 
@@ -134,3 +134,15 @@ Phase 1 ran six of the faults against the old suite too: it caught 4.
 - **Gone:** `prototype/`, `scripts/ui-render-diff.mjs`, which compared it with `web/`, and the Prototype page in the design system. The page in the design system artifact is outside the repo.
 - **One design system (added by the owner on 2026-12-26):** `design/` moved to `docs/design-system/`, and the rules of `docs/wiki/standards/design.md` and `design/README.md` are now in its one README. Nine components that `web/` did not use are gone (`AppRow`, `ApprovalCard`, `NewThreadLanding`, `PromptBar`, `StatusBar`, `Stepper`, `Timeline`, `TypeTag`, `UsageList`), with their styles, six terminal colours, the old description of the workspace, and double copies of the agent pictures. `Composer` stays: `web/` uses its styles and its rules.
 - **Rules:** `AGENTS.md`, `zone-dev` and `pr-review` say that a new look is built in `web/` with sample data and shown to the owner before the rest is built.
+
+### Phases 5 and 6 (2026-12-26)
+
+One pull request by the owner's word, three commits: the moves, then each split.
+
+- **Folders:** every file of `web/src/components` stands in one of the nine. The first commit changes only paths.
+- **`App.tsx`** (1,667 lines) is 136: start-up only. The frame is `app/Workbench.tsx` (624), with live data (`useLiveData.ts`), spaces and history (`useWorkspace.ts`), tabs (`tabs.ts`), activity, account menu, chat actions, code selection and settings navigation beside it. `Workbench.tsx` stays above 500: what is left is one screen's layout, and cutting it needs a component with about 40 properties.
+- **`AgentsView.tsx`** (1,462) is 186. Beside it: `OrgChart`, `PacketBus` (511), `AgentRoster`, `AgentDrawer` and `agentDisplay`. The state stays with `AgentsView`, so a half-written form survives a change of tab.
+- **Order of effects:** the live-data effects now run before the first load of the start screen, not after. Both load the same things, and the later answer wins.
+- **Planted faults:** 27 of 27 caught on the split code. Their places followed the code; the journeys did not change.
+- **Screens:** `origin/main` and this branch, on one throw-away server, light and dark: chat, activity, account menu, inspector, agent settings, board, dashboard, settings (general, apps, skills), org chart, roster, hire drawer and new session. The pictures are the same, apart from 2 pixels once in the dark general settings.
+
