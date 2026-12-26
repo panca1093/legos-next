@@ -504,7 +504,9 @@ async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String
             message: format!("remote {name} ({safe_url}) reachable"),
         }
     } else {
-        let detail = sanitize_detail(&out.text(), &remote_url, &safe_url);
+        // git names the user alone when it asks for a password, and that user can be a token.
+        let said = infrastructure::spaces::git::redact_credentials(&out.text());
+        let detail = sanitize_detail(&said, &remote_url, &safe_url);
         let message = if detail.is_empty() {
             format!("remote {name} ({safe_url}) unreachable")
         } else {
