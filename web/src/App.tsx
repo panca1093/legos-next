@@ -489,6 +489,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     ...goals.filter((goal) => goal.status && ['proposed', 'running', 'review'].includes(goal.status)).map((goal) => `goal:${goal.id}`)].join(',');
   const workspaceTopics = useRef(spaceTopics);
   const streamRef = useRef<StreamClient | undefined>(undefined);
+  const refreshGoalRef = useRef<(id: string) => void>(() => undefined);
 
   useEffect(() => {
     let alive = true;
@@ -548,7 +549,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     ...workspaceTopics.current.split(',').filter(Boolean)])].slice(0, 128), [channel]);
   useEffect(() => {
     workspaceTopics.current = spaceTopics;
-    streamRef.current?.setTopics(streamTopics());
+    // A topic added later starts now, so what the goal did before is read over REST.
+    for (const added of streamRef.current?.setTopics(streamTopics()) ?? []) {
+      if (added.startsWith('goal:')) refreshGoalRef.current(added.slice('goal:'.length));
+    }
   }, [spaceTopics, streamTopics]);
   useEffect(() => {
     let alive = true;
@@ -569,6 +573,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         if (alive && goalRequests.get(id) === request) setGoals((items) => upsert(items, data));
       }).catch(() => undefined);
     };
+    refreshGoalRef.current = refreshGoal;
     function loadQuestions() {
       const request = ++budgetRequest;
       return api.request<Page<Schema['Question'] | Schema['BudgetQuestion'] | Schema['PacketQuestion']>>('/questions').then(({ data, seq }) => {
