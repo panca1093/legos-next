@@ -3,7 +3,7 @@ import { AppUpdateCard, useAppUpdate } from './components/app/AppUpdate';
 import { Onboarding } from './components/onboarding/Onboarding';
 import { Workbench } from './components/app/Workbench';
 import { isDark, parseTheme, useSystemDark, type Theme } from './lib/theme';
-import { ApiError, Client, errorText, loadNodes, normalizeNode, removeNode, saveNodes, upsertNode, type NodeStore, type Page, type PairedNode, type Schema } from './lib/client';
+import { ApiError, Client, errorText, loadNodes, normalizeNode, removeNode, revokeOwnDevice, saveNodes, upsertNode, type NodeStore, type Page, type PairedNode, type Schema } from './lib/client';
 
 function hasSetup(agent: Schema['Agent']) {
   return Boolean(agent.ready || agent.character);
@@ -127,6 +127,7 @@ export default function App() {
       onTheme={setTheme} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
       disconnect={async () => {
         const gen = ++nodeGen.current;
+        revokeOwnDevice(activeNode);
         const remaining = await removeNode(activeNode.id);
         if (gen !== nodeGen.current) return;
         setNodeStore(remaining);
