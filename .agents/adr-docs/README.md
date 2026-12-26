@@ -14,13 +14,13 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Feature | Spec | Plan | Status |
 |---|---|---|---|
 | Refactor, the whole route | - | [plan](plan-refactor.md) | Building |
-| Server architecture | [spec](spec-server-architecture.md) | [plan](plan-server-architecture.md) | Built, not released |
+| Server architecture | [spec](spec-server-architecture.md) | [plan](plan-server-architecture.md) | Built, released in v0.5.5 |
 | Automatic memory | [spec](spec-auto-memory.md) | [plan](plan-auto-memory.md) | Planned |
 | App and server apart | [spec](spec-app-server-split.md) | [plan](plan-app-server-split.md) | Planned |
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Built |
 | Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | Built |
-| One web source, browser journeys | [spec](spec-browser-journeys.md) | [plan](plan-one-web-source.md) | Built, not released |
-| Sidebar, theme and terminal polish | - | [plan](plan-sidebar-theme-polish.md) | Built, not released |
+| One web source, browser journeys | [spec](spec-browser-journeys.md) | [plan](plan-one-web-source.md) | Built, released in v0.5.5 |
+| Sidebar, theme and terminal polish | - | [plan](plan-sidebar-theme-polish.md) | Built, released in v0.5.5 |
 | Work records | - | [plan](plan-work-records.md) | Done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |

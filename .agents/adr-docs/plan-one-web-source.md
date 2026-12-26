@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: done 2026-12-26, on `main` and not released yet · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3), [#117](https://github.com/panca1093/legos-next/pull/117) (phase 4), [#118](https://github.com/panca1093/legos-next/pull/118) (phases 5 and 6)
+Status: done 2026-12-26, released in v0.5.5 · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3), [#117](https://github.com/panca1093/legos-next/pull/117) (phase 4), [#118](https://github.com/panca1093/legos-next/pull/118) (phases 5 and 6)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 

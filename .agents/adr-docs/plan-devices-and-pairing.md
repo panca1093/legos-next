@@ -1,6 +1,6 @@
 # Plan: One device per client
 
-Status: built · Started 2026-12-26 · Spec: [spec-devices-and-pairing.md](spec-devices-and-pairing.md) §3.14 · Step 3 of [plan-app-server-split.md](plan-app-server-split.md)
+Status: built and released in v0.5.5 · Started 2026-12-26 · Spec: [spec-devices-and-pairing.md](spec-devices-and-pairing.md) §3.14 · Step 3 of [plan-app-server-split.md](plan-app-server-split.md)
 
 **Problem:** every pairing adds a device and nothing removes the old one. A browser tab forgets its pairing when it closes, *Forget paired node* deletes only the local copy, and the app then pairs itself again as a new device without terminal permission. With the only permitted device gone, nobody can change devices any more.
 
@@ -37,6 +37,6 @@ The review measured the write of "last seen": while another program held the dat
 - Way: direct, because the owner approved these four repairs and the change of D23 in the chat on 2026-12-26
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: one device per client"
-- [x] 3 Build
+- [x] 3 Build: [#120](https://github.com/panca1093/legos-next/pull/120)
 - Screenshots: the owner accepted the ones in the chat on 2026-12-26
-- [ ] 4 Review: results and merge are in the PR
+- [x] 4 Review: merged in [#120](https://github.com/panca1093/legos-next/pull/120)

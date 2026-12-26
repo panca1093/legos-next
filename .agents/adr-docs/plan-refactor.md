@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: building · Started 2026-12-23 · **Rows 0 to 4, 7 and 8 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. The changes of rows 7 and 8 are on `main` and not released yet. Next: rows 5 and 6.
+Status: building · Started 2026-12-23 · **Rows 0 to 4, 7 and 8 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. The changes of rows 7 and 8 are released in v0.5.5. Next: rows 5 and 6.
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 

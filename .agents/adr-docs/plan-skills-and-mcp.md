@@ -57,7 +57,7 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 
 ### Skills did not reach real engines
 
-**Status:** built 2026-12-26, seen in real Codex and Claude Code, not released · PR: [#115](https://github.com/panca1093/legos-next/pull/115)
+**Status:** built 2026-12-26, seen in real Codex and Claude Code, released in v0.5.5 · PR: [#115](https://github.com/panca1093/legos-next/pull/115)
 
 Way: owner review; the owner approved the design on 2026-12-26. Two things kept every skill from Codex and Claude Code, while Studio said "delivered":
 

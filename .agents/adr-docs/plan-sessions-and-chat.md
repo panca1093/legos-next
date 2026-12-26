@@ -104,7 +104,7 @@ Two bugs that made the browser journeys fail now and then on GitHub (Ubuntu); bo
 
 ### Last words before a pause
 
-**Status:** built 2026-12-26, not released
+**Status:** built 2026-12-26, released in v0.5.5
 
 Way: direct, a bug with a red test. A piece of a reply was sent only when the next one arrived, so the words before a silent pause stayed hidden until the agent went on. What waits is now also told every 150 ms while the engine is silent (`listen.rs`). Found by the new chat journey.
 

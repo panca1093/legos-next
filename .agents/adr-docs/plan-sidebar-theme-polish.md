@@ -1,6 +1,6 @@
 # Plan: sidebar, theme and terminal polish
 
-Status: built, not released · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
+Status: built and released in v0.5.5 · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
 
 Fourteen points of the owner on the app, in one pull request; 8 to 14 came after the first review. It changes `web/`, the design system and two fields in the API contract; no server code.
 
