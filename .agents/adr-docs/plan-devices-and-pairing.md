@@ -16,7 +16,7 @@ Steps 1 and 2 touch different files. The interface between them is `DELETE /devi
 | # | Acceptance | Proof |
 |---|---|---|
 | 1 | The app that pairs again is one device with terminal access | Test `the_app_on_this_machine_is_one_device_with_terminal_access`; by hand with the app's own calls stubbed in Chrome |
-| 2 | *Forget paired node* revokes, also forgets when the node is away | `pairing.test.ts`, journey `second-device`; by hand with the server frozen |
+| 2 | *Forget* in the node switch revokes, also forgets when the node is away | `pairing.test.ts`, journey `second-device`; by hand with the server frozen |
 | 3 | A new tab adds no device | Journey `second-device` opens a tab; by hand the count stayed the same |
 | 4 | Own names, last seen follows use | `device.test.ts`, test `last_seen_follows_use_and_is_written_at_most_once_a_minute` |
 
@@ -30,7 +30,7 @@ The review measured the write of "last seen": while another program held the dat
 |---|---|
 | A process that reads `local.token` now gets terminal permission | It runs as the same user, so it has a shell already. On a local node the switch `terminal.enabled` is on by default, and this device may change it, change other devices and let new ones in. So the file's mode (0600) is the only protection |
 | The token stays in the browser profile | It can be removed in Settings; no cookie, so no other site can use it |
-| Devices from before are not marked as the app | They stay until removed. *Forget paired node* once gives the app its permission back |
+| Devices from before are not marked as the app | They stay until removed. *Forget* in the node switch once gives the app its permission back |
 
 ## Progress
 
@@ -38,4 +38,5 @@ The review measured the write of "last seen": while another program held the dat
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: one device per client"
 - [x] 3 Build
+- Screenshots: the owner accepted the ones in the chat on 2026-12-26
 - [ ] 4 Review: results and merge are in the PR

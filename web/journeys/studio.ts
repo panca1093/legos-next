@@ -196,8 +196,9 @@ export async function pair(page: Page, studio: Studio, code: string) {
 }
 
 export async function forgetNode(page: Page) {
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Forget paired node' }).click();
+  await page.getByTitle(/^Daemon · /).click();
+  await page.getByRole('button', { name: /^Forget .*…$/ }).click();
+  await page.getByRole('button', { name: 'Forget', exact: true }).click();
 }
 
 export async function openSettings(page: Page, section: string) {

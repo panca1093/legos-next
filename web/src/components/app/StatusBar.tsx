@@ -271,7 +271,7 @@ export function NodeSwitcher({
         )}
         {onForgetNode && !addingNode && (forgetting ? (
           <div className="node-pair-form">
-            <p>Forget {activeNode.name} on this device? Nothing on the server is deleted.</p>
+            <p>Forget {activeNode.name} on this device? This device is signed out; your work on the server stays.</p>
             {pairingError ? <p role="alert" className="node-pair-error">{pairingError}</p> : null}
             <div className="node-pair-actions">
               <Button variant="quiet" size="sm" onClick={() => setForgetting(false)}>Keep</Button>
