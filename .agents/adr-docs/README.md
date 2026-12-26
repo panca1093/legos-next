@@ -19,7 +19,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | App and server apart | [spec](spec-app-server-split.md) | [plan](plan-app-server-split.md) | Planned |
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Built |
 | Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | Built |
-| One web source | - | [plan](plan-one-web-source.md) | Planned |
+| One web source, browser journeys | [spec](spec-browser-journeys.md) | [plan](plan-one-web-source.md) | Waits for the owner |
 | Work records | - | [plan](plan-work-records.md) | Done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |

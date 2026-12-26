@@ -1,19 +1,50 @@
 # Plan: One web source
 
-Status: planned; removing `prototype/` waits for the owner's decision · PRs: none yet
+Status: planned, phases 1 to 3 wait for the owner's approval of the spec · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: none yet
 
-**Goal:** `web/` is the only source for screens. New screens are designed there with sample data.
+**Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
-| Step | Work | Done when |
+## Progress
+
+- Way: owner review, because all old browser tests are removed, a dependency is added and CI changes
+- [x] 1 Understand
+- [ ] 2 Prove
+- [ ] 3 Build
+- [ ] 4 Review
+
+## Decisions (owner, 2026-12-26)
+
+| Topic | Decision |
+|---|---|
+| `e2e/` | Remove all, and build a smaller, more meaningful suite with a clear measurement |
+| Screens without `prototype/` | `web/` with the real throw-away server of `verify-legos`, the fake engine and richer sample data. **No demo mode:** it would be a second API to maintain. The click-through Prototype page of the design system goes with it |
+| `prototype/` | Delete it at the end. It stays readable in git |
+| Command palette, metrics and deliverable view | None is ported. The first and the last are ideas in the [backlog](backlog.md) |
+
+## Phases
+
+One phase is one pull request.
+
+| Phase | Work | Done when |
 |---|---|---|
-| 1 | Demo mode: `web/` runs with sample data and no server | Every screen that stays opens in demo mode |
-| 2 | Port or drop the three screens that exist only in the prototype | Owner's choice is written here |
-| 3 | Move the tools that read `prototype/`: design checks, design-system card | They run on `web/` |
-| 4 | Change the design rules in `AGENTS.md`, delete `prototype/` | No path to it is left |
-| 5 | Sort `web/src/components` into folders: app, chat, work, agents, connections, spaces, settings, onboarding, ui | Moves only |
-| 6 | Split the largest screens, one PR each: `App`, Settings, Agents | e2e unchanged |
+| 1 | The 27 planted faults, the runner, and journeys 2 (chat) and 3 (permission) | Their 6 faults are run against the new and the old suite, and the numbers are here |
+| | **Stop: the owner looks at the numbers** | |
+| 2 | The other seven journeys | M1 to M5 meet their targets |
+| 3 | Remove `e2e/` and `scripts/journeys.mjs`; journeys on pull requests; the installer check moves to `scripts/`; `verify-legos`, `AGENTS.md`, refs and wiki follow | Acceptance 2 to 5 of the spec |
+| 4 | Sample data for every screen in the `verify-legos` start. Move what still lives in or reads `prototype/`: tokens, agent pictures, design checks. New design rules in `AGENTS.md`. Delete `prototype/`, `scripts/ui-render-diff.mjs` and the Prototype page | No path to it is left, and every screen opens with sample data |
+| 5 | Sort `web/src/components` into folders: app, chat, work, agents, connections, spaces, settings, onboarding, ui | Moves only; journeys unchanged |
+| 6 | Split the largest screens, one pull request each: `App.tsx` (1,667 lines), `AgentsView.tsx` (1,462) | Journeys unchanged |
 
-Sizes for step 6 are measured again after PR #74, which rewrites Settings and Agents.
+The new journeys come first, because phases 5 and 6 change the code that only a browser test protects.
+
+## Risks
+
+| Risk | Answer |
+|---|---|
+| The new suite misses what the old one caught | Both run against the same faults before the old one goes |
+| Faults are chosen to be easy | They are written before the journeys, and the owner sees the list |
+| Details of a screen break unseen | Accepted in the spec, under "What we give up" |
+| Two suites at the same time | Only during phases 1 and 2. No new file goes into `e2e/` |
 
 ## Results
 
