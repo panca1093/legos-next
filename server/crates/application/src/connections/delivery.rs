@@ -11,7 +11,7 @@ use domain::connections::skills::SkillRef;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::ports::{Ledger, Servers, Skills};
+use super::ports::{HarnessFiles, Ledger, Servers, Skills};
 
 /// A server that reaches the session through the gateway.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +95,10 @@ pub fn negotiated(engine: &str) -> Option<Negotiated> {
 
 pub struct Selection {
     pub servers: Vec<Through>,
+    /// To send to the engine.
     pub skills: Vec<SkillRef>,
+    /// The harness has these versions already.
+    pub installed: Vec<SkillRef>,
     pub items: Vec<Item>,
     /// Changes when the session has to start again.
     pub revision: String,
@@ -133,6 +136,7 @@ pub struct Ask<'a> {
 pub async fn select(
     tx: &mut impl DeliveryStore,
     keys: &impl Keys,
+    files: &impl HarnessFiles,
     data: &Path,
     ask: Ask<'_>,
 ) -> Result<Selection> {
@@ -184,12 +188,12 @@ pub async fn select(
         items.push(item);
     }
     let skills = tx.agent_skills(agent, harness).await?;
-    let mut sent = Vec::new();
+    let (mut sent, mut there) = (Vec::new(), Vec::new());
     for skill in &skills {
         let private = tx.policy(&skill.slug).await?.private_agent_id.as_deref() == Some(agent);
-        // Only the newest version is ever installed; an agent that keeps to another gets that one.
+        // The copy in the harness may be older, newer or gone: only the same version counts.
         let installed = tx.owned("skill", &skill.slug, engine).await?.is_some()
-            && tx.latest_hash(&skill.slug).await?.as_ref() == Some(&skill.hash);
+            && files.skill_is_current(engine, &skill.slug, &skill.hash) == Some(true);
         let (delivery, reason) = delivery::skill(skill, harness, negotiated, installed);
         let origin = if private { "private" } else { "managed" };
         let mut item = Item::new("skill", &skill.name, origin, delivery, reason);
@@ -205,9 +209,7 @@ pub async fn select(
         }
         revision.push_str(&format!("{:?}\n", (&skill.slug, &skill.hash, delivery)));
         // The harness finds an installed skill by itself; sent as well, it would have it twice.
-        if !installed {
-            sent.push(skill.clone());
-        }
+        if installed { &mut there } else { &mut sent }.push(skill.clone());
         items.push(item);
     }
     let (delivery, reason) = delivery::studio(negotiated);
@@ -217,6 +219,7 @@ pub async fn select(
     Ok(Selection {
         servers,
         skills: sent,
+        installed: there,
         items,
         revision: keys.hash(&revision),
     })
