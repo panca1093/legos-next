@@ -36,14 +36,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |
 | `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
-| Two tests in `server/crates/studio/src/tests/network.rs` use `/tmp/x` as a data folder, so a file of that name fails them for every checkout on the computer | yes |
-| A repo whose `origin` names a user (`ssh://git@host/…`, `https://name@host/…`) cannot deliver: attaching stores the address without the user, so delivery says `remote_changed`; a clone also writes the shortened address into the repo, so ssh signs in with the wrong name. `git@host:path` works | yes |
-| The text of a pull request lists no checks: `claim` in `deliver.rs` hands the goal over without them | yes |
-| An issue whose packet has no budget left stops its goal with "A todo issue cannot become blocked" | yes |
-| A question to the user stays open when its goal is accepted without a candidate | yes |
-| Resolving a review note moves its issue to the front of the goal, and may overwrite a change made at the same moment | first part |
 | The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
-| `/issues/{id}/cancel` and `/retry` answer the internal field `n` | yes |
 | A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
 
 ## Sessions and chat
@@ -59,16 +52,11 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
 | The journey `g11-ui` failed once on 2026-12-24 in a full run, waiting for the alert of a failed save of `SOUL.md`, and passed twice alone | yes |
-| The journey `g11-ui` fails now and then in the Tools part (`e2e/g11-ui.mjs` lines 131 and 132), also in CI on `main`. Its fake `/capabilities` answer counts once, and the panel asks again on every `metrics.tick` (about 5 s) and `agent.*` event, so one that falls between arming the fake and pressing `Retry native scan` uses it up. Measured on 2026-12-25 at `dc3fbe80`, `f0e225e8` and `64156690`, 3 runs each: the same 46 stream events, apart from ids and where the timer tick falls, and the same 10 asks; a 6 s wait put at either line failed at `dc3fbe80` and `64156690` alike. So the server sends nothing new; repair the journey. Why CI hit it more often after PR 96 is not explained | yes |
 | Some records are passed on as stored JSON without a type (exceptions in the [spec](spec-server-architecture.md)); see [issue 111](https://github.com/panca1093/legos-next/issues/111) | yes |
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |
 | When the end of a turn cannot be saved, for example because the database fails, its message stays `streaming` and its run `running` until the server starts again, and its cost is never counted. A test holds it as it is | yes |
-| Comments are listed `ORDER BY id`, and the ids of one millisecond have no order, so two comments can reach an agent swapped. The server test `an_issue_waits_for_others_and_is_told_what_happened` fails now and then for it: on 2026-12-25 its prompt showed the two comments in swapped order. It also failed 3 times in 20 full runs before the prompt was printed; alone it always passed; 20 full runs at 9c491507 (before Phase 5) did not fail it, though the query is the same there. Not measured: that the two ids shared a millisecond. A fix lists comments by their `seq` | yes |
-| The server tests `closing_pane_kills_login_shell_that_ignores_hangup` and `terminal_enforces_limits_worktree_hold_and_remote_gate` failed together once on 2026-12-25 in a full run, the second with `Close a terminal before opening another`, and passed in the next runs. They failed together in 3 of 20 full runs at 9c491507, so it is from before Phase 5 | yes |
 | The order of a turn's end (`server/crates/studio/src/turn.rs`) has no test with fakes | yes |
-| The effort picker of a chat asks for the engine's levels only when it opens, and the answer is refused while a turn runs, so it stays without levels. It failed `agent-picker-ui` once on main after PR 99 and passed on rerun. Measured on the Mac on 2026-12-25: 10 of 10 runs passed at f0e225e8 and at e8ca4de9; with the first turn held for 4 s, 3 of 3 failed at both, at the same step. So it is older than the move; repair it in `web/` | yes |
 | The server test `terminal_streams_resize_and_replay_without_persisting_bytes` failed once on 2026-12-25 while another build and journeys ran on the same Mac, waiting for terminal output, and passed alone and in the next full run | yes |
-| The journey `g5-ui` often fails at "Continue plan starts exactly one more": the button never shows and the goal card stays `Working` although the server says `done`. Alone on one Mac on 2026-12-25: 5 of 8 runs failed on `dc3fbe80`, 2 of 5 on the branch of PR 96. Suspected, not proven: the client subscribes to the goal's topic late and misses the event | yes |
 | The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
@@ -79,8 +67,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | Claude Code does not reload MCP servers: only new sessions see a change | no |
 | `tools/list` does not follow `nextCursor` | yes |
-| A program skill limited to one harness, as every one taken over from a harness, cannot be confirmed: 404, and it is missing in the agent's list | yes |
-| *Test connection* hides the text of an upstream error only when the server has an `Authorization` value, not with secret headers, environment or a sign-in | yes |
 | Approval for executable skills in a standalone harness; credentials other than an `Authorization` value; requests that start at the MCP server, progress and subscriptions | no |
 | A memory note cannot be edited to an empty body: the framework turns `""` into null, and `PATCH /memory/{id}` answers that title and body must be strings | yes |
 | Memory: distance limit for search results; notes of a deleted agent; memory tools for read-only chats; a `/memory` command | no |
