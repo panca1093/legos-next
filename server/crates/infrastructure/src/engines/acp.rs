@@ -424,9 +424,11 @@ impl Peer {
         if result["protocolVersion"] != 1 {
             bail!("engine did not negotiate ACP v1");
         }
-        self.supports_skill_dirs = result["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"]
-            == true
-            || result["sessionCapabilities"]["additionalDirectories"] == true;
+        // `{}` is what the protocol says; `true` was all that counted before.
+        self.supports_skill_dirs = [&result["agentCapabilities"], &result]
+            .map(|caps| &caps["sessionCapabilities"]["additionalDirectories"])
+            .iter()
+            .any(|dirs| dirs.is_object() || **dirs == true);
         Ok(result)
     }
 
