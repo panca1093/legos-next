@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, PanelLeft, X } from 'lucide-react';
 import { type AppUpdate } from './AppUpdate';
 import { AddSpaceModal } from '../spaces/AddSpaceModal';
@@ -78,6 +78,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const [right, setRight] = useState(false);
   const lastNonTerminal = useRef('');
   const [account, setAccount] = useState(false);
+  const closeAccount = useCallback(() => setAccount(false), []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
   const [organizationAgent, setOrganizationAgent] = useState<Schema['Agent']>();
@@ -404,11 +405,10 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
     <div className="workbench">
       <div className="workbench-body">
         {!phone && <NavRail view={settingsOpen ? 'settings' : view}
-          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account}
+          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} name={home?.preferred_name}
           onChangeView={navigateRail} onToggleAccount={() => setAccount(!account)} />}
-        {account && !phone && <AccountMenu pendingPairs={pair.items.length} canTour={Boolean(home)} theme={theme} settingsTab={settingsTab}
-          openSettings={openSettings} startTour={startTour} onTheme={onTheme} setBudgetEditor={setBudgetEditor}
-          disconnect={disconnect} setError={setError} onClose={() => setAccount(false)} />}
+        {account && !phone && <AccountMenu name={home?.preferred_name} nodeName={node.name} theme={theme} onTheme={onTheme}
+          setBudgetEditor={setBudgetEditor} onClose={closeAccount} />}
         {(settingsOpen || (view !== 'sessions' && !isStudioPage)) && <div className="view-drag" data-tauri-drag-region />}
         {showPageLibrary && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <div className="page-library">
@@ -589,6 +589,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
         connection={connection}
         onSwitchNode={onSwitchNode}
         onAddNode={onAddNode}
+        onForgetNode={disconnect}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
         terminalOpen={!settingsOpen && fullTerminal && view === 'sessions'}

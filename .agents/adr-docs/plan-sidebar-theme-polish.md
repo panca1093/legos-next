@@ -2,7 +2,7 @@
 
 Status: built, not released · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
 
-Seven points of the owner on the app, in one pull request. Only `web/` changes.
+Eleven points of the owner on the app, in one pull request; 8 to 11 came after the first review. Only `web/` changes.
 
 | # | Point | Done | Proof |
 |---|---|---|---|
@@ -10,9 +10,13 @@ Seven points of the owner on the app, in one pull request. Only `web/` changes.
 | 2 | The hover colour stops before the buttons | The whole row is coloured, buttons included | Screenshots |
 | 3 | Too many buttons on a space | `…` (Space settings, Hide from sidebar) and `+` | Menu opened, closed with Escape and by a click outside, settings opened |
 | 4 | The fold arrow is not always at the same side | Small, centred, right of the name on every row that folds, on hover or focus only. A touch screen always shows it | Screenshots |
-| 5 | No System theme | Light, Dark and System in Settings and in the account menu | `web/src/lib/theme.test.ts`; the computer's theme changed while the app was open |
+| 5 | No System theme | Light, Dark and System in Settings; one icon in the account menu | `web/src/lib/theme.test.ts`; the computer's theme changed while the app was open |
 | 6 | The terminal does not follow the theme | ANSI black and white were both the text colour, so blocks of a prompt had the colours of the other theme. Black is now dark and white light in both | `web/src/lib/theme.test.ts`, red before the change; screenshots |
 | 7 | The hide/show handle of the rail is too wide | 12 px instead of 20 px. A touch screen keeps 20 px | Screenshots |
+| 8 | The usage meter needs the same care, and real icons | Real engine icons in the meter, the status bar and the model picker; the arrow as in point 4; an engine that reports nothing does not expand | Screenshots with made-up usage of five engines |
+| 9 | The account menu has no profile | Initials, name and node. The rail showed a fixed "SP"; it now shows the user's initials, or a person icon without a name | Opened with a saved name, closed by a click outside |
+| 10 | Forget paired node is easy to hit by mistake; Settings and the tour do not belong there | Forget moved to the node switch in the status bar, with a confirmation. Settings and the tour are gone from the menu | Kept, then forgotten, back at pairing; `web/journeys/studio.ts` opens Settings from the rail |
+| 11 | Provider icons in Apps & MCP are black | Own colours from the two icon sets in use, lightened in the dark theme. Vercel, Notion, GitHub and Intercom are black brands and stay so | 26 providers looked at in both themes |
 
 ## Progress
 
@@ -20,7 +24,8 @@ Seven points of the owner on the app, in one pull request. Only `web/` changes.
 - [x] 1 Understand
 - [x] 2 Prove: three tests red on the old behaviour
 - [x] 3 Build
-- [ ] 4 Review: results and merge are in the PR
+- [x] 4 Review of points 1 to 7: approved in round 2
+- [ ] 4 Review of points 8 to 11: results and merge are in the PR
 
 ## Good to know
 

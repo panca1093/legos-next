@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, SquareTerminal } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Plus, RefreshCw, SquareTerminal, Unlink } from 'lucide-react';
+import { Button } from 'virtual:legos-design-system';
+import { HarnessIcon } from '../agents/HarnessModelPicker';
 import { errorText, pairNode, type PairedNode, type Schema } from '../../lib/client';
 
 type UsageItem = Schema['Usage'];
@@ -13,18 +15,11 @@ export interface StatusBarProps {
   connection: 'connecting' | 'connected' | 'offline';
   onSwitchNode: (nodeId: string) => void;
   onAddNode: (node: PairedNode) => Promise<void>;
+  onForgetNode: () => Promise<void>;
   needsCount: number;
   onOpenNeeds: () => void;
   terminalOpen?: boolean;
   onToggleTerminal?: () => void;
-}
-
-export function engineMark(engineId?: string): { mark: string; tone: string } {
-  const key = (engineId || '').replace(/^eng_/, '');
-  if (key === 'claude') return { mark: '✳', tone: 'text-[var(--accent)]' };
-  if (key === 'codex') return { mark: '◎', tone: 'text-[var(--ink-2)]' };
-  if (key === 'antigravity' || key === 'gemini') return { mark: '▲', tone: 'text-[var(--accent-bright)]' };
-  return { mark: '◆', tone: 'text-[var(--muted)]' };
 }
 
 function engineLabel(engineId: string | undefined, engines: Schema['Engine'][]): string {
@@ -103,6 +98,7 @@ export interface NodeSwitcherProps {
   connection?: 'connecting' | 'connected' | 'offline';
   onSwitchNode: (nodeId: string) => void;
   onAddNode: (node: PairedNode) => Promise<void>;
+  onForgetNode?: () => Promise<void>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -113,11 +109,13 @@ export function NodeSwitcher({
   connection,
   onSwitchNode,
   onAddNode,
+  onForgetNode,
   open: controlledOpen,
   onOpenChange,
 }: NodeSwitcherProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [addingNode, setAddingNode] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
   const [nodeAddress, setNodeAddress] = useState('');
   const [nodeCode, setNodeCode] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
@@ -166,6 +164,7 @@ export function NodeSwitcher({
         onClick={() => {
           setHostOpen(!hostOpen);
           setAddingNode(false);
+          setForgetting(false);
           setPairingError('');
         }}
       >
@@ -179,6 +178,7 @@ export function NodeSwitcher({
         onClose={() => {
           setHostOpen(false);
           setAddingNode(false);
+          setForgetting(false);
           setPairingError('');
         }}
         label="Run agents on"
@@ -269,6 +269,21 @@ export function NodeSwitcher({
             <span>Pair another node</span>
           </button>
         )}
+        {onForgetNode && !addingNode && (forgetting ? (
+          <div className="node-pair-form">
+            <p>Forget {activeNode.name} on this device? To use it here again you need a new pairing code.</p>
+            {pairingError ? <p role="alert" className="node-pair-error">{pairingError}</p> : null}
+            <div className="node-pair-actions">
+              <Button variant="quiet" size="sm" onClick={() => setForgetting(false)}>Keep</Button>
+              <Button variant="danger" size="sm" onClick={() => void onForgetNode().catch((error) => setPairingError(errorText(error)))}>Forget</Button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="node-add-button" onClick={() => { setForgetting(true); setPairingError(''); }}>
+            <Unlink size={13} aria-hidden="true" />
+            <span>Forget {activeNode.name}…</span>
+          </button>
+        ))}
       </Popover>
     </div>
   );
@@ -284,6 +299,7 @@ export function StatusBar({
   connection,
   onSwitchNode,
   onAddNode,
+  onForgetNode,
   needsCount,
   onOpenNeeds, terminalOpen, onToggleTerminal,
 }: StatusBarProps) {
@@ -342,12 +358,11 @@ export function StatusBar({
             <span>· —</span>
           ) : (
             usage.map((item) => {
-              const { mark, tone } = engineMark(item.engine_id);
               const reported = item.state !== 'unavailable' && typeof item.percent === 'number';
               const name = engineLabel(item.engine_id, engines);
               return (
                 <span key={item.engine_id} className="status-usage-chip" title={reported ? name : `${name}: usage not reported`}>
-                  <span className={tone} aria-hidden="true">{mark}</span>
+                  <HarnessIcon id={item.engine_id} />
                   <span>{name}</span>
                   <span className={reported ? undefined : 'status-usage-na'}>{reported ? `${Math.round(item.percent!)}%` : 'n/a'}</span>
                 </span>
@@ -388,27 +403,28 @@ export function StatusBar({
           ) : (
             usage.map((item) => {
               const id = item.engine_id || '';
-              const { mark, tone } = engineMark(id);
               const name = engineLabel(id, engines);
-              const isOpen = expanded === id;
               const unavailable = item.state === 'unavailable' || typeof item.percent !== 'number';
               const pct = typeof item.percent === 'number' ? Math.round(item.percent) : 0;
               const reset = formatReset(item.resets_at, nowMs);
-              const windows = item.windows || [];
+              const windows = unavailable ? [] : item.windows || [];
+              const isOpen = expanded === id && windows.length > 0;
 
               return (
                 <div key={id} className="usage-group">
                   <button
                     type="button"
-                    aria-expanded={isOpen}
+                    aria-expanded={windows.length ? isOpen : undefined}
+                    disabled={!windows.length}
                     onClick={() => setExpanded(isOpen ? '' : id)}
                     className="usage-row"
                   >
-                    <span className={`usage-mark ${tone}`} aria-hidden="true">{mark}</span>
+                    <HarnessIcon id={id} />
                     <span className="usage-identity">
                       <span className="usage-name">{name}</span>
                       {item.plan ? <span className="usage-plan">{item.plan}</span> : null}
                       {item.state === 'stale' ? <span className="usage-plan">stale</span> : null}
+                      {windows.length ? <ChevronDown size={11} className="row-chevron" aria-hidden /> : null}
                     </span>
                     {unavailable ? (
                       <span className="usage-unreported">not reported</span>
@@ -425,43 +441,34 @@ export function StatusBar({
                         <span className="usage-pct">{pct}%</span>
                       </>
                     )}
-                    <ChevronRight
-                      size={12}
-                      className={`usage-chevron ${isOpen ? 'is-open' : ''}`}
-                      aria-hidden="true"
-                    />
                   </button>
 
                   {isOpen ? (
                     <div className="usage-windows">
-                      {unavailable || windows.length === 0 ? (
-                        <p className="usage-windows-empty">Usage is not reported by this engine.</p>
-                      ) : (
-                        windows.map((win) => {
-                          const winPct = typeof win.percent === 'number' ? Math.round(win.percent) : 0;
-                          const winReset = formatReset(win.resets_at, nowMs);
-                          return (
-                            <div key={win.window} className="usage-window">
-                              <div className="usage-window-head">
-                                <span className="usage-window-label">
-                                  <strong>{windowLabel(win.window)}</strong>
-                                  {winReset ? (
-                                    <span className="usage-window-reset"> · resets in {winReset}</span>
-                                  ) : null}
-                                </span>
-                                <span className="usage-window-pct">{winPct}%</span>
-                              </div>
-                              <div
-                                role="img"
-                                aria-label={`${windowLabel(win.window)} ${winPct}% used`}
-                                className="usage-bar-track"
-                              >
-                                <div className="usage-bar-fill" style={{ width: `${Math.max(winPct, 2)}%` }} />
-                              </div>
+                      {windows.map((win) => {
+                        const winPct = typeof win.percent === 'number' ? Math.round(win.percent) : 0;
+                        const winReset = formatReset(win.resets_at, nowMs);
+                        return (
+                          <div key={win.window} className="usage-window">
+                            <div className="usage-window-head">
+                              <span className="usage-window-label">
+                                <strong>{windowLabel(win.window)}</strong>
+                                {winReset ? (
+                                  <span className="usage-window-reset"> · resets in {winReset}</span>
+                                ) : null}
+                              </span>
+                              <span className="usage-window-pct">{winPct}%</span>
                             </div>
-                          );
-                        })
-                      )}
+                            <div
+                              role="img"
+                              aria-label={`${windowLabel(win.window)} ${winPct}% used`}
+                              className="usage-bar-track"
+                            >
+                              <div className="usage-bar-fill" style={{ width: `${Math.max(winPct, 2)}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>
@@ -477,6 +484,7 @@ export function StatusBar({
         connection={connection}
         onSwitchNode={onSwitchNode}
         onAddNode={onAddNode}
+        onForgetNode={onForgetNode}
         open={hostOpen}
         onOpenChange={(next) => {
           if (next) setUsageOpen(false);

@@ -5,28 +5,13 @@ import notion from '@lobehub/icons-static-svg/icons/notion.svg';
 import github from '@lobehub/icons-static-svg/icons/github.svg';
 import zapier from '@lobehub/icons-static-svg/icons/zapier-color.svg';
 import google from '@lobehub/icons-static-svg/icons/google-color.svg';
-import supabase from 'simple-icons/icons/supabase.svg';
-import neon from 'simple-icons/icons/neon.svg';
-import netlify from 'simple-icons/icons/netlify.svg';
-import gitlab from 'simple-icons/icons/gitlab.svg';
-import sentry from 'simple-icons/icons/sentry.svg';
-import datadog from 'simple-icons/icons/datadog.svg';
-import posthog from 'simple-icons/icons/posthog.svg';
-import discord from 'simple-icons/icons/discord.svg';
-import atlassian from 'simple-icons/icons/atlassian.svg';
-import clickup from 'simple-icons/icons/clickup.svg';
-import airtable from 'simple-icons/icons/airtable.svg';
-import todoist from 'simple-icons/icons/todoist.svg';
-import stripe from 'simple-icons/icons/stripe.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
-import hubspot from 'simple-icons/icons/hubspot.svg';
-import linear from 'simple-icons/icons/linear.svg';
-import bitbucket from 'simple-icons/icons/bitbucket.svg';
-import confluence from 'simple-icons/icons/confluence.svg';
-import jira from 'simple-icons/icons/jira.svg';
-import newrelic from 'simple-icons/icons/newrelic.svg';
-import { GranolaDark, GranolaLight, Grafana, Playwright, PostgreSQL, Slack } from '@ridemountainpig/svgl-react';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { siAirtable, siBitbucket, siConfluence, siDatadog, siHubspot, siJira, siNewrelic, siSentry, type SimpleIcon } from 'simple-icons';
+import {
+  Atlassian, ClickUp, Discord, GitLab, GranolaDark, GranolaLight, Grafana, Linear, Neon, Netlify, Playwright, PostgreSQL, PostHog, Slack,
+  Stripe, Supabase, Todoist,
+} from '@ridemountainpig/svgl-react';
+import { useEffect, useEffectEvent, useRef, useState, type ComponentType, type CSSProperties } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { ApiError, errorText, openAuthorization, patchMcpServer, type Client, type Schema } from '../../lib/client';
@@ -35,22 +20,30 @@ type Entry = Schema['ConnectorCatalogEntry'];
 type Step = 'sign-in' | 'agents' | 'tools';
 const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-/** Provider icon when the icon set has one, else the initial. */
 const ICONS: Record<string, string> = {
-  vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
-  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic,
+  vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google, intercom,
 };
 
-// simple-icons and the lobehub mono marks are black; dark mode inverts them.
-const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic]);
+// Brands whose own mark is black; dark mode inverts them.
+const MONO = new Set([vercel, notion, github, intercom]);
 
-const MARKS = { slack: Slack, postgres: PostgreSQL, grafana: Grafana, playwright: Playwright };
+const brand = (icon: SimpleIcon, hex = icon.hex) => ({ className = '' }: { className?: string }) =>
+  <svg viewBox="0 0 24 24" className={`brand-mark ${className}`} style={{ '--brand': `#${hex}` } as CSSProperties}><path d={icon.path} /></svg>;
 
+const MARKS: Record<string, ComponentType<{ className?: string }>> = {
+  slack: Slack, postgres: PostgreSQL, grafana: Grafana, playwright: Playwright, supabase: Supabase, neon: Neon, netlify: Netlify, gitlab: GitLab,
+  sentry: brand(siSentry), datadog: brand(siDatadog), posthog: PostHog, discord: Discord, atlassian: Atlassian, clickup: ClickUp, todoist: Todoist, stripe: Stripe, linear: Linear,
+  airtable: brand(siAirtable), hubspot: brand(siHubspot), newrelic: brand(siNewrelic), jira: brand(siJira), bitbucket: brand(siBitbucket),
+  // The icon set has a navy that looks black here; the product shares the blue of Jira.
+  confluence: brand(siConfluence, siJira.hex),
+};
+
+/** Provider icon in its own colours when an icon set has one, else the initial. */
 export function AppTile({ name }: { name: string }) {
   const whole = name.toLowerCase();
-  const words = whole.split(/[^a-z0-9]+/).reverse();
-  const icon = ICONS[whole] ?? words.map((word) => ICONS[word]).find(Boolean);
-  const Mark = icon ? undefined : words.map((word) => MARKS[word as keyof typeof MARKS]).find(Boolean);
+  const key = [whole, ...whole.split(/[^a-z0-9]+/).reverse()].find((word) => ICONS[word] || MARKS[word]) ?? '';
+  const icon = ICONS[key];
+  const Mark = MARKS[key];
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
       {Mark ? <Mark className="h-5 w-5" />

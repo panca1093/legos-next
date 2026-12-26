@@ -8,7 +8,6 @@ import opencode from '@lobehub/icons-static-svg/icons/opencode.svg';
 import kimi from '@lobehub/icons-static-svg/icons/kimi-color.svg';
 import copilot from '@lobehub/icons-static-svg/icons/githubcopilot.svg';
 import pi from '@lobehub/icons-static-svg/icons/pi.svg';
-import { engineMark } from '../app/StatusBar';
 import { errorText, type Client, type Schema } from '../../lib/client';
 
 const icons: Record<string, string> = { claude, codex, antigravity, gemini, opencode, pi, kimi, copilot };
@@ -135,8 +134,7 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
         {available.map((item) => <button key={item.id} type="button" disabled={saving} title={item.name} aria-label={item.name}
           aria-pressed={item.id === harness && !search} onClick={() => { setHarness(item.id!); setQuery(''); }}
           className="h-8 w-8 rounded-ds-sm text-label font-semibold text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] aria-pressed:text-[var(--accent)]">
-          {dropdown ? <span className="flex justify-center"><HarnessIcon id={item.id} /></span>
-            : <span aria-hidden className="text-heading">{engineMark(item.id).mark}</span>}
+          <span className="flex justify-center"><HarnessIcon id={item.id} /></span>
         </button>)}
       </div>
       <ul className={dropdown ? "min-w-0 flex-1 px-1 pb-2 [&_button[aria-pressed=true]]:bg-[var(--surface-hover)] [&_button]:break-words" : "min-w-0 flex-1 p-2"} aria-label="Models">
