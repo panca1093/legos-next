@@ -173,7 +173,7 @@ impl<A: Adapters> Work<A> {
     pub async fn cancel_issue(&self, id: &str) -> Result<Value> {
         let issue = self.change_issue(id, "cancelled", |_| {}).await?;
         self.node.stop_turn(id);
-        Ok(issue)
+        Ok(public(issue))
     }
 
     /// Runs a stopped issue again, with the user's answer when there is one. An escalation issue
@@ -200,7 +200,7 @@ impl<A: Adapters> Work<A> {
             })
             .await?;
         self.resume(text(&issue, "goal_id")).await?;
-        Ok(issue)
+        Ok(public(issue))
     }
 
     /// Runs a check again.
@@ -275,7 +275,7 @@ impl<A: Adapters> Work<A> {
     ) -> Result<Value> {
         let goal = self.current(id).await?;
         editable(&goal)?;
-        let (mut holder, words) = goal["issues"]
+        let (holder, words) = goal["issues"]
             .as_array()
             .into_iter()
             .flatten()
@@ -288,13 +288,17 @@ impl<A: Adapters> Work<A> {
             })
             .ok_or_else(Error::not_found)?;
         let state = if fix { "fix" } else { "accepted" };
-        if let Some(notes) = holder["review_notes"].as_array_mut() {
-            for item in notes.iter_mut().filter(|item| item["id"] == note) {
-                item["state"] = json!(state);
-            }
-        }
+        // Read again inside the write: the view lacks the issue's place and may be out of date.
         let mut tx = self.db.begin().await?;
         editable(&tx.get(Table::Goal, id).await?.0)?;
+        let (mut holder, _) = tx.get(Table::Issue, text(&holder, "id")).await?;
+        let found = holder["review_notes"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|item| item["id"] == note && item["state"] == "open")
+            .ok_or_else(Error::not_found)?;
+        found["state"] = json!(state);
         tx.save(&holder).await?;
         tx.commit().await?;
         if !fix {
@@ -319,6 +323,6 @@ impl<A: Adapters> Work<A> {
             .await?;
         }
         self.resume(id).await?;
-        Ok(issue)
+        Ok(public(issue))
     }
 }

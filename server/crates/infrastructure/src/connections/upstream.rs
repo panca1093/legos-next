@@ -146,7 +146,11 @@ fn answered(server: &Server, reply: &Value) -> anyhow::Result<()> {
     if reply.get("result").is_some() {
         return Ok(());
     }
-    let message = if server.sealed.authorization.is_some() {
+    // An upstream may echo anything it was given.
+    let holds_secrets = server.sealed != Default::default()
+        || server.sign_in.is_some()
+        || server.catalog_id.as_deref() == Some("composio");
+    let message = if holds_secrets {
         "Upstream request failed"
     } else {
         reply["error"]["message"]
@@ -336,6 +340,34 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn an_upstream_error_is_hidden_whenever_the_server_is_given_a_secret() {
+        let reply = json!({"error":{"message":"bad key sk-leak"}});
+        let server = Record::server(&json!({"id":"s"}));
+        assert!(
+            answered(&server, &reply)
+                .unwrap_err()
+                .to_string()
+                .contains("sk-leak")
+        );
+        let secrets: [fn(&mut Server); 5] = [
+            |s| s.sealed.authorization = Some("x".into()),
+            |s| s.sealed.headers = Some("x".into()),
+            |s| s.sealed.env = Some("x".into()),
+            |s| s.sign_in = Some(Default::default()),
+            |s| s.catalog_id = Some("composio".into()),
+        ];
+        for (index, give) in secrets.iter().enumerate() {
+            let mut server = server.clone();
+            give(&mut server);
+            let shown = answered(&server, &reply).unwrap_err().to_string();
+            assert!(
+                !shown.contains("sk-leak"),
+                "secret {index} left the error: {shown}"
+            );
+        }
     }
 
     #[tokio::test]

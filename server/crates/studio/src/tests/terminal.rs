@@ -1,5 +1,4 @@
 use super::*;
-use application::spaces::ports::Shells as _;
 
 #[tokio::test]
 async fn terminal_open_requires_both_gates() {
@@ -487,6 +486,31 @@ async fn a_revoked_device_loses_its_terminals_and_a_failed_revoke_changes_nothin
     assert!(told.iter().any(|(_, _, data)| data["terminal_id"] == id));
 }
 
+/// Only a finished line: the output arrives in chunks, which may cut the number.
+fn shell_pid(output: &str) -> Option<i32> {
+    output.split_inclusive('\n').find_map(|line| {
+        let line = line.strip_prefix("pty_shell_pid=")?.strip_suffix('\n')?;
+        line.trim().parse().ok()
+    })
+}
+
+#[test]
+fn a_cut_line_has_no_shell_pid_yet() {
+    assert_eq!(shell_pid("\r\npty_shell_pid=12"), None);
+    assert_eq!(shell_pid("\r\npty_shell_pid=1234\r\n"), Some(1234));
+}
+
+#[tokio::test]
+async fn a_terminal_left_open_is_closed_before_the_next_test() {
+    let env = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, source) = folder(&env, &dir.path().canonicalize().unwrap()).await;
+    let body = json!({"source_id":source,"cols":80,"rows":24});
+    spaces::post(&env, "/terminals", body).await;
+    env.reset().await;
+    assert_eq!(env.daemon.terminals.occupied(), 0);
+}
+
 #[tokio::test]
 async fn closing_pane_kills_login_shell_that_ignores_hangup() {
     let env = server().await;
@@ -533,10 +557,7 @@ async fn closing_pane_kills_login_shell_that_ignores_hangup() {
         loop {
             if let Some(Ok(Message::Binary(bytes))) = socket.next().await {
                 output.push_str(&String::from_utf8_lossy(&bytes));
-                if let Some(pid) = output
-                    .lines()
-                    .find_map(|line| line.strip_prefix("pty_shell_pid=")?.trim().parse().ok())
-                {
+                if let Some(pid) = shell_pid(&output) {
                     break pid;
                 }
             }

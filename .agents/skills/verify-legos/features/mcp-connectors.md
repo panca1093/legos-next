@@ -13,6 +13,8 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 - MC-5 Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
 - MC-6 Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).
 - MC-7 Re-sync restores edits only at the recorded destination. Startup repairs preserve edits made since the initial read.
+- *Test connection* hides the text of an upstream error whenever the server is given a secret: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure an_upstream_error_is_hidden`.
+- A program skill limited to one harness is in that agent's list and can be confirmed: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p studio a_skill_limited_to_the_harness`.
 
 ## How to get to it (user POV)
 

@@ -932,8 +932,7 @@ async fn a_failed_delivery_is_tried_again_and_opens_one_pull_request() {
         json!({"state":"pr_open","branch":branch,"candidate_sha":sha,"remote_url":remote,"pr_number":42,
             "pr_url":"https://github.com/acme/shop/pull/42"})
     );
-    // The checks are missing: a known fault, in the backlog.
-    let body = format!("Ship it: now!\n\nChecks at {sha}:\n");
+    let body = format!("Ship it: now!\n\nChecks at {sha}:\n- command true: passed");
     let view = format!("pr\nview\n{branch}\n-R\n{remote}\n--json\nnumber,url\n");
     let create = format!(
         "pr\ncreate\n-R\n{remote}\n--head\n{branch}\n--base\nmain\n--title\nShip it: now!\n--body\n{body}\n"
@@ -1442,7 +1441,7 @@ async fn the_end_of_a_turn_decides_the_issue() {
         );
     }
 
-    // A packet without budget left: the wrong text is a known fault, in the backlog.
+    // A packet without budget left.
     let spent = json!({"status":"todo","token_budget":100,"used_tokens":100});
     let running = json!({"status":"running","phase":"working"});
     let id = seeded(&env, &team, running, &[spent], &[]).await;
@@ -1450,8 +1449,8 @@ async fn the_end_of_a_turn_decides_the_issue() {
         .scope(async || crate::goal::spawn(env.daemon.clone(), id.clone()))
         .await;
     let goal = at_rest(&env, &id).await;
-    assert_eq!(goal["issues"][0]["status"], "todo");
-    assert_eq!(goal["reason"], "A todo issue cannot become blocked");
+    assert_eq!(goal["issues"][0]["status"], "blocked");
+    assert_eq!(goal["reason"], "Packet token budget reached (100 tokens)");
 }
 
 #[tokio::test]
@@ -1872,4 +1871,70 @@ async fn an_issue_waits_for_a_free_turn_on_its_engine() {
     drop(slots);
     let goal = at_rest(&env, &id).await;
     assert_eq!(column(&goal, "issues", "status"), ["done"]);
+}
+
+#[tokio::test]
+async fn comments_are_listed_in_the_order_they_were_made() {
+    let env = server().await;
+    let team = team(&env).await;
+    let id = seeded(&env, &team, json!({}), &[json!({})], &[]).await;
+    let issue = get(&env, &format!("/goals/{id}")).await["issues"][0]["id"].clone();
+    let issue = issue.as_str().unwrap();
+    // Two of one millisecond: the ids do not say which came first.
+    for (seq, id) in [(1, "cmt_b"), (2, "cmt_a")] {
+        let comment = json!({"id":id,"seq":seq,"issue_id":issue,"author":"user","body":"x","created_at":"2026"});
+        put(&env, "comment", issue, comment).await;
+    }
+    let listed = get(&env, &format!("/issues/{issue}/comments")).await;
+    let ids: Vec<&Value> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| &comment["id"])
+        .collect();
+    assert_eq!(ids, ["cmt_b", "cmt_a"]);
+}
+
+#[tokio::test]
+async fn resolving_a_review_note_leaves_the_order_of_the_issues() {
+    let env = server().await;
+    let team = team(&env).await;
+    let note = json!({"review_notes":[{"id":"note_1","text":"Fix","state":"open"},
+        {"id":"note_2","text":"Fix","state":"open"}]});
+    let id = seeded(&env, &team, json!({}), &[json!({}), json!({}), note], &[]).await;
+    let path = format!("/goals/{id}/review-notes/note_1/resolve");
+    env.call(Method::POST, &path, Some(json!({"action":"accept"})), 200)
+        .await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    assert_eq!(column(&goal, "issues", "key"), ["i0", "i1", "i2"]);
+    assert_eq!(goal["issues"][2]["review_notes"][0]["state"], "accepted");
+
+    let path = format!("/goals/{id}/review-notes/note_2/resolve");
+    let answer = env
+        .call(Method::POST, &path, Some(json!({"action":"fix"})), 200)
+        .await;
+    assert!(answer["issue"].get("n").is_none(), "{answer}");
+}
+
+#[tokio::test]
+async fn a_cancelled_or_retried_issue_answers_without_internal_fields() {
+    let env = server().await;
+    let team = team(&env).await;
+    let id = seeded(
+        &env,
+        &team,
+        json!({}),
+        &[json!({"status":"todo"}), json!({"status":"blocked"})],
+        &[],
+    )
+    .await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    for (n, action) in [(0, "cancel"), (1, "retry")] {
+        let path = format!(
+            "/issues/{}/{action}",
+            store::field(&goal["issues"][n], "id")
+        );
+        let answer = env.call(Method::POST, &path, None, 202).await;
+        assert!(answer.get("n").is_none(), "{action}: {answer}");
+    }
 }

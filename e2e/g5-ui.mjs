@@ -571,6 +571,13 @@ try {
       for (const step of ['1. Positioning', '2. Messaging', '3. Rollout']) await card.getByText(step).waitFor();
       await card.scrollIntoViewIfNeeded();
       await shotBoth(p2, 'g5-14-plan-card');
+      // The app gets its goal list late, so the first goal ends before the app subscribes to its topic.
+      const goalList = (url) => url.pathname === '/api/v1/goals';
+      await p2.route(goalList, async (route) => {
+        const response = await route.fetch();
+        await sleep(5000);
+        await route.fulfill({ response }).catch(() => undefined);
+      }, { times: 1 });
       await card.getByRole('button', { name: 'Accept plan and start first goal' }).click();
       await p2.getByText(/Accepted the plan: 3 goals created/).waitFor();
       plan = (await n2.items('/drafts')).find((d) => d.kind === 'plan');

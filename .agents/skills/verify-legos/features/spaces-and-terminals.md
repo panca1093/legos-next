@@ -8,6 +8,7 @@ Users make spaces and agents, attach repositories and folders, read the files an
 - `SPC-2` A source is attached from a folder, a repository, a clone or a new repository; an address never shows its password.
 - `SPC-3` A worktree's files and diff are read only inside it; a worktree in use is not removed.
 - `SPC-4` A terminal opens only with the switch on and the device permitted, and shows nothing of it after it is closed or revoked.
+- A repo whose `origin` names a user is delivered and checked by `studio doctor` as that user; a clone keeps the ssh user and no password: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure names_a_user`, `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure a_clone_keeps_the_ssh_user`, `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p studio doctor_checks_a_remote`.
 
 ## How to get to it (user POV)
 

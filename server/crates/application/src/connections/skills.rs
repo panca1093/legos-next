@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use domain::connections::delivery::harness_of_id;
 use domain::connections::servers::Provenance;
 use domain::connections::skills::{
     SkillRef, Source, Stored, Version, change_scope, is_canonical_relative, is_commit, is_git_url,
@@ -364,17 +365,21 @@ impl<A: Adapters> Connections<A> {
         tx.commit().await
     }
 
-    /// Without a harness, only skills for all harnesses and those that include the agent.
+    /// Skills as the harness of the agent's engine sees them.
     pub async fn agent_skills(&self, agent: &str) -> Result<(Vec<SkillRef>, i64)> {
         let mut tx = self.db.read().await?;
         let head = tx.head().await?;
-        Ok((tx.agent_skills(agent, None).await?, head))
+        let engine = tx.agent_engine(agent).await?;
+        let harness = engine.as_deref().and_then(harness_of_id);
+        Ok((tx.agent_skills(agent, harness).await?, head))
     }
 
     /// The owner's yes to the version that was shown.
     pub async fn confirm_skill(&self, agent: &str, slug: &str, hash: &str) -> Result<SkillRef> {
         let mut tx = self.db.begin().await?;
-        let refs = tx.agent_skills(agent, None).await?;
+        let engine = tx.agent_engine(agent).await?;
+        let harness = engine.as_deref().and_then(harness_of_id);
+        let refs = tx.agent_skills(agent, harness).await?;
         let mut found = refs
             .into_iter()
             .find(|r| r.slug == slug)

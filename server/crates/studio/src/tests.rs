@@ -1,3 +1,4 @@
+use application::spaces::ports::Shells;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -394,6 +395,13 @@ impl Env {
     async fn reset(&self) {
         self.daemon.shutting_down.store(false, Ordering::Release);
         self.daemon.peers.clear();
+        // Terminals outlive the test that opened them; one left open counts against the next test's limit.
+        self.daemon.terminals.revoke(None, 1000);
+        wait_for(
+            async || self.daemon.terminals.occupied() == 0,
+            "the terminals of the last test to end",
+        )
+        .await;
         unsafe {
             std::env::remove_var("LEGOS_FAKE_SCRIPT");
             std::env::remove_var("LEGOS_FAKE_NEW_LOG");

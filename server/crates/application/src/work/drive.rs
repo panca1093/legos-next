@@ -16,7 +16,7 @@ use super::prompt::{self, Told};
 use super::state::{
     change_check, change_issue, drive_state, limit_reached, tell_changes, tell_chat, tell_parts,
 };
-use super::{Work, issues_of, open_space, publish, text, view};
+use super::{Work, comments_of, issues_of, open_space, publish, text, view};
 use crate::chat::Part;
 use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
@@ -312,7 +312,7 @@ impl<A: Adapters> Work<A> {
                 Records::list(&mut tx, Table::Check, Some(goal_id)).await?,
                 issues_of(&mut tx, goal_id).await?,
                 tx.packets_to(goal_id, text(issue, "agent_id")).await?,
-                Records::list(&mut tx, Table::Comment, Some(&id)).await?,
+                comments_of(&mut tx, &id).await?,
             )
         };
         if let Some(limit) = issue["token_budget"].as_i64()

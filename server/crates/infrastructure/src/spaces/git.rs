@@ -167,6 +167,21 @@ impl Drop for DirCleanup {
     }
 }
 
+/// What a clone writes into the repo: ssh signs in as the user of the address. Over HTTP the user may be a token.
+fn address_to_keep(url: &str) -> String {
+    ssh_without_password(url).unwrap_or_else(|| redact_url(url))
+}
+
+/// An ssh address without its password, which ssh never uses but prints.
+pub fn ssh_without_password(url: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "ssh" {
+        return None;
+    }
+    let _ = parsed.set_password(None);
+    Some(parsed.to_string())
+}
+
 /// A clone within the time and size Studio allows.
 pub async fn clone_new(url: &str, dest: &Path) -> Result<()> {
     guarded_git_clone(url, dest, CLONE_TIMEOUT_SECS, CLONE_MAX_BYTES).await
@@ -289,7 +304,7 @@ pub async fn guarded_git_clone(
     if final_size > max_bytes {
         return Err(invalid("Repository exceeds the clone size limit"));
     }
-    let clean_url = redact_url(url);
+    let clean_url = address_to_keep(url);
     if clean_url != url.trim() {
         let _ = git(dest, &["remote", "set-url", "origin", &clean_url]).await;
     }
@@ -585,6 +600,19 @@ pub async fn committed(
 
 #[cfg(test)]
 mod committed_tests {
+    #[test]
+    fn a_clone_keeps_the_ssh_user_and_no_password() {
+        for (given, kept) in [
+            ("ssh://git@host/o/r.git", "ssh://git@host/o/r.git"),
+            ("ssh://git:secret@host/o/r.git", "ssh://git@host/o/r.git"),
+            ("https://ghp_token@host/o/r.git", "https://host/o/r.git"),
+            ("https://name:secret@host/o/r.git", "https://host/o/r.git"),
+            ("git@host:o/r.git", "git@host:o/r.git"),
+        ] {
+            assert_eq!(super::address_to_keep(given), kept);
+        }
+    }
+
     use super::*;
 
     #[tokio::test]

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::ports::{Adapters, Node, Records, Table};
 use super::state::{drive_state, tell_changes, tell_chat};
-use super::{Work, text, view};
+use super::{Work, packets, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 /// The request of a client that may be sent again.
@@ -78,6 +78,7 @@ impl<A: Adapters> Work<A> {
             drive_state(&mut after, None, None);
             let words = format!("Accepted: {}", text(&after, "title"));
             tell_chat(&mut tx, &after, &words).await?;
+            packets::settle(&mut tx, id).await?;
         }
         tx.save(&after).await?;
         tell_changes(&mut tx, &before, &after).await?;
@@ -123,11 +124,13 @@ impl<A: Adapters> Work<A> {
     async fn try_deliver(&self, goal: &Value) -> Result<()> {
         let id = text(goal, "id");
         let candidate = &goal["candidate"];
-        let (source, tree) = {
+        let (source, tree, full) = {
             let mut tx = self.db.read().await?;
+            // The claimed goal is the stored record: its checks are apart.
+            let full = view(&mut tx, goal.clone()).await?;
             let source = tx.get(Table::Source, text(candidate, "source_id")).await?.0;
             let tree = text(candidate, "worktree_id");
-            (source, tx.get(Table::Worktree, tree).await?.0)
+            (source, tx.get(Table::Worktree, tree).await?.0, full)
         };
         let repo = PathBuf::from(text(&source, "path"));
         let branch = text(candidate, "branch");
@@ -143,7 +146,7 @@ impl<A: Adapters> Work<A> {
                 match self.node.push(&repo, remote, sha, branch).await {
                     Ok(()) => {
                         let base = text(candidate, "base");
-                        let (title, body) = (text(goal, "title"), pull_request_text(goal));
+                        let (title, body) = (text(goal, "title"), pull_request_text(&full));
                         self.node
                             .pull_request(&repo, remote, branch, base, title, &body)
                             .await

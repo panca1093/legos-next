@@ -8,7 +8,11 @@ const GOAL: &[(&str, &[&str])] = &[
     ("review", &["running", "done", "discarded"]),
 ];
 const ISSUE: &[(&str, &[&str])] = &[
-    ("todo", &["in_progress", "in_review", "cancelled"]),
+    // Blocked before a run: its packet has no budget left.
+    (
+        "todo",
+        &["in_progress", "in_review", "blocked", "cancelled"],
+    ),
     ("in_progress", &["done", "blocked", "cancelled", "todo"]),
     ("in_review", &["done", "blocked", "cancelled", "todo"]),
     ("blocked", &["todo", "cancelled"]),

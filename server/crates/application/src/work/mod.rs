@@ -52,6 +52,13 @@ pub async fn issues_of(tx: &mut impl Records, goal: &str) -> Result<Vec<Value>> 
     Ok(in_order(tx.list(Table::Issue, Some(goal)).await?))
 }
 
+/// The comments of an issue, oldest first: ids of one millisecond have no order.
+pub async fn comments_of(tx: &mut impl Records, issue: &str) -> Result<Vec<Value>> {
+    let mut comments = tx.list(Table::Comment, Some(issue)).await?;
+    comments.sort_by_key(|comment| comment["seq"].as_i64().unwrap_or_default());
+    Ok(comments)
+}
+
 /// A goal with its issues, checks and progress.
 pub async fn view(tx: &mut impl Records, mut goal: Value) -> Result<Value> {
     let id = text(&goal, "id").to_owned();

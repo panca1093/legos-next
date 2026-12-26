@@ -212,9 +212,7 @@ fn hosts_and_origins_follow_bind_and_allowed_hosts() {
         bound,
         "ftp://box.tail1234.ts.net"
     ));
-    let loopback = node::Args::parse(["serve", "--data", "/tmp/x"].map(String::from).into_iter())
-        .unwrap()
-        .config;
+    let loopback = self::config("loopback", None, &[]);
     assert!(!node::origin_ok(
         &loopback,
         ip("127.0.0.1"),
@@ -383,9 +381,7 @@ fn web_client_is_found_in_the_installed_share_directory() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&web).unwrap();
     fs::write(web.join("index.html"), "<html></html>").unwrap();
-    let config = node::Args::parse(["serve", "--data", "/tmp/x"].map(String::from).into_iter())
-        .unwrap()
-        .config;
+    let config = self::config("loopback", None, &[]);
     assert_eq!(
         web::dir_for(&config, Some(&bin.join("studio"))),
         Some(web.canonicalize().unwrap())

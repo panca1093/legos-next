@@ -730,3 +730,103 @@ async fn g6_slow_but_reachable_remote_is_reported_reachable() {
     assert_eq!(check["status"], "ok", "{check}");
     assert!(check["message"].as_str().unwrap().contains("reachable"));
 }
+
+#[tokio::test]
+async fn doctor_checks_a_remote_as_the_user_its_origin_names() {
+    let env = server().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("named");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo, Some("ssh://git:pw-leak@studio.invalid/o/r.git"));
+    let asked = tmp.path().join("asked");
+    // ssh names whom it signs in as when it refuses.
+    let ssh = format!("echo \"$@\" | tee -a {} >&2; false", asked.display());
+    let set = Command::new("git")
+        .args(["config", "core.sshCommand", &ssh])
+        .current_dir(&repo)
+        .status()
+        .expect("run git");
+    assert!(set.success());
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "Named"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sources"),
+        Some(json!({"kind": "repo", "name": "named", "path": repo})),
+        201,
+    )
+    .await;
+    fs::write(&asked, "").unwrap();
+    let attached = env.call(Method::GET, "/node/doctor", None, 200).await;
+    let query = encode_query(repo.to_str().unwrap());
+    let candidate = env
+        .call(
+            Method::GET,
+            &format!("/node/doctor?repo_path={query}"),
+            None,
+            200,
+        )
+        .await;
+    let asked = fs::read_to_string(&asked).unwrap();
+    env.call(Method::DELETE, &format!("/spaces/{space_id}"), None, 204)
+        .await;
+    assert!(asked.contains("git@studio.invalid"), "{asked}");
+    for report in [attached, candidate] {
+        assert!(!report.to_string().contains("pw-leak"), "{report}");
+    }
+}
+
+#[tokio::test]
+async fn doctor_hides_a_token_that_stands_as_the_user_of_origin() {
+    let env = server().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+            let _ = std::io::Write::write_all(
+                &mut stream,
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\n\
+                  Content-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let repo = tmp.path().join("token");
+    fs::create_dir_all(&repo).unwrap();
+    let token = "ghp_tokenAsUser12345";
+    let url = format!("http://{token}@127.0.0.1:{port}/o/r.git");
+    init_git_repo(&repo, Some(&url));
+    for (key, value) in [("credential.helper", ""), ("http.proxy", "")] {
+        let set = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&repo)
+            .status()
+            .expect("run git");
+        assert!(set.success());
+    }
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "Token"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sources"),
+        Some(json!({"kind": "repo", "name": "token", "path": repo})),
+        201,
+    )
+    .await;
+    let attached = env.call(Method::GET, "/node/doctor", None, 200).await;
+    env.call(Method::DELETE, &format!("/spaces/{space_id}"), None, 204)
+        .await;
+    let path = format!(
+        "/node/doctor?repo_path={}",
+        encode_query(repo.to_str().unwrap())
+    );
+    let candidate = env.call(Method::GET, &path, None, 200).await;
+    for report in [attached, candidate] {
+        assert!(!report.to_string().contains(token), "{report}");
+    }
+}

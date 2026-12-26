@@ -504,7 +504,9 @@ async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String
             message: format!("remote {name} ({safe_url}) reachable"),
         }
     } else {
-        let detail = sanitize_detail(&out.text(), &remote_url, &safe_url);
+        // git names the user alone when it asks for a password, and that user can be a token.
+        let said = infrastructure::spaces::git::redact_credentials(&out.text());
+        let detail = sanitize_detail(&said, &remote_url, &safe_url);
         let message = if detail.is_empty() {
             format!("remote {name} ({safe_url}) unreachable")
         } else {
@@ -706,6 +708,8 @@ pub async fn diagnose(
                     crate::exec::git_local(&["remote", "get-url", "origin"], &root, 5).await;
                 if remote.ok {
                     let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_owned();
+                    let remote_url = infrastructure::spaces::git::ssh_without_password(&remote_url)
+                        .unwrap_or(remote_url);
                     if !remote_url.is_empty() {
                         let name = root
                             .file_name()
@@ -738,10 +742,12 @@ pub async fn diagnose(
             let source_id = store::field(&source, "id").to_owned();
             let name = store::field(&source, "name").to_owned();
             let path = PathBuf::from(store::field(&source, "path"));
-            let cwd = if path.is_dir() {
-                path
+            let (cwd, remote_url) = if path.is_dir() {
+                // The stored address has no user, which ssh needs.
+                let origin = infrastructure::work::git::origin_behind(&path, &remote_url).await;
+                (path, origin.unwrap_or(remote_url))
             } else {
-                config.data.clone()
+                (config.data.clone(), remote_url)
             };
             remote_tasks.push(laravel::task::spawn(check_remote(
                 format!("remote:{source_id}"),

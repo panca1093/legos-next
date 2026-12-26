@@ -25,7 +25,8 @@ mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/agy'));
-writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [[{ text: 'Welcome to Studio Access.' }]] }));
+// The first turn is held, so the effort control is opened while the engine refuses to tell its levels.
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [[{ sleep_ms: 4000 }, { text: 'Welcome to Studio Access.' }]] }));
 
 const env = {
   ...process.env,
@@ -177,6 +178,17 @@ try {
   await effort.click();
   await levels.getByRole('button', { name: 'High', pressed: false }).waitFor({ timeout: 15000 });
   step('an effort picked for one lead is dropped when the space brings another');
+
+  await page.keyboard.press('Escape');
+  let asked = 0;
+  await page.route((url) => url.pathname.endsWith('/model'), (route) => {
+    asked += 1;
+    return route.fulfill({ status: 409, json: { detail: 'The session worktree is unavailable' } });
+  });
+  await effort.click();
+  await page.waitForTimeout(3000);
+  assert.equal(asked, 1);
+  step('a refusal that no turn causes is asked once');
 } catch (err) {
   failed = true;
   console.error(err);
