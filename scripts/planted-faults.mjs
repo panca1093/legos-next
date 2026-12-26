@@ -14,7 +14,7 @@ export const FAULTS = [
   { journey: 'chat', where: 'screen', what: 'only the first piece of a growing reply is shown',
     file: 'web/src/lib/conversations.ts', find: "(previous?.text || '') + (delta.append || '')", put: "previous?.text || delta.append || ''" },
   { journey: 'chat', where: 'events', what: 'the end of a reply is saved but the window is not told',
-    file: 'server/crates/infrastructure/src/chat/mod.rs', find: 'emit(db, activity, topic, "message.completed", &msg).await?;', put: 'let _ = (activity, topic);' },
+    file: 'server/crates/application/src/chat/run.rs', find: 'topic: under.info.topic(),\n            data: message.to_string(),', put: 'topic: "node".into(),\n            data: message.to_string(),' },
   { journey: 'chat', where: 'server', what: 'Stop answers OK but the agent works on',
     file: ASK, find: 'self.node.stop_turns(id);', put: '' },
   { journey: 'permission', where: 'server', what: 'Plan lets an agent edit files',
