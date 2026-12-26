@@ -344,6 +344,19 @@ fn generated_unit_content() {
 }
 
 #[test]
+fn the_mac_service_finds_programs_and_stays_stopped_after_a_clean_stop() {
+    let plist = service::plist(Path::new("/usr/local/bin/studio"), &sample());
+    let path = std::env::var("PATH").unwrap().replace('&', "&amp;");
+    for want in [
+        format!("<key>PATH</key>\n    <string>{path}</string>"),
+        "<key>SuccessfulExit</key>\n    <false/>".to_owned(),
+    ] {
+        assert!(plist.contains(&want), "{want} missing in {plist}");
+    }
+    assert_eq!(plist.matches("<key>EnvironmentVariables</key>").count(), 1);
+}
+
+#[test]
 fn service_install_refuses_to_overwrite_a_differing_unit() {
     let home = tempfile::tempdir().unwrap();
     let exe = Path::new("/usr/local/bin/studio");
