@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. Its changes are on `main` and not released yet. Next: rows 5, 6 and 8. All can start; row 8 needs two of the open decisions below on the way.
+Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. Its changes are on `main` and not released yet. Next: rows 5, 6 and 8. Row 8 has started.
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -19,7 +19,7 @@ Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 
 | 5 | Automatic memory, phase 1 | [plan-auto-memory.md](plan-auto-memory.md) | 4 | Repair |
 | 6 | App and server apart | [plan-app-server-split.md](plan-app-server-split.md) | 3 | Repair |
 | 7 | Server: the other eight areas, and `legacy` removed. **Done 2026-12-25** | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
-| 8 | One web source, smaller screens | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
+| 8 | One web source, new browser journeys, smaller screens | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
 | 9 | Automatic memory, phases 2 to 4 | [plan-auto-memory.md](plan-auto-memory.md) | 5 and its gate | Feature |
 | 10 | Scheduler | [spec-scheduler.md](spec-scheduler.md) | 6, 7 | Feature |
 | 11 | Tasks | [spec-tasks.md](spec-tasks.md) | 7 | Feature |
@@ -50,9 +50,10 @@ Memory comes next on purpose: its later phases wait for two weeks of real use. 6
 | Memory: automatic, on by default, later phases planned behind a gate | Decided 2026-12-23 |
 | Updates, app and server apart | Agreed 2026-12-23 |
 | Tasks is one list of all agent work | Decided 2026-12-23 |
-| Remove `prototype/` once demo mode covers it | **Open.** Recommended: yes |
+| Remove `prototype/` | **Yes**, 2026-12-26, at the end of row 8. No demo mode: `web/` runs with a seeded throw-away server |
+| Replace all of `e2e/` with a small, measured suite, as part of row 8 | Decided 2026-12-26, [spec-browser-journeys.md](spec-browser-journeys.md) |
 | macOS tests: on the Mac and at release, not on PRs | Decided 2026-12-24, [spec-ci.md](spec-ci.md) |
-| Port or drop the command palette, metrics view and deliverable view | **Open** |
+| Port or drop the command palette, metrics view and deliverable view | **Drop all three**, 2026-12-26 |
 | Remove all committed screenshots | **Yes**, 2026-12-24. Done |
 | Start the server when the Mac starts | **Open.** Recommended: yes |
 | Agent skills: for this repo, or also for Studio users | **Open.** Recommended: this repo first |

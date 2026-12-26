@@ -9,7 +9,8 @@ web/                 the app's screens (React, TypeScript)
 src-tauri/           the app's window and updater
 prototype/           screens with sample data
 design/              copy of the design system, agent characters
-e2e/                 user journeys
+web/journeys/        user journeys in the browser
+e2e/                 the old journeys, on their way out; add nothing here
 scripts/             app build and design checks
 docs/                about the product; docs/wiki/ is the knowledge base
 .agents/             about the work

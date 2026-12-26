@@ -30,7 +30,12 @@ journeys() {
   packages web
   packages prototype
   (cd server && cargo build --locked && scripts/build-fakeengine.sh)
-  node scripts/journeys.mjs "$@"
+  npm --prefix web run build
+  failed=
+  # Until e2e/ is gone: names choose among the old journeys, without names both suites run.
+  [ $# -gt 0 ] || npm --prefix web run journeys || failed=1
+  node scripts/journeys.mjs "$@" || failed=1
+  [ -z "$failed" ]
 }
 
 docs() {

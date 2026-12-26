@@ -258,9 +258,9 @@ A bug needs no outline: write the test that shows the bug and see it fail on tod
 | A rule or use case | `mod tests` at the end of the same file[^rust-book-tests] |
 | SQL and processes | In `infrastructure`, with a temporary database or the fake engine |
 | Routes | In `api`, by HTTP request |
-| Journeys | `e2e/` |
+| Journeys | `web/journeys/`; the old ones in `e2e/` |
 
-Until the areas have moved, tests of SQL, processes and routes also live in `server/crates/studio/src/tests.rs` and `tests/`, which have the test server and a migrated database. Journeys are in `e2e/`.
+Until the areas have moved, tests of SQL, processes and routes also live in `server/crates/studio/src/tests.rs` and `tests/`, which have the test server and a migrated database. Journeys are in `web/journeys/`, the old ones in `e2e/`.
 
 ## Good tests
 

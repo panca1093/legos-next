@@ -101,3 +101,11 @@ Two bugs that made the browser journeys fail now and then on GitHub (Ubuntu); bo
 - **Changed-files card:** it compares with the diff from before the turn. When that diff came after the message was sent, the card also counted older changes; when the page heard late that the agent works, the card stayed away. The first diff is now asked for on its own, and a sent message no longer starts a new one.
 - **First-agent screen:** `GET /engines/{id}/login?active_only=true` answers `unknown` without checking the sign-in. The screen took that as a failed check and dropped the real answer, so *Start with* stayed disabled. It now asks for the real check.
 - **Verify:** `e2e/chat-render-ui.mjs`: 16 PASS (first diff held back, stream 800 ms late in the second turn); `e2e/f10-ui.mjs`: the first step
+
+### Last words before a pause
+
+**Status:** built 2026-12-26, not released
+
+Way: direct, a bug with a red test. A piece of a reply was sent only when the next one arrived, so the words before a silent pause stayed hidden until the agent went on. What waits is now also told every 150 ms while the engine is silent (`listen.rs`). Found by the new chat journey.
+
+- **Verify:** `words_before_a_pause_are_told_while_the_agent_is_silent` in `server/crates/studio/src/tests/turn.rs`: timed out before, passes now.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scope } from './ci-scope.mjs';
 import { journeys, LEFT_OUT } from './journeys.mjs';
+import { FAULTS } from './planted-faults.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -233,4 +234,18 @@ test('a journey is left out only when it exists', () => {
   const gone = Object.keys(LEFT_OUT).filter((file) => !existsSync(new URL(`../e2e/${file}`, import.meta.url)));
   assert.deepEqual(gone, []);
   assert(journeys().length > 30);
+});
+
+const newJourneys = readdirSync(new URL('../web/journeys/', import.meta.url));
+
+test('the new journeys never replace an answer of the server', () => {
+  for (const file of newJourneys) assert.doesNotMatch(read(`web/journeys/${file}`), /\.route\w*\(|\.fulfill\(/, file);
+});
+
+test('every new journey has three planted faults, and their places in the code still exist', () => {
+  for (const name of newJourneys.filter((file) => file.endsWith('.journey.ts')).map((file) => file.split('.')[0])) {
+    const faults = FAULTS.filter((fault) => fault.journey === name);
+    assert.equal(faults.filter((fault) => fault.file).length, 3, name);
+    for (const { what, file, find } of faults) assert.equal(read(file).split(find).length, 2, what);
+  }
 });

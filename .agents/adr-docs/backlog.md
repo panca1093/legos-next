@@ -23,6 +23,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Point | Checked |
 |---|---|
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
+| Idea from the old prototype: a view for the result of a goal that does not end in code (`Deliverable.tsx`) | yes |
 | Wake coalescing and the full wake block ([spec](spec-agent-turns.md)) | no |
 | MCP tools `agent_goal_propose` and `issue_comment` do not exist | yes |
 | The use cases of `work`, the driver among them, have no tests with stores in memory; routes and tools cover them | yes |
@@ -87,6 +88,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | IPv6 addresses are refused; `studio doctor` checks the port on 127.0.0.1 only | no |
 | Phone: the account menu is hidden, and checkboxes in Settings are smaller than 44 px | no |
 | Push notifications | yes |
+| Idea from the old prototype: a command palette (`CommandPalette.tsx`) | yes |
 | The floating update card can cover the update button of the Settings row at the default window size. There since v0.3.0 | yes |
 
 ## Engines and Home
