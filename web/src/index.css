@@ -1036,10 +1036,14 @@ button.home-tile:hover { border-color: var(--line-strong); }
   align-items: center;
   gap: var(--space-2);
 }
-.explorer-title { min-height: var(--control-lg); }
+.explorer-title { position: relative; min-height: var(--control-lg); }
+.explorer-title .lx-select { position: static; }
+.explorer-title .lx-menu { left: 0; right: 0; width: auto; max-width: none; margin-top: 0; }
 .explorer-title h2 { font-size: var(--type-heading-size); font-weight: 600; }
 .explorer-title .code-branch { flex: 1 1 35%; gap: var(--space-1); }
-.explorer-title select { flex: 1; min-width: 0; }
+.explorer-title .lx-select-trigger { min-width: 0; height: var(--control-sm); gap: var(--space-1); padding-inline: 0 var(--space-1); border: 0; background: transparent; color: inherit; font: inherit; }
+.explorer-title .lx-select-trigger:hover { color: var(--ink); }
+.explorer-title .lx-menu-name { overflow-wrap: anywhere; }
 .explorer-changed { flex: none; }
 .code-branch, .code-metadata {
   color: var(--muted);
@@ -1126,7 +1130,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .code-title > .code-change::before { content: '·'; margin-inline-end: var(--space-2); color: var(--muted); }
 .code-actions { max-width: 100%; flex-wrap: wrap; gap: var(--space-3); }
 .code-actions .code-branch { overflow: hidden; }
-.explorer-title select, .code-diff-files select {
+.code-diff-files select {
   max-width: 100%;
   min-height: var(--control-sm);
   padding-inline: var(--space-2);
