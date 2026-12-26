@@ -1,8 +1,8 @@
-// Generates prototype/src/tokens.css and web/src/tokens.css from design/tokens.json (the Legos Studio Design System tokens).
-// Run: npm run tokens
+// Generates web/src/tokens.css from design/system/tokens.json (the Legos Studio Design System tokens).
+// Run: npm --prefix web run tokens
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const tokens = JSON.parse(readFileSync(new URL('../design/tokens.json', import.meta.url), 'utf8'));
+const tokens = JSON.parse(readFileSync(new URL('../../design/system/tokens.json', import.meta.url), 'utf8'));
 const themes = tokens.color.themes.map((t) => t.id);
 const [first, ...others] = themes;
 
@@ -34,12 +34,12 @@ const typeStyles = tokens.type.groups.flatMap((g) =>
 );
 
 const css = [
-  '/* Legos Studio: generated from design/tokens.json by scripts/build-tokens.mjs. Do not edit. */',
+  '/* Legos Studio: generated from design/system/tokens.json by web/scripts/build-tokens.mjs. Do not edit. */',
   `:root {\n${declare(themed, first).join('\n')}\n}`,
   ...others.map((th) => `.${th} {\n${declare(themed, th).join('\n')}\n}`),
   `:root {\n${[...scalars, ...fonts, ...typeStyles].join('\n')}\n}`,
   '',
 ].join('\n');
 
-for (const out of ['../src/tokens.css', '../../web/src/tokens.css']) writeFileSync(new URL(out, import.meta.url), css);
+writeFileSync(new URL('../src/tokens.css', import.meta.url), css);
 console.log(`tokens.css written: ${themed.length} themed tokens, ${scalars.length} scalars`);

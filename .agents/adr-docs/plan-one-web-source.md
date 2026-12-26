@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: building, phases 1 to 3 are done · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2)
+Status: building, phases 1 to 4 are done · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
@@ -125,3 +125,11 @@ Phase 1 ran six of the faults against the old suite too: it caught 4.
 - The scripts that spend real tokens (`f10-*`, `live_approval`) and those that need the memory model (`f4`). A real engine is tried by hand before a release.
 - `studio-start.sh` and `app-install.sh`, which start a packaged release and look into the packaged app. No check ran them. The installer itself is still checked, now by `scripts/check.sh server`.
 - That no raw token stands in the log of the server. The database is checked.
+
+### Phase 4 (2026-12-26)
+
+- **Sample data:** `verify-env.mjs launch --sample` starts a throw-away server in about 4 seconds and fills it through the real API and the fake engine: four agents, two spaces, a repository, chats, an open question, a handoff offer, goals that are proposed, in review and done, memory, skills, an MCP server, a routine, budgets and a second device. Every screen was opened with it: first start, home, dashboard, work items, chats, diff, files, memory, history, activity, new session, org chart, settings, and a phone width. Only the list of A2A packets is empty. `scripts/check.sh journeys` starts it too, so that it cannot break unseen.
+- **Tokens:** `web/scripts/build-tokens.mjs` reads `design/system/tokens.json`. The result is the same `tokens.css` as before, except for its first comment. The copy in `prototype/` lacked the six emblem colours.
+- **Pictures of the agents** already stood in `design/system/assets/Agents/`.
+- **Gone:** `prototype/`, `scripts/ui-render-diff.mjs`, which compared it with `web/`, and the Prototype page in `design/system/`. The page in the design system artifact is outside the repo.
+- **Rules:** `AGENTS.md`, `zone-dev` and `pr-review` say that a new look is built in `web/` with sample data and shown to the owner before the rest is built.

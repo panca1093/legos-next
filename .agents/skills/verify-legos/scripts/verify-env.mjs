@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Isolated launch / doctor / cleanup harness for verify-legos.
 // Usage:
-//   node .agents/skills/verify-legos/scripts/verify-env.mjs launch  --run-id <id> [--studio path] [--fakeengine path]
+//   node .agents/skills/verify-legos/scripts/verify-env.mjs launch  --run-id <id> [--sample] [--home-intro] [--studio path] [--fakeengine path]
 //   node .agents/skills/verify-legos/scripts/verify-env.mjs doctor  --run-id <id>
 //   node .agents/skills/verify-legos/scripts/verify-env.mjs cleanup --run-id <id>
 import { execFileSync, spawn } from 'node:child_process';
@@ -10,6 +10,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fill, SCRIPT } from './sample.mjs';
 
 const root = resolve(import.meta.dirname, '../../../..');
 const cmd = process.argv[2];
@@ -21,6 +23,7 @@ const arg = (name, fallback = '') => {
 const runId = arg('run-id', '');
 assert(runId && /^[a-zA-Z0-9._-]+$/.test(runId), 'Provide --run-id with [a-zA-Z0-9._-]+');
 
+const sample = process.argv.includes('--sample');
 const stateDir = join(tmpdir(), `legos-verify-${runId}`);
 const stateFile = join(stateDir, 'state.json');
 const evidenceDir = join(tmpdir(), `legos-verify-evidence-${runId}`);
@@ -73,7 +76,7 @@ async function launch() {
   const turnsFile = join(stateDir, 'turns.json');
   writeFileSync(
     turnsFile,
-    JSON.stringify({
+    JSON.stringify(sample ? SCRIPT : {
       Rhea: [
         [{ text: 'Ready to help with Payments.' }],
         [{ text: 'Follow-up acknowledged on the warm session.' }],
@@ -125,15 +128,18 @@ async function launch() {
   try {
     await Promise.all([waitUp(`${daemonUrl}/api/v1/health`), waitUp(`${webUrl}/`)]);
 
+    const call = (path, method = 'GET', body, headers) => fetch(`${daemonUrl}/api/v1${path}`, {
+      method,
+      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': randomUUID(),
+        ...(state.token ? { authorization: `Bearer ${state.token}` } : {}),
+        ...headers,
+      },
+    });
     const api = async (path, method = 'GET', body) => {
-      const res = await fetch(`${daemonUrl}/api/v1${path}`, {
-        method,
-        body: body ? JSON.stringify(body) : undefined,
-        headers: {
-          'content-type': 'application/json',
-          ...(state.token ? { authorization: `Bearer ${state.token}` } : {}),
-        },
-      });
+      const res = await call(path, method, body);
       const data = await res.json().catch(() => null);
       assert(res.ok, `${method} ${path} failed (${res.status}): ${JSON.stringify(data)}`);
       return data;
@@ -155,6 +161,11 @@ async function launch() {
     if (process.argv.includes('--home-intro')) await api('/home', 'GET');
     await api('/engines/eng_codex/test', 'POST', { agent_id: state.agent_id, space_id: state.space_id });
 
+    if (sample) {
+      await fill({ api, call, state, dir: stateDir });
+      // To look around in an own browser; works once, within ten minutes.
+      state.pairing_code = (await api('/pairing-codes', 'POST')).code;
+    }
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
     console.log(JSON.stringify(state, null, 2));
   } catch (err) {

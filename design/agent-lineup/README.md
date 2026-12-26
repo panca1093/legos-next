@@ -39,7 +39,7 @@ The icons command renders each agent alone at rest, crops head and shoulders, an
 .venv/bin/python source/lineup.py animate
 ```
 
-The animate command renders each agent's 5.4-second loop on the same crop as its icon and writes `icons/<agent>.webp` (256 px, 10 fps). It takes several minutes. The prototype copies the icons into `prototype/src/assets/agents/` as Mechanic (Codex), Planner (Claude Code), Flyer (Antigravity) and Maker (pi). To regenerate the animation, render the source frames and encode them as a GIF.
+The animate command renders each agent's 5.4-second loop on the same crop as its icon and writes `icons/<agent>.webp` (256 px, 10 fps). It takes several minutes. The icons are copied into `design/system/assets/Agents/` as Mechanic (Codex), Planner (Claude Code), Flyer (Antigravity) and Maker (pi). To regenerate the animation, render the source frames and encode them as a GIF.
 
 ```sh
 .venv/bin/python source/lineup.py render

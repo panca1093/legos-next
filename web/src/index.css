@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 
-/* the prototype renders 44/280/320, not the 56/244/288 in tokens.json; layout follows the prototype */
+/* the app is laid out on 44/280/320, not on the 56/244/288 in tokens.json */
 :root { --header-height: calc(var(--control-md) + var(--space-3)); --rail-width: calc(var(--space-8) + var(--space-3)); --sidebar-width: 280px; --inspector-width: 320px; }
 
 @custom-variant dark (&:where(.dark, .dark *));

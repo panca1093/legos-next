@@ -50,7 +50,7 @@ Memory comes next on purpose: its later phases wait for two weeks of real use. 6
 | Memory: automatic, on by default, later phases planned behind a gate | Decided 2026-12-23 |
 | Updates, app and server apart | Agreed 2026-12-23 |
 | Tasks is one list of all agent work | Decided 2026-12-23 |
-| Remove `prototype/` | **Yes**, 2026-12-26, at the end of row 8. No demo mode: `web/` runs with a seeded throw-away server |
+| Remove `prototype/` | **Done** 2026-12-26, in row 8. No demo mode: `web/` runs with a seeded throw-away server |
 | Replace all of `e2e/` with a small, measured suite, as part of row 8 | Decided 2026-12-26, [spec-browser-journeys.md](spec-browser-journeys.md) |
 | macOS tests: on the Mac and at release, not on PRs | Decided 2026-12-24, [spec-ci.md](spec-ci.md) |
 | Port or drop the command palette, metrics view and deliverable view | **Drop all three**, 2026-12-26 |

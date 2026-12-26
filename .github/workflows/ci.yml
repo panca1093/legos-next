@@ -64,9 +64,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            prototype/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - run: scripts/check.sh web
 
   journeys:

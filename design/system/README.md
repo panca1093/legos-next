@@ -1,6 +1,6 @@
 Legos Studio is a desktop workbench where you hand work to a small team of agents (Claude, Codex, Antigravity, pi over ACP) and keep the decisions. Work is not only code: a goal can produce a pull request, a document, research findings, a recorded decision, a set of ops actions or a data answer. The interface is compact and calm: neutral surfaces, one teal accent, and every screen built around one question — *what needs you next?*
 
-Open **Flow → Prototype** to use the whole product: it is the real React prototype in the repo's `prototype/`, with mock data. First run shows onboarding; replay it from the account menu.
+To see every screen filled, run the app itself with sample data (`verify-env.mjs launch --sample`, see `AGENTS.md`).
 
 ## Product model
 

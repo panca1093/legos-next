@@ -13,7 +13,6 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | `server/` | The Rust daemon and its `studio` CLI |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell |
 | `api/openapi.yaml` | The REST contract (source of truth) |
-| `prototype/` | Visual spec with mock data, and the design tokens |
 | `design/` | Copy of the Legos Studio Design System |
 | `web/journeys/` | User journeys in the browser |
 
@@ -48,5 +47,5 @@ Checks: `scripts/check.sh`. A release is cut by pushing a tag `vX.Y.Z` that matc
 cd server && cargo run -- init && cargo run -- serve   # the node; prints a one-time pairing code
 cd web && npm install && npm run dev                      # the client in a browser
 cd web && npm run tauri dev                               # the client in the Tauri shell
-cd prototype && npm install && npm run dev                # the prototype with mock data
+node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id look --sample   # the app with sample data
 ```

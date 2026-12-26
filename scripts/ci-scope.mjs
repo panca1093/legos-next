@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const NOTHING = /\.md$|^(docs|\.agents|\.claude)\//;
 const SERVER = /^server\//;
-const WEB = /^(web|prototype|design|src-tauri)\//;
+const WEB = /^(web|design|src-tauri)\//;
 const APP = /^src-tauri\/|^web\/package(-lock)?\.json$|^scripts\/build-app\.sh$|^\.github\/workflows\/release\.yml$/;
 
 export function scope(files) {

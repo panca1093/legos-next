@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fails when a package's styles bypass the design-system tokens. Rules: AGENTS.md "UI rules".
-// Usage (from web/ or prototype/): node ../scripts/check-ds.mjs src [--elements]
+// Usage (from web/): node ../scripts/check-ds.mjs src [--elements]
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { openingTags, walk } from './jsx.mjs';

@@ -55,7 +55,6 @@ For visual & design-system parity checks on any UI change, also run:
 ```bash
 npm --prefix web run lint
 node scripts/ui-inventory.mjs
-node scripts/ui-render-diff.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine
 ```
 
 ## Evidence
@@ -80,6 +79,6 @@ Cleanup sends `SIGTERM` (then `SIGKILL` if still alive) only to the PIDs stored 
 ## Helpers
 
 - [`.agents/skills/verify-legos/scripts/verify-env.mjs`](scripts/verify-env.mjs) (executable):
-  - `node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id <id>` — starts isolated daemon + `web/` Vite server, pairs, seeds `Payments` + `Rhea`, writes `/tmp/legos-verify-<id>/state.json` and creates `/tmp/legos-verify-evidence-<id>/`.
+  - `node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id <id>` — starts isolated daemon + `web/` Vite server, pairs, seeds `Payments` + `Rhea`, with `--sample` fills every screen (four agents, two spaces, chats, a question, a handoff, goals in three states, memory, skills, an MCP server, budgets, a phone; the question is refused by itself after five minutes) and prints a `pairing_code` for your own browser, writes `/tmp/legos-verify-<id>/state.json` and creates `/tmp/legos-verify-evidence-<id>/`.
   - `node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id <id>` — read-only health, PID, auth, and seed check.
   - `node .agents/skills/verify-legos/scripts/verify-env.mjs cleanup --run-id <id>` — stops only recorded PIDs and removes `/tmp/legos-verify-<id>`, preserving `/tmp/legos-verify-evidence-<id>`.
