@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AgentPicker, EffortPicker } from 'virtual:legos-design-system';
 import { AgentIcon } from './AgentIcon';
-import { errorText, type Client, type Schema } from '../lib/client';
+import { ApiError, errorText, type Client, type Schema } from '../lib/client';
 import { agentDisplayName, isVisibleAgent } from '../lib/conversations';
 
 /** Teammates, plus whoever is already in the space or chat; engine agents only when there is no one else. */
@@ -48,14 +48,25 @@ export function ChatEffortPicker({ api, modelPath, value, disabled, onPick }: {
 }) {
   const [models, setModels] = useState<Schema['ChatModels']>();
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState(0);
 
   async function request(effortId?: string) {
     setError('');
     try {
       const { data } = await api.request<Schema['ChatModels']>(modelPath, effortId ? 'POST' : 'GET', effortId ? { effort_id: effortId } : undefined);
       setModels(data);
-    } catch (failure) { setError(errorText(failure)); }
+    } catch (failure) {
+      setError(errorText(failure));
+      if (!effortId && failure instanceof ApiError && failure.status === 409) setRefused((times) => times + 1);
+    }
   }
+
+  // The engine refuses while a turn runs: ask until it answers.
+  useEffect(() => {
+    if (!refused) return;
+    const retry = setTimeout(() => void request(), 1000);
+    return () => clearTimeout(retry);
+  }, [refused]);
 
   return <>
     <EffortPicker disabled={disabled} note={error || undefined}

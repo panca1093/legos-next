@@ -25,7 +25,8 @@ mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/agy'));
-writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [[{ text: 'Welcome to Studio Access.' }]] }));
+// The first turn is held, so the effort control is opened while the engine refuses to tell its levels.
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [[{ sleep_ms: 4000 }, { text: 'Welcome to Studio Access.' }]] }));
 
 const env = {
   ...process.env,
