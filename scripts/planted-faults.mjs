@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Plants one bug at a time in a throw-away copy of HEAD and checks that the browser journeys turn red.
-// Usage: node scripts/planted-faults.mjs [--only chat,goal] [--old]     --old measures e2e/ instead
+// Usage: node scripts/planted-faults.mjs [--only chat,goal]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -70,7 +70,6 @@ export const FAULTS = [
 
 const root = resolve(import.meta.dirname, '..');
 const option = (name) => process.argv.indexOf(`--${name}`);
-const old = option('old') > 0;
 const only = option('only') > 0 ? process.argv[option('only') + 1].split(',') : undefined;
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
@@ -91,9 +90,9 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     if (touched('web/')) must('npm', '--prefix', 'web', 'run', 'build');
   };
   const red = () => {
-    const done = old ? run('node', 'scripts/journeys.mjs') : run('npm', '--prefix', 'web', 'run', 'journeys');
+    const done = run('npm', '--prefix', 'web', 'run', 'journeys');
     const output = done.stdout + done.stderr;
-    const names = old ? output.matchAll(/^FAIL (\S+)/gm) : output.matchAll(/^ +\d+\) (\S+?):\d+/gm);
+    const names = output.matchAll(/^ +\d+\) (\S+?):\d+/gm);
     const failed = [...new Set([...names].map((name) => name[1]))];
     if ((done.status !== 0) !== failed.length > 0) throw new Error(output.slice(-3000));
     return failed;
@@ -102,12 +101,12 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     git('worktree', 'add', '--detach', copy, 'HEAD');
     // On a Mac this copy takes no space and saves building the packages again; elsewhere it fails and they are built.
     spawnSync('cp', ['-cR', join(root, 'server/target'), join(copy, 'server/target')]);
-    for (const app of ['web', 'prototype']) symlinkSync(join(root, app, 'node_modules'), join(copy, app, 'node_modules'));
+    symlinkSync(join(root, 'web/node_modules'), join(copy, 'web/node_modules'));
     must('sh', 'server/scripts/build-fakeengine.sh');
     build();
     const before = red();
     console.log(`without a fault: ${before.length ? `RED in ${before.join(' ')}` : 'green'}`);
-    if (before.length && !old) throw new Error('the journeys must be green before a fault is planted');
+    if (before.length) throw new Error('the journeys must be green before a fault is planted');
     let caught = 0;
     let restored = [];
     for (const { journey, where, what, file, find, put } of faults) {

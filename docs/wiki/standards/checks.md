@@ -5,7 +5,7 @@ description: Which checks run on your computer, on a pull request and at a relea
 tags: [ci, testing, release, standard]
 sources:
   - {id: runs, resource: "GitHub Actions runs of panca1093/legos-next up to 2026-12-24"}
-generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-26T14:00:00+07:00"}
+generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-26T18:00:00+07:00"}
 ---
 
 # Checks
@@ -14,13 +14,13 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 
 | Check | Your computer, before a PR | GitHub, PR and `main` | GitHub, release |
 |---|---|---|---|
-| Server: areas and program starts, format, clippy, tests, lock file | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
+| Server: areas and program starts, format, clippy, tests, lock file, the installer | `scripts/check.sh` | Ubuntu, if the server changed | macOS, before the app is built |
 | Documents: links and wiki headers | `scripts/check.sh` | Ubuntu, always | - |
 | Keychain tests | Included on a Mac | No | Included |
 | App: unit tests, lint, API contract, build, lock files | `scripts/check.sh` | If the app changed | - |
 | Trial build of the app | `scripts/check.sh app`, as far as your system can | No | - |
 | Real app builds and signing | No | No | Yes |
-| Browser journeys with the fake engine | `scripts/check.sh journeys`, if the server or the app changed. The result goes into the PR | `main` only, on Ubuntu | - |
+| Browser journeys with the fake engine | `scripts/check.sh journeys`, if the server or the app changed. The result goes into the PR | On Ubuntu, if the server or the app changed | - |
 | Real engines | Only after the owner's OK | Never | Never |
 
 ## What the document check finds
@@ -38,17 +38,17 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Browser journeys
 
-`scripts/check.sh journeys` builds the server and the app, and runs every journey in `web/journeys/` and `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to a new `legos-journeys-…` folder in the temporary folder; GitHub keeps them when a journey fails.
+`scripts/check.sh journeys` builds the server and the app, and runs the nine journeys in `web/journeys/` with Playwright Test, three at a time, in Chrome ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Each one starts its own server with its own data folder and port, so nothing of yours is touched. One by name: `scripts/check.sh journeys chat`. A journey that fails leaves a trace in the temporary folder and prints its path; GitHub keeps it.
 
-Every PR that changes the server or the app needs them, run on your computer. GitHub repeats them on Ubuntu after the merge, not on the PR, because they take seven to nine minutes there. When they turn `main` red, repair that before a release.
+Every PR that changes the server or the app needs them. GitHub runs them on the PR too, on Ubuntu.
 
-The old journeys are being replaced by a small suite in `web/journeys/`, which the same command runs first ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Add nothing to `e2e/`. A new journey uses `studio.ts`, never replaces an answer of the server, and has three planted bugs in `scripts/planted-faults.mjs`. After a change to a journey, see that it still catches them; this takes about two minutes and works on the last commit:
+A new journey uses `studio.ts`, never replaces an answer of the server, and has three planted bugs in `scripts/planted-faults.mjs`. After a change to a journey, see that it still catches them; this takes about two minutes for one journey and works on the last commit:
 
 ```bash
 node scripts/planted-faults.mjs --only chat
 ```
 
-In `e2e/`, every file runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
+Details of one screen have no browser check: a rule gets a unit test, and the rest is looked at by hand with `verify-legos` when that screen changes.
 
 Write a journey so that it also passes on a slow machine and on Linux: wait for something, do not read it once, and press `ControlOrMeta` instead of `Meta`.
 

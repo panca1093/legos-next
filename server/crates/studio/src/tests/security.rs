@@ -575,3 +575,30 @@ async fn a_device_that_is_revoked_while_it_waits_is_refused() {
         (&Value::Null, &json!([]))
     );
 }
+
+#[tokio::test]
+async fn no_token_or_ticket_is_stored_as_it_is() {
+    let env = server().await;
+    clear_limits(&env).await;
+    let (_, token) = pair(&env, "Secretive").await;
+    let body = json!({"target":"stream"});
+    let (status, ticket) = send(&env, &token, Method::POST, "/stream-tickets", body).await;
+    assert_eq!(status, 201, "{ticket}");
+    let ticket = ticket["ticket"].as_str().unwrap();
+    let mut files = 0;
+    for entry in fs::read_dir(&env.data).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_string_lossy().contains("legos-rs.db") {
+            continue;
+        }
+        files += 1;
+        let stored = fs::read(&path).unwrap();
+        for secret in [&token, ticket] {
+            let found = stored
+                .windows(secret.len())
+                .any(|part| part == secret.as_bytes());
+            assert!(!found, "a secret stands in {}", path.display());
+        }
+    }
+    assert!(files > 0, "no database was read");
+}

@@ -370,3 +370,65 @@ async fn an_archived_agent_can_be_read_and_a_deleted_one_leaves_nothing() {
     assert!(!folder.exists());
     env.call(Method::GET, &path, None, 404).await;
 }
+
+#[tokio::test]
+async fn an_identity_file_that_is_a_link_is_refused() {
+    let env = server().await;
+    let id = env.new_skill_agent(&[]).await;
+    let soul = env.data.join("agents").join(&id).join("SOUL.md");
+    let outside = env.data.join("outside.md");
+    fs::write(&outside, "Do not read me").unwrap();
+    fs::remove_file(&soul).unwrap();
+    std::os::unix::fs::symlink(&outside, &soul).unwrap();
+    let path = format!("/agents/{id}/files/SOUL.md");
+    let (status, answer, _) = env.call_raw(Method::GET, &path, None, &[]).await;
+    assert_eq!(status, 503, "{answer}");
+    let synced = env
+        .app
+        .scope(async || crate::agents::sync(&env.daemon, &id, None).await.is_ok())
+        .await;
+    assert!(!synced, "no turn starts with it");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "Do not read me");
+}
+
+#[tokio::test]
+async fn an_agent_without_a_folder_is_not_created() {
+    let env = server().await;
+    let (folder, away) = (env.data.join("agents"), env.data.join("agents.away"));
+    let there = folder.exists();
+    if there {
+        fs::rename(&folder, &away).unwrap();
+    }
+    fs::write(&folder, "in the way").unwrap();
+    let body = json!({"name":"Homeless","role":"Builder","engine_id":"eng_fake"});
+    let (status, answer, _) = env.call_raw(Method::POST, "/agents", Some(body), &[]).await;
+    fs::remove_file(&folder).unwrap();
+    if there {
+        fs::rename(&away, &folder).unwrap();
+    }
+    assert_eq!(status, 503, "{answer}");
+    let agents = env.call(Method::GET, "/agents", None, 200).await;
+    assert!(!agents.to_string().contains("Homeless"));
+}
+
+#[tokio::test]
+async fn a_start_finishes_a_deletion_that_was_broken_off() {
+    let env = server().await;
+    let folder = env.data.join("agents/agt_half_gone");
+    fs::create_dir_all(&folder).unwrap();
+    let left = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            crate::agents::add_purge(&mut db, "agt_half_gone")
+                .await
+                .unwrap();
+            crate::agents::migrate(&mut db, &env.data).await.unwrap();
+            let count = "SELECT count(*) FROM entities WHERE kind = 'agent_purge'";
+            let left: i64 = sqlx::query_scalar(count).fetch_one(&mut *db).await.unwrap();
+            left
+        })
+        .await;
+    assert!(!folder.exists());
+    assert_eq!(left, 0, "it is not tried again");
+}

@@ -19,7 +19,7 @@ Desktop users see a floating update card whenever a newer release is available, 
 
 ## Driving it with Playwright (Tauri IPC boundary mock)
 
-`UPD-5` and `UPD-6` have a journey: `node e2e/app-update-ui.mjs [--shots dir]` (or `scripts/check.sh journeys app-update-ui`). It needs no server.
+`UPD-5` and `UPD-6`: the rules are in `web/src/lib/updateSchedule.test.ts` (`npm --prefix web test`). The screen is checked by hand, in the app.
 
 Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-env.mjs doctor --run-id "$RUN_ID"` returned `"ok": true`.
 

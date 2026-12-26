@@ -31,7 +31,7 @@ Porting those buys nothing the Go daemon doesn't already do, while the framework
 
 ## Port-compat results
 
-`e2e/live_*.py` need real engines (claude, codex) and the full daemon (pairing, spaces, agents, goals), so I could not reuse them.
+The live scripts of `e2e/` (removed on 2026-12-26) need real engines (claude, codex) and the full daemon (pairing, spaces, agents, goals), so I could not reuse them.
 The compat suite that exists is the in-process Go test `handlers/headless_test.go` of the former Go daemon (removed at F10; git history), which can't target another binary.
 `scripts/smoke.sh` is therefore a rewrite of its session/message/stream slice. **12/12 pass** against the real Go fakeengine:
 session create; 400 without Idempotency-Key; 404 unknown session; 202 with `routed_to`; identical retry returns the same body;

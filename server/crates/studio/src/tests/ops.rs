@@ -798,3 +798,53 @@ async fn activity_is_filtered_paged_and_checked() {
         assert_eq!(answer["detail"], detail, "{query}");
     }
 }
+
+#[tokio::test]
+async fn what_was_spent_last_month_stops_nothing_now() {
+    let env = server().await;
+    let agent = env.new_skill_agent(&[]).await;
+    let space = json!({"name":"Monthly"});
+    let space = env.call(Method::POST, "/spaces", Some(space), 201).await;
+    let space = space["id"].as_str().unwrap();
+    let spent = run("run_old", space, &agent, json!({"cost":0.75}));
+    seed(&env, "run", "ses_1", &[spent]).await;
+    let path = format!("/spaces/{space}");
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let cap = json!({"budget_monthly_usd":0.5});
+    let (status, answer, _) = change(&env, &path, cap, &etag.unwrap()).await;
+    assert_eq!(status, 200, "{answer}");
+    let cards = async || {
+        let items = env.call(Method::GET, "/questions", None, 200).await;
+        items["items"].as_array().unwrap().len()
+    };
+    let blocked = async || {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                let card = crate::ops::blocked(&mut db, space, &agent, "fake").await;
+                card.unwrap().is_some()
+            })
+            .await
+    };
+    assert_eq!((cards().await, blocked().await), (1, true));
+
+    // The month goes by.
+    super::spaces::sql(
+        &env,
+        "UPDATE entities SET data = json_set(data, '$.created_at', '2000-01-01T00:00:00.000Z') WHERE kind = ?",
+        "run",
+    )
+    .await;
+    super::spaces::sql(
+        &env,
+        "UPDATE entities SET data = json_set(data, '$.resets_at', '2000-02-01T00:00:00.000Z') WHERE kind = ?",
+        "budget",
+    )
+    .await;
+    assert!(!blocked().await);
+    let daemon = env.daemon.clone();
+    env.app
+        .scope(async || crate::ops::cases(daemon).roll_over().await.unwrap())
+        .await;
+    assert_eq!(cards().await, 0);
+}

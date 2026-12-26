@@ -17,11 +17,11 @@ The History panel also lists sessions that Claude and Codex wrote to their own t
 
 - Inspector tab **Session history** → scope **Worktree / Space / All**; imported rows sit among closed sessions, newest first.
 
-## Driving it with verify-env.mjs and e2e/external-history-ui.mjs
+## Driving it with verify-env.mjs
 
 Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `doctor` returned `"ok": true`.
 
-- **All of HX-1..HX-7**: `node e2e/external-history-ui.mjs "$RUN_ID"` → plants one Claude and one Codex transcript under `state_dir/home`, attaches a temp git repo to `Payments`, waits for the index, then prints 7 `PASS` lines (HX-1..HX-7) and writes `external-history-{all,space}-{light,dark}.png` and `external-history-no-access-light.png` to the evidence dir.
+- **All of HX-1..HX-7**: by hand: put one Claude and one Codex transcript under `state_dir/home`, attach a temporary git repo to `Payments`, wait for the index and check HX-1..HX-7. Save `external-history-{all,space}-{light,dark}.png` and `external-history-no-access-light.png` to the evidence dir.
 
 ## Gotchas
 

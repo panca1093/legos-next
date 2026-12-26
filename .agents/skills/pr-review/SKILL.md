@@ -12,7 +12,7 @@ Observe and report. No edits, no commits, no PR comments. `git status` must be u
 - State the intent in one sentence from the PR body and commits. If the diff contradicts it or it is unclear, stop and ask before reviewing.
 
 ## 2. Read
-Read each hunk's surrounding code, callers and tests. When a signature, route, event or schema changes, grep every caller in `server/`, `web/`, `api/openapi.yaml`, `e2e/`. Assumed load: one user's daemon running several engines at once.
+Read each hunk's surrounding code, callers and tests. When a signature, route, event or schema changes, grep every caller in `server/`, `web/`, `api/openapi.yaml`. Assumed load: one user's daemon running several engines at once.
 
 ## 3. Hunt, in this order
 1. **Bug:** wrong result, crash, edge case (empty, last item, reconnect, cancel mid-turn), broken caller, fix applied in one caller only.
@@ -26,7 +26,7 @@ Every finding needs a concrete case: this input or state gives this wrong result
 ## 4. Checks (run each one)
 - **Checks:** two parts, both on the head SHA.
   - *GitHub:* `gh pr checks <n>`. `ci` must pass. No result: run `scripts/check.sh` in the review worktree. Fakeengine only, never real engines.
-  - *This computer:* GitHub does not test Keychain code, build the app, or run the browser journeys on a PR. The PR body must show the result of `scripts/check.sh journeys` when the server or the app changed; if not, run it. Run `scripts/check.sh server` when `server/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. Both leave no tracked file changed. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
+  - *This computer:* GitHub does not test Keychain code or build the app on a PR. The PR body must show the result of `scripts/check.sh journeys` when the server or the app changed; if not, run it. Run `scripts/check.sh server` when `server/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. Both leave no tracked file changed. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
 - **Spec:** read the feature's `spec-` and `plan-` files in `.agents/adr-docs/`. Every acceptance point of this phase is in the diff and has a test or other proof, nothing beyond the plan was added, and no test was weakened since the red tests. No spec (a small fix): compare with the plan. Missing or wrong behaviour is a BLOCKER.
 - **Repo rules** (`AGENTS.md`): openapi changed in the same PR; no raw `tokio::spawn`; engine env drops gh tokens; `web/` uses DS components and tokens only; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to the artifact.
 - **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match the code, or the PR says why not needed; no decision in a spec changed without the owner; open points are in `.agents/adr-docs/backlog.md`; verify-legos `features/` entry; PR body has real Verify output.

@@ -3,7 +3,7 @@
 # The checks of this repo, the same on your computer and on GitHub.
 # Usage: scripts/check.sh          server, web and documents together
 #        scripts/check.sh server|web|docs
-#        scripts/check.sh journeys [name ...]   the browser journeys with the fake engine; needs Chrome
+#        scripts/check.sh journeys [name ...]   the browser journeys of web/journeys with the fake engine; needs Chrome
 #        scripts/check.sh app      trial build of the app for this system, thrown away afterwards
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,18 +24,14 @@ server() {
   cargo test --locked
   # After cargo: the Ctrl-C test of this script expects cargo to be the first program here.
   node ../scripts/check-layers.mjs
+  sh ../scripts/install.test.sh
 }
 
 journeys() {
   packages web
-  packages prototype
   (cd server && cargo build --locked && scripts/build-fakeengine.sh)
   npm --prefix web run build
-  failed=
-  # Until e2e/ is gone: names choose among the old journeys, without names both suites run.
-  [ $# -gt 0 ] || npm --prefix web run journeys || failed=1
-  node scripts/journeys.mjs "$@" || failed=1
-  [ -z "$failed" ]
+  npm --prefix web run journeys -- "$@"
 }
 
 docs() {

@@ -1938,3 +1938,69 @@ async fn a_cancelled_or_retried_issue_answers_without_internal_fields() {
         assert!(answer.get("n").is_none(), "{action}: {answer}");
     }
 }
+
+/// A goal in review with a remote to push to, and the folders that must live as long.
+async fn ready_to_deliver(env: &Env, team: &Team) -> (String, [tempfile::TempDir; 2]) {
+    let (dir, origin) = (repo(), tempfile::tempdir().unwrap());
+    git(origin.path(), &["init", "--bare"]);
+    let remote = origin.path().display().to_string();
+    git(dir.path(), &["remote", "add", "origin", &remote]);
+    attach(env, &team.space, "app", dir.path()).await;
+    let _script = set_fake_script(json!({"Kai":[wrote("milk\n")]}));
+    let checks = json!([{"kind":"command","spec":{"run":"true"}}]);
+    let id = started(env, team, edit_plan(checks)).await;
+    assert_eq!(at_rest(env, &id).await["status"], "review");
+    (id, [dir, origin])
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_does_not_strand_the_delivery() {
+    let env = server().await;
+    let team = team(&env).await;
+    let (id, _folders) = ready_to_deliver(&env, &team).await;
+    let _gh = FakeGh::new(
+        "exit 1",
+        "sleep 1; echo https://github.com/acme/shop/pull/42",
+    );
+    let accept = env
+        .client
+        .post(format!("{}/goals/{id}/accept", env.base))
+        .bearer_auth(&env.token)
+        .timeout(Duration::from_millis(500));
+    assert!(accept.send().await.unwrap_err().is_timeout());
+    let path = format!("/goals/{id}");
+    wait_for(
+        async || get(&env, &path).await["status"] == "done",
+        "the delivery to end without its client",
+    )
+    .await;
+    let done = get(&env, &path).await;
+    assert_eq!(done["delivery"]["state"], "pr_open", "{done}");
+}
+
+#[tokio::test]
+async fn a_delivery_that_breaks_is_failed_and_the_goal_can_still_be_cancelled() {
+    let env = server().await;
+    let team = team(&env).await;
+    let (id, _folders) = ready_to_deliver(&env, &team).await;
+    let path = format!("/goals/{id}");
+    let goal = get(&env, &path).await;
+    let tree = store::field(&goal["candidate"], "worktree_id");
+    sql(
+        &env,
+        "DELETE FROM entities WHERE kind = 'worktree' AND id = ?",
+        tree,
+    )
+    .await;
+    let after = env
+        .call(Method::POST, &format!("{path}/accept"), None, 200)
+        .await;
+    assert_eq!(
+        (&after["status"], &after["delivery"]["state"]),
+        (&json!("review"), &json!("failed"))
+    );
+    let gone = env
+        .call(Method::POST, &format!("{path}/cancel"), None, 202)
+        .await;
+    assert_eq!(gone["status"], "discarded");
+}

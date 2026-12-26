@@ -15,7 +15,7 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | `api/openapi.yaml` | The REST contract (source of truth) |
 | `prototype/` | Visual spec with mock data, and the design tokens |
 | `design/` | Copy of the Legos Studio Design System |
-| `web/journeys/` | User journeys in the browser; `e2e/` holds the old ones, which they replace |
+| `web/journeys/` | User journeys in the browser |
 
 ## Docs
 
