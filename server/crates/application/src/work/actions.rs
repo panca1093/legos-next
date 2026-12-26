@@ -173,7 +173,7 @@ impl<A: Adapters> Work<A> {
     pub async fn cancel_issue(&self, id: &str) -> Result<Value> {
         let issue = self.change_issue(id, "cancelled", |_| {}).await?;
         self.node.stop_turn(id);
-        Ok(issue)
+        Ok(public(issue))
     }
 
     /// Runs a stopped issue again, with the user's answer when there is one. An escalation issue
@@ -200,7 +200,7 @@ impl<A: Adapters> Work<A> {
             })
             .await?;
         self.resume(text(&issue, "goal_id")).await?;
-        Ok(issue)
+        Ok(public(issue))
     }
 
     /// Runs a check again.

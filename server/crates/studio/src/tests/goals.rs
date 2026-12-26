@@ -1908,3 +1908,26 @@ async fn resolving_a_review_note_leaves_the_order_of_the_issues() {
     assert_eq!(column(&goal, "issues", "key"), ["i0", "i1", "i2"]);
     assert_eq!(goal["issues"][2]["review_notes"][0]["state"], "accepted");
 }
+
+#[tokio::test]
+async fn a_cancelled_or_retried_issue_answers_without_internal_fields() {
+    let env = server().await;
+    let team = team(&env).await;
+    let id = seeded(
+        &env,
+        &team,
+        json!({}),
+        &[json!({"status":"todo"}), json!({"status":"blocked"})],
+        &[],
+    )
+    .await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    for (n, action) in [(0, "cancel"), (1, "retry")] {
+        let path = format!(
+            "/issues/{}/{action}",
+            store::field(&goal["issues"][n], "id")
+        );
+        let answer = env.call(Method::POST, &path, None, 202).await;
+        assert!(answer.get("n").is_none(), "{action}: {answer}");
+    }
+}
