@@ -131,7 +131,7 @@ export async function saveNodes(store: NodeStore) {
   else localStorage.setItem(PAIRING_KEY, serialized);
 }
 
-export function revokeOwnDevice({ origin, token, deviceId }: PairedNode) {
+function revokeOwnDevice({ origin, token, deviceId }: PairedNode) {
   if (deviceId) void new Client(origin, token).request(`/devices/${deviceId}`, 'DELETE', undefined, undefined, true).catch(() => {});
 }
 
@@ -145,6 +145,21 @@ export async function upsertNode(node: PairedNode): Promise<NodeStore> {
     if (!others.includes(old) && old.token !== normalized.token) revokeOwnDevice(old);
   }
   return next;
+}
+
+/** Another tab may have changed the list since this one read it. */
+export async function activateNode(nodeId: string): Promise<NodeStore | null> {
+  const current = await loadNodes();
+  if (!current?.nodes.some((item) => item.id === nodeId)) return current;
+  const next = { ...current, activeId: nodeId };
+  await saveNodes(next);
+  return next;
+}
+
+export async function forgetNode(nodeId: string): Promise<NodeStore | null> {
+  const kept = (await loadNodes())?.nodes.find((item) => item.id === nodeId);
+  if (kept) revokeOwnDevice(kept);
+  return removeNode(nodeId);
 }
 
 export async function removeNode(nodeId: string): Promise<NodeStore | null> {

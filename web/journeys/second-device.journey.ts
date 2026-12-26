@@ -1,4 +1,4 @@
-import { expect, fileIn, openSettings, pair, test } from './studio';
+import { expect, fileIn, forgetNode, openSettings, pair, test } from './studio';
 
 test('second device: it is paired, answers a question, and is shut out when removed', async ({ page, studio, browser }) => {
   studio.script([[{ permission: { kind: 'execute', title: 'Write asked.txt', write: { path: 'asked.txt', content: 'written' } } }, { text: 'Thank you.' }]]);
@@ -33,4 +33,13 @@ test('second device: it is paired, answers a question, and is shut out when remo
   await other.getByRole('button', { name: 'Remove device' }).click();
   await expect.poll(async () => (await studio.request('/spaces', { token })).status).toBe(401);
   expect((await studio.request('/spaces')).status).toBe(200);
+
+  const laptop = await (await browser.newContext()).newPage();
+  await pair(laptop, studio, (await (await studio.request('/pairing-codes', { method: 'POST' })).json()).code);
+  await expect(laptop.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  const forgotten = await studio.tokenOf(laptop);
+  expect((await studio.request('/spaces', { token: forgotten })).status).toBe(200);
+  await forgetNode(laptop);
+  await expect(laptop.getByRole('button', { name: 'I have a pairing code' })).toBeVisible();
+  await expect.poll(async () => (await studio.request('/spaces', { token: forgotten })).status).toBe(401);
 });

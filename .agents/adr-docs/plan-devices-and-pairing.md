@@ -16,17 +16,19 @@ Steps 1 and 2 touch different files. The interface between them is `DELETE /devi
 | # | Acceptance | Proof |
 |---|---|---|
 | 1 | The app that pairs again is one device with terminal access | Test `the_app_on_this_machine_is_one_device_with_terminal_access`; by hand with the app's own calls stubbed in Chrome |
-| 2 | *Forget paired node* revokes, also forgets when the node is away | By hand: `revoked_at` was set; with the server frozen the client still forgot |
+| 2 | *Forget paired node* revokes, also forgets when the node is away | `pairing.test.ts`, journey `second-device`; by hand with the server frozen |
 | 3 | A new tab adds no device | Journey `second-device` opens a tab; by hand the count stayed the same |
 | 4 | Own names, last seen follows use | `device.test.ts`, test `last_seen_follows_use_and_is_written_at_most_once_a_minute` |
 
 Not checked: the built app itself; the desktop calls were stubbed.
 
+The review measured the write of "last seen": while another program held the database, one request waited 5 s and 30 at once up to 20 s; all were answered. Studio itself was not seen to hold it that long.
+
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| A process that reads `local.token` now gets terminal permission | It runs as the same user, so it has a shell already. The node switch `terminal.enabled` stays off until somebody turns it on |
+| A process that reads `local.token` now gets terminal permission | It runs as the same user, so it has a shell already. On a local node the switch `terminal.enabled` is on by default, and this device may change it, change other devices and let new ones in. So the file's mode (0600) is the only protection |
 | The token stays in the browser profile | It can be removed in Settings; no cookie, so no other site can use it |
 | Devices from before are not marked as the app | They stay until removed. *Forget paired node* once gives the app its permission back |
 
