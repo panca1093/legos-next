@@ -38,6 +38,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
 | The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
 | A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
+| The text of a pull request lists each check by its command or address, so a secret typed into a check leaves the computer | no |
 
 ## Sessions and chat
 
