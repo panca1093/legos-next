@@ -161,7 +161,12 @@ pub async fn lend(versions: &[PathBuf]) -> Result<Option<tempfile::TempDir>> {
             for harness in [".agents", ".claude"] {
                 let target = lent.path().join(harness).join("skills").join(slug);
                 fs::create_dir_all(&target).map_err(internal)?;
-                copy_skill(&version, &target)?;
+                copy_skill(&version, &target).map_err(|error| {
+                    let slug = slug.to_string_lossy();
+                    invalid(format!(
+                        "Skill {slug} cannot be given to the engine: {error}"
+                    ))
+                })?;
             }
         }
         Ok(Some(lent))
@@ -322,5 +327,9 @@ mod tests {
         );
         drop(lent);
         assert!(!place.exists());
+
+        fs::remove_dir_all(&version).unwrap();
+        let error = lend(&[version]).await.unwrap_err().to_string();
+        assert!(error.contains("Skill notes"), "{error}");
     }
 }

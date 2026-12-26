@@ -35,10 +35,10 @@ pub async fn probe(
     let auth = keys
         .engine_auth(&engine.key)
         .map_err(|error| Error::new(Kind::KeychainUnavailable, error.to_string()))?;
-    let lent = lend(&skill_dirs(data, skills)).await?;
-    let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
     let tmp = tempfile::tempdir_in(data).map_err(internal)?;
     let run = async {
+        let lent = lend(&skill_dirs(data, skills)).await?;
+        let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
         let (mut peer, caps, timings) =
             acp::probe_with_auth(engine, tmp.path(), &dirs, auth.as_ref()).await?;
         let supports_dirs = peer.supports_additional_directories();

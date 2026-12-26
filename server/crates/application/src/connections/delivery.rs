@@ -187,7 +187,9 @@ pub async fn select(
     let mut sent = Vec::new();
     for skill in &skills {
         let private = tx.policy(&skill.slug).await?.private_agent_id.as_deref() == Some(agent);
-        let installed = tx.owned("skill", &skill.slug, engine).await?.is_some();
+        // Only the newest version is ever installed; an agent that keeps to another gets that one.
+        let installed = tx.owned("skill", &skill.slug, engine).await?.is_some()
+            && tx.latest_hash(&skill.slug).await?.as_ref() == Some(&skill.hash);
         let (delivery, reason) = delivery::skill(skill, harness, negotiated, installed);
         let origin = if private { "private" } else { "managed" };
         let mut item = Item::new("skill", &skill.name, origin, delivery, reason);

@@ -3670,7 +3670,6 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
 
 // ---------- F7: Org chart and A2A packets ----------
 
-/// The events of these kinds, oldest first.
 /// The skills that the fake engine found when its session started, by name, each with its text.
 fn found_skills(frame: &Value) -> Vec<(String, String)> {
     let found = frame["foundSkills"].as_object();
@@ -3682,6 +3681,7 @@ fn found_skills(frame: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The events of these kinds, oldest first.
 async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
     env.app
         .scope(async || {

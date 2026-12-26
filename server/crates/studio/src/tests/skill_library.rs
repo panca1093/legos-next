@@ -554,6 +554,12 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
     let env = server().await;
     let home = Home::new(&env);
     let slug = "installed-notes";
+    let old = put(
+        &env,
+        slug,
+        skill_files_payload("Installed Notes", "old", &[]),
+    )
+    .await;
     let made = put(&env, slug, skill_files_payload("Installed Notes", "x", &[])).await;
     let files = [("scripts/run.sh", json!("#!/bin/sh\n"))];
     put(
@@ -607,25 +613,33 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
     assert!(!shared.exists());
 
     let copy = home.dir.path().join(".claude/skills").join(slug);
-    let selected = env
-        .app
-        .scope(async || {
-            let agent = env.new_skill_agent(&[slug]).await;
-            let mut db = store::connection().await.unwrap();
-            let full = Some(mcp::Negotiated {
-                http: true,
-                skill_dirs: true,
-            });
-            mcp::select(&mut db, &env.data, "claude", &agent, "agent_chat", full)
-                .await
-                .unwrap()
-        })
-        .await;
+    let select = async |skill: &str| {
+        env.app
+            .scope(async || {
+                let agent = env.new_skill_agent(&[skill]).await;
+                let mut db = store::connection().await.unwrap();
+                let full = Some(mcp::Negotiated {
+                    http: true,
+                    skill_dirs: true,
+                });
+                mcp::select(&mut db, &env.data, "claude", &agent, "agent_chat", full)
+                    .await
+                    .unwrap()
+            })
+            .await
+    };
+    let selected = select(slug).await;
     assert_eq!(
         selected.items.last().unwrap()["delivery"],
         "harness_install"
     );
     assert!(selected.skills.is_empty(), "the harness has it already");
+    let pinned = select(&format!("{slug}@{}", old["hash"].as_str().unwrap())).await;
+    assert_eq!(pinned.items.last().unwrap()["delivery"], "session_skills");
+    assert_eq!(
+        pinned.skills[0].hash, old["hash"],
+        "the installed one is newer"
+    );
 
     let path = format!("/skills/{slug}");
     fs::write(copy.join("SKILL.md"), "mine").unwrap();
