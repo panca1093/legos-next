@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test as base, expect, type Page } from '@playwright/test';
 
 export { expect };
@@ -143,6 +144,16 @@ export class Studio {
     await expect(page.locator('.user-message').getByText(message, { exact: true })).toBeVisible();
     const [session] = (await this.api(`/spaces/${this.space}/sessions`)).items;
     return { id: session.id, folder: this.worktrees()[0] };
+  }
+
+  /** How many issues wait for money. No route tells it. */
+  waitingForBudget() {
+    const db = new DatabaseSync(join(this.dir, 'home/.legos/legos-rs.db'), { readOnly: true });
+    try {
+      return db.prepare("SELECT count(*) AS n FROM entities WHERE kind = 'budget_wait'").get()?.n;
+    } finally {
+      db.close();
+    }
   }
 
   /** The token that a page keeps after it was paired. */

@@ -22,6 +22,7 @@ test('budget: work stops at the limit, asks, and goes on once when the limit is 
   await send(page, 'one more thing');
   await expect(page.getByRole('alert').filter({ hasText: /budget/i })).toBeVisible();
   expect(JSON.stringify(await studio.api(`/sessions/${id}/messages`))).not.toContain('one more thing');
+  await expect.poll(() => studio.waitingForBudget()).toBe(1);
   expect(await runs()).toBe(0);
 
   await card.click();

@@ -33,7 +33,7 @@ export const FAULTS = [
   { journey: 'goal', where: 'server', what: 'a goal is delivered although a check failed',
     file: 'server/crates/application/src/work/drive.rs', find: 'self.node.shell(text(spec, "run"), cwd, seconds).await', put: '(true, self.node.shell(text(spec, "run"), cwd, seconds).await.1)' },
   { journey: 'goal', where: 'server', what: 'accepting pushes the branch but opens no pull request',
-    file: 'server/crates/application/src/work/deliver.rs', find: 'self.node\n                            .pull_request(&repo, remote, branch, base, title, &body)\n                            .await', put: 'let _ = (base, title, body);\n                        Ok((42, "https://github.com/acme/repo/pull/42".into()))' },
+    file: 'server/crates/application/src/work/deliver.rs', find: 'self.node\n                            .pull_request(&repo, remote, branch, base, title, &body)\n                            .await', put: 'let _ = (base, title, body);\n                        Ok::<_, String>((42, "https://github.com/acme/repo/pull/42".to_owned()))' },
   { journey: 'goal', where: 'screen', what: 'the diff shown is not the one of the checked commit',
     file: 'web/src/App.tsx', find: `tab?.kind === 'diff' ? { candidate: 'true' } : undefined`, put: 'undefined' },
   { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen',
