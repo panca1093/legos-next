@@ -51,6 +51,7 @@
 .inspector:is([data-section="explorer"], [data-section="history"]) .inspector-header { border: 0; }
 .inspector:is([data-section="explorer"], [data-section="history"]) .inspector-content { padding-block-start: 0; }
 .inspector .explorer { gap: var(--space-2); }
+.inspector[data-section="explorer"] .inspector-content { flex: 1; }
 .studio-library .tree-row, .studio-library .direct-agent-row { min-height: var(--control-md); }
 .studio-library .space-row > .tree-row { flex: 1; }
 .studio-library .space-row { position: relative; }
