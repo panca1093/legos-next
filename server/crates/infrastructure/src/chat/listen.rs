@@ -351,4 +351,56 @@ mod tests {
         fill_tool_title(&mut unknown, &msg);
         assert!(unknown["toolCall"]["title"].is_null());
     }
+    #[derive(Default)]
+    struct SlowListener(Mutex<Vec<String>>);
+
+    impl Listener for SlowListener {
+        async fn delta(&self, _: &Value, delta: &Value) -> Result<()> {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut told = self.0.lock().map_err(|_| Error::internal())?;
+            told.push(field(delta, "append").into());
+            Ok(())
+        }
+
+        async fn permission(&self, _: &Value) -> anyhow::Result<Value> {
+            Ok(Value::Null)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_piece_that_is_being_told_when_the_engine_ends_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("engine");
+        let chunk = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"last words"}}}});
+        let end = json!({"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}});
+        let script =
+            format!("#!/bin/sh\nread -r _\necho '{chunk}'\nsleep 0.3\necho '{end}'\nsleep 5\n");
+        std::fs::write(&program, script).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&program, mode).unwrap();
+        let mut engine = acp::engines(&[], None).unwrap().remove(0);
+        engine.command = program.to_string_lossy().into_owned();
+        let app = laravel::prelude::Application::configure()
+            .try_create()
+            .unwrap();
+        app.boot().await.unwrap();
+        app.scope(async || {
+            let listener = SlowListener::default();
+            let mut peer = acp::Peer::spawn(&engine, dir.path(), false).unwrap();
+            let mut msg = json!({"id":"msg_1","parts":[]});
+            let (_go_on, mut stop) = watch::channel(false);
+            let stats = Mutex::default();
+            let scene = Scene {
+                listener: &listener,
+                cwd: dir.path(),
+                read_only: false,
+                budget_headroom: None,
+            };
+            let reply = speak(&mut peer, json!({}), &mut msg, &stats, &mut stop, scene).await;
+            assert!(matches!(reply, Ok(Reply::Answered(_))));
+            assert_eq!(*listener.0.lock().unwrap(), ["last words"]);
+        })
+        .await;
+    }
 }
