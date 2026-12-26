@@ -16,7 +16,7 @@ In Files, open Identity or Ways of working: each opens as a tab in the main area
 
 ## Driving it with verify-legos
 
-Preconditions: build both binaries as in the feature index. Use Chrome and Python with websockets. Set these variables before launch in the same shell.
+Preconditions: build both binaries as in the feature index. Use Chrome. Set these variables before launch in the same shell.
 
 ```sh
 export RUN_ID="g11-$(date +%s)"
@@ -24,7 +24,7 @@ export LEGOS_FAKE_MODELS='[{"id":"small","name":"Small"},{"id":"large","name":"L
 export LEGOS_FAKE_PROMPT_LOG="$(node -p 'require("os").tmpdir()')/legos-verify-$RUN_ID/prompts"
 ```
 
-- **Identity and permission changes** — run `cargo test --manifest-path server/Cargo.toml tests::agents tests::lifecycle`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
+- **Identity and permission changes** — run `cargo test --locked --manifest-path server/Cargo.toml -p studio --lib -- tests::agents tests::lifecycle`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
 - **Review and move** — launch and doctor per index. Check by hand: both themes, draft preservation, schedule, access, promotion, archive protection, restore and deletion.
 - **Files and recovery** — with a fresh launch, check by hand: file tabs (clearing a private skill, returning to an earlier version, closing after the terminal, an archived agent), keyboard focus when a note moves, retrying a failed access read, telling two copies in one harness apart, and adding from another source after a refused move.
 - **Offline copy** — open the web app that the server serves, stop the server and reload. Check that a browser whose node has stopped shows the last version served, not an older one.

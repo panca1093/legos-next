@@ -2004,3 +2004,65 @@ async fn a_delivery_that_breaks_is_failed_and_the_goal_can_still_be_cancelled() 
         .await;
     assert_eq!(gone["status"], "discarded");
 }
+
+#[tokio::test]
+async fn a_review_that_waited_for_money_runs_once_and_a_rerun_asks_again() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = repo();
+    attach(&env, &team.space, "app", dir.path()).await;
+    let _script = set_fake_script(json!({
+        "Kai":[wrote("milk\n")],
+        "Iris":[[report("done", json!({"summary":"Fine","verdict":"approve"}))]],
+    }));
+    let spent = json!({"id":"run_1","space_id":team.space,"agent_id":team.iris,"engine":"eng_fake",
+        "state":"ended","cost":2.0,"created_at":store::now()});
+    put(&env, "run", "ses_1", spent).await;
+    let cap = async |usd: i64| {
+        let path = format!("/agents/{}", team.iris);
+        let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+        let headers = [("If-Match", etag.as_deref().unwrap())];
+        let body = Some(json!({"budget_monthly_usd":usd}));
+        let answer = env.call_raw(Method::PATCH, &path, body, &headers).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+    };
+    cap(1).await;
+    let id = started(
+        &env,
+        &team,
+        edit_plan(json!([{"kind":"review","spec":{"agent":"Iris"}}])),
+    )
+    .await;
+    let path = format!("/goals/{id}");
+    let waits = async || {
+        let goal = get(&env, &path).await;
+        !env.daemon.drivers.is_driven(&id)
+            && column(&goal, "issues", "status") == ["done", "todo"]
+            && goal["checks"][0]["state"] == "pending"
+    };
+    wait_for(waits, "the review to wait for money").await;
+
+    cap(5).await;
+    let reviewed = async |count: usize| {
+        let done = async || {
+            let goal = get(&env, &path).await;
+            goal["status"] == "review" && goal["issues"].as_array().unwrap().len() == count
+        };
+        wait_for(done, "the goal to be reviewed").await;
+        get(&env, &path).await
+    };
+    let goal = reviewed(2).await;
+    assert_eq!(goal["issues"][1]["attempt"], 1);
+    assert_eq!(goal["checks"][0]["state"], "passed");
+
+    let check = store::field(&goal["checks"][0], "id");
+    env.call(Method::POST, &format!("/checks/{check}/rerun"), None, 202)
+        .await;
+    let again = reviewed(3).await;
+    assert_eq!(
+        column(&again, "issues", "kind"),
+        ["edit", "review", "review"]
+    );
+    assert_eq!(again["candidate"]["sha"], goal["candidate"]["sha"]);
+    assert_eq!(again["checks"][0]["state"], "passed");
+}

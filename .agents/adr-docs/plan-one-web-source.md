@@ -96,7 +96,7 @@ Phase 1 ran six of the faults against the old suite too: it caught 4.
 
 **The old suite against the 21 new faults:** stopped by the owner's word after 4 of 21; it had caught all 4. The new suite catches all 21, so the run could only give a score to compare.
 
-**The six API scripts in Python.** Each case has a server test. Seven tests are new and one got a new part, because nothing else covered these cases: they are marked. Five rules were broken on purpose to see whether the tests notice; that showed that no test held "a ticket works once".
+**The six API scripts in Python.** Each case has a server test. Seven tests are new, because nothing else covered these cases: they are marked with *new*.
 
 | Script | Case | Test |
 |---|---|---|
@@ -105,11 +105,12 @@ Phase 1 ran six of the faults against the old suite too: it caught 4.
 | | Worktrees at the same time, reuse, a reply while git is busy | `concurrent_branch_sessions_add_worktrees_one_at_a_time`, `branch_list_waits_only_for_a_half_written_worktree`, `existing_session_mode_keeps_the_branch_and_rejects_unusable_ones` |
 | | A source that changes during git work | `a_session_that_cannot_start_leaves_nothing_behind` |
 | | One answer to a question, the same message twice, resume of the stream | `a_question_is_shown_told_and_answered_once`, `the_same_key_gets_the_same_answer_and_sends_nothing_again`, `a_stream_client_follows_known_topics_and_resumes_inside_what_is_stored` |
-| | Tickets: once, 30 seconds, revoked | *new part* `a_stream_ticket_works_once_within_thirty_seconds`, `a_device_that_is_revoked_while_it_waits_is_refused` |
-| | No raw token in the database | *new* `no_token_or_ticket_is_stored_as_it_is` |
+| | Tickets: once, 30 seconds, revoked | `a_stream_ticket_works_once_within_thirty_seconds`, `consume_ticket` in `cutover.rs`, `a_device_that_is_revoked_while_it_waits_is_refused` |
+| | No raw token in the database | `raw_tokens_never_reach_sqlite` |
 | `f6` | Hard stop, one card, raising the limit | `a_reached_limit_opens_one_card_and_a_higher_one_closes_it`, `mid_turn_usage_update_exceeding_budget_stops_turn`; journey `budget` |
 | | The next month | *new* `what_was_spent_last_month_stops_nothing_now` |
-| | Work that waits for money; totals; a check that runs again | `an_issue_over_the_monthly_budget_waits_and_starts_when_there_is_money`, `metrics_count_runs_issues_and_goals_of_the_range`, `a_goal_in_review_goes_back_to_work` |
+| | Work that waits for money; totals | `an_issue_over_the_monthly_budget_waits_and_starts_when_there_is_money`, `metrics_count_runs_issues_and_goals_of_the_range` |
+| | A review that waited runs once; a rerun at the same commit asks the reviewer again | *new* `a_review_that_waited_for_money_runs_once_and_a_rerun_asks_again` |
 | `f4-goal` | Notes of a goal wait, or go with it | `g11_memory_fakeengine_outcomes_and_goal_gates` |
 | `live_goal` | Propose, start, check, repair, deliver, decline, cancel, try again | `goals.rs`; journey `goal` |
 | | Restart in the middle | `work_that_a_restart_broke_off_waits_for_the_user` |
