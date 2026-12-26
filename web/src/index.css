@@ -1029,17 +1029,18 @@ button.home-tile:hover { border-color: var(--line-strong); }
   .home-top > .home-cap, .home-top > .home-tiles, .home-details > .home-stack:is(:first-child, :last-child) { grid-column: 1 / -1; }
 }
 
-.explorer, .explorer-context { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-4); }
-.explorer-context { gap: var(--space-1); }
+.explorer { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-4); }
 .explorer-title, .code-title, .code-actions, .code-branch, .code-counts {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: var(--space-2);
 }
-.explorer-title { justify-content: space-between; }
-.explorer-title strong { max-width: 55%; flex: none; font-size: var(--type-heading-size); font-weight: 600; }
-.explorer-path { display: flex; min-width: 0; gap: var(--space-1); }
+.explorer-title { min-height: var(--control-lg); }
+.explorer-title h2 { font-size: var(--type-heading-size); font-weight: 600; }
+.explorer-title .code-branch { flex: 1 1 35%; gap: var(--space-1); }
+.explorer-title select { flex: 1; min-width: 0; }
+.explorer-changed { flex: none; }
 .code-branch, .code-metadata {
   color: var(--muted);
   font-family: var(--font-mono);
@@ -1125,7 +1126,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .code-title > .code-change::before { content: '·'; margin-inline-end: var(--space-2); color: var(--muted); }
 .code-actions { max-width: 100%; flex-wrap: wrap; gap: var(--space-3); }
 .code-actions .code-branch { overflow: hidden; }
-.explorer-context select, .code-diff-files select {
+.explorer-title select, .code-diff-files select {
   max-width: 100%;
   min-height: var(--control-sm);
   padding-inline: var(--space-2);

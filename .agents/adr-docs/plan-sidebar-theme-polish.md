@@ -2,7 +2,7 @@
 
 Status: built, not released · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
 
-Eleven points of the owner on the app, in one pull request; 8 to 11 came after the first review. Only `web/` changes.
+Twelve points of the owner on the app, in one pull request; 8 to 12 came after the first review. Only `web/` changes.
 
 | # | Point | Done | Proof |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Eleven points of the owner on the app, in one pull request; 8 to 11 came after t
 | 9 | The account menu has no profile | Initials, name and node. The rail showed a fixed "SP"; it now shows the user's initials, or a person icon without a name | Opened with a saved name, closed by a click outside |
 | 10 | Forget paired node is easy to hit by mistake; Settings and the tour do not belong there | Forget moved to the node switch in the status bar, with a confirmation. Settings and the tour are gone from the menu | Kept, then forgotten, back at pairing; `web/journeys/studio.ts` opens Settings from the rail |
 | 11 | Provider icons in Apps & MCP are black | Own colours from the two icon sets in use, lightened in the dark theme. Vercel, Notion, GitHub and Intercom are black brands and stay so | 26 providers looked at in both themes |
+| 12 | The Explorer names the repo twice and shows the worktree folder | One line: repo, branch beside it in quiet text, and the number of changed files when there are any. The folder is gone; pointing at the branch tells if it is the local checkout or a copy made by Studio | Screenshots, also with several repositories |
 
 ## Progress
 
@@ -25,7 +26,7 @@ Eleven points of the owner on the app, in one pull request; 8 to 11 came after t
 - [x] 2 Prove: three tests red on the old behaviour
 - [x] 3 Build
 - [x] 4 Review of points 1 to 7: approved in round 2
-- [ ] 4 Review of points 8 to 11: results and merge are in the PR
+- [ ] 4 Review of points 8 to 12: results and merge are in the PR
 
 ## Good to know
 
