@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Laptop, Lock, Moon, Network, Server, ShieldCheck, Smartphone, SquareTerminal, Sun } from 'lucide-react';
+import { ChevronDown, Laptop, Lock, Network, Server, ShieldCheck, Smartphone, SquareTerminal, SunMoon } from 'lucide-react';
 import { Button, Segmented, Select, Switch } from 'virtual:legos-design-system';
 import { ACCESS_LEVELS, type AccessLevel } from '../../lib/accessLevels';
 import { errorText, type Client, type Schema } from '../../lib/client';
+import { THEMES, type Theme } from '../../lib/theme';
 import { UpdateRow, type AppUpdate } from '../app/AppUpdate';
 import { PairRequestPrompt, type usePendingPairRequests } from '../app/PairRequestPrompt';
 import { Reveal, SettingsGroup, SettingsRow } from '../ui/SettingsControls';
@@ -20,8 +21,8 @@ type GeneralSettingsProps = {
   daemonOrigin: string;
   daemonConnection?: 'connecting' | 'connected' | 'offline';
   update: AppUpdate;
-  dark: boolean;
-  onToggleDark: () => void;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
   returnToOrganization?: boolean;
   onOrganization?: () => void;
   policy: AccessLevel;
@@ -178,7 +179,7 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
 }
 
 export function GeneralSettings({
-  api, daemonOrigin, daemonConnection, update, dark, onToggleDark, returnToOrganization, onOrganization,
+  api, daemonOrigin, daemonConnection, update, theme, onTheme, returnToOrganization, onOrganization,
   policy, onPolicyChange, limits, terminalSettings, onTerminalChanged, pairRequests,
 }: GeneralSettingsProps) {
   const organization = useRef<HTMLSpanElement>(null);
@@ -232,9 +233,8 @@ export function GeneralSettings({
       {limits}
       <Devices api={api} terminalSettings={terminalSettings} onTerminalChanged={onTerminalChanged} pairRequests={pairRequests} />
       <SettingsGroup title="Studio">
-        <SettingsRow icon={dark ? Moon : Sun} label="Appearance">
-          <Segmented label="Appearance" value={dark ? 'dark' : 'light'} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
-            onChange={(value) => { if ((value === 'dark') !== dark) onToggleDark(); }} />
+        <SettingsRow icon={SunMoon} label="Appearance">
+          <Segmented label="Appearance" value={theme} options={[...THEMES]} onChange={(value) => onTheme(value as Theme)} />
         </SettingsRow>
         {onOrganization && <SettingsRow icon={Network} label="Organization" detail="Who reports to whom, and agent handoffs">
           <span ref={organization}><Button variant="quiet" size="sm" onClick={onOrganization}>Open<span className="sr-only"> organization</span></Button></span>

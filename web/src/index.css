@@ -384,6 +384,9 @@ code { font-family: var(--font-mono); }
   font-size: var(--type-body-sm-size);
   color: var(--ink-2);
 }
+.account-theme { padding: var(--space-1) var(--space-2); }
+.account-theme .lx-seg { display: flex; }
+.account-theme .lx-seg > button { flex: 1; justify-content: center; padding-inline: 0; }
 .account-action:hover, .agent-picker-row:hover, .access-row:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
 .agent-picker-row small { display: block; color: var(--muted); }
 .access-picker { position: relative; }

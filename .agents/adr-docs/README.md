@@ -20,6 +20,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Updates that show up and reopen | - | [plan](plan-update-reopen.md) | Built |
 | Safety net, CI and clean-up | [spec](spec-ci.md) | [plan](plan-ci-and-cleanup.md) | Built |
 | One web source, browser journeys | [spec](spec-browser-journeys.md) | [plan](plan-one-web-source.md) | Built, not released |
+| Sidebar, theme and terminal polish | - | [plan](plan-sidebar-theme-polish.md) | Built, not released |
 | Work records | - | [plan](plan-work-records.md) | Done |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |

@@ -12,6 +12,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type Schema } from '../../lib/client';
+import type { Theme } from '../../lib/theme';
 import { AppTile } from '../connections/ConnectorSteps';
 import { ConnectionDetails } from '../connections/ConnectionDetails';
 import { ConnectorCatalog } from '../connections/ConnectorCatalog';
@@ -38,8 +39,8 @@ interface SettingsViewProps {
   update: AppUpdate;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
-  dark: boolean;
-  onToggleDark: () => void;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
   agents: Schema['Agent'][];
   onAgentsChanged: () => Promise<void>;
   revision: number;
@@ -62,8 +63,8 @@ export function SettingsView({
   update,
   activeTab,
   onChangeTab,
-  dark,
-  onToggleDark,
+  theme,
+  onTheme,
   agents,
   onAgentsChanged,
   revision, terminalSettings, onTerminalChanged, pairRequests,
@@ -309,7 +310,7 @@ export function SettingsView({
         {/* TAB 1: GENERAL & GUARDRAILS */}
         {loaded && activeTab === 'general' ? (
           <GeneralSettings api={api} daemonOrigin={daemonOrigin} daemonConnection={daemonConnection}
-            update={update} dark={dark} onToggleDark={onToggleDark} onOrganization={onOrganization} returnToOrganization={returnToOrganization}
+            update={update} theme={theme} onTheme={onTheme} onOrganization={onOrganization} returnToOrganization={returnToOrganization}
             policy={ws.default_policy} onPolicyChange={(default_policy) => patchWorkspace({ default_policy })}
             terminalSettings={terminalSettings} onTerminalChanged={onTerminalChanged} pairRequests={pairRequests}
             limits={<MonthlyLimits api={api} onSaved={() => void loadAll()} />}

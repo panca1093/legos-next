@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings, Settings2, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, Columns3, Ellipsis, EyeOff, FolderGit2, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings, Settings2, Trash2 } from 'lucide-react';
 import { AgentMark, Button, Status } from 'virtual:legos-design-system';
 import { characterFor } from '../agents/AgentIcon';
 import { SpaceSettingsDialog } from '../spaces/SpaceSettingsDialog';
@@ -23,6 +23,31 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   if (waiting) return <Status state="needs" compact />;
   if (busy) return <Status state="working" compact />;
   return null;
+}
+
+const Chevron = () => <ChevronDown size={11} className="row-chevron" aria-hidden />;
+
+function RowMenu({ label, icon, className = '', children }: { label: string; icon: ReactNode; className?: string; children: ReactNode }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
+  return <details ref={menu} className={`library-view ${className}`}
+    onToggle={(event) => { if (event.currentTarget.open) event.currentTarget.lastElementChild?.scrollIntoView({ block: 'nearest' }); }}
+    onKeyDown={(event) => {
+      if (event.key === 'Escape' && event.currentTarget.open) {
+        event.stopPropagation();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector('summary')?.focus();
+      }
+    }}>
+    <summary className="icon-button" aria-label={label} title={label}>{icon}</summary>
+    <div className="library-view-options">{children}</div>
+  </details>;
 }
 
 export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, width, needs, visible, onOpen, onNew, onSpace, onRefresh, page, onDashboard, onBoard }: {
@@ -97,7 +122,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
       {agents.some(isVisibleAgent) && <div className="direct-agents" aria-label="Direct agents">
         <button className="tree-row library-section-toggle" type="button" aria-expanded={!agentsCollapsed || !!filter}
           onClick={() => setAgentsCollapsed(!agentsCollapsed)}>
-          {agentsCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Agents
+          Agents<Chevron />
         </button>
         {(!agentsCollapsed || filter) && agents.filter(isVisibleAgent).filter((agent) => matches(agent.name) || matches(agent.role) || matches('Home chat')).map((agent) => {
           const tab = agentTab(agent);
@@ -125,23 +150,14 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
       <div className="sidebar-group-heading">
         <button className="tree-row library-section-toggle" type="button" aria-expanded={!spacesCollapsed || !!filter}
           onClick={() => setSpacesCollapsed(!spacesCollapsed)}>
-          {spacesCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Workspace
+          Workspace<Chevron />
         </button>
         <div className="library-tools">
-          <details className="library-view" onKeyDown={(event) => {
-            if (event.key === 'Escape' && event.currentTarget.open) {
-              event.stopPropagation();
-              event.currentTarget.open = false;
-              event.currentTarget.querySelector('summary')?.focus();
-            }
-          }}>
-            <summary className="icon-button" aria-label="Workspace view" title="Workspace view"><Settings2 size={14} aria-hidden /></summary>
-            <div className="library-view-options">
-              <button type="button" className="tree-row" aria-pressed={alphabetical} onClick={() => setAlphabetical(!alphabetical)}>Sort by name</button>
-              <button type="button" className="tree-row" aria-pressed={hideEmpty} onClick={() => setHideEmpty(!hideEmpty)}>Hide empty branches</button>
-              {hiddenSpaces.length > 0 && <button type="button" className="tree-row" onClick={() => setHiddenSpaces([])}>Show hidden workspaces</button>}
-            </div>
-          </details>
+          <RowMenu label="Workspace view" icon={<Settings2 size={14} aria-hidden />}>
+            <button type="button" className="tree-row" aria-pressed={alphabetical} onClick={() => setAlphabetical(!alphabetical)}>Sort by name</button>
+            <button type="button" className="tree-row" aria-pressed={hideEmpty} onClick={() => setHideEmpty(!hideEmpty)}>Hide empty branches</button>
+            {hiddenSpaces.length > 0 && <button type="button" className="tree-row" onClick={() => setHiddenSpaces([])}>Show hidden workspaces</button>}
+          </RowMenu>
           <button type="button" className="icon-button" aria-label="Add space or repository" onClick={() => onSpace()}><Plus size={14} aria-hidden /></button>
         </div>
       </div>
@@ -167,12 +183,15 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
               <span className="space-mark" data-emblem={space.color} aria-hidden>{space.icon || space.name.trim().at(0)?.toUpperCase()}</span>
               <strong className="truncate">{space.name}</strong>
               {spaceNeeds > 0 && <span className="text-[var(--warn)]" aria-label={`${spaceNeeds} sessions need you`}>{spaceNeeds}</span>}
-              <ChevronRight size={13} className={`ml-auto ${open ? 'rotate-90' : ''}`} aria-hidden />
+              <Chevron />
             </button>
-            <button type="button" className="icon-button space-action" aria-label={`Settings for ${space.name}`}
-              title={`Settings for ${space.name}`} onClick={() => setEditingSpace({ ...space, id })}><Settings size={13} aria-hidden /></button>
-            <button type="button" className="icon-button space-action" aria-label={`Hide ${space.name} from sidebar`}
-              title={`Hide ${space.name} from sidebar`} onClick={() => setHiddenSpaces((ids) => [...new Set([...ids, id])])}><EyeOff size={13} aria-hidden /></button>
+            <RowMenu className="space-action" label={`More for ${space.name}`} icon={<Ellipsis size={14} aria-hidden />}>
+              <button type="button" className="tree-row" onClick={(event) => {
+                event.currentTarget.closest('details')!.open = false;
+                setEditingSpace({ ...space, id });
+              }}><Settings size={13} aria-hidden />Space settings</button>
+              <button type="button" className="tree-row" onClick={() => setHiddenSpaces((ids) => [...new Set([...ids, id])])}><EyeOff size={13} aria-hidden />Hide from sidebar</button>
+            </RowMenu>
             <button type="button" className="icon-button space-action"
               aria-label={repos?.length ? `Add repo to ${space.name}` : `New session in ${space.name}`}
               onClick={() => repos?.length ? onSpace(id) : onNew({ spaceId: id })}><Plus size={14} aria-hidden /></button>
@@ -278,8 +297,8 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
   return <div>
     <div className="space-row">
       <button type="button" className="tree-row flex-1" aria-expanded={open} onClick={() => setCollapsed(!collapsed)}>
-        {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
         <FolderGit2 size={14} aria-hidden /><span className="truncate font-mono">{repo.source?.name}</span>
+        <Chevron />
         {!open && <span className="repo-count ml-auto font-mono" aria-label={`${count} sessions`}>{count}</span>}
       </button>
       <button type="button" className="icon-button space-action" aria-label={`New session in ${repo.source?.name}`}

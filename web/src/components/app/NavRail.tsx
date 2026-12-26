@@ -31,7 +31,7 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
   return <div className="studio-rail-zone" data-pinned={pinned}>
     <button type="button" className="studio-rail-grip" aria-pressed={pinned}
       aria-label={pinned ? 'Hide rail' : 'Pin rail'} title={pinned ? 'Hide rail' : 'Pin rail'} onClick={() => setPinned((current) => !current)}>
-      <Grip size={14} aria-hidden />
+      <Grip size={10} aria-hidden />
     </button>
     <nav aria-label="Primary navigation" data-tour="rail" className="studio-rail">
       <div className="rail-drag" data-tauri-drag-region />

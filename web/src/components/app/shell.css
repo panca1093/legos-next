@@ -77,7 +77,7 @@
   left: 100%;
   top: 50%;
   z-index: 1;
-  width: var(--space-5);
+  width: var(--space-3);
   height: var(--control-lg);
   transform: translate(-50%, -50%);
   border: 1px solid var(--line-strong);
@@ -126,6 +126,7 @@
 }
 
 @media (pointer: coarse) {
+  .studio-rail-zone .studio-rail-grip { width: var(--space-5); }
   .studio-rail-zone[data-pinned="false"]:not(:has(:focus-visible)) .studio-rail-grip {
     left: 0;
     transform: translateY(-50%);

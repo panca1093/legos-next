@@ -24,7 +24,7 @@
 .studio-library :is(.library-shortcuts .tree-row, .library-home-chat) { color: var(--ink); font-weight: 400; }
 .studio-library :is(.library-shortcuts .tree-row, .library-home-chat)[aria-current="page"] { color: var(--accent); }
 .studio-library .sidebar-tree { padding-inline: var(--space-2); }
-.studio-library .sidebar-group-heading { padding-inline-start: 0; }
+.studio-library .sidebar-group-heading { padding-inline: 0; }
 .studio-library .direct-agent { display: grid; }
 .studio-library .library-home-chat { padding-inline: var(--space-6); }
 .studio-library .space-row:focus-within .space-action { opacity: 1; }
@@ -74,7 +74,15 @@
 .studio-library .space-row { position: relative; }
 .studio-library .icon-button { flex: none; }
 .studio-library .direct-agents { margin-bottom: var(--space-2); padding-bottom: var(--space-2); }
-.studio-library .library-section-toggle { color: var(--muted); }
+.studio-library .library-section-toggle { color: var(--muted); font-weight: 550; }
+.studio-library :is(.space-row, .sidebar-group-heading) { border-radius: var(--ds-radius-radius-sm); }
+.studio-library :is(.space-row, .sidebar-group-heading):is(:hover, :has(> details[open])) { background: var(--surface-3); }
+.studio-library :is(.space-row, .sidebar-group-heading) > button:hover { background: transparent; }
+.studio-library :is(.space-row, .sidebar-group-heading) .icon-button:hover:not(:disabled) { background: var(--line); }
+.studio-library .space-action[open] { opacity: 1; }
+.row-chevron { color: var(--muted); opacity: 0; transition: transform 120ms ease-out; }
+[aria-expanded="false"] > .row-chevron { transform: rotate(-90deg); }
+.tree-row:is(:hover, :focus-visible) > .row-chevron, :is(.space-row, .sidebar-group-heading):hover .row-chevron { opacity: 1; }
 .studio-library .tree-indent { margin-inline-start: 0; }
 .studio-library .library-branch { margin: 0; background: transparent; border-color: transparent; }
 .studio-library .library-branch[data-has-sessions="true"] {
@@ -112,7 +120,7 @@
 .session-history .lx-seg { display: flex; width: 100%; }
 .session-history .lx-seg > button { flex: 1; justify-content: center; }
 .session-history .lx-input input { min-height: 0; padding: 0; }
-@media (hover: none) { .studio-library .space-action { opacity: 1; } }
+@media (hover: none) { .studio-library :is(.space-action, .row-chevron) { opacity: 1; } }
 .studio-workspace-dialog {
   width: min(calc(100% - var(--space-8)), 460px);
 }

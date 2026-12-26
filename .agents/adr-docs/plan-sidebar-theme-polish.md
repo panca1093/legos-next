@@ -1,0 +1,29 @@
+# Plan: sidebar, theme and terminal polish
+
+Status: built, not released · Started 2026-12-26 · PR: PR_LINK
+
+Seven points of the owner on the app, in one pull request. Only `web/` changes.
+
+| # | Point | Done | Proof |
+|---|---|---|---|
+| 1 | "Agents" and "Workspace" have different fonts | One weight and size for both | Computed style compared in the browser |
+| 2 | The hover colour stops before the buttons | The whole row is coloured, buttons included | Screenshots |
+| 3 | Too many buttons on a space | `…` (Space settings, Hide from sidebar) and `+` | Menu opened, closed with Escape and by a click outside, settings opened |
+| 4 | The fold arrow is not always at the same side | Small, centred, right of the name on every row that folds, on hover or focus only. A touch screen always shows it | Screenshots |
+| 5 | No System theme | Light, Dark and System in Settings and in the account menu | `web/src/lib/theme.test.ts`; the computer's theme changed while the app was open |
+| 6 | The terminal does not follow the theme | ANSI black and white were both the text colour, so blocks of a prompt had the colours of the other theme. Black is now dark and white light in both | `web/src/lib/theme.test.ts`, red before the change; screenshots |
+| 7 | The hide/show handle of the rail is too wide | 12 px instead of 20 px. A touch screen keeps 20 px | Screenshots |
+
+## Progress
+
+- Way: direct, because the owner asked for exactly these points and for one pull request with all of them (2026-12-26). The result is shown before the merge
+- [x] 1 Understand
+- [x] 2 Prove: three tests red on the old behaviour
+- [x] 3 Build
+- [ ] 4 Review: results and merge are in the PR
+
+## Good to know
+
+- System is the start value for a new browser or app; the owner did not name one.
+- Studio always stored a theme, so whoever used it before keeps Light or Dark until they pick System.
+- In the light theme, white text of a program is shown in grey, because white is now really light.

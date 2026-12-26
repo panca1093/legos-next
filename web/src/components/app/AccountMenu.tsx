@@ -1,23 +1,25 @@
-import { Compass, Moon, Settings, Sun } from 'lucide-react';
+import { Compass, Settings } from 'lucide-react';
+import { Segmented } from 'virtual:legos-design-system';
 import { workspaceBudget, type BudgetTarget } from '../settings/BudgetEditor';
 import { type SettingsTab } from '../settings/SettingsView';
 import { errorText } from '../../lib/client';
+import { THEMES, type Theme } from '../../lib/theme';
 
 type Props = {
   pendingPairs: number;
   canTour: boolean;
-  dark: boolean;
+  theme: Theme;
   settingsTab: SettingsTab;
   openSettings: (tab: SettingsTab, trigger?: HTMLElement) => void;
   startTour: () => void;
-  toggleTheme: () => void;
+  onTheme: (theme: Theme) => void;
   setBudgetEditor: (target: BudgetTarget) => void;
   disconnect: () => Promise<void>;
   setError: (message: string) => void;
   onClose: () => void;
 };
 
-export function AccountMenu({ pendingPairs, canTour, dark, settingsTab, openSettings, startTour, toggleTheme, setBudgetEditor, disconnect, setError, onClose }: Props) {
+export function AccountMenu({ pendingPairs, canTour, theme, settingsTab, openSettings, startTour, onTheme, setBudgetEditor, disconnect, setError, onClose }: Props) {
   return <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}>
     <button className="account-action" type="button" onClick={(event) => {
       const avatar = event.currentTarget.closest('.workbench-body')?.querySelector<HTMLButtonElement>('.account-avatar');
@@ -32,10 +34,9 @@ export function AccountMenu({ pendingPairs, canTour, dark, settingsTab, openSett
       <Compass size={15} aria-hidden />
       Show me around
     </button>
-    <button className="account-action" type="button" onClick={() => { toggleTheme(); onClose(); }}>
-      {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
-      {dark ? 'Light theme' : 'Dark theme'}
-    </button>
+    <div className="account-theme">
+      <Segmented label="Theme" value={theme} options={[...THEMES]} onChange={(value) => onTheme(value as Theme)} />
+    </div>
     <button className="account-action" type="button" onClick={() => { setBudgetEditor(workspaceBudget); onClose(); }}>
       Workspace budget
     </button>

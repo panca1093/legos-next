@@ -20,6 +20,7 @@ import { Explorer } from '../work/Explorer';
 import { BoardView } from '../work/BoardView';
 import type { HomeContext } from '../chat/HomeCards';
 import { StudioTour } from './StudioTour';
+import type { Theme } from '../../lib/theme';
 import { NavRail, type View } from './NavRail';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { SettingsView } from '../settings/SettingsView';
@@ -52,14 +53,15 @@ type WorkbenchProps = {
   nodes: PairedNode[];
   dark: boolean;
   update: AppUpdate;
-  toggleTheme: () => void;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
   onSwitchNode: (nodeId: string) => void;
   onAddNode: (node: PairedNode) => Promise<void>;
   disconnect: () => Promise<void>;
 };
 type SpaceModal = { defaultSpaceId?: string };
 
-export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
+export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [budgetEditor, setBudgetEditor] = useState<BudgetTarget>();
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
@@ -404,8 +406,8 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
         {!phone && <NavRail view={settingsOpen ? 'settings' : view}
           activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account}
           onChangeView={navigateRail} onToggleAccount={() => setAccount(!account)} />}
-        {account && !phone && <AccountMenu pendingPairs={pair.items.length} canTour={Boolean(home)} dark={dark} settingsTab={settingsTab}
-          openSettings={openSettings} startTour={startTour} toggleTheme={toggleTheme} setBudgetEditor={setBudgetEditor}
+        {account && !phone && <AccountMenu pendingPairs={pair.items.length} canTour={Boolean(home)} theme={theme} settingsTab={settingsTab}
+          openSettings={openSettings} startTour={startTour} onTheme={onTheme} setBudgetEditor={setBudgetEditor}
           disconnect={disconnect} setError={setError} onClose={() => setAccount(false)} />}
         {(settingsOpen || (view !== 'sessions' && !isStudioPage)) && <div className="view-drag" data-tauri-drag-region />}
         {showPageLibrary && <div className={settingsOpen ? 'hidden' : 'contents'}>
@@ -466,8 +468,8 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
             update={update}
             activeTab={settingsTab}
             onChangeTab={setSettingsTab}
-            dark={dark}
-            onToggleDark={toggleTheme}
+            theme={theme}
+            onTheme={onTheme}
             agents={agents}
             onAgentsChanged={async () => { await loadWorkspace(); }}
             revision={settingsRevision}
