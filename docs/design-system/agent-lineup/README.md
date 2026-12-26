@@ -12,7 +12,7 @@ This is a standalone 2.5D character animation concept for Legos Studio. The supp
 ## Start here
 
 - View `preview.png` for the lineup and `legos-studio-agent-lineup.gif` for the 5.4-second loop.
-- `icons/` holds one 512 × 512 transparent bust icon and one animated WebP loop per agent (`codex.png`, `claude-code.png`, `antigravity.png`, `pi.png`) and `sheet.png`, which shows them at 128, 64 and 32 px.
+- `icons/` holds one 512 × 512 transparent bust icon per agent (`codex.png`, `claude-code.png`, `antigravity.png`, `pi.png`) and `sheet.png`, which shows them at 128, 64 and 32 px.
 - The two reference photos (official LEGO product images) stay outside the repo, which is public; ask the owner for them.
 - Edit `source/lineup.py` for poses, accessories, outfits, and timing. Its `CAST` table defines the lineup. `source/base.py` handles projection, shading, and geometry.
 - This packet contains the standalone artwork. If the next request is to integrate it into Legos Studio, check the repo's `AGENTS.md` and confirm where the characters belong in the UI before coding.
@@ -39,7 +39,7 @@ The icons command renders each agent alone at rest, crops head and shoulders, an
 .venv/bin/python source/lineup.py animate
 ```
 
-The animate command renders each agent's 5.4-second loop on the same crop as its icon and writes `icons/<agent>.webp` (256 px, 10 fps). It takes several minutes. The icons are copied into `design/system/assets/Agents/` as Mechanic (Codex), Planner (Claude Code), Flyer (Antigravity) and Maker (pi). To regenerate the animation, render the source frames and encode them as a GIF.
+The animate command renders each agent's 5.4-second loop on the same crop as its icon and writes `icons/<agent>.webp` (256 px, 10 fps). It takes several minutes. The app uses the loops and the stills at 320 px from `docs/design-system/assets/Agents/`: move them there as Mechanic (Codex), Planner (Claude Code), Flyer (Antigravity) and Maker (pi). To regenerate the animation, render the source frames and encode them as a GIF.
 
 ```sh
 .venv/bin/python source/lineup.py render

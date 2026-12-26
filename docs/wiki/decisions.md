@@ -69,7 +69,7 @@ So that nobody follows an old text:
 |---|---|
 | Server in Go; app in Kotlin | Removed. Git has them |
 | A Goals chat in every space | Removed in v0.3.0 (D38) |
-| Navigation as decided in D17: tabs General, MCP, Skills; inspector tabs Now, Explorer, Goal, Memory, History | The [design system](../../design/system/README.md) describes the screens of today |
+| Navigation as decided in D17: tabs General, MCP, Skills; inspector tabs Now, Explorer, Goal, Memory, History | The screens of today are in `web/` |
 | No agent step in the first start | Creating the first agent is the first start (D26, D36) |
 | Telemetry as spans and raw frames, with export to OpenTelemetry | Never built. Runs and activity rows feed Home |
 | Checks in a separate throw-away checkout | Never built. They run in the goal's own worktree ([backlog](../../.agents/adr-docs/backlog.md)) |

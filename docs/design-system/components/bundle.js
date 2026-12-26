@@ -184,13 +184,6 @@
       (p.error || p.hint) && h("span", { className: "lx-field-hint" }, p.error || p.hint));
   }
 
-  function AppRow(p) {
-    return h("div", { className: cx("lx-app", p.className) },
-      h("span", { className: "lx-app-tile", "aria-hidden": true }, String(p.name).charAt(0)),
-      h("span", { className: "lx-app-text" }, h("b", null, p.name), h("span", null, p.line)),
-      p.state ? h("span", { className: cx("lx-app-state", p.state === "Allowed" && "lx-app-ok") }, p.state === "Allowed" && h(Icon, { name: "check", size: 12, stroke: 3 }), p.state) : h(Button, { onClick: p.onAdd, "aria-label": "Add " + p.name }, "Add"));
-  }
-
   function Segmented(p) {
     return h("div", { className: cx("lx-seg", p.className), role: "group", "aria-label": p.label },
       p.options.map(function (o) {
@@ -198,13 +191,6 @@
         return h("button", { key: val, type: "button", "aria-pressed": p.value === val, onClick: function () { p.onChange && p.onChange(val); } }, o.icon && h(Icon, { name: o.icon, size: 13 }), lab);
       }));
   }
-
-  var TYPES = { code: ["branch", "Code"], doc: ["file", "Document"], research: ["globe", "Research"], decision: ["scale", "Decision"], ops: ["zap", "Ops"], data: ["table", "Data"] };
-  function TypeTag(p) {
-    var t = TYPES[p.type] || TYPES.code;
-    return h("span", { className: cx("lx-type", p.className), title: t[1] + " goal" }, h(Icon, { name: t[0], size: 12, stroke: 2 }), !p.iconOnly && t[1]);
-  }
-  TypeTag.types = TYPES;
 
   function Tag(p) { return h("span", { className: cx("lx-tag", p.className) }, p.children); }
 
@@ -228,24 +214,6 @@
     }));
   }
 
-  function ApprovalCard(p) {
-    var decided = p.decision;
-    return h("div", { className: "lx-card" },
-      h("div", { className: "lx-card-head" },
-        decided ? h(Status, { state: decided === "deny" ? "failed" : "done" }, decided === "deny" ? "Denied" : decided === "always" ? "Allowed for this goal" : "Allowed once") : h(Status, { state: "needs" }),
-        h("span", { className: "lx-card-title" }, p.title || "Run a shell command"),
-        p.agent && h(AgentMark, { name: p.agent.name, role: p.agent.role, size: "sm" })),
-      h("div", { className: "lx-card-body" },
-        h("div", { className: "lx-cmd" }, h("b", null, "$ "), p.command),
-        p.reason && h("div", { style: { fontSize: 12.5, lineHeight: "18px", color: "var(--ink-2)" } }, p.reason),
-        p.cwd && h("div", { className: "lx-mono lx-muted", style: { fontSize: 11 } }, p.cwd)),
-      !decided && h("div", { className: "lx-card-foot" },
-        h(Button, { variant: "accent", size: "sm", icon: "check", onClick: function () { p.onDecide && p.onDecide("once"); } }, "Allow once"),
-        h(Button, { variant: "quiet", size: "sm", icon: "shield", onClick: function () { p.onDecide && p.onDecide("always"); } }, p.alwaysLabel || "Always for this goal"),
-        h("span", { style: { flex: 1 } }),
-        h(Button, { variant: "danger", size: "sm", icon: "x", onClick: function () { p.onDecide && p.onDecide("deny"); } }, "Deny")));
-  }
-
   function GoalCard(p) {
     var state = p.state || (p.needs && "needs");
     return h("div", { className: "lx-card" },
@@ -267,17 +235,6 @@
           })),
         p.budget && h(Meter, { label: "Budget", value: p.budget.used, max: p.budget.max, detail: "$" + p.budget.used.toFixed(2) + " / $" + p.budget.max.toFixed(2) })),
       p.actions && h("div", { className: "lx-card-foot" }, p.actions));
-  }
-
-  function Timeline(p) {
-    return h("ol", { className: "lx-tl" }, p.items.map(function (it, i) {
-      var st = it.state || "done";
-      var ic = st === "done" ? "check" : st === "working" ? "spinner" : st === "needs" ? "alert" : st === "failed" ? "x" : "dot";
-      return h("li", { key: i, className: cx("lx-tl-item", "lx-tl-" + st) },
-        h("span", { className: "lx-tl-dot" }, h(Icon, { name: ic, size: st === "queued" ? 8 : 13, stroke: 2.4 })),
-        h("span", { className: "lx-tl-text" }, it.text),
-        h("span", { className: "lx-tl-time" }, it.time || ""));
-    }));
   }
 
   function DiffView(p) {
@@ -310,25 +267,6 @@
         h("div", { className: "lx-update-body" }, body),
         !busy && h("div", null, h(Button, { variant: "accent", size: "sm", icon: phase === "failed" ? "refresh" : undefined, onClick: p.onUpdate }, phase === "failed" ? "Retry" : "Update and restart"))),
       !busy && p.onSkip && h(IconButton, { icon: "x", label: "Skip " + p.latest, onClick: p.onSkip }));
-  }
-
-  function NewThreadLanding(p) {
-    var subject = p.subject || "agent";
-    var avatar = p.avatar || h("span", { className: "lx-landing-tile", "aria-hidden": "true" }, h(Icon, { name: subject === "repo" ? "repo" : "chat", size: 40 }));
-    return h("div", { className: cx("lx-landing", p.className), style: p.style },
-      h("div", { className: "lx-landing-head" }, avatar,
-        h("div", { className: "lx-landing-text" },
-          p.eyebrow && h("p", { className: "lx-landing-eyebrow" }, p.eyebrow),
-          h("h1", { className: "lx-landing-title" }, p.title),
-          p.sub && h("p", { className: "lx-landing-sub" }, p.sub))),
-      p.composer,
-      p.starters && p.starters.length > 0 && h("div", { className: "lx-landing-starters" }, p.starters.map(function (s) {
-        return h("button", { key: s.label, type: "button", className: "lx-landing-starter", onClick: s.onPick },
-          h("span", { className: "lx-landing-starter-top" }, h(Icon, { name: s.icon || "sparkle", size: 20, className: "lx-landing-starter-icon" }), h(Icon, { name: "arrowRight", size: 16, className: "lx-muted" })),
-          h("span", { className: "lx-landing-starter-label" }, s.label),
-          h("span", { className: "lx-landing-starter-sample" }, s.sample));
-      })),
-      p.footer && h("div", { className: "lx-landing-foot" }, p.footer));
   }
 
   function QuickReplies(p) {
@@ -535,49 +473,5 @@
         h("div", { className: "lx-studio-pickers" }, model, access)));
   }
 
-  function Stepper(p) {
-    return h("ol", { className: cx("lx-stepper", p.horizontal && "lx-stepper-h") }, p.steps.map(function (s, i) {
-      var st = i < p.current ? "done" : i === p.current ? "current" : "todo", can = p.onSelect && (p.freeNav || i <= p.current);
-      return h("li", { key: i, className: cx("lx-step", "lx-step-" + st), "aria-current": st === "current" ? "step" : undefined, onClick: can ? function () { p.onSelect(i); } : undefined, style: can ? { cursor: "pointer" } : null },
-        h("span", { className: "lx-step-n" }, st === "done" ? h(Icon, { name: "check", size: 11, stroke: 3 }) : i + 1), s);
-    }));
-  }
-
-  function PromptBar(p) {
-    var clean = !p.modified;
-    return h("div", { className: "lx-prompt", role: "img", "aria-label": p.dir + " on branch " + p.branch + (clean ? ", clean" : ", " + p.modified + " modified") },
-      h("span", { className: "lx-prompt-seg lx-prompt-os" }, h(Icon, { name: "apple", size: 12 })),
-      h("span", { className: "lx-prompt-seg lx-prompt-dir" }, p.prefix || "~/", h("b", null, p.dir)),
-      h("span", { className: cx("lx-prompt-seg", clean ? "lx-prompt-clean" : "lx-prompt-dirty") }, h(Icon, { name: "branch", size: 11 }), p.branch, !clean && " !" + p.modified));
-  }
-
-  function UsageList(p) {
-    var st = R.useState(p.defaultOpen === undefined ? p.items[0] && p.items[0].name : p.defaultOpen), open = st[0], setOpen = st[1];
-    return h("div", { className: "lx-usage" },
-      h("div", { className: "lx-usage-head" }, h("span", null, h("b", null, "Usage"), " · all agents"), h(Icon, { name: "refresh", size: 12 })),
-      p.items.map(function (u) {
-        var o = open === u.name;
-        return h("div", { key: u.name },
-          h("button", { type: "button", className: "lx-usage-row", "aria-expanded": o, onClick: function () { setOpen(o ? null : u.name); } },
-            h("span", { className: "lx-usage-name" }, h("b", null, u.name), u.plan && h("span", null, u.plan)),
-            h("span", { className: "lx-usage-reset" }, u.reset),
-            h("span", { className: "lx-usage-bar" }, h("span", { style: { width: Math.max(u.pct, 2) + "%" } })),
-            h("b", { className: "lx-usage-pct" }, u.pct + "%"),
-            h(Icon, { name: o ? "chevronDown" : "chevronRight", size: 12 })),
-          o && u.windows && h("div", { className: "lx-usage-windows" }, u.windows.map(function (w) {
-            return h("div", { key: w.label }, h("div", { className: "lx-usage-whead" }, h("span", null, h("b", null, w.label), " · resets in " + w.reset), h("b", null, w.pct + "%")), h("div", { className: "lx-usage-wtrack" }, h("div", { style: { width: Math.max(w.pct, 2) + "%" } })));
-          })));
-      }));
-  }
-
-  function StatusBar(p) {
-    return h("footer", { className: "lx-statusbar", "aria-label": "Status bar" },
-      h("span", null, "Used ", (p.usage || []).map(function (u) { return h("span", { key: u.name, className: "lx-sb-use" }, u.mark + " " + u.pct + "%"); })),
-      h("span", { className: "lx-sb-host" }, h("i", null), p.host),
-      h("span", { style: { flex: 1 } }),
-      p.needs > 0 && h("button", { type: "button", className: "lx-sb-needs", onClick: p.onNeeds }, h(Icon, { name: "alert", size: 12 }), p.needs + (p.needs === 1 ? " needs you" : " need you")),
-      h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
-  }
-
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

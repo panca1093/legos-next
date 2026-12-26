@@ -13,7 +13,7 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | `server/` | The Rust daemon and its `studio` CLI |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell |
 | `api/openapi.yaml` | The REST contract (source of truth) |
-| `design/` | Copy of the Legos Studio Design System |
+| `docs/design-system/` | The Legos Studio Design System |
 | `web/journeys/` | User journeys in the browser |
 
 ## Docs

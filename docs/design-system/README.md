@@ -1,6 +1,6 @@
 Legos Studio is a desktop workbench where you hand work to a small team of agents (Claude, Codex, Antigravity, pi over ACP) and keep the decisions. Work is not only code: a goal can produce a pull request, a document, research findings, a recorded decision, a set of ops actions or a data answer. The interface is compact and calm: neutral surfaces, one teal accent, and every screen built around one question — *what needs you next?*
 
-To see every screen filled, run the app itself with sample data (`verify-env.mjs launch --sample`, see `AGENTS.md`).
+This is the one source for how the app looks. `web/` decides which screens exist and how they flow; the decisions and specs in the repo decide what the product does. To see every screen filled, run the app with sample data (see `AGENTS.md` in the repo).
 
 ## Product model
 
@@ -27,33 +27,9 @@ Use these words exactly, in the UI and in docs.
 | Ops | A list of actions (Vault, Jira, Slack, commands), each previewed | Each action; untick any you don't want | **Run actions** |
 | Data | Read-only query, chart, table, reconciliation | The query and that totals reconcile | **Share**, or download CSV |
 
-`TypeTag` names the type everywhere a goal appears. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
+A goal shows its type by icon and word. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
 
 Settings rows carry one icon, one name and at most one line of text. Rows are separated by a hairline only, never wrapped in a box, and start where the section title starts. Tables have no outline either: a filled header, hairlines between rows and a light fill on every second row. Cards and code blocks in chat are a filled surface without an outline, with one hairline under the title and none above the footer. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
-
-## The workspace (user's point of view)
-
-Legos Studio is an agent workspace studio: chat first, with the terminal, diffs and documents one tab away, like an agent IDE.
-
-- **Rail** (52px, flat, same panel as the sidebar; 18px icons in 40px buttons): Home (house icon, the page the app opens on), Sessions (with a needs-you badge), Board, Org. At the bottom only the **account avatar**; its menu holds Settings, MCP & skills, the theme switch and Replay onboarding. There is no Metrics page.
-- **Sidebar** (resizable, ⌘B): search (⌘K), then the agents (one direct chat each, no heading), then **Spaces** as an Orca-style tree: space, then repos and worktrees, each branch card showing the agents working on it. A "+" on a branch opens a **quick new session**. A space row has a gear (**Space settings**: name, color, description). A repo shows its session count only while collapsed, and there is no "other branches" row: a branch without a worktree is found by typing its name in the search.
-- **Center**: tabbed panes. Chats, worker sessions, deliverables, the board and the **Terminal** are tabs. **Split right** opens a second pane; dividers drag, arrow-key and reset on double-click. Tabs belong to a space: the strip shows the current space's tabs (plus new-session and terminal), and closing a session's tab moves the session to **Session history** in the space panel and off the sidebar, until it is opened again. Session history lists closed sessions under a Worktree / Space / All switch, grouped per space (collapsible, with a count) under an "N sessions · Latest first" line.
-- **Space panel** (right, resizable, hidden until opened): Needs you, In progress, Planned, Done for the space; a goal shows a quiet detail (type, a 3px progress bar, pending question, done-when, agents, budget).
-- **Status bar** (inside the frame): subscription usage (click for `UsageList`), the active daemon (Local or VPS, click to switch), **N need you** and the Terminal toggle. Needs you is shown here only.
-
-**Quick new session.** From a branch, the form is just the agent to lead (the agent that talks to you and brings in the others) and a chatbox. "Change" opens the full form with repo, branch or new worktree.
-
-**Terminal.** A full-page tab of split panes. Each pane is one shell on one worktree, themed with the app tokens, with a header (title, worktree, split right, split below, maximize, close) and a `PromptBar` prompt. Panes animate in, output lines slide in, the focused pane has an accent halo. Dividers drag. In the real build each pane is the user's own login shell in a PTY on the daemon, so their zsh theme renders as it does in Terminal.app; the client needs a terminal emulator and a Nerd Font.
-
-**Home.** Three rows: spend cap with four headline tiles (Goals met, Needs approval, A2A handoffs, Active agents); throughput chart and agent performance beside spaces and MCP & skills; recent activity across every space. Only agent performance survives from the old Metrics page.
-
-Two kinds of chat:
-1. **The orchestrator's home chat**: you describe an outcome. Rhea proposes a goal or a plan of goals (**Accept**), starts workers, and reports back as one-line events, stopping for approvals and questions. Each goal then runs in **its own session**, where you talk about that work. A code goal ends by **opening a PR**; merging stays on GitHub. There is no per-space Goals chat (D38).
-2. **Agent chat (one per agent)**: talk to Kai, Iris, Pip, Nia or Rhea directly. If a talk turns into real work, the agent offers to make it a goal.
-
-Every message names its sender: agent name and role on the left, the time on the right.
-
-Goal types, the progress bar and the board stay available but secondary: the type is an icon, progress is a 3px bar, and the board is a tab you open when you want it.
 
 ## Content fundamentals
 
@@ -71,7 +47,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 **Status is fixed.** Working = `accent` + spinner · Needs you = `warn` + alert · Done = `ok` + check · Failed = `danger` + x · Queued = `muted` + clock. Always carry the icon; carry the word too except in dense rows (sidebar, jobs), where it moves to the tooltip. Done and failed differ by icon, not only hue.
 
-**Terminal colours.** Terminal panes use the app's own surface, line and ink tokens. Only the prompt segments have fixed colours (`term-os`, `term-dir`, `term-clean`, `term-dirty`, each with an `-ink` partner), the same in both themes.
+**Terminal colours.** Terminal panes use the app's own surface, line and ink tokens.
 
 **Type.** Geist for UI, Geist Mono for machine text. `display` (28/34) once per screen for onboarding and empty states; `title` (17/24) for page and goal titles; `heading` for card heads; `body` (13.5/21) for prose; `body-sm` (12.5/18) for rows and controls; `label` for fields and status words; `overline` for sidebar groups.
 
@@ -93,6 +69,23 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 One in-house stroke set (`Legos.Icon`, 24 grid, 1.8px stroke, round caps), rendered inline so it takes `currentColor`. Idle icons are `muted`, hover `ink`, active `accent`. Agents are identified by their **character**, one of the four lineup busts in `assets/Agents` (Mechanic, Planner, Flyer, Maker; see `AgentCharacter`), on a `surface-2` tile, never by letter avatars or per-agent colours. The role glyph — planner `compass`, builder `terminal`, reviewer `shield`, writer `feather`, researcher `globe` — stays as the fallback when an agent has no character. The app mark is the block stack in `assets/Logos`.
 
-## Intentional additions
+## Screens
 
-Beyond the first two prototypes: goal types beyond code with their own deliverable views and accept actions; code goals ending in a pull request with agent and human reviewers; onboarding; a goals chat per space plus a direct chat per agent; quick new session from a branch; a full-page split-pane terminal with a p10k-style prompt (`term-*` tokens, `PromptBar`); needs you and usage in the status bar (`StatusBar`, `UsageList`); Home that absorbs agent performance; Board as an opt-in tab.
+- **The conversation is the middle.** Panels at the sides can always be folded away.
+- **Agents have a face, engines are plumbing.** Never use the logo of a vendor as an agent. Every message names its sender.
+- **Quiet in lists, clear in cards.** A dense row shows only an icon with a tooltip. A card or banner also says it in a word.
+- **A chat gets only its own context.** A chat about one repo attaches that repo and the documents of its space, nothing else.
+- **Nothing jumps.** Text that streams in does not move earlier messages, and numbers in columns have equal width.
+
+## Charts
+
+- One colour per measure, one scale per chart, and the value written next to it.
+- Never tell categories apart by colour alone: add a pattern and a legend.
+- Every chart has a text version for a screen reader.
+
+## Keyboard and screen reader
+
+- Everything works without a mouse, dividers included. `Esc` closes menus and dialogs.
+- A button with only an icon has a name and a tooltip.
+- A new pair of colours is measured in both themes: 4.5:1 for text, 3:1 for borders of controls.
+- A question for permission is announced at once, "typing" politely.

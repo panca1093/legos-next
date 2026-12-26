@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 
-const PLACES = ['.agents', 'docs', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'design/README.md'];
+const PLACES = ['.agents', 'docs', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
 const LINK = /\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 const DEFINITION = /^ {0,3}\[[^\]^][^\]]*\]:\s*(<[^>]*>|\S+)/g;
 const CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;

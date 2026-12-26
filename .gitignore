@@ -7,4 +7,4 @@ __pycache__/
 client/
 server/.factory/
 server/factory
-design/agent-lineup/references/
+docs/design-system/agent-lineup/references/

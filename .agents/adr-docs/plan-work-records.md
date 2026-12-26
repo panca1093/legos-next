@@ -35,7 +35,7 @@ Owner, 2026-12-24: from `docs/v0.2.0/`, keep only what is important, was a first
 | `02-architecture.md` | Decisions in [decisions.md](../../docs/wiki/decisions.md); security and data rules in [app-rules.md](../../docs/wiki/standards/app-rules.md); candidate rules in [spec-goals.md](spec-goals.md) | State diagrams and tables of the database: the code has moved on, and the planned refactor changes them again. Telemetry with spans and frames: never built |
 | `03-api-spec.md` | Conventions, stream, tools and turn endings in [api.md](../../docs/wiki/api.md) | Routes: `openapi.yaml` has them. Events: the list no longer matched the code |
 | `04-skeleton.md` | Rules in [app-rules.md](../../docs/wiki/standards/app-rules.md) | Code examples from before the build, build order, first experiments |
-| `05-design-system.md` | What the design system does not say, in [design.md](../../docs/wiki/standards/design.md) | Values, sizes and components: `design/system/` is newer |
+| `05-design-system.md` | What the design system does not say, in the [design system](../../docs/design-system/README.md) | Values, sizes and components: `design/system/` is newer |
 | `06-alignment-audit.md` | One open question, in the backlog | A record of changes that are done |
 | `07-spec.md` | D8, D9, the list about Paperclip and the words | D17, the old navigation |
 | `08-plan.md` | Open points came along earlier through the v0.3.0 plan | Finished rows |

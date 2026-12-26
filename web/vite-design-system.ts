@@ -4,7 +4,7 @@ import type { Plugin } from 'vite';
 
 const componentId = 'virtual:legos-design-system';
 const styleId = `${componentId}.css`;
-const componentDirectory = new URL('../design/system/components/', import.meta.url);
+const componentDirectory = new URL('../docs/design-system/components/', import.meta.url);
 const previewStyleEnd = '/* Icon */';
 
 export function legosDesignSystem(): Plugin {
@@ -28,7 +28,7 @@ export function legosDesignSystem(): Plugin {
       return `import React from 'react';
 const window = { React };
 ${source}
-export const { AgentCharacter, AgentMark, ApprovalCard, ChatCorner, Button, Checklist, Composer, SendButton, QueuedMessage, MessageActions, ComposerChip, ComposerMenu, AgentPicker, EffortPicker, WorkContext, DiffView, Field, GoalCard, Icon, IconButton, Kbd, Meter, NewThreadLanding, PromptBar, QuickReplies, Segmented, Select, Status, StatusBar, Stepper, Switch, Tag, Timeline, TourHint, TypeTag, UpdateCard, UsageList } = window.Legos;`;
+export const { AgentCharacter, AgentMark, ChatCorner, Button, Checklist, Composer, SendButton, QueuedMessage, MessageActions, ComposerChip, ComposerMenu, AgentPicker, EffortPicker, WorkContext, DiffView, Field, GoalCard, Icon, IconButton, Kbd, Meter, QuickReplies, Segmented, Select, Status, Switch, Tag, TourHint, UpdateCard, UsageList } = window.Legos;`;
     },
   };
 }

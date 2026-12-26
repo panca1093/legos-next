@@ -8,7 +8,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path.
 2. `docs/wiki/decisions.md` (decisions for the whole app), `docs/wiki/standards/app-rules.md` (what every change must keep), `docs/wiki/product.md` (words), `api/openapi.yaml` and `docs/wiki/api.md` (contract and stream).
-3. For UI work: `design/README.md` and `design/system/README.md` (visual rules), `docs/wiki/standards/design.md`, and the app itself with sample data (see UI rules).
+3. For UI work: `docs/design-system/README.md` (visual rules) and the app itself with sample data (see UI rules).
 
 ## State of the code
 
@@ -17,7 +17,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 | `server/` | The Rust daemon (Laravel Rust), a Cargo workspace of layered crates: `domain` and `application` hold the rules and use cases, `infrastructure` and `api` what reaches the database and HTTP, `studio` wires them and starts it. All new daemon work goes here |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell. The only source for screens |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
-| `design/system/` | Copy of the design system artifact. Changed only together with the artifact (see Design changes) |
+| `docs/design-system/` | The design system: rules, tokens and components the app is built from. The artifact *Legos Studio Design System* shows the same files. Changed only together with the artifact (see Design changes) |
 | `.agents/skills/verify-legos/` | Project verification skill (`SKILL.md`, isolated harness `scripts/verify-env.mjs`, and `features/` map). Kept in sync with user-facing features |
 
 ## How to work
@@ -69,7 +69,7 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 
 `npm run lint` runs `scripts/check-ds.mjs`, which fails on anything below. Fix the code, never the checker; a real gap goes to the design system first (Design changes).
 
-- **Components:** every design-system component is imported from `virtual:legos-design-system` in `web/` (Button, IconButton, Field, Segmented, Composer, ApprovalCard, GoalCard, Status, AgentMark, Meter, ...). A filled `<button>` is `Button`; a text `<input>` is `Field`. A raw element with no matching component carries `data-ds-raw="<reason>"`.
+- **Components:** every design-system component is imported from `virtual:legos-design-system` in `web/` (Button, IconButton, Field, Segmented, GoalCard, Status, AgentMark, Meter, ...). A filled `<button>` is `Button`; a text `<input>` is `Field`. A raw element with no matching component carries `data-ds-raw="<reason>"`.
 - **Use only these:**
 
 | | Allowed | Replace |
@@ -83,13 +83,13 @@ How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`.
 
 No hex, `rgb()` or pixel literal for type, spacing, radius, colour or shadow, in a class or in `index.css`; sizes (`w-`, `h-`, `max-w-`, `grid-cols-`, offsets) may stay literal. A hover on a filled background is `hover:opacity-90`, never the same colour.
 
-## Design changes (`web/`, `design/`)
+## Design changes (`web/`, `docs/design-system/`)
 
 The design system is the one standard; every new look goes into it, not only into a screen.
 
 1. **Build it in `web/` on a branch**, with sample data and with tokens only, and show it to the owner before you build the rest. Reuse what exists (`Composer`, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
-2. **Put it in the design system in the same change.** In the artifact (*Legos Studio Design System*): the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`; images as assets with a group `README.md`; the index `design-system.json` last, with `lastChange`. Mirror every changed file into `design/system/` and commit it.
-3. **Generated art is regenerated, never hand-edited:** agent characters come from `design/agent-lineup` (`lineup.py icons`, `lineup.py animate`), then copied to `design/system/assets/Agents/` and the artifact's Agents group.
+2. **Put it in the design system in the same change**, in `docs/design-system/`: the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`. After a change of `tokens.json` run `npm --prefix web run tokens`. A component that `web/` no longer uses is deleted, not kept.
+3. **Send the same files to the artifact**, under `project/`. Three things exist only there: images as uploads, `tokens.css`, and the index `design-system.json`, which goes last with `lastChange`. Agent characters are made by `docs/design-system/agent-lineup` (see its README), never edited by hand.
 4. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.
 5. **Keep third-party images out of the repo.** Reference photos of other brands' products stay local; the repo is public.
 
