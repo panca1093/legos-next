@@ -906,23 +906,17 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
     assert_eq!(status, 200);
 
     let path = |slug: &str, hash: &Value| {
-        env.data
-            .join("skills")
-            .join(slug)
-            .join(hash.as_str().unwrap())
+        let version = env.data.join("skills").join(slug);
+        let file = version.join(hash.as_str().unwrap()).join("SKILL.md");
+        (slug.to_owned(), fs::read_to_string(file).unwrap())
     };
-    let private_path = path("private-notes", &private["hash"]);
-    let original_path = path("executable", &original["hash"]);
+    let private_skill = path("private-notes", &private["hash"]);
+    let original_skill = path("executable", &original["hash"]);
     let delivered = async |agent: &str| {
         env.skill_turn(agent, space_id).await;
         let log = fs::read_to_string(&log_path).unwrap();
         let frame: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-        frame["additionalDirectories"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|dir| PathBuf::from(dir.as_str().unwrap()))
-            .collect::<Vec<_>>()
+        found_skills(&frame)
     };
     let capabilities = async |agent: &str| {
         env.call(
@@ -949,7 +943,10 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
         .await;
     };
 
-    assert_eq!(delivered(&owner).await, std::slice::from_ref(&private_path));
+    assert_eq!(
+        delivered(&owner).await,
+        std::slice::from_ref(&private_skill)
+    );
     let items = capabilities(&owner).await;
     assert_eq!(items["Private Notes"]["origin"], "private");
     assert_eq!(items["Private Notes"]["delivery"], "session_skills");
@@ -958,7 +955,7 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
     confirm(&original["hash"], 200).await;
     assert_eq!(
         delivered(&owner).await,
-        [original_path, private_path.clone()]
+        [original_skill, private_skill.clone()]
     );
     assert!(delivered(&other).await.is_empty());
     let items = capabilities(&other).await;
@@ -980,7 +977,10 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
     assert_ne!(edited["hash"], original["hash"]);
     assert_eq!(edited["trust"], "exec");
     confirm(&original["hash"], 409).await;
-    assert_eq!(delivered(&owner).await, std::slice::from_ref(&private_path));
+    assert_eq!(
+        delivered(&owner).await,
+        std::slice::from_ref(&private_skill)
+    );
     assert_eq!(
         capabilities(&owner).await["Executable"]["reason"],
         "Waiting for confirmation"
@@ -989,7 +989,7 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
     confirm(&edited["hash"], 200).await;
     assert_eq!(
         delivered(&owner).await,
-        [path("executable", &edited["hash"]), private_path.clone()]
+        [path("executable", &edited["hash"]), private_skill.clone()]
     );
     env.call(
         Method::PATCH,
@@ -998,7 +998,7 @@ async fn g13_runtime_skill_delivery_follows_owner_agent_version_and_enabled_stat
         200,
     )
     .await;
-    assert_eq!(delivered(&owner).await, [private_path]);
+    assert_eq!(delivered(&owner).await, [private_skill]);
     assert_eq!(
         capabilities(&owner).await["Executable"]["reason"],
         "Turned off"
@@ -1484,15 +1484,10 @@ async fn test_skill_compare_and_exec_test_and_error_guards() {
             200,
         )
         .await;
-    for (key, v) in [("a", &v1), ("b", &v2)] {
+    for (key, v, text) in [("a", &v1, "one"), ("b", &v2, "two")] {
         let side = &got[key];
         assert_eq!(side["hash"], v["hash"]);
-        assert!(
-            side["text"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("skills/notes/{}", v["hash"].as_str().unwrap()))
-        );
+        assert!(side["text"].as_str().unwrap().contains(text));
         assert_eq!(side["stop_reason"], "end_turn");
         assert_eq!(side["usage"], json!({"totalTokens": 7}));
     }
@@ -2935,12 +2930,23 @@ async fn g13_runtime_skill_directories_negotiated_before_send_or_record() {
     let log = fs::read_to_string(&log_path).unwrap();
     let frame1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     assert!(
-        frame1["additionalDirectories"]
-            .to_string()
-            .contains(&format!("skills/guide/{hash}"))
+        found_skills(&frame1)
+            .first()
+            .is_some_and(|(name, _)| name == "guide")
     );
     let runs1 = env.runs_of(&supported_agent, 1).await;
     assert!(runs1[0]["skills"].to_string().contains(hash));
+
+    // What an engine does to its skills stays in its own copy
+    let version = env.data.join("skills/guide").join(hash).join("SKILL.md");
+    let text = fs::read_to_string(&version).unwrap();
+    let _spoil = set_fake_script(
+        json!({"Kai": [[{"spoil_skills": true}, {"skills": true}, {"text": " ok"}]]}),
+    );
+    env.skill_turn(&supported_agent, space_id).await;
+    let told = json!(events(&env, "message.completed").await).to_string();
+    assert!(told.contains("skill guide: spoiled"));
+    assert_eq!(fs::read_to_string(&version).unwrap(), text);
 
     // Unsupported engine: does NOT receive additionalDirectories and records empty skills on run
     env.skill_turn(&unsupported_agent, space_id).await;
@@ -3375,9 +3381,9 @@ async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
     let log = fs::read_to_string(&log_path).unwrap();
     let f1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     assert!(
-        f1["additionalDirectories"]
-            .to_string()
-            .contains(&format!("skills/guide/{hash}")),
+        found_skills(&f1)
+            .first()
+            .is_some_and(|(name, _)| name == "guide"),
         "turn 1 should deliver guide skill: {f1}"
     );
 
@@ -3393,9 +3399,7 @@ async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
     let log = fs::read_to_string(&log_path).unwrap();
     let f2: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     assert!(
-        !f2["additionalDirectories"]
-            .to_string()
-            .contains("skills/guide"),
+        found_skills(&f2).is_empty(),
         "turn 2 must not deliver disabled skill: {f2}"
     );
 
@@ -3411,9 +3415,9 @@ async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
     let log = fs::read_to_string(&log_path).unwrap();
     let f3: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     assert!(
-        f3["additionalDirectories"]
-            .to_string()
-            .contains(&format!("skills/guide/{hash}")),
+        found_skills(&f3)
+            .first()
+            .is_some_and(|(name, _)| name == "guide"),
         "turn 3 should deliver re-enabled skill: {f3}"
     );
 
@@ -3434,9 +3438,7 @@ async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
     let log = fs::read_to_string(&log_path).unwrap();
     let f4: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     assert!(
-        !f4["additionalDirectories"]
-            .to_string()
-            .contains("skills/guide"),
+        found_skills(&f4).is_empty(),
         "turn 4 must not deliver unassigned skill: {f4}"
     );
 }
@@ -3676,6 +3678,17 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
 // ---------- F7: Org chart and A2A packets ----------
 
 /// The events of these kinds, oldest first.
+/// The skills that the fake engine found when its session started, by name, each with its text.
+fn found_skills(frame: &Value) -> Vec<(String, String)> {
+    let found = frame["foundSkills"].as_object();
+    let text = |text: &Value| text.as_str().unwrap_or_default().to_owned();
+    found
+        .into_iter()
+        .flatten()
+        .map(|(name, found)| (name.clone(), text(found)))
+        .collect()
+}
+
 async fn events(env: &Env, like: &str) -> Vec<(String, String, Value)> {
     env.app
         .scope(async || {

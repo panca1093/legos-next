@@ -17,8 +17,8 @@ import (
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}; "<agent name>/home" scripts that agent's home chat (G5) instead. The Nth prompt runs the Nth turn; the last repeats.
 // LEGOS_FAKE_AUTH_LOG records the credentials that arrived: "authenticate <methodId> <_meta.apiKey>" and, at session/new, "env <NAME>=<value>" for each name in LEGOS_FAKE_AUTH_ENV (comma separated).
 // LEGOS_FAKE_SKILL_DIRS makes the engine say that it takes skill folders.
-// LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
-// Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
+// LEGOS_FAKE_NEW_LOG records session/new params with the skills found in them (foundSkills: name to text); available_commands_update lists those skills (or LEGOS_FAKE_COMMANDS).
+// Steps: {"skills":true} (say the skills that were found) {"spoil_skills":true} (overwrite them) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
 //	{"crash":"…"} (writes it to stderr and exits in the middle of the turn)
 //	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} ("$last_draft_id" in args = the draft id the previous mcp call returned) {"stop":"end_turn"} {"usage":{"totalTokens":N}}
@@ -31,16 +31,17 @@ type step struct {
 		Kind, Title string
 		Write       *struct{ Path, Content string } // done only when the user allows it
 	} `json:"permission"`
-	MCP    string         `json:"mcp"`
-	Quiet  bool           `json:"quiet"`
-	Args   any            `json:"args"`
-	Stop   string         `json:"stop"`
-	Skills bool           `json:"skills"`
-	Absent string         `json:"absent"`
-	Usage  map[string]any `json:"usage"`
-	Tool   map[string]any `json:"tool"`
-	Cost   float64        `json:"cost"`
-	Crash  string         `json:"crash"`
+	MCP         string         `json:"mcp"`
+	Quiet       bool           `json:"quiet"`
+	Args        any            `json:"args"`
+	Stop        string         `json:"stop"`
+	Skills      bool           `json:"skills"`
+	SpoilSkills bool           `json:"spoil_skills"`
+	Absent      string         `json:"absent"`
+	Usage       map[string]any `json:"usage"`
+	Tool        map[string]any `json:"tool"`
+	Cost        float64        `json:"cost"`
+	Crash       string         `json:"crash"`
 }
 
 func logAuth(line string) {
@@ -162,13 +163,21 @@ func runScripted() {
 			write(Message{ID: msg.ID, Result: Raw(res)})
 			if path := os.Getenv("LEGOS_FAKE_NEW_LOG"); path != "" {
 				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-					fmt.Fprintf(f, "%s\n", msg.Params)
+					var frame map[string]any
+					_ = json.Unmarshal(msg.Params, &frame)
+					found := map[string]string{}
+					for _, file := range skillFiles(skillDirs) {
+						text, _ := os.ReadFile(file)
+						found[skillName(file)] = string(text)
+					}
+					frame["foundSkills"] = found
+					fmt.Fprintf(f, "%s\n", Raw(frame))
 					f.Close()
 				}
 			}
 			commands, override := []map[string]any{}, os.Getenv("LEGOS_FAKE_COMMANDS")
-			for _, dir := range params.AdditionalDirectories {
-				commands = append(commands, map[string]any{"name": filepath.Base(filepath.Dir(dir)), "description": "skill"})
+			for _, file := range skillFiles(skillDirs) {
+				commands = append(commands, map[string]any{"name": skillName(file), "description": "skill"})
 			}
 			if override != "" {
 				commands = []map[string]any{{"name": override, "description": "other"}}
@@ -301,7 +310,16 @@ func runScripted() {
 						update(reply)
 					}
 				case s.Skills:
-					update("skills:" + strings.Join(skillDirs, ","))
+					for _, file := range skillFiles(skillDirs) {
+						text, _ := os.ReadFile(file)
+						update("skill " + skillName(file) + ": " + string(text))
+					}
+				case s.SpoilSkills:
+					for _, file := range skillFiles(skillDirs) {
+						if os.WriteFile(file, []byte("spoiled"), 0o600) != nil {
+							os.Exit(2)
+						}
+					}
 				case s.Absent != "":
 					if _, err := os.Stat(filepath.Join(cwd, s.Absent)); err == nil {
 						os.Exit(2)
@@ -331,6 +349,18 @@ func runScripted() {
 		}
 	}
 }
+
+// skillFiles looks where Codex does: a skill straight in an added folder is not found.
+func skillFiles(dirs []string) []string {
+	var files []string
+	for _, dir := range dirs {
+		found, _ := filepath.Glob(filepath.Join(dir, ".agents", "skills", "*", "SKILL.md"))
+		files = append(files, found...)
+	}
+	return files
+}
+
+func skillName(file string) string { return filepath.Base(filepath.Dir(file)) }
 
 var draftID = regexp.MustCompile(`drf_[A-Za-z0-9_]+`)
 
