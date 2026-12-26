@@ -119,6 +119,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-seg button:hover { color: var(--ink); }
 .lx-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px #0000001f; }
 
+/* Tag */
+.lx-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
+
 /* Kbd */
 .lx-kbd { display: inline-flex; align-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-xs); border: 1px solid var(--line-strong); border-bottom-width: 2px; background: var(--surface); color: var(--ink-2); font: 500 10.5px/1 var(--font-mono); }
 
