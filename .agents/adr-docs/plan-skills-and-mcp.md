@@ -57,7 +57,7 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 
 ### Skills did not reach real engines
 
-**Status:** built 2026-12-26 with the fake engine, not released, not yet seen in a real engine · PR: [#115](https://github.com/panca1093/legos-next/pull/115)
+**Status:** built 2026-12-26, seen in real Codex and Claude Code, not released · PR: [#115](https://github.com/panca1093/legos-next/pull/115)
 
 Way: owner review; the owner approved the design on 2026-12-26. Two things kept every skill from Codex and Claude Code, while Studio said "delivered":
 
@@ -73,4 +73,12 @@ Way: owner review; the owner approved the design on 2026-12-26. Two things kept 
 - **OpenCode and Antigravity** take folders too, but nobody saw them find a skill there. They still get the copy, and Studio says "not verified" in place of "delivered".
 - **How others do it:** Orca notes that ACP has no standard skill delivery and handles each engine its own way; it and T3 Code read an engine's announcement as "is it there", not "is it `true`".
 - **Verify:** the fake engine now finds skills only where Codex looks, and can overwrite them. Server tests and the journey `tools` failed with it before the repair and pass now.
-- **Not verified:** a real engine. Opening a session of Codex and Claude Code without a prompt would show whether they list the skill; it uses the owner's sign-in, so only after the owner's OK.
+- **Real engines, 2026-12-26,** with the owner's OK: a session was opened without a prompt, by a small script that sent the same folders as Studio, and the listed commands were read.
+
+  | | Folder with both places | The folder of the skill itself, as before |
+  |---|---|---|
+  | Codex (codex-acp 2.6.0) | Listed, as `$name` | Not listed |
+  | Claude Code (claude-agent-acp) | Listed | Not listed |
+
+  Studio looked only for `/name` and `name`, so its engine test would have called the skill of Codex "not listed". It knows `$name` now.
+- **Not verified:** that an agent uses the skill in a turn, a session of Studio itself with a real engine, and OpenCode and Antigravity.

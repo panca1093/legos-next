@@ -12,7 +12,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Confirm decisions D40 to D58 as decided, except D50's default and D56, which D60 and D63 replaced. Their features are released, but the specs still call them proposed | [Agent manager](spec-agent-manager.md), [Skills and MCP](spec-skills-and-mcp.md) | yes |
 | Approve sign-in with an API key as a product decision. It was built with the engines of the first wave | [Managed engines](plan-managed-engines.md) | no |
 | Real Codex and Claude Code check of the gateway (CP-9). Small token cost | [Skills and MCP](plan-skills-and-mcp.md) | no |
-| See that real Codex and Claude Code list a skill of Studio, by opening a session without a prompt; the same for OpenCode and Antigravity | [Skills and MCP](plan-skills-and-mcp.md#skills-did-not-reach-real-engines) | yes |
+| See whether OpenCode and Antigravity list a skill of Studio, by opening a session without a prompt, as was done for Codex and Claude Code | [Skills and MCP](plan-skills-and-mcp.md#skills-did-not-reach-real-engines) | yes |
 | Live provider and real engine checks of the settings | [Studio settings](plan-studio-settings.md) | no |
 | Headless `agy --print` allow rule for Studio MCP tools | [Skills and MCP](plan-skills-and-mcp.md) | no |
 | Terminal scope (D38 against its spec) and two theme switches | [Design system](plan-design-system.md) | no |

@@ -63,7 +63,8 @@ pub fn skill_dirs(data_root: &Path, refs: &[SkillRef]) -> Vec<PathBuf> {
 pub fn listing(refs: &[SkillRef], commands: &[String], takes_dirs: bool) -> Vec<Listed> {
     let listed: Vec<String> = commands
         .iter()
-        .map(|c| c.trim_start_matches('/').to_lowercase())
+        // Codex writes a skill as `$name`.
+        .map(|c| c.trim_start_matches(['/', '$']).to_lowercase())
         .collect();
     refs.iter()
         .map(|r| {

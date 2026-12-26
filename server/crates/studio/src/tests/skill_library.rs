@@ -460,17 +460,19 @@ fn an_engine_says_which_skills_it_lists() {
     let refs = [
         skill("slug", "text", true),
         skill("named", "text", true),
+        skill("codex", "text", true),
         skill("silent", "text", true),
         skill("off", "text", false),
         skill("program", "exec", true),
     ];
-    let commands = ["/slug", "Named Name", "off", "program"].map(str::to_owned);
+    let commands = ["/slug", "Named Name", "$codex", "off", "program"].map(str::to_owned);
     let row = |slug: &str, delivered: bool, listed: bool| json!({"slug":slug,"hash":"h","delivered":delivered,"listed":listed});
     assert_eq!(
         skills::skill_listing(&refs, &commands, true),
         [
             row("slug", true, true),
             row("named", true, true),
+            row("codex", true, true),
             row("silent", true, false),
             row("off", false, false),
             row("program", false, false)
@@ -481,7 +483,7 @@ fn an_engine_says_which_skills_it_lists() {
         skills::skill_listing(&refs, &commands, false),
         Vec::from_iter(none)
     );
-    let given = ["slug", "named", "silent"];
+    let given = ["slug", "named", "codex", "silent"];
     assert_eq!(
         skills::skill_dirs(Path::new("/d"), &refs),
         given.map(|slug| PathBuf::from(format!("/d/skills/{slug}/h")))
