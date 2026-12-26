@@ -224,9 +224,20 @@ impl<A: Adapters> Security<A> {
         if expected.is_empty() || !same_secret(token, expected) {
             return Err(Error::new(Kind::Forbidden, "local.token does not match"));
         }
+        let _held = self.node.hold_terminals().await;
         let mut tx = self.db.begin().await?;
-        let welcome = self.let_in(&mut tx, &new).await?;
+        // Who can read the token file already has a shell, and one machine has one app.
+        let welcome = self.add(&mut tx, &new, true).await?;
+        let replaced = tx.make_local(&welcome.device.id).await?;
+        for id in &replaced {
+            tx.drop_tickets(id).await?;
+            let device_id = id.as_str().into();
+            tx.publish(&Event::Revoked { device_id }).await?;
+        }
         tx.commit().await?;
+        for id in &replaced {
+            self.node.close_terminals(id, Closing::Revoked).await?;
+        }
         Ok(welcome)
     }
 

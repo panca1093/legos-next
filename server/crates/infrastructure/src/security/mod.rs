@@ -2,12 +2,12 @@
 
 use application::ports::Random;
 use application::security::ports::Devices;
-use domain::security::Device;
+use domain::security::{Device, SEEN_SECONDS};
 use domain::{Error, Result};
 use laravel::db::sqlx;
 use sha2::{Digest, Sha256};
 
-use crate::db::{connection, internal};
+use crate::db::{connection, internal, now, time};
 
 mod sqlite;
 
@@ -24,14 +24,27 @@ pub struct SqliteDevices;
 impl Devices for SqliteDevices {
     async fn with_token(&self, token: &str) -> Result<Option<Device>> {
         let mut db = connection().await?;
-        let row: Option<(String, bool)> = sqlx::query_as(
-            "SELECT id, terminal FROM devices WHERE hash = ? AND revoked_at IS NULL",
+        let row: Option<(String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT id, terminal, last_seen_at FROM devices WHERE hash = ? AND revoked_at IS NULL",
         )
         .bind(token_hash(token))
         .fetch_optional(&mut *db)
         .await
         .map_err(internal)?;
-        Ok(row.map(|(id, terminal)| Device { id, terminal }))
+        let Some((id, terminal, seen)) = row else {
+            return Ok(None);
+        };
+        if seen.is_none_or(|seen| seen < time(-SEEN_SECONDS)) {
+            // A busy database must not turn a good token into a refused login.
+            let _ = sqlx::query(
+                "UPDATE devices SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL",
+            )
+            .bind(now())
+            .bind(&id)
+            .execute(&mut *db)
+            .await;
+        }
+        Ok(Some(Device { id, terminal }))
     }
 }
 

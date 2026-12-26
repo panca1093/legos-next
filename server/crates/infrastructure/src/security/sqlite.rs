@@ -108,8 +108,22 @@ where
         Ok(device)
     }
 
-    async fn make_local(&mut self, _id: &str) -> Result<Vec<String>> {
-        todo!()
+    async fn make_local(&mut self, id: &str) -> Result<Vec<String>> {
+        let replaced = sqlx::query_scalar(
+            "UPDATE devices SET revoked_at = ? WHERE local = 1 AND revoked_at IS NULL AND id <> ?
+             RETURNING id",
+        )
+        .bind(now())
+        .bind(id)
+        .fetch_all(self.conn())
+        .await
+        .map_err(internal)?;
+        sqlx::query("UPDATE devices SET local = 1 WHERE id = ?")
+            .bind(id)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(replaced)
     }
 
     async fn devices(&mut self) -> Result<Vec<Paired>> {
