@@ -46,7 +46,8 @@ export default function App() {
     }).catch(async (reason) => {
       if (!alive) return;
       if (reason instanceof ApiError && reason.status === 401 && stored) {
-        const remaining = await removeNode(stored.activeId);
+        const refused = stored.nodes.find((node) => node.id === stored?.activeId);
+        const remaining = await removeNode(stored.activeId, refused?.token);
         if (!alive) return;
         setNodeStore(remaining);
         setWizard(!remaining);

@@ -162,10 +162,10 @@ export async function forgetNode(nodeId: string): Promise<NodeStore | null> {
   return removeNode(nodeId);
 }
 
-export async function removeNode(nodeId: string): Promise<NodeStore | null> {
+export async function removeNode(nodeId: string, token?: string): Promise<NodeStore | null> {
   const current = await loadNodes();
   if (!current) return null;
-  const remaining = current.nodes.filter((item) => item.id !== nodeId);
+  const remaining = current.nodes.filter((item) => item.id !== nodeId || (token && item.token !== token));
   if (!remaining.length) {
     await clearPairing();
     return null;

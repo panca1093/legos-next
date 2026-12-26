@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, it } from 'node:test';
-import { activateNode, forgetNode, loadNodes, saveNodes, upsertNode, type PairedNode } from './client.ts';
+import { activateNode, forgetNode, loadNodes, removeNode, saveNodes, upsertNode, type PairedNode } from './client.ts';
 
 const node = (id: string, token: string): PairedNode =>
   ({ id, name: id, kind: 'remote', origin: `https://${id}.test`, token, deviceId: `dev_${token}` });
@@ -43,4 +43,11 @@ it('switches without losing a node that another tab paired, and not to one that 
   assert.equal((await activateNode('z'))?.activeId, 'z');
   assert.deepEqual((await loadNodes())?.nodes.map(({ id }) => id), ['x', 'z', 'y']);
   assert.equal((await activateNode('gone'))?.activeId, 'z');
+});
+
+it('drops a refused pairing, but not the one that another tab made meanwhile', async () => {
+  await saveNodes({ activeId: 'x', nodes: [node('x', 'new')] });
+  assert.equal((await removeNode('x', 'refused'))?.nodes[0].token, 'new');
+  assert.equal(await removeNode('x', 'new'), null);
+  assert.deepEqual(calls, []);
 });
