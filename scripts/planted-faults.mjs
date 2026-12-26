@@ -27,7 +27,7 @@ export const FAULTS = [
   { journey: 'first-start', where: 'server', what: 'a pairing code works twice',
     file: 'server/crates/infrastructure/src/security/sqlite.rs', find: 'DELETE FROM pair_codes WHERE hash = ? AND', put: 'UPDATE pair_codes SET hash = hash WHERE hash = ? AND' },
   { journey: 'first-start', where: 'screen', what: 'the chosen engine is not the one the first agent gets',
-    file: 'web/src/components/FirstAgent.tsx', find: 'id: engineId, modelId,', put: 'id: engines[0]?.id ?? engineId, modelId,' },
+    file: 'web/src/components/onboarding/FirstAgent.tsx', find: 'id: engineId, modelId,', put: 'id: engines[0]?.id ?? engineId, modelId,' },
   { journey: 'first-start', where: 'events', what: 'the first reply appears only after a reload',
     file: 'server/crates/domain/src/chat.rs', find: 'format!("agent:{}", self.agent_id)', put: 'format!("agent:{}", self.id)' },
   { journey: 'goal', where: 'server', what: 'a goal is delivered although a check failed',
@@ -41,7 +41,7 @@ export const FAULTS = [
   { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked',
     file: 'server/crates/application/src/work/handoff.rs', find: 'if let Some(origin) = origin {', put: 'if let Some(origin) = origin.filter(|_| false) {' },
   { journey: 'handoff', where: 'screen', what: 'declining starts the work',
-    file: 'web/src/components/HandoffCard.tsx', find: `(action === 'accept' ? onAccept : onDecline)(id)`, put: 'onAccept(id)' },
+    file: 'web/src/components/chat/HandoffCard.tsx', find: `(action === 'accept' ? onAccept : onDecline)(id)`, put: 'onAccept(id)' },
   { journey: 'terminal', where: 'server', what: 'the shell ends when its view closes',
     file: 'server/crates/api/src/spaces/stream.rs', find: 'Some(Ok(Message::Close(_)) | Err(_)) | None => return,', put: 'Some(Ok(Message::Close(_)) | Err(_)) | None => {\n                    view.write(b"exit\\r").await;\n                    return;\n                }' },
   { journey: 'terminal', where: 'events', what: 'output made while away is lost on return',
@@ -53,7 +53,7 @@ export const FAULTS = [
   { journey: 'tools', where: 'server', what: 'a skill that is switched on does not reach the engine',
     file: 'server/crates/infrastructure/src/engines/acp.rs', find: 'dirs.is_object() || **dirs == true', put: '**dirs == true' },
   { journey: 'tools', where: 'screen', what: 'the switch shows on although saving failed',
-    file: 'web/src/components/SkillLibrary.tsx', find: 'const isAssigned = assigned.includes(id);', put: 'const isAssigned = assigned.includes(id) || !!error;' },
+    file: 'web/src/components/connections/SkillLibrary.tsx', find: 'const isAssigned = assigned.includes(id);', put: 'const isAssigned = assigned.includes(id) || !!error;' },
   { journey: 'budget', where: 'server', what: 'a turn starts above the limit',
     file: 'server/crates/application/src/ops/mod.rs', find: 'Ok(reached(tx, whose, Some(engine)).await?.into_iter().next())', put: 'Ok(reached(tx, whose, Some(engine)).await?.into_iter().nth(9))' },
   { journey: 'budget', where: 'server', what: 'raising the limit does not wake what waits',
@@ -65,7 +65,7 @@ export const FAULTS = [
   { journey: 'second-device', where: 'events', what: 'an answer on one device leaves the question open on the other',
     file: 'web/src/App.tsx', find: `if (frame.type === 'permission.resolved') {`, put: `if (frame.type === 'permission.answered') {` },
   { journey: 'second-device', where: 'screen', what: 'revoking removes the row but sends nothing',
-    file: 'web/src/components/GeneralSettings.tsx', find: `await api.request(\`/devices/\${id}\`, 'DELETE');`, put: '' },
+    file: 'web/src/components/settings/GeneralSettings.tsx', find: `await api.request(\`/devices/\${id}\`, 'DELETE');`, put: '' },
 ];
 
 const root = resolve(import.meta.dirname, '..');

@@ -50,7 +50,7 @@ A Cargo workspace, of [layered crates](../adr-docs/spec-server-architecture.md).
 | Looking for | Start at |
 |---|---|
 | The frame and tabs | `App.tsx` |
-| Screens and components | `components/` |
+| Screens and components | `components/`, by what they are for: `app/` (frame, sidebar, Home, updates), `chat/`, `work/` (goals, board, code, terminal), `agents/`, `connections/`, `spaces/`, `settings/`, `onboarding/`, `ui/` (small shared pieces) |
 | API and live events | `lib/client.ts`, `lib/stream.ts` |
 | API types | `lib/schema.ts`, generated from `openapi.yaml`, never edited |
 | Colours, type, spacing | `tokens.css`, generated |

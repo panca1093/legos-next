@@ -1,38 +1,38 @@
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, PanelLeft, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
-import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
-import { AddSpaceModal } from './components/AddSpaceModal';
-import { AgentApps } from './components/AgentApps';
-import { AgentDocument, type AgentDocumentName, type AgentFileTab } from './components/AgentFiles';
-import { ConnectorCatalog } from './components/ConnectorCatalog';
-import { AgentInspector, AgentSettingsPanel } from './components/AgentInspector';
-import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
-import { AgentsView } from './components/AgentsView';
-import { MemoryPanel, type MemorySource, type MemoryScope } from './components/MemoryPanel';
-import { NewSessionView } from './components/NewSessionView';
-import { Onboarding } from './components/Onboarding';
-import { ChatThread, PermissionCard } from './components/ChatThread';
-import { AccessPicker } from './components/AccessPicker';
-import { ChatAgentPicker, ChatEffortPicker } from './components/ChatAgentPicker';
-import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
-import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
-import { SessionHistoryPanel } from './components/SessionHistoryPanel';
-import type { ReviewNote } from './components/CodeEditor';
-import { Explorer } from './components/Explorer';
-import { BoardView } from './components/BoardView';
-import type { GoalAction } from './components/GoalCard';
-import type { Draft, DraftAction, HomeContext } from './components/HomeCards';
-import { StudioTour } from './components/StudioTour';
-import { NavRail, type View } from './components/NavRail';
-import { ResizeHandle } from './components/ResizeHandle';
-import { SettingsView, type SettingsTab } from './components/SettingsView';
-import { usePendingPairRequests } from './components/PairRequestPrompt';
-import { StatusBar } from './components/StatusBar';
-import type { TerminalTarget } from './components/TerminalWorkspace';
+import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/app/AppUpdate';
+import { AddSpaceModal } from './components/spaces/AddSpaceModal';
+import { AgentApps } from './components/agents/AgentApps';
+import { AgentDocument, type AgentDocumentName, type AgentFileTab } from './components/agents/AgentFiles';
+import { ConnectorCatalog } from './components/connections/ConnectorCatalog';
+import { AgentInspector, AgentSettingsPanel } from './components/agents/AgentInspector';
+import type { AgentSettingsTarget, AgentTransition } from './components/agents/AgentSettings';
+import { AgentsView } from './components/agents/AgentsView';
+import { MemoryPanel, type MemorySource, type MemoryScope } from './components/agents/MemoryPanel';
+import { NewSessionView } from './components/chat/NewSessionView';
+import { Onboarding } from './components/onboarding/Onboarding';
+import { ChatThread, PermissionCard } from './components/chat/ChatThread';
+import { AccessPicker } from './components/chat/AccessPicker';
+import { ChatAgentPicker, ChatEffortPicker } from './components/chat/ChatAgentPicker';
+import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/settings/BudgetEditor';
+import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/app/HomeDashboard';
+import { SessionHistoryPanel } from './components/chat/SessionHistoryPanel';
+import type { ReviewNote } from './components/work/CodeEditor';
+import { Explorer } from './components/work/Explorer';
+import { BoardView } from './components/work/BoardView';
+import type { GoalAction } from './components/work/GoalCard';
+import type { Draft, DraftAction, HomeContext } from './components/chat/HomeCards';
+import { StudioTour } from './components/app/StudioTour';
+import { NavRail, type View } from './components/app/NavRail';
+import { ResizeHandle } from './components/ui/ResizeHandle';
+import { SettingsView, type SettingsTab } from './components/settings/SettingsView';
+import { usePendingPairRequests } from './components/app/PairRequestPrompt';
+import { StatusBar } from './components/app/StatusBar';
+import type { TerminalTarget } from './components/work/TerminalWorkspace';
 import { isTauri } from '@tauri-apps/api/core';
-import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
-import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
+import { WorkbenchBar, type InspectorTab } from './components/app/WorkbenchBar';
+import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/app/WorkspaceSidebar';
 import {
   ApiError,
   chooseFolder,
@@ -50,21 +50,21 @@ import {
 } from './lib/client';
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { locateFile, type FileLink } from './lib/fileLinks';
-import { FileOpener } from './components/Markdown';
+import { FileOpener } from './components/ui/Markdown';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
-const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
+const TerminalWorkspace = lazy(() => import('./components/work/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
 type StudioTab = Tab | AgentFileTab;
 const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 'Terminal' } as const;
 function newSessionTab(target: SessionTarget): Extract<Tab, { kind: 'new' }> {
   return { kind: 'new', id: 'new', key: `new:${crypto.randomUUID()}`, label: 'New session', target };
 }
-const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
-const ChangesCard = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.ChangesCard })));
-const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
+const CodeViewer = lazy(() => import('./components/work/CodeViewer').then((module) => ({ default: module.CodeViewer })));
+const ChangesCard = lazy(() => import('./components/work/CodeViewer').then((module) => ({ default: module.ChangesCard })));
+const CandidateDiff = lazy(() => import('./components/work/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
 function hasSetup(agent: Schema['Agent']) {
   return Boolean(agent.ready || agent.character);
