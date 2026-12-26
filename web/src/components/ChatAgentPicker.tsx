@@ -51,13 +51,14 @@ export function ChatEffortPicker({ api, modelPath, value, disabled, onPick }: {
   const [refused, setRefused] = useState(0);
 
   async function request(effortId?: string) {
-    setError('');
     try {
       const { data } = await api.request<Schema['ChatModels']>(modelPath, effortId ? 'POST' : 'GET', effortId ? { effort_id: effortId } : undefined);
+      setError('');
       setModels(data);
     } catch (failure) {
       setError(errorText(failure));
-      if (!effortId && failure instanceof ApiError && failure.status === 409) setRefused((times) => times + 1);
+      // Other 409s, such as a removed worktree, do not pass by waiting.
+      if (!effortId && failure instanceof ApiError && failure.message === 'A turn is already running in this chat') setRefused((times) => times + 1);
     }
   }
 

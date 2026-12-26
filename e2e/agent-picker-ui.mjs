@@ -178,6 +178,17 @@ try {
   await effort.click();
   await levels.getByRole('button', { name: 'High', pressed: false }).waitFor({ timeout: 15000 });
   step('an effort picked for one lead is dropped when the space brings another');
+
+  await page.keyboard.press('Escape');
+  let asked = 0;
+  await page.route((url) => url.pathname.endsWith('/model'), (route) => {
+    asked += 1;
+    return route.fulfill({ status: 409, json: { detail: 'The session worktree is unavailable' } });
+  });
+  await effort.click();
+  await page.waitForTimeout(3000);
+  assert.equal(asked, 1);
+  step('a refusal that no turn causes is asked once');
 } catch (err) {
   failed = true;
   console.error(err);
