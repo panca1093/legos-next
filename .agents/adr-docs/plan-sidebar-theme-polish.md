@@ -1,6 +1,6 @@
 # Plan: sidebar, theme and terminal polish
 
-Status: built, not released · Started 2026-12-26 · PR: PR_LINK
+Status: built, not released · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
 
 Seven points of the owner on the app, in one pull request. Only `web/` changes.
 
