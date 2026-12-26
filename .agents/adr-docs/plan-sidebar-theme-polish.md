@@ -2,7 +2,7 @@
 
 Status: built, not released · Started 2026-12-26 · PR: [#119](https://github.com/panca1093/legos-next/pull/119)
 
-Fourteen points of the owner on the app, in one pull request; 8 to 14 came after the first review. Only `web/` changes.
+Fourteen points of the owner on the app, in one pull request; 8 to 14 came after the first review. It changes `web/`, the design system and two fields in the API contract; no server code.
 
 | # | Point | Done | Proof |
 |---|---|---|---|
@@ -19,7 +19,7 @@ Fourteen points of the owner on the app, in one pull request; 8 to 14 came after
 | 11 | Provider icons in Apps & MCP are black | Own colours from the two icon sets in use, lightened in the dark theme. Vercel, Notion, GitHub and Intercom are black brands and stay so | 26 providers looked at in both themes |
 | 12 | The Explorer names the repo twice and shows the worktree folder | One line: repo, branch beside it in quiet text, and the number of changed files when there are any. With several branches the same line opens a menu. The folder is gone; pointing at the branch tells if it is the local checkout or a copy made by Studio | Screenshots, also with several repositories |
 | 13 | The branch menu of a new session runs off the screen and does not scroll | The menu has a largest height, scrolls, and opens at the chosen branch. All menus of `ComposerMenu`. The other two lists of branches were checked: the Explorer already scrolls, and the terminal header now uses the same menu instead of a native select, kept inside its pane | 40 made-up branches in all three places, in both themes |
-| 14 | Effort always says "Effort" | The server already kept it per session; the app read it only after a click. Now the saved level shows at once, and a new session starts with the level last used with that agent and engine. If the engine no longer offers that level, the session starts without it | `web/src/lib/effort.test.ts`, red before the change; picked, reloaded and carried over in the browser |
+| 14 | Effort always says "Effort" | The server already kept it per session; the app read it only after a click. Now the saved level shows at once, and a new session starts with the level last used with that agent and engine. If the engine no longer offers that level, the session starts without it and it is not offered again until a new choice | `web/src/lib/effort.test.ts`, red before the change; picked, reloaded and carried over in the browser |
 
 ## Progress
 
@@ -28,10 +28,11 @@ Fourteen points of the owner on the app, in one pull request; 8 to 14 came after
 - [x] 2 Prove: three tests red on the old behaviour
 - [x] 3 Build
 - [x] 4 Review of points 1 to 7: approved in round 2
-- [ ] 4 Review of points 8 to 14: results and merge are in the PR
+- [x] 4 Review of points 8 to 14: results are in the PR. The owner told to merge on 2026-12-26, after the start value System, the effort of the last session and the two contract fields were listed as choices
 
 ## Good to know
 
-- System is the start value for a new browser or app; the owner did not name one.
+- System is the start value for a new browser or app.
+- A new session takes the effort of the last session, also when the agent's settings were changed later.
 - Studio always stored a theme, so whoever used it before keeps Light or Dark until they pick System.
 - In the light theme, white text of a program is shown in grey, because white is now really light.

@@ -1029,7 +1029,7 @@ button.home-tile:hover { border-color: var(--line-strong); }
   .home-top > .home-cap, .home-top > .home-tiles, .home-details > .home-stack:is(:first-child, :last-child) { grid-column: 1 / -1; }
 }
 
-.explorer { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-4); }
+.explorer { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-4); }
 .explorer-title, .code-title, .code-actions, .code-branch, .code-counts {
   display: flex;
   min-width: 0;
@@ -1044,6 +1044,7 @@ button.home-tile:hover { border-color: var(--line-strong); }
 .quiet-select .lx-select-trigger { min-width: 0; height: var(--control-sm); gap: var(--space-1); padding-inline: 0 var(--space-1); border: 0; background: transparent; color: inherit; font: inherit; }
 .quiet-select .lx-select-trigger:hover { color: var(--ink); }
 .explorer-changed { flex: none; }
+@container (max-width: 260px) { .explorer-changed { display: none; } }
 .code-branch, .code-metadata {
   color: var(--muted);
   font-family: var(--font-mono);

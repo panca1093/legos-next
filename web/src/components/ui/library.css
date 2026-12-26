@@ -96,6 +96,8 @@
   box-shadow: var(--shadow-pop);
 }
 .session-history button:disabled { opacity: 1; }
+/* Two rows of text still fit in the narrowest sidebar. */
+.studio-library .library-view-options .tree-row { padding-inline: var(--space-1); }
 .library-view-options [aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
 .session-history .lx-seg { display: flex; width: 100%; }
 .session-history .lx-seg > button { flex: 1; justify-content: center; }

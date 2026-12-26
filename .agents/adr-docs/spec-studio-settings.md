@@ -30,7 +30,7 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 | Workspace defaults | Show Plan, Accept edits and Full access with their consequences. Explain chat overrides and goals inheriting the starting chat's policy. Confirm changes that broaden access. Show auto-save space memory and worktree cleanup only with accurate runtime status. |
 | Monthly limits | Show current spend, unpriced token usage, limits and reset time when available. Separate USD and tokens for engines without pricing. Show unavailable usage as unknown. |
 | Devices and terminal | Show node state once, then each paired device, current device, pairing requests, terminal permission and revoke action. Explain the two required gates. Warn that turning either off closes affected terminals. Retain authorization checks and CLI guidance for remote enabling. Confirm device revocation separately. |
-| This device | Theme is Light, Dark or System, and changes immediately. The System option (owner, 2026-12-26) follows the computer, also while Studio is open. A new browser or app starts with System; this start value was not chosen by the owner. Keep text size and chat width in conversation settings. |
+| This device | Theme is Light, Dark or System, and changes immediately. The System option (owner, 2026-12-26) follows the computer, also while Studio is open. A new browser or app starts with System. Keep text size and chat width in conversation settings. |
 | Organization | Keep Org chart and A2A under Settings, including reporting lines, delegation and handoffs. |
 | System | Read-only daemon address, connection state and version when available. Preserve existing update controls. |
 
