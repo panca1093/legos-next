@@ -16,7 +16,7 @@ These win over the baseline.
 - Then a fixed card with three entries:
   - *Plan with me* — "What do you want to orchestrate? I'll break it into goals." The agent asks focused questions, then proposes a **plan**: 2–4 ordered goals in one card. Accept creates all of them; the first starts, the rest wait for *Continue plan*.
   - *Got a task in mind?* — "Tell me, or just brainstorm with me first." A task is answered with one goal proposal. *Brainstorm* is free talk: the agent proposes nothing until the user asks (*Propose a goal from this*).
-  - *Show me around* — a short studio tour: a hint per step on the rail, the sidebar (agents, spaces and their sessions), Needs you and the composer, with *Next* and *Skip*; it can be replayed from the account menu.
+  - *Show me around* — a short studio tour: a hint per step on the rail, the sidebar (agents, spaces and their sessions), Needs you and the composer, with *Next* and *Skip*; it can be replayed from the home chat (owner, 2026-12-26: not from the account menu).
 - Typing instead of choosing closes the card and is answered as a task.
 - **Your work:** once the user has goals, the three entries are replaced by a *Your work* card: what needs the user, plans with their progress (*Continue plan*), running goals, each with *Go to studio* to where it lives, then *New task* and *Plan something new*. Returning to the chat greets the user by name with the same card. *Show me around* stays as a quick reply.
 - **Suggest → accept:** a proposal is a card (title, outcome, scope, what done looks like). Accept creates the goal and its space through the existing goal flow; Revise asks for a reason; nothing is created before Accept.

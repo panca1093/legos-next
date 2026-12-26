@@ -1,4 +1,4 @@
-import { Field, Icon } from 'virtual:legos-design-system';
+import { Field, Icon, Select } from 'virtual:legos-design-system';
 import { useDeferredValue, useId, useMemo, useState, type ChangeEvent } from 'react';
 import type { Client, Schema } from '../../lib/client';
 import { changeName, previewUrl, usePreview, type DiffFile, type FileListing, type Worktree, type WorktreeDiff } from '../../lib/code';
@@ -13,6 +13,8 @@ type DirectoryProps = {
   selected?: string;
   onOpen: (path: string) => void;
 };
+
+const branchOf = (worktree: Worktree) => worktree.branch || 'Detached checkout';
 
 export function Explorer({ api, worktree, diff, refresh, selected, onOpen, choices, onChoose, otherSources }: {
   api: Client;
@@ -29,20 +31,17 @@ export function Explorer({ api, worktree, diff, refresh, selected, onOpen, choic
   const filterId = useId();
   const search = useDeferredValue(filter.trim());
   const modified = useMemo(() => new Map(diff?.files.map((file) => [file.path, file])), [diff]);
-  const path = worktree.external ? 'Local checkout' : worktree.path?.split(/[/\\]/).slice(-2).join('/');
   return <div className="explorer">
-    <div className="explorer-context">
-      <div className="explorer-title">
-        <Icon name="folder" size={16} className="text-[var(--accent)]" />
-        <strong className="truncate" title={worktree.repo}>{worktree.repo}</strong>
-      </div>
-      {(path || diff) && <p className="code-metadata explorer-path" title={path}>
-        {path && <span className="truncate">{path}</span>}
-        {diff && <span className="shrink-0">{path && '· '}{diff.files.length} changed</span>}
-      </p>}
-      {choices.length > 1 ? <select aria-label="Worktree" value={worktree.id} onChange={(event) => onChoose(event.target.value)}>
-        {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.repo} / {choice.branch || 'Detached checkout'}</option>)}
-      </select> : worktree.branch && <span className="code-branch" title={worktree.branch}><Icon name="branch" size={13} /><span className="truncate">{worktree.branch}</span></span>}
+    <div className="explorer-title">
+      <h2 className="truncate" title={worktree.repo}>{worktree.repo}</h2>
+      <span className="code-branch" title={`${branchOf(worktree)} · ${worktree.external ? 'your local checkout' : 'a copy made by Studio'}`}>
+        <Icon name="branch" size={13} />
+        {choices.length > 1
+          ? <Select className="quiet-select" label="Branch" align="left" value={worktree.id || ''} onChange={onChoose}
+              options={choices.map((choice) => ({ id: choice.id || '', label: branchOf(choice), note: choice.repo }))} />
+          : <span className="truncate">{branchOf(worktree)}</span>}
+      </span>
+      {Boolean(diff?.files.length) && <span className="code-metadata explorer-changed">{diff!.files.length} changed</span>}
     </div>
     <Field id={filterId} className="explorer-filter" label="Filter files" icon="search" placeholder="Filter files…"
       value={filter} onChange={(event: ChangeEvent<HTMLInputElement>) => setFilter(event.currentTarget.value)} />

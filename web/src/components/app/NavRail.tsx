@@ -1,5 +1,6 @@
 import { Bell, Blocks, CalendarClock, ChevronLeft, ChevronRight, Columns3, House, Layers, ListTodo, MessageSquareCode, Network, Settings } from 'lucide-react';
 import { useState } from 'react';
+import { Avatar } from './AccountMenu';
 import './shell.css';
 
 export type View = 'home' | 'sessions' | 'board' | 'agents' | 'settings';
@@ -11,8 +12,8 @@ const phoneItems = [
   { label: 'Settings', icon: Settings, view: 'settings' },
 ] as const;
 
-export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onChangeView, onToggleAccount, onActivity, activityOpen }: {
-  view: View; needsCount: number; pairPending: number; accountOpen: boolean; phone?: boolean; onChangeView: (view: View, trigger?: HTMLButtonElement) => void; onToggleAccount: () => void;
+export function NavRail({ view, needsCount, pairPending, accountOpen, name, phone, onChangeView, onToggleAccount, onActivity, activityOpen }: {
+  view: View; needsCount: number; pairPending: number; accountOpen: boolean; name?: string | null; phone?: boolean; onChangeView: (view: View, trigger?: HTMLButtonElement) => void; onToggleAccount: () => void;
   onActivity?: () => void; activityOpen?: boolean;
 }) {
   const [pinned, setPinned] = useState(true);
@@ -31,7 +32,7 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
   return <div className="studio-rail-zone" data-pinned={pinned}>
     <button type="button" className="studio-rail-grip" aria-pressed={pinned}
       aria-label={pinned ? 'Hide rail' : 'Pin rail'} title={pinned ? 'Hide rail' : 'Pin rail'} onClick={() => setPinned((current) => !current)}>
-      <Grip size={14} aria-hidden />
+      <Grip size={10} aria-hidden />
     </button>
     <nav aria-label="Primary navigation" data-tour="rail" className="studio-rail">
       <div className="rail-drag" data-tauri-drag-region />
@@ -51,12 +52,12 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
         <CalendarClock size={16} aria-hidden />
       </button>
       <div className="studio-rail-spacer" />
-      <button type="button" className="icon-button" aria-label="Settings" title="Settings"
+      <button type="button" className="icon-button relative" aria-label="Settings" title="Settings"
         aria-current={view === 'settings' ? 'page' : undefined}
-        onClick={(event) => onChangeView('settings', event.currentTarget)}><Settings size={16} aria-hidden /></button>
-      <button type="button" className="account-avatar relative" title="Account menu" aria-label="Account menu" aria-expanded={accountOpen} onClick={onToggleAccount}>
-        SP
-        {pairPending > 0 && <span className="studio-rail-badge" aria-label={`${pairPending} pending device approval`}>{pairPending}</span>}
+        onClick={(event) => onChangeView('settings', event.currentTarget)}><Settings size={16} aria-hidden />
+        {pairPending > 0 && <span className="studio-rail-badge" aria-label={`${pairPending} pending device approval`}>{pairPending}</span>}</button>
+      <button type="button" className="account-avatar" title="Account menu" aria-label="Account menu" aria-expanded={accountOpen} onClick={onToggleAccount}>
+        <Avatar name={name} />
       </button>
     </nav>
   </div>;

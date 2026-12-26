@@ -2679,6 +2679,16 @@ components:
         updated_at: {type: string, format: date-time}
         busy: {type: boolean}
         in_history: {type: boolean, default: false, description: "True when the session's tab was closed and it is listed in Session history instead of the sidebar"}
+        effort:
+          type: object
+          description: The effort picked on its own in this session, with the agent and engine it was picked for. It counts only while both are the same
+          required: [id, agent_id, engine_id]
+          properties: {id: {type: string}, agent_id: {type: string}, engine_id: {type: string}}
+        model:
+          type: object
+          description: The model picked in this session, with the effort the engine had then. It counts only for the same agent and engine
+          required: [id, agent_id, engine_id]
+          properties: {id: {type: string}, agent_id: {type: string}, engine_id: {type: string}, effort_id: {type: string}}
     Session:
       allOf:
         - {$ref: "#/components/schemas/SessionSummary"}

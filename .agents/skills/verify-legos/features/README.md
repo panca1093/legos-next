@@ -52,4 +52,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Spaces, repositories and terminals](./spaces-and-terminals.md) covers agents and spaces, sources and worktrees, and the terminal rules.
 - [App updates](./app-updates.md) covers the floating `UpdateCard`, per-version dismiss, Settings `UpdateRow`, and error states.
 - [Engine install](./engine-install.md) covers `POST /engines/{id}/prepare`, `engine.prepare` node events, managed installs under `~/.legos/engines`, checksum refusal, and `studio doctor` Node checks.
+- [Shell](./shell.md) covers the usage meter, the node switch with Forget, the account menu, the Explorer line and every list of branches.
 - [Engine sign-in](./engine-sign-in.md) covers the login check, PTY sign-in (paste code, device code, browser only), "Use a different account", cancel and timeout.

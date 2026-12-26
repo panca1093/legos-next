@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, PanelLeft, X } from 'lucide-react';
 import { type AppUpdate } from './AppUpdate';
 import { AddSpaceModal } from '../spaces/AddSpaceModal';
@@ -20,6 +20,8 @@ import { Explorer } from '../work/Explorer';
 import { BoardView } from '../work/BoardView';
 import type { HomeContext } from '../chat/HomeCards';
 import { StudioTour } from './StudioTour';
+import { sessionEffort } from '../../lib/effort';
+import type { Theme } from '../../lib/theme';
 import { NavRail, type View } from './NavRail';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { SettingsView } from '../settings/SettingsView';
@@ -52,14 +54,15 @@ type WorkbenchProps = {
   nodes: PairedNode[];
   dark: boolean;
   update: AppUpdate;
-  toggleTheme: () => void;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
   onSwitchNode: (nodeId: string) => void;
   onAddNode: (node: PairedNode) => Promise<void>;
   disconnect: () => Promise<void>;
 };
 type SpaceModal = { defaultSpaceId?: string };
 
-export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
+export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [budgetEditor, setBudgetEditor] = useState<BudgetTarget>();
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
@@ -76,6 +79,7 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
   const [right, setRight] = useState(false);
   const lastNonTerminal = useRef('');
   const [account, setAccount] = useState(false);
+  const closeAccount = useCallback(() => setAccount(false), []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
   const [organizationAgent, setOrganizationAgent] = useState<Schema['Agent']>();
@@ -374,6 +378,7 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
                   effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
+                    value={sessionEffort(activeSession, lead)}
                     modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
                   onStop={() => void api.request(conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/stop` : `/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
@@ -402,11 +407,10 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
     <div className="workbench">
       <div className="workbench-body">
         {!phone && <NavRail view={settingsOpen ? 'settings' : view}
-          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account}
+          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} name={home?.preferred_name}
           onChangeView={navigateRail} onToggleAccount={() => setAccount(!account)} />}
-        {account && !phone && <AccountMenu pendingPairs={pair.items.length} canTour={Boolean(home)} dark={dark} settingsTab={settingsTab}
-          openSettings={openSettings} startTour={startTour} toggleTheme={toggleTheme} setBudgetEditor={setBudgetEditor}
-          disconnect={disconnect} setError={setError} onClose={() => setAccount(false)} />}
+        {account && !phone && <AccountMenu name={home?.preferred_name} nodeName={node.name} theme={theme} onTheme={onTheme}
+          setBudgetEditor={setBudgetEditor} onClose={closeAccount} />}
         {(settingsOpen || (view !== 'sessions' && !isStudioPage)) && <div className="view-drag" data-tauri-drag-region />}
         {showPageLibrary && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <div className="page-library">
@@ -466,8 +470,8 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
             update={update}
             activeTab={settingsTab}
             onChangeTab={setSettingsTab}
-            dark={dark}
-            onToggleDark={toggleTheme}
+            theme={theme}
+            onTheme={onTheme}
             agents={agents}
             onAgentsChanged={async () => { await loadWorkspace(); }}
             revision={settingsRevision}
@@ -504,7 +508,7 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
+              {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} sessions={sessions} agents={agents} engines={engines}
                 visible={!settingsOpen && view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
@@ -537,7 +541,7 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
                 defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" data-section={showAgentInspector ? undefined : workspaceInspectorTab} style={{ width: inspectorWidth }} aria-label="Workspace inspector">
-                <header className="inspector-header" hidden={showAgentInspector}>
+                <header className="inspector-header" hidden={showAgentInspector || (workspaceInspectorTab === 'explorer' && Boolean(worktree))}>
                   <h2>{workspaceInspectorTab === 'history' ? historyTarget?.label || 'Session history' : workspaceInspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : workspaceInspectorTab === 'explorer' ? spaces.find(space => space.id === activeSpaceId)?.name || 'Explorer' : 'Needs you'}</h2>
                   {phone && workspaceInspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
@@ -587,6 +591,7 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
         connection={connection}
         onSwitchNode={onSwitchNode}
         onAddNode={onAddNode}
+        onForgetNode={disconnect}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
         terminalOpen={!settingsOpen && fullTerminal && view === 'sessions'}

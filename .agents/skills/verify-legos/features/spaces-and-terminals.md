@@ -23,6 +23,8 @@ Preconditions: `server/target/fakeengine` is built.
 - **Files and diff of a worktree (`SPC-3`)**: `npm --prefix web run journeys -- goal` opens the diff of a goal; the file tree and search by hand.
 - **Terminal screen (`SPC-4`)**: `npm --prefix web run journeys -- terminal` -> passes.
 
+- **Terminal colours, by hand**: run `printf '\e[47;30m on white \e[40;37m on black \e[0m\n'` in light and dark, and change the theme in the account menu while it is open -> white stays light, black stays dark. The palette has a unit test, `web/src/lib/theme.test.ts`.
+
 ## Gotchas
 
 - A terminal that still ends counts against the limit of 16; wait for it before counting.

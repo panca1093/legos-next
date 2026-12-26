@@ -10,8 +10,8 @@
 
 | Item | Behaviour |
 |---|---|
-| Subscription usage | One entry per detected engine with a plan: percent used and time to reset for the 5h and weekly windows; expanding an engine shows both windows. An engine that reports nothing shows "not reported", never an estimate |
-| Local or VPS switch | Chooses which daemon the client talks to (paired nodes). Switching reloads spaces, sessions and streams for that node; the device token for each node stays in the keychain |
+| Subscription usage | One entry per detected engine with a plan: percent used and time to reset for the 5h and weekly windows; expanding an engine shows both windows. Each engine has its real icon; the status bar shows only icon and percent, with the name on hover and for screen readers. An engine that reports nothing shows "not reported", never an estimate, and does not expand |
+| Local or VPS switch | Chooses which daemon the client talks to (paired nodes). Switching reloads spaces, sessions and streams for that node; the device token for each node stays in the keychain. **Forget** of the active node is here, with a confirmation, because it must also work while the node is offline |
 | Needs you | Count of items waiting on you; opens the shared list |
 | Terminal | Toggles the Terminal tab (§3.8); hidden when either gate is off for this device |
 

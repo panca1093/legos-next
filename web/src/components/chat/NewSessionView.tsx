@@ -4,14 +4,15 @@ import { ChatAgentPicker, ChatEffortPicker, leadOptions } from './ChatAgentPicke
 import { Button, ComposerMenu, Icon } from 'virtual:legos-design-system';
 import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type FileSelection } from './ComposerAttachments';
 import { accessLabel } from '../../lib/accessLevels';
-import { errorText, type Client, type Schema } from '../../lib/client';
+import { lastEffort } from '../../lib/effort';
+import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../../lib/conversations';
 import { sessionTab, type Tree } from '../app/WorkspaceSidebar';
 
 type Mode = 'new' | 'direct';
 
-export function NewSessionView({ api, trees, agents, engines, target, visible, onTerminalTarget, onAddSpace, onClose, onCreated }: {
-  api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
+export function NewSessionView({ api, trees, sessions, agents, engines, target, visible, onTerminalTarget, onAddSpace, onClose, onCreated }: {
+  api: Client; trees: Tree[]; sessions: Schema['SessionSummary'][]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
   onTerminalTarget: (selection: SessionTarget | null) => void; onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
@@ -39,6 +40,8 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
     || leads.find((agent) => members.includes(agent.id || ''))?.id || leads[0]?.id || '';
   // The levels belong to the lead's engine, and the lead also changes with the space.
   useEffect(() => setEffort(''), [lead]);
+  const refusedEffort = `legos.effort-refused.${lead}`;
+  const remembered = lastEffort(sessions, leads.find((agent) => agent.id === lead), localStorage.getItem(refusedEffort));
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
   const repository = repos.find(({ source }) => source?.id === sourceId);
@@ -135,7 +138,13 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         setCreated(tab);
       }
       // A retry still applies it, but not once the message was sent: the session may be busy with it.
-      if (effort && !sentPrompt.current) await api.request(`/sessions/${tab.id}/model`, 'POST', { effort_id: effort });
+      if ((effort || remembered) && !sentPrompt.current) {
+        await api.request(`/sessions/${tab.id}/model`, 'POST', { effort_id: effort || remembered?.level }).catch((error) => {
+          // Only a picked level is worth stopping for. One that the engine no longer offers is not offered here again.
+          if (effort) throw error;
+          if (remembered && error instanceof ApiError && error.status === 400) localStorage.setItem(refusedEffort, remembered.choice);
+        });
+      }
       if (text || attachments.length) {
         if (sentPrompt.current?.text !== text || sentPrompt.current.files !== files) {
           sentPrompt.current = { text, files, key: crypto.randomUUID() };
@@ -250,7 +259,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
             </div>
             <div className="composer-pickers">
               <ChatEffortPicker key={lead} api={api} modelPath={`/agents/${lead}/chat/model`} disabled={locked || !lead}
-                value={effort} onPick={setEffort} />
+                value={effort || remembered?.level} onPick={setEffort} />
               <span className="new-session-access" role="img" title={accessTitle} aria-label={accessTitle}>
                 <Icon name="shield" size={14} />
               </span>

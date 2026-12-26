@@ -196,8 +196,7 @@ export async function pair(page: Page, studio: Studio, code: string) {
 }
 
 export async function openSettings(page: Page, section: string) {
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: section, exact: true }).click();
 }
 

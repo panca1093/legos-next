@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Columns2, Maximize2, Minimize2, Plus, Rows2, SquareTerminal, X } from 'lucide-react';
-import { Terminal, type ITheme } from '@xterm/xterm';
+import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { Select } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { streamUrl } from '../../lib/stream';
+import { terminalTheme } from '../../lib/theme';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import '@xterm/xterm/css/xterm.css';
 
@@ -120,18 +122,7 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
   </div>;
 }
 
-function terminalTheme(css: CSSStyleDeclaration): ITheme {
-  const color = (key: string) => css.getPropertyValue(`--${key}`).trim();
-  return {
-    background: color('surface'), foreground: color('ink'), cursor: color('accent'),
-    cursorAccent: color('surface'), selectionBackground: color('accent-tint'),
-    black: color('ink'), red: color('danger'), green: color('ok'), yellow: color('warn'),
-    blue: color('code-fn'), magenta: color('code-str'), cyan: color('accent'), white: color('ink'),
-    brightBlack: color('muted'), brightRed: color('danger'), brightGreen: color('ok'),
-    brightYellow: color('warn'), brightBlue: color('code-fn'), brightMagenta: color('code-str'),
-    brightCyan: color('accent'), brightWhite: color('ink'),
-  };
-}
+const themeOf = (css: CSSStyleDeclaration, dark: boolean) => terminalTheme((token) => css.getPropertyValue(`--${token}`).trim(), dark);
 
 function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocus, onTarget, onSplit, onZoom, onClose }: {
   api: Client; pane: Leaf; targets: TerminalTarget[]; active: boolean; dark: boolean; focused: boolean;
@@ -155,7 +146,7 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     const fontFamily = css.getPropertyValue('--font-mono').replace('ui-monospace', '"Symbols Nerd Font Mono", "MesloLGS NF", ui-monospace');
     const term = new Terminal({
       allowProposedApi: false, fontFamily, fontSize,
-      theme: terminalTheme(css), minimumContrastRatio: 4.5,
+      theme: themeOf(css, dark), minimumContrastRatio: 4.5,
     });
     const fitter = new FitAddon();
     term.loadAddon(fitter);
@@ -303,7 +294,7 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
   }, [active, retry, pane.target.id]);
 
   useEffect(() => {
-    if (emulator.current && host.current) emulator.current.options.theme = terminalTheme(getComputedStyle(host.current));
+    if (emulator.current && host.current) emulator.current.options.theme = themeOf(getComputedStyle(host.current), dark);
   }, [dark]);
 
   const options = targets.some(({ id }) => id === pane.target.id) ? targets : [pane.target, ...targets];
@@ -312,12 +303,10 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     <header className="terminal-pane-header">
       <SquareTerminal size={12} aria-hidden />
       <strong>{title}</strong>
-      <select aria-label="Worktree" value={pane.target.id} onChange={(event) => {
-        const target = options.find(({ id }) => id === event.target.value);
+      <Select className="quiet-select" label="Worktree" align="left" value={pane.target.id} options={options} onChange={(id) => {
+        const target = options.find((option) => option.id === id);
         if (target) onTarget(target);
-      }}>
-        {options.map((target) => <option key={target.id} value={target.id}>{target.label}</option>)}
-      </select>
+      }} />
       <span className="flex-1" />
       <div className="terminal-actions">
         <button type="button" className="icon-button" title="Split right" aria-label="Split right" onClick={() => onSplit('right')}><Columns2 size={14} aria-hidden /></button>

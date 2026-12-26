@@ -30,7 +30,7 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 | Workspace defaults | Show Plan, Accept edits and Full access with their consequences. Explain chat overrides and goals inheriting the starting chat's policy. Confirm changes that broaden access. Show auto-save space memory and worktree cleanup only with accurate runtime status. |
 | Monthly limits | Show current spend, unpriced token usage, limits and reset time when available. Separate USD and tokens for engines without pricing. Show unavailable usage as unknown. |
 | Devices and terminal | Show node state once, then each paired device, current device, pairing requests, terminal permission and revoke action. Explain the two required gates. Warn that turning either off closes affected terminals. Retain authorization checks and CLI guidance for remote enabling. Confirm device revocation separately. |
-| This device | Theme changes immediately. Keep text size and chat width in conversation settings. |
+| This device | Theme is Light, Dark or System, and changes immediately. The System option (owner, 2026-12-26) follows the computer, also while Studio is open. A new browser or app starts with System. Keep text size and chat width in conversation settings. |
 | Organization | Keep Org chart and A2A under Settings, including reporting lines, delegation and handoffs. |
 | System | Read-only daemon address, connection state and version when available. Preserve existing update controls. |
 
@@ -49,7 +49,9 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 
 In Home chat, show Home, Tools, Chats and Files with a consistent agent header. Workspace sessions keep their workspace inspector. Home shows decisions and schedules. Tools shows app access and expands to reveal grants. Chats supports search and a pinned Home chat. Files opens the selected file as a tab in the main area, not in the settings dialog (owner, 2026-12-24). Keep the editor out of the sidebar.
 
-Use a compact dialog with a close button and Escape support. Keep the desktop rail at 44 px with 16 px navigation icons. When hidden, reveal the rail and center handle on left-edge hover or keyboard focus. Only the handle pins it. Keep theme controls in General and the account menu.
+Use a compact dialog with a close button and Escape support. Keep the desktop rail at 44 px with 16 px navigation icons. When hidden, reveal the rail and center handle on left-edge hover or keyboard focus. Only the handle pins it. Keep theme controls in General; the account menu has one theme icon that goes to the next choice.
+
+The account menu shows who is using Studio: initials, the name saved in the opening chat and the active node, then the workspace budget. Settings, the tour and Forget are not in it (owner, 2026-12-26). A waiting pair request is counted on the Settings icon of the rail.
 
 Show current agent identity and a compact tools summary there. Profile editing and deeper configuration use the same view from both entry points.
 

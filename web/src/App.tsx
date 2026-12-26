@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppUpdateCard, useAppUpdate } from './components/app/AppUpdate';
 import { Onboarding } from './components/onboarding/Onboarding';
 import { Workbench } from './components/app/Workbench';
+import { isDark, parseTheme, useSystemDark, type Theme } from './lib/theme';
 import { ApiError, Client, errorText, loadNodes, normalizeNode, removeNode, saveNodes, upsertNode, type NodeStore, type Page, type PairedNode, type Schema } from './lib/client';
 
 function hasSetup(agent: Schema['Agent']) {
@@ -12,7 +13,8 @@ export default function App() {
   const [nodeStore, setNodeStore] = useState<NodeStore | null>(null);
   const [starting, setStarting] = useState(true);
   const [wizard, setWizard] = useState(true);
-  const [dark, setDark] = useState(() => localStorage.getItem('legos.theme') === 'dark');
+  const [theme, setTheme] = useState<Theme>(() => parseTheme(localStorage.getItem('legos.theme')));
+  const dark = isDark(theme, useSystemDark());
   const [error, setError] = useState('');
   const nodeGen = useRef(0);
   const update = useAppUpdate();
@@ -59,8 +61,8 @@ export default function App() {
 
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('legos.theme', dark ? 'dark' : 'light');
-  }, [dark]);
+    localStorage.setItem('legos.theme', theme);
+  }, [dark, theme]);
 
   async function switchNode(nodeId: string) {
     if (!nodeStore || nodeStore.activeId === nodeId) return;
@@ -102,7 +104,7 @@ export default function App() {
     <Onboarding
       key={activeNode?.id || 'new'}
       dark={dark}
-      onToggleDark={() => setDark(!dark)}
+      onToggleDark={() => setTheme(dark ? 'light' : 'dark')}
       initial={activeNode}
       onPaired={() => setStarting(true)}
       nodes={nodeStore?.nodes}
@@ -120,9 +122,9 @@ export default function App() {
     <AppUpdateCard u={update} />
   </>;
   return <>
-    <Workbench key={JSON.stringify([activeNode.id, activeNode.deviceId])} node={activeNode} nodes={nodeStore.nodes} dark={dark}
+    <Workbench key={JSON.stringify([activeNode.id, activeNode.deviceId])} node={activeNode} nodes={nodeStore.nodes} dark={dark} theme={theme}
       update={update}
-      toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
+      onTheme={setTheme} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
       disconnect={async () => {
         const gen = ++nodeGen.current;
         const remaining = await removeNode(activeNode.id);
