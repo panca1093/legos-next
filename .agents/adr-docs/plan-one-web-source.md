@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: planned, phases 1 to 3 wait for the owner's approval of the spec · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: none yet
+Status: building, phase 1 · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: none yet
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
@@ -8,7 +8,7 @@ Status: planned, phases 1 to 3 wait for the owner's approval of the spec · Spec
 
 - Way: owner review, because all old browser tests are removed, a dependency is added and CI changes
 - [x] 1 Understand
-- [ ] 2 Prove
+- [x] 2 Prove: the faults are in "test: the faults that the new browser journeys must catch", before the first journey. Spec and plan approved by the owner on 2026-12-26, phase 1 without another review
 - [ ] 3 Build
 - [ ] 4 Review
 

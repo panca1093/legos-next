@@ -5,7 +5,7 @@ description: Which checks run on your computer, on a pull request and at a relea
 tags: [ci, testing, release, standard]
 sources:
   - {id: runs, resource: "GitHub Actions runs of panca1093/legos-next up to 2026-12-24"}
-generated: {by: "claude-code/claude-sonnet-5-6", at: "2026-12-24T10:10:00+07:00"}
+generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-26T14:00:00+07:00"}
 ---
 
 # Checks
@@ -42,7 +42,13 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 Every PR that changes the server or the app needs them, run on your computer. GitHub repeats them on Ubuntu after the merge, not on the PR, because they take seven to nine minutes there. When they turn `main` red, repair that before a release.
 
-A new file in `e2e/` runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
+The old journeys are being replaced by a small suite in `web/journeys/`, which the same command runs first ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Add nothing to `e2e/`. A new journey uses `studio.ts`, never replaces an answer of the server, and has three planted bugs in `scripts/planted-faults.mjs`. After a change to a journey, see that it still catches them; this takes about two minutes and works on the last commit:
+
+```bash
+node scripts/planted-faults.mjs --only chat
+```
+
+In `e2e/`, every file runs by itself. The ones that cannot run here stand in `LEFT_OUT` in `scripts/journeys.mjs`, each with its reason: they spend real tokens, need the packaged app, or need the memory model.
 
 Write a journey so that it also passes on a slow machine and on Linux: wait for something, do not read it once, and press `ControlOrMeta` instead of `Meta`.
 

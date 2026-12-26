@@ -1,6 +1,6 @@
 # Spec: Browser journeys
 
-Status: proposed, waits for the owner · Started 2026-12-26 · Plan: [plan-one-web-source.md](plan-one-web-source.md), phases 1 to 3 · PRs: none yet
+Status: approved by the owner on 2026-12-26 · Started 2026-12-26 · Plan: [plan-one-web-source.md](plan-one-web-source.md), phases 1 to 3 · PRs: none yet
 
 ## Problem
 
@@ -22,11 +22,11 @@ The files are named after old plan rows (`f7`, `g12`), many check details of one
 |---|---|---|
 | The old `e2e/` | Remove all of it | Owner, 2026-12-26 |
 | Instead | A small new suite, more meaningful, with a clear measurement | Owner, 2026-12-26 |
-| When is the old one removed? | After the new one meets every target below, and before the large screens are split | Proposed |
-| Runner | `@playwright/test`. It replaces `scripts/journeys.mjs` and brings waiting, parallel runs and a trace of each failure. New dev dependency | Proposed |
-| Where | `web/journeys/`, one file per journey, named after what the user does | Proposed |
-| On pull requests | Yes, once the suite meets its time target. This changes [spec-ci.md](spec-ci.md), where journeys run on `main` only | Proposed |
-| `e2e/install.sh` | Keep it, as `scripts/install.test.sh`. It is no browser test, and nothing else tests the installer | Proposed |
+| When is the old one removed? | After the new one meets every target below, and before the large screens are split | Owner, 2026-12-26 |
+| Runner | `@playwright/test`. It replaces `scripts/journeys.mjs` and brings waiting, parallel runs and a trace of each failure. New dev dependency | Owner, 2026-12-26 |
+| Where | `web/journeys/`, one file per journey, named after what the user does | Owner, 2026-12-26 |
+| On pull requests | Yes, once the suite meets its time target. This changes [spec-ci.md](spec-ci.md), where journeys run on `main` only | Owner, 2026-12-26 |
+| `e2e/install.sh` | Keep it, as `scripts/install.test.sh`. It is no browser test, and nothing else tests the installer | Owner, 2026-12-26 |
 
 ## The journeys
 

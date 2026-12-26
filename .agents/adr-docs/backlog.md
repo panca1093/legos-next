@@ -45,6 +45,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 
 | Point | Checked |
 |---|---|
+| The last words before a pause are shown late: a piece of a reply is sent only when a next one arrives, 150 ms later or more (`listen.rs`, `FLUSH_EVERY`), and the first piece always waits. When an agent writes and then thinks or works silently, the text stays hidden until it goes on. Found by the new chat journey on 2026-12-26 | yes |
 | A handoff in a space without a git source makes a `read` issue that fails with `422 engine_unsupported` on ask-mode engines. Written before the [agent handoff](spec-agent-handoff.md) was built | no |
 | Changing the lead of a session does not check Plan again | no |
 | A handoff from an agent chat without a space goes to the agent's first space | yes |

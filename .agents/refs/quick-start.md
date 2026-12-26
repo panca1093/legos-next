@@ -51,10 +51,11 @@ scripts/check.sh app
 
 Which check runs where: [checks](../../docs/wiki/standards/checks.md).
 
-If the server or the app changed, also the browser journeys in `e2e/`, about three minutes on a Mac:
+If the server or the app changed, also the browser journeys, about three minutes on a Mac: the new ones in `web/journeys/` and, until they are replaced, the old ones in `e2e/`:
 
 ```bash
-scripts/check.sh journeys         # all of them; add a name, such as g4-ui, for one
+scripts/check.sh journeys         # all of them; add a name, such as g4-ui, for one old journey
+npm --prefix web run journeys -- chat    # one new journey, on what is already built
 ```
 
 ## Before you change something
