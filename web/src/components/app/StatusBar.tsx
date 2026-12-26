@@ -363,7 +363,7 @@ export function StatusBar({
               return (
                 <span key={item.engine_id} className="status-usage-chip" title={reported ? name : `${name}: usage not reported`}>
                   <HarnessIcon id={item.engine_id} />
-                  <span>{name}</span>
+                  <span className="sr-only">{name}</span>
                   <span className={reported ? undefined : 'status-usage-na'}>{reported ? `${Math.round(item.percent!)}%` : 'n/a'}</span>
                 </span>
               );
