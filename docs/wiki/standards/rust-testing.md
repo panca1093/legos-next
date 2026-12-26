@@ -260,7 +260,7 @@ A bug needs no outline: write the test that shows the bug and see it fail on tod
 | Routes | In `api`, by HTTP request |
 | Journeys | `web/journeys/`; the old ones in `e2e/` |
 
-Until the areas have moved, tests of SQL, processes and routes also live in `server/crates/studio/src/tests.rs` and `tests/`, which have the test server and a migrated database. Journeys are in `e2e/`.
+Until the areas have moved, tests of SQL, processes and routes also live in `server/crates/studio/src/tests.rs` and `tests/`, which have the test server and a migrated database. Journeys are in `web/journeys/`, the old ones in `e2e/`.
 
 ## Good tests
 

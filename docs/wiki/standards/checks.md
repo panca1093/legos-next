@@ -38,7 +38,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Browser journeys
 
-`scripts/check.sh journeys` builds the server and runs every journey in `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to a new `legos-journeys-…` folder in the temporary folder; GitHub keeps them when a journey fails.
+`scripts/check.sh journeys` builds the server and the app, and runs every journey in `web/journeys/` and `e2e/`, three at a time, in Chrome. Each one starts its own server with its own data folder and ports, so nothing of yours is touched. One or two by name: `scripts/check.sh journeys g4-ui f7-ui`. Logs and pictures go to a new `legos-journeys-…` folder in the temporary folder; GitHub keeps them when a journey fails.
 
 Every PR that changes the server or the app needs them, run on your computer. GitHub repeats them on Ubuntu after the merge, not on the PR, because they take seven to nine minutes there. When they turn `main` red, repair that before a release.
 

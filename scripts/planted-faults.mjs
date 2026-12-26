@@ -53,6 +53,10 @@ const old = option('old') > 0;
 const only = option('only') > 0 ? process.argv[option('only') + 1] : undefined;
 
 if (resolve(process.argv[1]) === import.meta.filename) {
+  const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
+  if (!faults.length) throw new Error(`no fault is written for ${only}`);
+  // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
+  process.on('SIGINT', () => {});
   const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
   const git = (...args) => execFileSync('git', args, { cwd: root });
   const run = (program, ...args) => spawnSync(program, args, { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, CARGO_TARGET_DIR: join(copy, 'server/target') } });
@@ -85,7 +89,6 @@ if (resolve(process.argv[1]) === import.meta.filename) {
     if (before.length && !old) throw new Error('the journeys must be green before a fault is planted');
     let caught = 0;
     let restored = [];
-    const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
     for (const { journey, where, what, file, find, put } of faults) {
       const path = join(copy, file);
       const good = readFileSync(path, 'utf8');

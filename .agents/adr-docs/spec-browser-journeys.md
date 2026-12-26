@@ -1,6 +1,6 @@
 # Spec: Browser journeys
 
-Status: approved by the owner on 2026-12-26 · Started 2026-12-26 · Plan: [plan-one-web-source.md](plan-one-web-source.md), phases 1 to 3 · PRs: none yet
+Status: approved by the owner on 2026-12-26 · Started 2026-12-26 · Plan: [plan-one-web-source.md](plan-one-web-source.md), phases 1 to 3 · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1)
 
 ## Problem
 
