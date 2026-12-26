@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 const APP = 'web/src/App.tsx';
 const ASK = 'server/crates/application/src/chat/mod.rs';
 
-// Written on 2026-12-26, before the journeys.
+// Written on 2026-12-26, before the journeys. The fault about skills is the bug that the tools journey found.
 export const FAULTS = [
   { journey: 'chat', where: 'screen', what: 'only the first piece of a growing reply is shown',
     file: 'web/src/lib/conversations.ts', find: "(previous?.text || '') + (delta.append || '')", put: "previous?.text || delta.append || ''" },
@@ -51,7 +51,7 @@ export const FAULTS = [
   { journey: 'tools', where: 'server', what: 'an agent gets a server that was not given to it',
     file: 'server/crates/domain/src/connections/delivery.rs', find: 'if !server.scope.allows(harness, agent) {', put: 'if !server.scope.allows(harness, agent) && agent.is_empty() {' },
   { journey: 'tools', where: 'server', what: 'a skill that is switched on does not reach the engine',
-    file: 'server/crates/domain/src/connections/delivery.rs', find: 'Some(true) => ("session_skills", None),', put: 'Some(true) => ("omitted", None),' },
+    file: 'server/crates/infrastructure/src/engines/acp.rs', find: 'dirs.is_object() || **dirs == true', put: '**dirs == true' },
   { journey: 'tools', where: 'screen', what: 'the switch shows on although saving failed',
     file: 'web/src/components/SkillLibrary.tsx', find: 'const isAssigned = assigned.includes(id);', put: 'const isAssigned = assigned.includes(id) || !!error;' },
   { journey: 'budget', where: 'server', what: 'a turn starts above the limit',
