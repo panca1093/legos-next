@@ -26,17 +26,20 @@ type step struct {
 	Write      *struct{ Path, Content string } `json:"write"`
 	SleepMS    int                             `json:"sleep_ms"`
 	WaitFor    string                          `json:"wait_for"`
-	Permission *struct{ Kind, Title string }   `json:"permission"`
-	MCP        string                          `json:"mcp"`
-	Quiet      bool                            `json:"quiet"`
-	Args       any                             `json:"args"`
-	Stop       string                          `json:"stop"`
-	Skills     bool                            `json:"skills"`
-	Absent     string                          `json:"absent"`
-	Usage      map[string]any                  `json:"usage"`
-	Tool       map[string]any                  `json:"tool"`
-	Cost       float64                         `json:"cost"`
-	Crash      string                          `json:"crash"`
+	Permission *struct {
+		Kind, Title string
+		Write       *struct{ Path, Content string } // done only when the user allows it
+	} `json:"permission"`
+	MCP    string         `json:"mcp"`
+	Quiet  bool           `json:"quiet"`
+	Args   any            `json:"args"`
+	Stop   string         `json:"stop"`
+	Skills bool           `json:"skills"`
+	Absent string         `json:"absent"`
+	Usage  map[string]any `json:"usage"`
+	Tool   map[string]any `json:"tool"`
+	Cost   float64        `json:"cost"`
+	Crash  string         `json:"crash"`
 }
 
 func logAuth(line string) {
@@ -276,6 +279,8 @@ func runScripted() {
 						if string(answer.ID) == `"`+id+`"` {
 							if !bytes.Contains(answer.Result, []byte(`"optionId":"yes"`)) {
 								update("Permission rejected.")
+							} else if w := s.Permission.Write; w != nil && os.WriteFile(filepath.Join(cwd, w.Path), []byte(w.Content), 0o644) != nil {
+								os.Exit(2)
 							}
 							break
 						}

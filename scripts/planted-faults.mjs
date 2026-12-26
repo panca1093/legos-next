@@ -60,9 +60,10 @@ if (resolve(process.argv[1]) === import.meta.filename) {
     const done = run(...command);
     if (done.status !== 0) throw new Error(`${command.join(' ')}\n${done.stdout}${done.stderr}`.slice(-3000));
   };
-  const build = (file) => {
-    if (!file || file.startsWith('server/')) must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
-    if (!file || file.startsWith('web/')) must('npm', '--prefix', 'web', 'run', 'build');
+  const build = (...files) => {
+    const touched = (part) => !files.length || files.some((file) => file.startsWith(part));
+    if (touched('server/')) must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
+    if (touched('web/')) must('npm', '--prefix', 'web', 'run', 'build');
   };
   const red = () => {
     const done = old ? run('node', 'scripts/journeys.mjs') : run('npm', '--prefix', 'web', 'run', 'journeys');
@@ -74,6 +75,8 @@ if (resolve(process.argv[1]) === import.meta.filename) {
   };
   try {
     git('worktree', 'add', '--detach', copy, 'HEAD');
+    // On a Mac this copy takes no space and saves building the packages again; elsewhere it fails and they are built.
+    spawnSync('cp', ['-cR', join(root, 'server/target'), join(copy, 'server/target')]);
     for (const app of ['web', 'prototype']) symlinkSync(join(root, app, 'node_modules'), join(copy, app, 'node_modules'));
     must('sh', 'server/scripts/build-fakeengine.sh');
     build();
@@ -81,18 +84,19 @@ if (resolve(process.argv[1]) === import.meta.filename) {
     console.log(`without a fault: ${before.length ? `RED in ${before.join(' ')}` : 'green'}`);
     if (before.length && !old) throw new Error('the journeys must be green before a fault is planted');
     let caught = 0;
+    let restored = [];
     const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
     for (const { journey, where, what, file, find, put } of faults) {
       const path = join(copy, file);
       const good = readFileSync(path, 'utf8');
       if (good.split(find).length !== 2) throw new Error(`"${what}": its place in ${file} is gone or not unique`);
       writeFileSync(path, good.replace(find, () => put));
-      build(file);
+      build(file, ...restored);
       const failed = red().filter((name) => !before.includes(name));
       if (failed.length) caught++;
       console.log(`${failed.length ? 'caught' : 'MISSED'}  ${journey} (${where}): ${what}${failed.length ? ` [${failed.join(' ')}]` : ''}`);
       writeFileSync(path, good);
-      build(file);
+      restored = [file];
     }
     console.log(`\n${caught} of ${faults.length} caught; ${FAULTS.filter((fault) => !fault.file).length} not written yet`);
     process.exitCode = caught === faults.length ? 0 : 1;

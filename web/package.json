@@ -13,6 +13,7 @@
     "test": "node --test src/lib/*.test.ts",
     "api:lint": "redocly lint ../api/openapi.yaml --config ../api/redocly.yaml",
     "api:types": "openapi-typescript ../api/openapi.yaml -o src/lib/schema.ts",
+    "journeys": "playwright test",
     "tauri": "cd .. && tauri"
   },
   "dependencies": {
@@ -40,6 +41,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@redocly/cli": "2.87.0",
     "@tauri-apps/cli": "2.13.0",
     "@types/node": "^22.14.0",
