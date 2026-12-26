@@ -738,10 +738,12 @@ pub async fn diagnose(
             let source_id = store::field(&source, "id").to_owned();
             let name = store::field(&source, "name").to_owned();
             let path = PathBuf::from(store::field(&source, "path"));
-            let cwd = if path.is_dir() {
-                path
+            let (cwd, remote_url) = if path.is_dir() {
+                // The stored address has no user, which ssh needs.
+                let origin = infrastructure::work::git::origin_behind(&path, &remote_url).await;
+                (path, origin.unwrap_or(remote_url))
             } else {
-                config.data.clone()
+                (config.data.clone(), remote_url)
             };
             remote_tasks.push(laravel::task::spawn(check_remote(
                 format!("remote:{source_id}"),

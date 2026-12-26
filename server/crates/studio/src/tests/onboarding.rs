@@ -730,3 +730,37 @@ async fn g6_slow_but_reachable_remote_is_reported_reachable() {
     assert_eq!(check["status"], "ok", "{check}");
     assert!(check["message"].as_str().unwrap().contains("reachable"));
 }
+
+#[tokio::test]
+async fn doctor_checks_a_remote_as_the_user_its_origin_names() {
+    let env = server().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("named");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo, Some("ssh://git@studio.invalid/o/r.git"));
+    let asked = tmp.path().join("asked");
+    let ssh = format!("echo \"$@\" >> {}; false", asked.display());
+    let set = Command::new("git")
+        .args(["config", "core.sshCommand", &ssh])
+        .current_dir(&repo)
+        .status()
+        .expect("run git");
+    assert!(set.success());
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "Named"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sources"),
+        Some(json!({"kind": "repo", "name": "named", "path": repo})),
+        201,
+    )
+    .await;
+    fs::write(&asked, "").unwrap();
+    env.call(Method::GET, "/node/doctor", None, 200).await;
+    let asked = fs::read_to_string(&asked).unwrap();
+    env.call(Method::DELETE, &format!("/spaces/{space_id}"), None, 204)
+        .await;
+    assert!(asked.contains("git@studio.invalid"), "{asked}");
+}

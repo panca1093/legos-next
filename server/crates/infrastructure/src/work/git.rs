@@ -50,7 +50,7 @@ pub async fn commit(tree: &Path, message: &str) -> Result<String> {
 }
 
 /// The address of `origin`, when it is `remote` apart from the user it names.
-async fn origin_behind(repo: &Path, remote: &str) -> Option<String> {
+pub async fn origin_behind(repo: &Path, remote: &str) -> Option<String> {
     let origin = git(repo, &["remote", "get-url", "origin"]).await.ok()?;
     (redact_url(&origin) == remote).then_some(origin)
 }
