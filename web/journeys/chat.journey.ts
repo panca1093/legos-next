@@ -1,9 +1,9 @@
-import { expect, say, test } from './studio';
+import { expect, test } from './studio';
 
 test('chat: a reply grows, one is stopped, and history is there once', async ({ page, studio }) => {
   studio.script([
-    [...say('First ', 'piece. '), studio.hold('second'), ...say('Second ', 'piece. '), studio.hold('end'), ...say('The ', 'end.')],
-    [...say('Working ', 'on it. '), studio.hold('never'), ...say('Should not ', 'be said.')],
+    [{ text: 'First piece. ' }, studio.hold('second'), { text: 'Second piece. ' }, studio.hold('end'), { text: 'The end.' }],
+    [{ text: 'Working on it. ' }, studio.hold('never'), { text: 'Should not be said.' }],
   ]);
   await studio.open(page);
   const { id } = await studio.startSession(page, 'explain the plan');

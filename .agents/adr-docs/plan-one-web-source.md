@@ -27,7 +27,7 @@ One phase is one pull request.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 1 | The 27 planted faults, the runner, and journeys 2 (chat) and 3 (permission) | Their 6 faults are run against the new and the old suite, and the numbers are here |
+| 1 | The 27 planted faults, the runner, and journeys 2 (chat) and 3 (permission). With it, in the same PR as the owner asked, the repair of a bug that the chat journey found: [last words before a pause](plan-sessions-and-chat.md#last-words-before-a-pause) | Their 6 faults are run against the new and the old suite, and the numbers are here |
 | | **Stop: the owner looks at the numbers** | |
 | 2 | The other seven journeys | M1 to M5 meet their targets |
 | 3 | Remove `e2e/` and `scripts/journeys.mjs`; journeys on pull requests; the installer check moves to `scripts/`; `verify-legos`, `AGENTS.md`, refs and wiki follow | Acceptance 2 to 5 of the spec |

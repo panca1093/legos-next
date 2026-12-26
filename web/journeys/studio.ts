@@ -15,7 +15,6 @@ const app = join(root, 'web/dist');
 /** One thing the fake engine does; see server/testdata/fakeengine/script.go. */
 type Step =
   | { text: string }
-  | { sleep_ms: number }
   | { wait_for: string }
   | { permission: { kind: 'execute' | 'edit'; title: string; write?: { path: string; content: string } } };
 
@@ -25,9 +24,6 @@ const freePort = () => new Promise<number>((done) => {
     server.close(() => done(port));
   });
 });
-
-/** Two pieces with a pause: the server holds a first piece back until the next one, 150 ms later or more. */
-export const say = (first: string, rest: string): Step[] => [{ text: first }, { sleep_ms: 200 }, { text: rest }];
 
 /** A real server with its own home, data and git repository, one space and its lead Rhea on the fake engine. */
 export class Studio {
