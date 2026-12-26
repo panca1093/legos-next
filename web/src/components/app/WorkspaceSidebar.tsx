@@ -327,6 +327,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
               {defaultBranch && <Home size={12} aria-label="Default branch" />}
               <GitBranch size={13} aria-hidden />
               <span className="truncate">{label}</span>
+              {canFold && <Chevron />}
               {canFold && !expanded && <span className="repo-count ml-auto" title={`${allSessions.length} open · ${running} running`}>{allSessions.length}</span>}
               {canFold && !expanded && <SessionStatus waiting={waiting} busy={running > 0} />}
             </button>

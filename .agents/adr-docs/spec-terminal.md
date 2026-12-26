@@ -22,7 +22,7 @@ A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar
 | Panes | Split row or column, resize, maximize, close; layout is client state |
 | Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [API and stream](../../docs/wiki/api.md) |
 | Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
-| Colours | From the design tokens of the theme in use, also when it changes while a terminal is open. ANSI black is dark and white is light in both themes, so the coloured blocks of a prompt stay right; text keeps 4.5:1 contrast |
+| Colours | From the design tokens of the theme in use, also when it changes while a terminal is open. ANSI black is dark and white is light in both themes, so the coloured blocks of a prompt stay right. Bright white is the text colour, because programs use it for bold text, which would turn grey on a light ground; text keeps 4.5:1 contrast |
 | Toggle | ⌘J and the status bar toggle the Terminal tab |
 
 **Accept:** with both gates on, two split panes run in two worktrees and resize; with `terminal.enabled = false` a device that has the permission still cannot open a PTY; with the node gate on and the device permission absent the open is refused; a second paired device has no `terminal` permission until granted from the first; revoking the device permission or turning the node setting off closes open terminals; closing a pane ends its shell; a test that types a unique string into a terminal finds it nowhere in the database or event log.
