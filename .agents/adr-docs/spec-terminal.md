@@ -14,7 +14,7 @@ A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar
 |---|---|
 | Where it runs | On the active node (Local or VPS, §3.9) |
 | Gate A: node | Node setting `terminal.enabled`, stored only in the node's `config.toml` (`[terminal] enabled`): `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens. On a local node the API may turn it on or off; on a remote node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`studio config set terminal.enabled true`) |
-| Gate B: device | Per-device `terminal` permission. Granted to the first paired device; any other device gets it only when granted from Settings on a device that already has it |
+| Gate B: device | Per-device `terminal` permission. Granted to the first paired device and to the app on the node's own machine ([one app per node](spec-devices-and-pairing.md)); any other device gets it only when granted from Settings on a device that already has it |
 | Both required | A PTY opens only when A and B are both true for the requesting device |
 | Revocation | Turning off `terminal.enabled`, or revoking a device's `terminal` permission, closes that scope's open terminals immediately (the node's for A, the device's for B) |
 | Output | Never stored: not in the event log, run rows or frames. Only open, close and the denied-open attempt (no content) are activity rows |

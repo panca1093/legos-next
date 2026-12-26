@@ -81,7 +81,7 @@ export interface paths {
         /**
          * @description For a client on the node's own machine (D23). `token` is the contents of `<data>/local.token` (mode 0600), which only a process
          *     with read access to that file has. `Host` must be loopback and `Origin`, when present, must be a Tauri or loopback origin (`403` otherwise).
-         *     The first device still gets the `terminal` permission. A wrong token is `403`. Has its own rate limit, separate from `/pair`.
+         *     This client is one device: it always gets the `terminal` permission, and pairing again revokes the device it had before. A wrong token is `403`. Has its own rate limit, separate from `/pair`.
          */
         post: operations["pairLocalDevice"];
         delete?: never;
@@ -2986,7 +2986,10 @@ export interface components {
             id?: string;
             name?: string;
             platform?: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Last request of this device, exact to a minute
+             */
             last_seen_at?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;

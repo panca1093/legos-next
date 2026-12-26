@@ -7,6 +7,10 @@ test('second device: it is paired, answers a question, and is shut out when remo
   const { code } = await (await studio.request('/pairing-codes', { method: 'POST' })).json();
   await pair(phone, studio, code);
   await expect(phone.getByRole('heading', { name: 'Home Chat' })).toBeVisible();
+  const tab = await phone.context().newPage();
+  await tab.goto(studio.origin);
+  await expect(tab.getByRole('heading', { name: 'Home Chat' })).toBeVisible();
+  await tab.close();
 
   const { folder } = await studio.startSession(page, 'ask me something');
   const question = /Allow Rhea to run a command\?/;

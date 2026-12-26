@@ -6,7 +6,7 @@ Status: planned, can start · Spec: [spec-app-server-split.md](spec-app-server-s
 |---|---|---|
 | 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 on a test account, not on the owner's running app |
 | 2 | Update app and server together; an older server is replaced (S3) | Acceptance 6 |
-| 3 | Device list: browser stays paired, real names and last seen (S5) | Acceptance 4 |
+| 3 | Device list: browser stays paired, real names and last seen (S5). Built apart: [plan-devices-and-pairing.md](plan-devices-and-pairing.md) | Acceptance 4 |
 | 4 | List of open terminals; closing the view only detaches (S6) | Acceptance 5 |
 | 5 | "This Mac" and "Other servers" in Settings (S4) | Switch between two test servers |
 

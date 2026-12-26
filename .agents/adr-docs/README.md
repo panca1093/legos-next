@@ -51,7 +51,7 @@ Everything here is released. The plan says in which version, and what was left i
 | Budgets | [spec](spec-budgets.md) | - |
 | Usage in the status bar | [spec](spec-usage-status-bar.md) | [plan](plan-managed-engines.md#subscription-usage) |
 | Terminal | [spec](spec-terminal.md) | - |
-| Devices, pairing and stream tickets | [spec](spec-devices-and-pairing.md) | - |
+| Devices, pairing and stream tickets | [spec](spec-devices-and-pairing.md) | [plan](plan-devices-and-pairing.md) |
 | v0.2.0 UI audit | - | [plan](plan-ui-audit.md) |
 
 ## Where did an old number go?

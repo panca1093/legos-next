@@ -108,6 +108,10 @@ where
         Ok(device)
     }
 
+    async fn make_local(&mut self, _id: &str) -> Result<Vec<String>> {
+        todo!()
+    }
+
     async fn devices(&mut self) -> Result<Vec<Paired>> {
         let rows: Vec<DeviceRow> = sqlx::query_as(
             "SELECT id,name,platform,terminal,last_seen_at,revoked_at FROM devices ORDER BY id",

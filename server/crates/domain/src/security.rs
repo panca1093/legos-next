@@ -7,6 +7,8 @@ use crate::{Error, Kind, Result};
 pub const CODE_SECONDS: i64 = 600;
 pub const REQUEST_SECONDS: i64 = 300;
 pub const TICKET_SECONDS: i64 = 30;
+/// How old "last seen" may get before a request writes it again.
+pub const SEEN_SECONDS: i64 = 60;
 pub const MAX_PENDING: i64 = 50;
 pub const MAX_PENDING_PER_PEER: i64 = 5;
 /// The target of a ticket for the event stream.

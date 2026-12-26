@@ -579,3 +579,90 @@ async fn a_device_that_is_revoked_while_it_waits_is_refused() {
         (&Value::Null, &json!([]))
     );
 }
+
+#[tokio::test]
+async fn the_app_on_this_machine_is_one_device_with_terminal_access() {
+    let env = server().await;
+    clear_limits(&env).await;
+    crate::node::ensure_local_token(&env.data).unwrap();
+    let secret = fs::read_to_string(env.data.join("local.token")).unwrap();
+    let (browser, browser_token) = pair(&env, "Browser").await;
+    let body = json!({"device_name":"App","platform":"macos","token":secret});
+    let local = async || {
+        let paired = env
+            .call(Method::POST, "/pair/local", Some(body.clone()), 201)
+            .await;
+        assert_eq!(paired["device"]["permissions"], json!(["terminal"]));
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        (text(&paired["device"]["id"]), text(&paired["token"]))
+    };
+    let (old, old_token) = local().await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name":"App"})), 201)
+        .await;
+    let folder = json!({"name":"Shell","kind":"folder","path":env.data});
+    let sources = format!("/spaces/{}/sources", store::field(&space, "id"));
+    let source = env.call(Method::POST, &sources, Some(folder), 201).await;
+    let open = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let (status, terminal) = send(&env, &old_token, Method::POST, "/terminals", open).await;
+    assert_eq!(status, 201, "{terminal}");
+
+    let (new, new_token) = local().await;
+
+    let login = async |token: &str| {
+        send(&env, token, Method::GET, "/devices", json!({}))
+            .await
+            .0
+    };
+    assert_eq!(login(&old_token).await, 401);
+    assert_eq!(login(&new_token).await, 200);
+    assert_eq!(login(&browser_token).await, 200);
+    assert!(
+        env.daemon
+            .terminals
+            .check(store::field(&terminal, "id"))
+            .is_err()
+    );
+    let announced = events(&env, "device.revoked").await;
+    let of = |id: &str| {
+        let is = |event: &&(String, String, Value)| event.2["device_id"] == *id;
+        announced.iter().filter(is).count()
+    };
+    assert_eq!([of(&old), of(&new), of(&browser)], [1, 0, 0]);
+}
+
+#[tokio::test]
+async fn last_seen_follows_use_and_is_written_at_most_once_a_minute() {
+    let env = server().await;
+    clear_limits(&env).await;
+    let (id, token) = pair(&env, "Seen").await;
+    let (gone, gone_token) = pair(&env, "Gone").await;
+    env.call(Method::DELETE, &format!("/devices/{gone}"), None, 204)
+        .await;
+    let after_a_request = async |id: &str, token: &str, seen: &str| {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
+                    .bind(seen)
+                    .bind(id)
+                    .execute(&mut *db)
+                    .await
+                    .unwrap();
+            })
+            .await;
+        send(&env, token, Method::GET, "/spaces", json!({})).await;
+        let page = env.call(Method::GET, "/devices", None, 200).await;
+        let items = page["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["id"] == *id).unwrap();
+        item["last_seen_at"].as_str().unwrap().to_owned()
+    };
+    let ago = |seconds: i64| {
+        (Utc::now() - chrono::Duration::seconds(seconds))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    let (long, short) = (ago(120), ago(30));
+    assert!(after_a_request(&id, &token, &long).await > ago(20));
+    assert_eq!(after_a_request(&id, &token, &short).await, short);
+    assert_eq!(after_a_request(&gone, &gone_token, &long).await, long);
+}
