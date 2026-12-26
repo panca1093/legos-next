@@ -757,3 +757,32 @@ async fn an_engine_reads_and_writes_only_inside_its_folder() {
     }
     assert_eq!(fs::read_to_string(root.join("text")).unwrap(), "1\n2\n3\n4");
 }
+
+#[tokio::test]
+async fn words_before_a_pause_are_told_while_the_agent_is_silent() {
+    let env = server().await;
+    let (_, kai, _, id) = setup_proposal_session(&env).await;
+    let dir = tempfile::tempdir().unwrap();
+    let go_on = dir.path().join("go-on");
+    let _script = set_fake_script(
+        json!({"Kai": [[{"text": "Let me "}, {"text": "think."}, {"wait_for": go_on}]]}),
+    );
+    let path = format!("/sessions/{id}/messages");
+    assert_eq!(send(&env, &path, json!({"text": "go"})).await.0, ACCEPTED);
+    wait_for(
+        || async {
+            let told = events(&env, "message.delta").await;
+            let topic = format!("session:{id}");
+            let words = told
+                .iter()
+                .filter(|(of, _, _)| *of == topic)
+                .filter_map(|(_, _, data)| data["append"].as_str());
+            words.collect::<String>() == "Let me think."
+        },
+        "the words before the pause",
+    )
+    .await;
+    assert_eq!(last(&env, &id).await["state"], "streaming");
+    fs::write(&go_on, "").unwrap();
+    idle(&env, &kai).await;
+}
