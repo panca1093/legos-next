@@ -85,13 +85,13 @@ for line in proc.stdout:
         caps = res["agentCapabilities"]
         if mode == "full":
             caps["mcpCapabilities"] = {{"http": True, "sse": True}}
-            caps["sessionCapabilities"] = {{"additionalDirectories": True}}
+            caps["sessionCapabilities"] = {{"additionalDirectories": {{}}}}
         elif mode == "noskills":
             caps["mcpCapabilities"] = {{"http": True, "sse": True}}
             caps["sessionCapabilities"] = {{"additionalDirectories": False}}
         elif mode == "sse_only":
             caps["mcpCapabilities"] = {{"http": False, "sse": True}}
-            caps["sessionCapabilities"] = {{"additionalDirectories": True}}
+            caps["sessionCapabilities"] = {{"additionalDirectories": {{}}}}
         sys.stdout.write(json.dumps(frame) + "\n")
     else:
         sys.stdout.write(line)

@@ -111,9 +111,13 @@ func runScripted() {
 		}
 		switch msg.Method {
 		case "initialize":
+			session := map[string]any{}
+			if os.Getenv("LEGOS_FAKE_SKILL_DIRS") != "" {
+				session["additionalDirectories"] = map[string]any{} // as the protocol and the real engines have it
+			}
 			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
 				"mcpCapabilities":     map[string]any{"http": true},
-				"sessionCapabilities": map[string]any{"additionalDirectories": os.Getenv("LEGOS_FAKE_SKILL_DIRS") != ""}}})})
+				"sessionCapabilities": session}})})
 		case "authenticate":
 			var auth struct {
 				MethodID string `json:"methodId"`
