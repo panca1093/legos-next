@@ -96,7 +96,7 @@ The new journeys come first, because phases 5 and 6 change the code that only a 
 
 **The old suite against the 21 new faults:** OLD_RESULT
 
-**The six API scripts in Python.** Each case has a server test. Seven tests are new, because nothing else covered these cases: they are marked with *new*.
+**The six API scripts in Python.** Each case has a server test. Seven tests are new and one got a new part, because nothing else covered these cases: they are marked. Five rules were broken on purpose to see whether the tests notice; that showed that no test held "a ticket works once".
 
 | Script | Case | Test |
 |---|---|---|
@@ -105,7 +105,7 @@ The new journeys come first, because phases 5 and 6 change the code that only a 
 | | Worktrees at the same time, reuse, a reply while git is busy | `concurrent_branch_sessions_add_worktrees_one_at_a_time`, `branch_list_waits_only_for_a_half_written_worktree`, `existing_session_mode_keeps_the_branch_and_rejects_unusable_ones` |
 | | A source that changes during git work | `a_session_that_cannot_start_leaves_nothing_behind` |
 | | One answer to a question, the same message twice, resume of the stream | `a_question_is_shown_told_and_answered_once`, `the_same_key_gets_the_same_answer_and_sends_nothing_again`, `a_stream_client_follows_known_topics_and_resumes_inside_what_is_stored` |
-| | Tickets: once, 30 seconds, revoked | `a_stream_ticket_lives_thirty_seconds`, `a_device_that_is_revoked_while_it_waits_is_refused` |
+| | Tickets: once, 30 seconds, revoked | *new part* `a_stream_ticket_works_once_within_thirty_seconds`, `a_device_that_is_revoked_while_it_waits_is_refused` |
 | | No raw token in the database | *new* `no_token_or_ticket_is_stored_as_it_is` |
 | `f6` | Hard stop, one card, raising the limit | `a_reached_limit_opens_one_card_and_a_higher_one_closes_it`, `mid_turn_usage_update_exceeding_budget_stops_turn`; journey `budget` |
 | | The next month | *new* `what_was_spent_last_month_stops_nothing_now` |
