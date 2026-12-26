@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: planned, can start · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
+Status: step 3 is built, the others can start · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
 
 | Step | Work | Done when |
 |---|---|---|
