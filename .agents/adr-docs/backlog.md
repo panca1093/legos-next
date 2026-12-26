@@ -37,7 +37,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Run the new browser journeys 10 times on GitHub and count false alarms ([M2](spec-browser-journeys.md#measurement)) | yes |
 | Two server tests fail now and then: `a_terminal_is_opened_listed_renamed_and_ends` (7 of 12 runs of the terminal tests alone, on `main`; an ended terminal of another test is still listed) and `closing_pane_kills_login_shell_that_ignores_hangup` (2 of 4 full runs on the Mac on 2026-12-26; cause not found) | yes |
 | The Ctrl-C test in `scripts/ci.test.mjs` stops its own process group, and so the CI job, when a fake program never starts | yes |
-| The journey `f7-ui` failed once on "code goal reaches review after fix" and passed twice when run again | no |
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |
 | `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
 | The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
@@ -56,7 +55,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | `access` is missing from the session in the API contract | yes |
 | Sessions also answer `source_id`, `model`, `effort` and `derived_title`, and runs `wake`, none in the API contract. The owner decides whether to list them | yes |
 | The composer's access picker does not refresh from `chat.access_changed` | yes |
-| The journey `g11-ui` failed once on 2026-12-24 in a full run, waiting for the alert of a failed save of `SOUL.md`, and passed twice alone | yes |
 | Some records are passed on as stored JSON without a type (exceptions in the [spec](spec-server-architecture.md)); see [issue 111](https://github.com/panca1093/legos-next/issues/111) | yes |
 | An interrupt takes the queue before it knows that the new turn may start. When a limit then refuses it, the taken messages are marked sent and never reach the engine; after another refusal or a repeated key they stay `queued` and cannot be taken back (read in review, not tried) | yes |
 | When the end of a turn cannot be saved, for example because the database fails, its message stays `streaming` and its run `running` until the server starts again, and its cost is never counted. A test holds it as it is | yes |
@@ -75,7 +73,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Approval for executable skills in a standalone harness; credentials other than an `Authorization` value; requests that start at the MCP server, progress and subscriptions | no |
 | A memory note cannot be edited to an empty body: the framework turns `""` into null, and `PATCH /memory/{id}` answers that title and body must be strings | yes |
 | Memory: distance limit for search results; notes of a deleted agent; memory tools for read-only chats; a `/memory` command | no |
-| Measure the memory of the search model on Linux and show that it is unloaded when idle: `python3 e2e/f4.py --wait-unload` | no |
+| Measure the memory of the search model on Linux and show that it is unloaded when idle (the old script: `git show a24b7be8:e2e/f4.py`) | no |
 
 ## App, install and phone
 

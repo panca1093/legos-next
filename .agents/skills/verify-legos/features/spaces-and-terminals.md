@@ -15,13 +15,13 @@ Users make spaces and agents, attach repositories and folders, read the files an
 - `Sessions & code` in the navigation rail, then a space: its settings, its repositories, the Files panel of a session, and `Terminal`.
 - `Add space or repository`, and the agents screen.
 
-## Driving it with cargo test and e2e/f3-ui.mjs
+## Driving it with cargo test and the journeys
 
 Preconditions: `server/target/fakeengine` is built.
 
 - **Answers, errors, records and events (`SPC-1` to `SPC-4`)**: `cargo test --locked --manifest-path server/Cargo.toml -p studio --lib -- tests::spaces:: tests::sources:: tests::terminal::` -> all pass.
-- **Files and diff of a worktree (`SPC-3`)**: `scripts/check.sh journeys f3-ui` -> passes.
-- **Terminal screen (`SPC-4`)**: `scripts/check.sh journeys g10-ui` -> passes.
+- **Files and diff of a worktree (`SPC-3`)**: `npm --prefix web run journeys -- goal` opens the diff of a goal; the file tree and search by hand.
+- **Terminal screen (`SPC-4`)**: `npm --prefix web run journeys -- terminal` -> passes.
 
 ## Gotchas
 

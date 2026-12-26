@@ -11,7 +11,7 @@ Users propose, revise, and run multi-step goals, enforce budget/token caps (incl
 - `GOL-5` (G5) Accept is one guarded step: a double click plus an API replay create exactly one goal; a plan creates all goals and starts only the first, *Continue plan* starts exactly one more once the previous goal is done; a stale revision is refused with *This proposal changed, so nothing was created*; a code draft without an attached repo is refused with `repo_required` and creates nothing; a code goal against an attached repo lands in that space; an agent card creates one agent and runs no turn.
 - `GOL-7` (G6) A proposal that needs code asks for its repo in the same card: *Choose folder* (native dialog, app with a local daemon) or a *Repo path* field plus *Use path* (browser, remote daemon); accept stays disabled with *Choose the repo to accept.* until a folder is set, then shows the folder with *Change* and the remote check line (`remote <name> (<url>) reachable`). Accept attaches the repo to the goal's space in the same transaction and starts the goal; with no `repo_path` the API still answers `422 repo_required`. No repo field appears on document goals or before a proposal needs one. A slow SSH remote (6 s) is reported reachable (limit `REMOTE_CHECK_SECONDS` = 30).
 - `GOL-6` (G5) *Your work*: a returning user sees their name and *Your work* (needs you, plans with progress, running goals, New task, Plan something new), not the three entries; each *Go to studio* opens the goal's space (draft goals have no session of their own).
-- `GOL-8` An issue with no packet budget left blocks and says why; accepting a goal closes what waits for the user; resolving a review note keeps the issue order; the delivered pull request lists the checks; a goal that ends before the app subscribes to it still shows as done (`e2e/g5-ui.mjs`, plan card).
+- `GOL-8` An issue with no packet budget left blocks and says why; accepting a goal closes what waits for the user; resolving a review note keeps the issue order; the delivered pull request lists the checks; a goal that ends before the app subscribes to it still shows as done (plan card).
 
 ## How to get to it (user POV)
 
@@ -32,10 +32,10 @@ Preconditions: `server/target/fakeengine` is built (`server/scripts/build-fakeen
   ```
   → exits `0` with all 4 tests passing; redirect stdout to `/tmp/legos-verify-evidence-$RUN_ID/goals-test.log`.
 
-## Driving G5 with e2e/g5-ui.mjs
+## Driving G5
 
-- `node e2e/g5-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` -> exits `0` with 27 `PASS` lines; `--only drafts` runs the 14 `GOL-4`..`GOL-6` lines alone (brainstorm, goal card, revise, double accept, progress and result, plan and Continue plan, decline, agent card, repo-required, stale revision, code goal in an attached repo, Your work, Plan something new). Counts of spaces, goals, issues, agents and handoffs come from the API, prompt counts from `LEGOS_FAKE_PROMPT_LOG`, usage from `/runs`. Daemon side: `cargo test g5_`.
-- `GOL-7`: `node e2e/g5-ui.mjs --only drafts` includes the G6 check *a code draft asks for its repo in the card* and writes `g6-01..03` screenshots in light and dark. Daemon side: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml g6_` -> 2 tests pass (`g6_accept_attaches_the_repo_sent_with_the_draft`, `g6_slow_but_reachable_remote_is_reported_reachable`). The native *Choose folder* dialog needs the signed desktop app and is owner-run.
+- A goal from proposal to pull request is the journey `goal`. The rest by hand on the launched run: `GOL-4`..`GOL-6` (brainstorm, goal card, revise, double accept, progress and result, plan and Continue plan, decline, agent card, repo-required, stale revision, code goal in an attached repo, Your work, Plan something new). Counts of spaces, goals, issues, agents and handoffs come from the API, prompt counts from `LEGOS_FAKE_PROMPT_LOG`, usage from `/runs`. Daemon side: `cargo test g5_`.
+- `GOL-7`: by hand, *a code draft asks for its repo in the card*, with screenshots in light and dark. Daemon side: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml g6_` -> 2 tests pass (`g6_accept_attaches_the_repo_sent_with_the_draft`, `g6_slow_but_reachable_remote_is_reported_reachable`). The native *Choose folder* dialog needs the signed desktop app and is owner-run.
 
 ## Gotchas
 

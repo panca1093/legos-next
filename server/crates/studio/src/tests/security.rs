@@ -493,7 +493,7 @@ async fn an_approval_that_nobody_collects_revokes_its_device() {
 }
 
 #[tokio::test]
-async fn a_stream_ticket_lives_thirty_seconds() {
+async fn a_stream_ticket_works_once_within_thirty_seconds() {
     let env = server().await;
     let body = json!({"target":"stream"});
     let ticket = env
@@ -503,17 +503,21 @@ async fn a_stream_ticket_lives_thirty_seconds() {
     let expires = chrono::DateTime::parse_from_rfc3339(ticket["expires_at"].as_str().unwrap());
     let left = (expires.unwrap().to_utc() - Utc::now()).num_seconds();
     assert!((25..=30).contains(&left), "{left}");
-    let url = format!("{}/stream?ticket=wrong", env.base);
-    let answer = env
-        .client
-        .get(url)
-        .header("connection", "upgrade")
-        .header("upgrade", "websocket")
-        .header("sec-websocket-version", "13")
-        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
-        .send()
-        .await
-        .unwrap();
+    let connect = async |ticket: &str| {
+        env.client
+            .get(format!("{}/stream?ticket={ticket}", env.base))
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap()
+    };
+    let ticket = ticket["ticket"].as_str().unwrap();
+    assert_eq!(connect(ticket).await.status(), 101);
+    assert_eq!(connect(ticket).await.status(), 401, "a ticket works once");
+    let answer = connect("wrong").await;
     assert_eq!(answer.status(), 401);
     let answer: Value = answer.json().await.unwrap();
     assert_eq!(

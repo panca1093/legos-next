@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: building, phases 1 and 2 are done · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1)
+Status: building, phases 1 to 3 are done · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
@@ -90,4 +90,38 @@ The new journeys come first, because phases 5 and 6 change the code that only a 
 - **Two journeys were unsteady at first:** *second device* failed in 13 of 20 runs, because it waited for a button that only shows when something needs you. *Terminal* failed once in 180, because it typed before the terminal was connected. Both wait for the right thing now.
 - `waitingForBudget` reads the database, because no route tells what waits for money.
 
-**Before phase 3:** the 27 faults still have to run once against the old suite, about 90 minutes on the Mac. Phase 1 did that for six.
+Phase 1 ran six of the faults against the old suite too: it caught 4.
+
+### Phase 3 (2026-12-26)
+
+**The old suite against the 21 new faults:** stopped by the owner's word after 4 of 21; it had caught all 4. The new suite catches all 21, so the run could only give a score to compare.
+
+**The six API scripts in Python.** Each case has a server test. Seven tests are new, because nothing else covered these cases: they are marked with *new*.
+
+| Script | Case | Test |
+|---|---|---|
+| `f0` | Start in an empty home, doctor | `start_folder.rs`, `doctor.rs`, `f9_doctor_*` |
+| | Pair, space, agent, engine test, welcome | `a_device_is_paired_listed_changed_and_revoked`, `testing_an_engine_answers_what_it_can_and_lets_its_agent_say_hello`, `an_agent_says_hello_once` |
+| | Worktrees at the same time, reuse, a reply while git is busy | `concurrent_branch_sessions_add_worktrees_one_at_a_time`, `branch_list_waits_only_for_a_half_written_worktree`, `existing_session_mode_keeps_the_branch_and_rejects_unusable_ones` |
+| | A source that changes during git work | `a_session_that_cannot_start_leaves_nothing_behind` |
+| | One answer to a question, the same message twice, resume of the stream | `a_question_is_shown_told_and_answered_once`, `the_same_key_gets_the_same_answer_and_sends_nothing_again`, `a_stream_client_follows_known_topics_and_resumes_inside_what_is_stored` |
+| | Tickets: once, 30 seconds, revoked | `a_stream_ticket_works_once_within_thirty_seconds`, `stream_ticket_is_bound_to_target_and_live_device`, `a_device_that_is_revoked_while_it_waits_is_refused` |
+| | No raw token in the database | `raw_tokens_never_reach_sqlite` |
+| `f6` | Hard stop, one card, raising the limit | `a_reached_limit_opens_one_card_and_a_higher_one_closes_it`, `mid_turn_usage_update_exceeding_budget_stops_turn`; journey `budget` |
+| | The next month | *new* `what_was_spent_last_month_stops_nothing_now` |
+| | Work that waits for money; totals | `an_issue_over_the_monthly_budget_waits_and_starts_when_there_is_money`, `metrics_count_runs_issues_and_goals_of_the_range` |
+| | A review that waited runs once; a rerun at the same commit asks the reviewer again | *new* `a_review_that_waited_for_money_runs_once_and_a_rerun_asks_again` |
+| `f4-goal` | Notes of a goal wait, or go with it | `g11_memory_fakeengine_outcomes_and_goal_gates` |
+| `live_goal` | Propose, start, check, repair, deliver, decline, cancel, try again | `goals.rs`; journey `goal` |
+| | Restart in the middle | `work_that_a_restart_broke_off_waits_for_the_user` |
+| | The client hangs up during the delivery | *new* `a_client_that_hangs_up_does_not_strand_the_delivery` |
+| | The delivery breaks inside | *new* `a_delivery_that_breaks_is_failed_and_the_goal_can_still_be_cancelled` |
+| `g11-identity` | Files, proposals, access, archive, prompt | `agents.rs`, `lifecycle.rs`, `turn_start.rs` |
+| | A file that is a link; an agent without a folder; a deletion that was broken off | *new* `an_identity_file_that_is_a_link_is_refused`, `an_agent_without_a_folder_is_not_created`, `a_start_finishes_a_deletion_that_was_broken_off` |
+| `g11-promotion` | Moving a lesson, and who recalls it | `g11_memory_fakeengine_reflection_sharing_and_promotion` |
+
+**What went without a replacement,** as the spec says under "What we give up", and also:
+
+- The scripts that spend real tokens (`f10-*`, `live_approval`) and those that need the memory model (`f4`). A real engine is tried by hand before a release.
+- `studio-start.sh` and `app-install.sh`, which start a packaged release and look into the packaged app. No check ran them. The installer itself is still checked, now by `scripts/check.sh server`.
+- That no raw token stands in the log of the server. The database is checked.

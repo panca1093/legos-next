@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scope } from './ci-scope.mjs';
-import { journeys, LEFT_OUT } from './journeys.mjs';
 import { FAULTS } from './planted-faults.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -102,6 +101,7 @@ function sandbox({ system = 'Linux', machine = 'x86_64', commands = {} } = {}) {
   };
   for (const [name, body] of Object.entries({ ...defaults, ...commands })) script(`bin/${name}`, body);
   script('server/scripts/build-fakeengine.sh', 'true');
+  script('scripts/install.test.sh', 'true');
   // Stands in for the real app build: leaves an app and a .dmg where the real one does.
   script('scripts/build-app.sh', `app="$CARGO_TARGET_DIR/debug/bundle/macos/Legos Studio.app/Contents/MacOS"
 mkdir -p "$app" "\${LEGOS_APP_OUT:-dist}" src-tauri/binaries
@@ -225,25 +225,29 @@ test('Ctrl-C during a trial app build keeps an own server binary', async () => {
   assert.deepEqual({ alive, binary }, { alive: [], binary: 'old' });
 });
 
-test('the journeys run on main, not on a pull request', () => {
+test('the journeys run on a pull request too', () => {
   const job = read('.github/workflows/ci.yml').split('\n  journeys:\n')[1].split('\n    steps:')[0];
-  assert.match(job, /if: github\.event_name == 'push' && /);
+  assert.match(job, /if: needs\.scope\.outputs\.server == 'true' \|\| needs\.scope\.outputs\.web == 'true'\n/);
+  assert.doesNotMatch(job, /event_name/);
 });
 
-test('a journey is left out only when it exists', () => {
-  const gone = Object.keys(LEFT_OUT).filter((file) => !existsSync(new URL(`../e2e/${file}`, import.meta.url)));
-  assert.deepEqual(gone, []);
-  assert(journeys().length > 30);
+test('the installer is checked with the server', () => {
+  const box = sandbox();
+  box.put('scripts/install.test.sh', 'echo the installer check ran');
+  const { status, stdout, stderr } = spawnSync(box.path('scripts/check.sh'), ['server'], { env: box.env, encoding: 'utf8' });
+  box.remove();
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /the installer check ran/);
 });
 
-const newJourneys = readdirSync(new URL('../web/journeys/', import.meta.url));
+const journeys = readdirSync(new URL('../web/journeys/', import.meta.url));
 
-test('the new journeys never replace an answer of the server', () => {
-  for (const file of newJourneys) assert.doesNotMatch(read(`web/journeys/${file}`), /\.route\w*\(|\.fulfill\(/, file);
+test('the journeys never replace an answer of the server', () => {
+  for (const file of journeys) assert.doesNotMatch(read(`web/journeys/${file}`), /\.route\w*\(|\.fulfill\(/, file);
 });
 
-test('every new journey has three planted faults, and their places in the code still exist', () => {
-  for (const name of newJourneys.filter((file) => file.endsWith('.journey.ts')).map((file) => file.split('.')[0])) {
+test('every journey has three planted faults, and their places in the code still exist', () => {
+  for (const name of journeys.filter((file) => file.endsWith('.journey.ts')).map((file) => file.split('.')[0])) {
     const faults = FAULTS.filter((fault) => fault.journey === name);
     assert.equal(faults.filter((fault) => fault.file).length, 3, name);
     for (const { what, file, find } of faults) assert.equal(read(file).split(find).length, 2, what);

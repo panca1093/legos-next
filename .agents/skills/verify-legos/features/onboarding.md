@@ -15,25 +15,25 @@ Users initialize a local Legos Studio node, verify prerequisites via `studio doc
 - Run `studio init` and `studio doctor` in a terminal.
 - Open the web or desktop client against an unpaired node to launch the onboarding wizard.
 
-## Driving it with e2e/f9-ui.mjs
+## Driving it
 
 Preconditions: `server/target/debug/studio`, `server/target/fakeengine`, and `web/node_modules` are built/installed.
 
-- **Run full onboarding + doctor journey**: `node e2e/f9-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/onboarding"` → exits `0` and prints 7 `PASS` lines covering `ONB-1`, `ONB-2`, `ONB-3`, plus light/dark screenshots saved under the `--shots` directory.
+- **Run full onboarding + doctor journey**: `npm --prefix web run journeys -- first-start` pairs, makes the first agent and gets its first reply. `studio doctor` (`ONB-1`) has the tests `server/crates/studio/tests/doctor.rs`.
 
-- **G4 first teammate (`ONB-4`)**: `node e2e/g4-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --proto-url http://127.0.0.1:<prototype port>` (optional proto URL captures `?onboarding=v0.3&state=pick|prep|codex-code|claude-paste|starting|chat`) -> exits `0` with 30 `PASS` lines and light/dark screenshots under `/tmp/legos-shots/`. It starts its own fresh node with fakeengine as `codex-acp` and `claude-agent-acp`, fake `claude`, `codex` and `agy` login CLIs (device code, signed in, failing initialize then recovery) and a stub `open`, so no real engine, account or token is used. Daemon side: `cargo test g4_` and `cargo test prepare_engine`.
+- **G4 first teammate (`ONB-4`)**: by hand, on a server with an own `HOME`, fakeengine as `codex-acp` and `claude-agent-acp`, and small fake `claude`, `codex` and `agy` programs (device code, signed in, failing initialize then recovery), so that no real engine, account or token is used. Daemon side: `cargo test g4_` and `cargo test prepare_engine`.
 
-- **G5 opening chat (`ONB-5`)**: `node e2e/g5-ui.mjs --studio server/target/debug/studio --fakeengine server/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` (`--only opening` runs this part alone) -> exits `0`; the opening part prints 12 `PASS` lines (intro and name question with zero prompts and zero usage; `/home` under 1 s; reload; name and entries; tour Next/Skip/Esc/keyboard/account replay; entry choices without an engine turn; ten turns create nothing; node switch; two concurrent clients plus typing starts a task; phone viewport). The whole script prints 27 `PASS` lines. Light and dark screenshots default to `/tmp/legos-shots/`. Every node is isolated (own `HOME`, prompt log, fakeengine as `codex-acp`); the script starts its own Vite with `--bypass-lock`. Daemon side: `cargo test g5_`.
+- **G5 opening chat (`ONB-5`)**: by hand on a run launched with `--home-intro` (intro and name question with zero prompts and zero usage; `/home` under 1 s; reload; name and entries; tour Next/Skip/Esc/keyboard/account replay; entry choices without an engine turn; ten turns create nothing; node switch; two concurrent clients plus typing starts a task; phone viewport). Daemon side: `cargo test g5_`.
 
 ## G7 engine setup
 
-Run `node e2e/g4-ui.mjs --shots "$EVIDENCE_DIR/g7" --proto-url "$PROTOTYPE_URL"` against a local prototype. Check that the Harness list holds exactly Claude Code, Codex and Antigravity at 390 and 1440 pixels without horizontal overflow. For each starter, check that the CLI opens one local browser with no code prompt. Switch Codex to device code, reload and finish. Switch Claude to paste a code and verify the browser stays closed on retry. Run `cargo test login` in daemon to cover forwarded requests, cancellation and a failed account switch. In Studio, open Org chart → Hire agent to see all eight engines. Check the new agent’s engine ID through the API. Login checks cover Gemini Google code paste, Kimi global, Copilot and OpenCode ChatGPT device codes, and Pi provider setup followed by retry. The CLI fixtures require the pinned command arguments. Each engine must pass its ACP session test before Start or Hire agent becomes available. Screenshots include both themes.
+Check by hand that the Harness list holds exactly Claude Code, Codex and Antigravity at 390 and 1440 pixels without horizontal overflow. For each starter, check that the CLI opens one local browser with no code prompt. Switch Codex to device code, reload and finish. Switch Claude to paste a code and verify the browser stays closed on retry. Run `cargo test login` in daemon to cover forwarded requests, cancellation and a failed account switch. In Studio, open Org chart → Hire agent to see all eight engines. Check the new agent’s engine ID through the API. Login checks cover Gemini Google code paste, Kimi global, Copilot and OpenCode ChatGPT device codes, and Pi provider setup followed by retry. The CLI fixtures require the pinned command arguments. Each engine must pass its ACP session test before Start or Hire agent becomes available. Screenshots include both themes.
 
 On an isolated node with the pinned CLIs and empty homes, prepare each engine. Expect `needs_login` for all five. Pi uses existing provider credentials only. OpenCode can list free models without signing in, so verify its login separately. Never print links, codes or provider output. The owner completes sign-in and sends one real chat turn per engine.
 
 ### G7 §5 API key sign-in
 
-- `e2e/g4-ui.mjs` also verifies the macOS desktop API key flow via an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini/OpenAI `/models` probe endpoints, and the web client calling `/login/api-key` with the desktop `Origin` replayed by a Playwright route:
+- The macOS desktop API key flow can be tried without the real Keychain, with an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini/OpenAI `/models` probe endpoints, and the desktop `Origin` on `/login/api-key`:
   - Claude Code (`ANTHROPIC_API_KEY`), Antigravity (`gemini-api-key` via ACP `_meta.apiKey`), Gemini CLI (`GEMINI_API_KEY`), and OpenCode (`OPENAI_API_KEY`) offer `Sign in with account` (default) and `Use API key` (masked password input, usage-based billing notice, cleared on submit/back/change/unmount).
   - Codex (plaintext `$CODEX_HOME/auth.json`), Kimi Code (requires configured provider store), GitHub Copilot (subscription/device flow), and Pi (existing provider credentials) do not offer `Use API key`.
   - Rejected keys return a retryable error without masking behind stale OAuth; valid keys verify against the non-generating models endpoint and ACP readiness, store in Keychain, switch active method to `api_key`, and can be removed without touching terminal CLI credentials.
@@ -42,7 +42,7 @@ On an isolated node with the pinned CLIs and empty homes, prepare each engine. E
 
 ## Gotchas
 
-- Run `node e2e/g4-ui.mjs --reuse --shots "/tmp/legos-verify-evidence-$RUN_ID/reuse"` to check that a reused agent’s prior model pin is replaced by the selected default.
+- Check by hand that a reused agent’s prior model pin is replaced by the selected default.
 - Loopback port binding and launching system Chromium require running outside a restricted network sandbox.
 - The desktop UI test stubs Tauri and local HTTP. F9 verifies the actual local token endpoint against a fresh daemon.
 - Real engine sign-in, the real OS browser opening and a real model list are owner-run.

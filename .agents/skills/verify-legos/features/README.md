@@ -10,6 +10,10 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Run `node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id "$RUN_ID"` and require `"ok": true`.
 - Never drive a user's live `~/.legos` daemon or desktop app instance.
 
+## What runs by itself
+
+`npm --prefix web run journeys` runs the nine browser journeys ([spec](../../../adr-docs/spec-browser-journeys.md)): `first-start`, `chat`, `permission`, `goal`, `handoff`, `terminal`, `tools`, `budget`, `second-device`. "By hand" in the feature files means: drive the launched run yourself, with a browser and the API, and keep the evidence. Do it for the feature that you changed.
+
 ## Driving conventions
 
 - Start every recipe from the baseline state unless its preconditions say otherwise.

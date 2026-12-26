@@ -1938,3 +1938,131 @@ async fn a_cancelled_or_retried_issue_answers_without_internal_fields() {
         assert!(answer.get("n").is_none(), "{action}: {answer}");
     }
 }
+
+/// A goal in review with a remote to push to, and the folders that must live as long.
+async fn ready_to_deliver(env: &Env, team: &Team) -> (String, [tempfile::TempDir; 2]) {
+    let (dir, origin) = (repo(), tempfile::tempdir().unwrap());
+    git(origin.path(), &["init", "--bare"]);
+    let remote = origin.path().display().to_string();
+    git(dir.path(), &["remote", "add", "origin", &remote]);
+    attach(env, &team.space, "app", dir.path()).await;
+    let _script = set_fake_script(json!({"Kai":[wrote("milk\n")]}));
+    let checks = json!([{"kind":"command","spec":{"run":"true"}}]);
+    let id = started(env, team, edit_plan(checks)).await;
+    assert_eq!(at_rest(env, &id).await["status"], "review");
+    (id, [dir, origin])
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_does_not_strand_the_delivery() {
+    let env = server().await;
+    let team = team(&env).await;
+    let (id, _folders) = ready_to_deliver(&env, &team).await;
+    let _gh = FakeGh::new(
+        "exit 1",
+        "sleep 1; echo https://github.com/acme/shop/pull/42",
+    );
+    let accept = env
+        .client
+        .post(format!("{}/goals/{id}/accept", env.base))
+        .bearer_auth(&env.token)
+        .timeout(Duration::from_millis(500));
+    assert!(accept.send().await.unwrap_err().is_timeout());
+    let path = format!("/goals/{id}");
+    wait_for(
+        async || get(&env, &path).await["status"] == "done",
+        "the delivery to end without its client",
+    )
+    .await;
+    let done = get(&env, &path).await;
+    assert_eq!(done["delivery"]["state"], "pr_open", "{done}");
+}
+
+#[tokio::test]
+async fn a_delivery_that_breaks_is_failed_and_the_goal_can_still_be_cancelled() {
+    let env = server().await;
+    let team = team(&env).await;
+    let (id, _folders) = ready_to_deliver(&env, &team).await;
+    let path = format!("/goals/{id}");
+    let goal = get(&env, &path).await;
+    let tree = store::field(&goal["candidate"], "worktree_id");
+    sql(
+        &env,
+        "DELETE FROM entities WHERE kind = 'worktree' AND id = ?",
+        tree,
+    )
+    .await;
+    let after = env
+        .call(Method::POST, &format!("{path}/accept"), None, 200)
+        .await;
+    assert_eq!(
+        (&after["status"], &after["delivery"]["state"]),
+        (&json!("review"), &json!("failed"))
+    );
+    let gone = env
+        .call(Method::POST, &format!("{path}/cancel"), None, 202)
+        .await;
+    assert_eq!(gone["status"], "discarded");
+}
+
+#[tokio::test]
+async fn a_review_that_waited_for_money_runs_once_and_a_rerun_asks_again() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = repo();
+    attach(&env, &team.space, "app", dir.path()).await;
+    let _script = set_fake_script(json!({
+        "Kai":[wrote("milk\n")],
+        "Iris":[[report("done", json!({"summary":"Fine","verdict":"approve"}))]],
+    }));
+    let spent = json!({"id":"run_1","space_id":team.space,"agent_id":team.iris,"engine":"eng_fake",
+        "state":"ended","cost":2.0,"created_at":store::now()});
+    put(&env, "run", "ses_1", spent).await;
+    let cap = async |usd: i64| {
+        let path = format!("/agents/{}", team.iris);
+        let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+        let headers = [("If-Match", etag.as_deref().unwrap())];
+        let body = Some(json!({"budget_monthly_usd":usd}));
+        let answer = env.call_raw(Method::PATCH, &path, body, &headers).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+    };
+    cap(1).await;
+    let id = started(
+        &env,
+        &team,
+        edit_plan(json!([{"kind":"review","spec":{"agent":"Iris"}}])),
+    )
+    .await;
+    let path = format!("/goals/{id}");
+    let waits = async || {
+        let goal = get(&env, &path).await;
+        !env.daemon.drivers.is_driven(&id)
+            && column(&goal, "issues", "status") == ["done", "todo"]
+            && goal["checks"][0]["state"] == "pending"
+    };
+    wait_for(waits, "the review to wait for money").await;
+
+    cap(5).await;
+    let reviewed = async |count: usize| {
+        let done = async || {
+            let goal = get(&env, &path).await;
+            goal["status"] == "review" && goal["issues"].as_array().unwrap().len() == count
+        };
+        wait_for(done, "the goal to be reviewed").await;
+        get(&env, &path).await
+    };
+    let goal = reviewed(2).await;
+    assert_eq!(goal["issues"][1]["attempt"], 1);
+    assert_eq!(goal["checks"][0]["state"], "passed");
+
+    let check = store::field(&goal["checks"][0], "id");
+    env.call(Method::POST, &format!("/checks/{check}/rerun"), None, 202)
+        .await;
+    let again = reviewed(3).await;
+    assert_eq!(
+        column(&again, "issues", "kind"),
+        ["edit", "review", "review"]
+    );
+    assert_eq!(again["candidate"]["sha"], goal["candidate"]["sha"]);
+    assert_eq!(again["checks"][0]["state"], "passed");
+}
