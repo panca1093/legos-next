@@ -615,7 +615,39 @@ async fn a_skill_is_installed_in_a_harness_until_it_is_turned_off() {
         "harness_install"
     );
     assert!(selected.skills.is_empty(), "the harness has it already");
-    assert_eq!(selected.installed[0].slug, slug, "a run still names it");
+    assert_eq!(selected.installed[0].slug, slug);
+    let space = json!({"name":"Installed"});
+    let space = env.call(Method::POST, "/spaces", Some(space), 201).await;
+    let agent = json!({"name":"Ada","role":"Builder","engine_id":"eng_claude","can_lead":true,
+        "skills":[slug],"space_ids":[space["id"]]});
+    let agent = env.call(Method::POST, "/agents", Some(agent), 201).await;
+    let agent = agent["id"].as_str().unwrap();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sessions", space["id"].as_str().unwrap()),
+            Some(json!({"mode":"none","lead_agent_id":agent})),
+            201,
+        )
+        .await;
+    let messages = format!("/sessions/{}/messages", session["id"].as_str().unwrap());
+    let key = store::id("idem");
+    let hello = Some(json!({"text":"go"}));
+    let sent = env
+        .call_raw(Method::POST, &messages, hello, &[("Idempotency-Key", &key)])
+        .await;
+    assert_eq!(sent.0, 202, "{}", sent.1);
+    super::wait_for(
+        || async { env.daemon.turns.status(agent) == "idle" },
+        "the turn to end",
+    )
+    .await;
+    let run = env.runs_of(agent, 1).await.remove(0);
+    assert_eq!(
+        run["skills"],
+        json!([{"slug":slug,"hash":made["hash"]}]),
+        "a run names a skill that the harness has already"
+    );
     let path = format!("/skills/{slug}");
     fs::write(copy.join("SKILL.md"), "mine").unwrap();
     assert_eq!(states().await, ["claude drift"]);
