@@ -56,7 +56,7 @@ A journey is here only if it crosses the screen, the server and an engine or git
 
 The faults are written down before the journeys, so they are not picked to be easy. `scripts/planted-faults.mjs` applies each to a throw-away copy of the code, runs the suite and prints the score. It is run by hand after a change to a journey, not on every pull request.
 
-**Compared with the old suite:** the same 27 faults run once against `e2e/` before it goes. A fault that the old suite catches and the new one misses is shown to the owner.
+**Compared with the old suite:** ten of the 27 faults ran against `e2e/` before it went; it caught 8, the new suite all of them. The owner stopped the rest on 2026-12-26, because the new suite misses none.
 
 **Afterwards:** a real bug that slips through one of these journeys becomes a planted fault, and the journey is repaired until it catches it. A new journey needs the same: three faults that no other test catches.
 

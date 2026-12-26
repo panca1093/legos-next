@@ -90,11 +90,11 @@ The new journeys come first, because phases 5 and 6 change the code that only a 
 - **Two journeys were unsteady at first:** *second device* failed in 13 of 20 runs, because it waited for a button that only shows when something needs you. *Terminal* failed once in 180, because it typed before the terminal was connected. Both wait for the right thing now.
 - `waitingForBudget` reads the database, because no route tells what waits for money.
 
-**Before phase 3:** the 27 faults still have to run once against the old suite, about 90 minutes on the Mac. Phase 1 did that for six.
+Phase 1 ran six of the faults against the old suite too: it caught 4.
 
 ### Phase 3 (2026-12-26)
 
-**The old suite against the 21 new faults:** OLD_RESULT
+**The old suite against the 21 new faults:** stopped by the owner's word after 4 of 21; it had caught all 4. The new suite catches all 21, so the run could only give a score to compare.
 
 **The six API scripts in Python.** Each case has a server test. Seven tests are new and one got a new part, because nothing else covered these cases: they are marked. Five rules were broken on purpose to see whether the tests notice; that showed that no test held "a ticket works once".
 
