@@ -6,7 +6,6 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const APP = 'web/src/App.tsx';
 const ASK = 'server/crates/application/src/chat/mod.rs';
 
 // Written on 2026-12-26, before the journeys. The fault about skills is the bug that the tools journey found.
@@ -22,7 +21,7 @@ export const FAULTS = [
   { journey: 'permission', where: 'server', what: 'the engine hears yes when the user pressed Reject',
     file: ASK, find: 'agent, false);\n        Ok(selected)', put: 'agent, false);\n        Ok(selected.and(allow))' },
   { journey: 'permission', where: 'events', what: 'a question is shown only after a reload',
-    file: APP, find: "if (frame.type === 'permission.requested') {", put: "if (frame.type === 'permission.request') {" },
+    file: 'web/src/components/app/useLiveData.ts', find: "if (frame.type === 'permission.requested') {", put: "if (frame.type === 'permission.request') {" },
 
   { journey: 'first-start', where: 'server', what: 'a pairing code works twice',
     file: 'server/crates/infrastructure/src/security/sqlite.rs', find: 'DELETE FROM pair_codes WHERE hash = ? AND', put: 'UPDATE pair_codes SET hash = hash WHERE hash = ? AND' },
@@ -35,7 +34,7 @@ export const FAULTS = [
   { journey: 'goal', where: 'server', what: 'accepting pushes the branch but opens no pull request',
     file: 'server/crates/application/src/work/deliver.rs', find: 'self.node\n                            .pull_request(&repo, remote, branch, base, title, &body)\n                            .await', put: 'let _ = (base, title, body);\n                        Ok::<_, String>((42, "https://github.com/acme/repo/pull/42".to_owned()))' },
   { journey: 'goal', where: 'screen', what: 'the diff shown is not the one of the checked commit',
-    file: 'web/src/App.tsx', find: `tab?.kind === 'diff' ? { candidate: 'true' } : undefined`, put: 'undefined' },
+    file: 'web/src/components/work/useCode.ts', find: `tab?.kind === 'diff' ? { candidate: 'true' } : undefined`, put: 'undefined' },
   { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen',
     file: 'server/crates/application/src/work/handoff.rs', find: 'lead_agent_id: agent["id"].as_str()', put: 'lead_agent_id: handoff["from_agent_id"].as_str()' },
   { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked',
@@ -47,7 +46,7 @@ export const FAULTS = [
   { journey: 'terminal', where: 'events', what: 'output made while away is lost on return',
     file: 'server/crates/infrastructure/src/spaces/terminals.rs', find: '(output.end - replay, replay)', put: '(output.end, replay - replay)' },
   { journey: 'terminal', where: 'screen', what: 'a new terminal opens outside the worktree of its session',
-    file: 'web/src/App.tsx', find: 'scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0]', put: `scopedTerminalTargets.find(({ kind }) => kind === 'source_id')` },
+    file: 'web/src/components/work/useCode.ts', find: 'scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0]', put: `scopedTerminalTargets.find(({ kind }) => kind === 'source_id')` },
   { journey: 'tools', where: 'server', what: 'an agent gets a server that was not given to it',
     file: 'server/crates/domain/src/connections/delivery.rs', find: 'if !server.scope.allows(harness, agent) {', put: 'if !server.scope.allows(harness, agent) && agent.is_empty() {' },
   { journey: 'tools', where: 'server', what: 'a skill that is switched on does not reach the engine',
@@ -63,7 +62,7 @@ export const FAULTS = [
   { journey: 'second-device', where: 'server', what: 'a revoked device can still read',
     file: 'server/crates/infrastructure/src/security/mod.rs', find: 'WHERE hash = ? AND revoked_at IS NULL', put: 'WHERE hash = ?' },
   { journey: 'second-device', where: 'events', what: 'an answer on one device leaves the question open on the other',
-    file: 'web/src/App.tsx', find: `if (frame.type === 'permission.resolved') {`, put: `if (frame.type === 'permission.answered') {` },
+    file: 'web/src/components/app/useLiveData.ts', find: `if (frame.type === 'permission.resolved') {`, put: `if (frame.type === 'permission.answered') {` },
   { journey: 'second-device', where: 'screen', what: 'revoking removes the row but sends nothing',
     file: 'web/src/components/settings/GeneralSettings.tsx', find: `await api.request(\`/devices/\${id}\`, 'DELETE');`, put: '' },
 ];
