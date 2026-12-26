@@ -14,9 +14,10 @@ type Deps = {
   channel: string | undefined;
   path: string | undefined;
   setError: (message: string) => void;
+  onStart: (agents: Schema['Agent'][], home: Schema['Home'] | undefined) => void;
 };
 
-export function useLiveData({ api, node, trees, loadWorkspace, channel, path, setError }: Deps) {
+export function useLiveData({ api, node, trees, loadWorkspace, channel, path, setError, onStart }: Deps) {
   const [usage, setUsage] = useState<Schema['Usage'][]>([]);
   const [budgetCards, setBudgetCards] = useState<Schema['BudgetQuestion'][]>([]);
   const [packetQuestions, setPacketQuestions] = useState<Schema['PacketQuestion'][]>([]);
@@ -77,6 +78,14 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
   const streamRef = useRef<StreamClient | undefined>(undefined);
   const refreshGoalRef = useRef<(id: string) => void>(() => undefined);
 
+  // Before the stream effect, so that its load is the later one and is the one kept.
+  useEffect(() => {
+    let alive = true;
+    Promise.all([loadWorkspace(), refreshHome().catch(() => undefined)]).then(([{ agents }, current]) => {
+      if (alive) onStart(agents, current);
+    }).catch((error) => { if (alive) setError(errorText(error)); });
+    return () => { alive = false; };
+  }, [loadWorkspace, refreshHome]);
   useEffect(() => {
     const refresh = () => setCodeTick((value) => value + 1);
     window.addEventListener('focus', refresh);

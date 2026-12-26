@@ -140,9 +140,9 @@ Phase 1 ran six of the faults against the old suite too: it caught 4.
 One pull request by the owner's word, three commits: the moves, then each split.
 
 - **Folders:** every file of `web/src/components` stands in one of the nine. The first commit changes only paths.
-- **`App.tsx`** (1,667 lines) is 136: start-up only. The frame is `app/Workbench.tsx` (624), with live data (`useLiveData.ts`), spaces and history (`useWorkspace.ts`), tabs (`tabs.ts`), activity, account menu, chat actions, code selection and settings navigation beside it. `Workbench.tsx` stays above 500: what is left is one screen's layout, and cutting it needs a component with about 40 properties.
+- **`App.tsx`** (1,667 lines) is 136: start-up only. The frame is `app/Workbench.tsx` (620), with live data (`useLiveData.ts`), spaces and history (`useWorkspace.ts`), tabs (`tabs.ts`), activity, account menu, chat actions, code selection and settings navigation beside it. `Workbench.tsx` stays above 500: what is left is one screen's layout, and cutting it needs a component with about 40 properties.
 - **`AgentsView.tsx`** (1,462) is 186. Beside it: `OrgChart`, `PacketBus` (511), `AgentRoster`, `AgentDrawer` and `agentDisplay`. The state stays with `AgentsView`, so a half-written form survives a change of tab.
-- **Order of effects:** the live-data effects now run before the first load of the start screen, not after. Both load the same things, and the later answer wins.
+- **Review:** `pr-review` by a fresh agent: approve. It found that the first load of the start screen had moved behind the live-data effects, so a failed second load could leave an empty sidebar. The old order is back.
 - **Planted faults:** 27 of 27 caught on the split code. Their places followed the code; the journeys did not change.
 - **Screens:** `origin/main` and this branch, on one throw-away server, light and dark: chat, activity, account menu, inspector, agent settings, board, dashboard, settings (general, apps, skills), org chart, roster, hire drawer and new session. The pictures are the same, apart from 2 pixels once in the dark general settings.
 

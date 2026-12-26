@@ -104,12 +104,20 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
   const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
+  const tabRef = useRef<StudioTab | undefined>(activeTab);
+  tabRef.current = activeTab;
+  function openFirstChat(agents: Schema['Agent'][], current: Schema['Home'] | undefined) {
+    if (tabRef.current) return;
+    const first = agents.find((agent) => agent.id === current?.agent_id) || (current ? undefined : agents[0]);
+    const direct = first && agentTab(first);
+    if (direct) { setTabs([direct]); setActive(direct.key); if (current?.state === 'intro') setView('sessions'); if (current?.state === 'work') setShowWork(true); }
+  }
   const {
     usage, budgetCards, packetQuestions, homeTick, setHomeTick, permissions, goals, setGoals, handoffs, setHandoffs,
     packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy,
     pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
     refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets,
-  } = useLiveData({ api, node, trees, loadWorkspace, channel, path, setError });
+  } = useLiveData({ api, node, trees, loadWorkspace, channel, path, setError, onStart: openFirstChat });
   const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const { feed, retry } = useActivityFeed(api, activity, goals);
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
@@ -120,18 +128,6 @@ export function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode
       setActive((key) => key === terminalTab.key ? lastNonTerminal.current : key);
     }
   }, [terminalAccess, terminalAvailable]);
-  const tabRef = useRef<StudioTab | undefined>(activeTab);
-  tabRef.current = activeTab;
-  useEffect(() => {
-    let alive = true;
-    Promise.all([loadWorkspace(), refreshHome().catch(() => undefined)]).then(([{ agents }, current]) => {
-      if (!alive || tabRef.current) return;
-      const first = agents.find((agent) => agent.id === current?.agent_id) || (current ? undefined : agents[0]);
-      const direct = first && agentTab(first);
-      if (direct) { setTabs([direct]); setActive(direct.key); if (current?.state === 'intro') setView('sessions'); if (current?.state === 'work') setShowWork(true); }
-    }).catch((error) => { if (alive) setError(errorText(error)); });
-    return () => { alive = false; };
-  }, [loadWorkspace, refreshHome]);
   useEffect(() => {
     if (phone && active) {
       desktopPanels.current ??= [left, right];
