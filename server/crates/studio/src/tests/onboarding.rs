@@ -737,9 +737,10 @@ async fn doctor_checks_a_remote_as_the_user_its_origin_names() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("named");
     fs::create_dir_all(&repo).unwrap();
-    init_git_repo(&repo, Some("ssh://git@studio.invalid/o/r.git"));
+    init_git_repo(&repo, Some("ssh://git:pw-leak@studio.invalid/o/r.git"));
     let asked = tmp.path().join("asked");
-    let ssh = format!("echo \"$@\" >> {}; false", asked.display());
+    // ssh names whom it signs in as when it refuses.
+    let ssh = format!("echo \"$@\" | tee -a {} >&2; false", asked.display());
     let set = Command::new("git")
         .args(["config", "core.sshCommand", &ssh])
         .current_dir(&repo)
@@ -758,11 +759,23 @@ async fn doctor_checks_a_remote_as_the_user_its_origin_names() {
     )
     .await;
     fs::write(&asked, "").unwrap();
-    env.call(Method::GET, "/node/doctor", None, 200).await;
+    let attached = env.call(Method::GET, "/node/doctor", None, 200).await;
+    let query = encode_query(repo.to_str().unwrap());
+    let candidate = env
+        .call(
+            Method::GET,
+            &format!("/node/doctor?repo_path={query}"),
+            None,
+            200,
+        )
+        .await;
     let asked = fs::read_to_string(&asked).unwrap();
     env.call(Method::DELETE, &format!("/spaces/{space_id}"), None, 204)
         .await;
     assert!(asked.contains("git@studio.invalid"), "{asked}");
+    for report in [attached, candidate] {
+        assert!(!report.to_string().contains("pw-leak"), "{report}");
+    }
 }
 
 #[tokio::test]

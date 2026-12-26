@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::db::internal;
 use crate::exec;
-use crate::spaces::git::git;
+use crate::spaces::git::{git, ssh_without_password};
 use crate::spaces::git::{redact_credentials, redact_url};
 
 /// The name and the commit of the branch a goal starts from; an empty name means the checked out one.
@@ -52,7 +52,7 @@ pub async fn commit(tree: &Path, message: &str) -> Result<String> {
 /// The address of `origin`, when it is `remote` apart from the user it names.
 pub async fn origin_behind(repo: &Path, remote: &str) -> Option<String> {
     let origin = git(repo, &["remote", "get-url", "origin"]).await.ok()?;
-    (redact_url(&origin) == remote).then_some(origin)
+    (redact_url(&origin) == remote).then(|| ssh_without_password(&origin).unwrap_or(origin))
 }
 
 pub async fn origin_is(repo: &Path, remote: &str) -> bool {
@@ -223,6 +223,8 @@ mod tests {
         let to = bare.to_str().unwrap();
         let named = "ssh://git:pw-leak@studio.invalid/o/r.git";
         let rewrite = format!("url.{to}.pushInsteadOf");
+        // ssh never uses a password from the address, and would print it.
+        let asked = "ssh://git@studio.invalid/o/r.git";
         for args in [
             &["init", "-q", "-b", "main"][..],
             &[
@@ -240,16 +242,14 @@ mod tests {
             ],
             &["init", "-q", "--bare", to],
             &["remote", "add", "origin", named],
-            &["config", &rewrite, named],
+            &["config", &rewrite, asked],
         ] {
             git(&repo, args).await.unwrap();
         }
         let shown = "ssh://studio.invalid/o/r.git";
-        assert!(origin_is(&repo, shown).await);
+        assert_eq!(origin_behind(&repo, shown).await.as_deref(), Some(asked));
         push(&repo, shown, "HEAD", "goal/x").await.unwrap();
         assert!(git(&bare, &["rev-parse", "goal/x"]).await.is_ok());
-        let failed = push(&repo, shown, "0000", "goal/y").await.unwrap_err();
-        assert!(!failed.contains("pw-leak"), "{failed}");
     }
 
     #[tokio::test]

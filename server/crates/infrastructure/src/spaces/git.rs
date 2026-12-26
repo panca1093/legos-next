@@ -169,13 +169,17 @@ impl Drop for DirCleanup {
 
 /// What a clone writes into the repo: ssh signs in as the user of the address. Over HTTP the user may be a token.
 fn address_to_keep(url: &str) -> String {
-    match url::Url::parse(url.trim()) {
-        Ok(mut parsed) if parsed.scheme() == "ssh" => {
-            let _ = parsed.set_password(None);
-            parsed.to_string()
-        }
-        _ => redact_url(url),
+    ssh_without_password(url).unwrap_or_else(|| redact_url(url))
+}
+
+/// An ssh address without its password, which ssh never uses but prints.
+pub fn ssh_without_password(url: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "ssh" {
+        return None;
     }
+    let _ = parsed.set_password(None);
+    Some(parsed.to_string())
 }
 
 /// A clone within the time and size Studio allows.

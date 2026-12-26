@@ -708,6 +708,8 @@ pub async fn diagnose(
                     crate::exec::git_local(&["remote", "get-url", "origin"], &root, 5).await;
                 if remote.ok {
                     let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_owned();
+                    let remote_url = infrastructure::spaces::git::ssh_without_password(&remote_url)
+                        .unwrap_or(remote_url);
                     if !remote_url.is_empty() {
                         let name = root
                             .file_name()
