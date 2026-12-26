@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Plants one bug at a time in a throw-away copy of HEAD and checks that the browser journeys turn red.
-// Usage: node scripts/planted-faults.mjs [--only chat] [--old]     --old measures e2e/ instead
+// Usage: node scripts/planted-faults.mjs [--only chat,goal] [--old]     --old measures e2e/ instead
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,10 +71,10 @@ export const FAULTS = [
 const root = resolve(import.meta.dirname, '..');
 const option = (name) => process.argv.indexOf(`--${name}`);
 const old = option('old') > 0;
-const only = option('only') > 0 ? process.argv[option('only') + 1] : undefined;
+const only = option('only') > 0 ? process.argv[option('only') + 1].split(',') : undefined;
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const faults = FAULTS.filter((fault) => fault.file && (!only || fault.journey === only));
+  const faults = FAULTS.filter((fault) => fault.file && (!only || only.includes(fault.journey)));
   if (!faults.length) throw new Error(`no fault is written for ${only}`);
   // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
   process.on('SIGINT', () => {});
