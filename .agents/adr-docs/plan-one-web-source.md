@@ -1,6 +1,6 @@
 # Plan: One web source
 
-Status: building, phases 1 to 6 are built; 5 and 6 are in review · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3), [#118](https://github.com/panca1093/legos-next/pull/118) (phases 5 and 6)
+Status: done 2026-12-26, on `main` and not released yet · Spec for phases 1 to 3: [spec-browser-journeys.md](spec-browser-journeys.md) · PRs: [#114](https://github.com/panca1093/legos-next/pull/114) (phase 1), [#115](https://github.com/panca1093/legos-next/pull/115) (phase 2), [#116](https://github.com/panca1093/legos-next/pull/116) (phase 3), [#117](https://github.com/panca1093/legos-next/pull/117) (phase 4), [#118](https://github.com/panca1093/legos-next/pull/118) (phases 5 and 6)
 
 **Goal:** `web/` is the only source for screens, and a small set of browser journeys with measured value protects it.
 
@@ -9,8 +9,10 @@ Status: building, phases 1 to 6 are built; 5 and 6 are in review · Spec for pha
 - Way: owner review, because all old browser tests are removed, a dependency is added and CI changes
 - [x] 1 Understand
 - [x] 2 Prove: the faults are in "test: the faults that the new browser journeys must catch", before the first journey. Spec and plan approved by the owner on 2026-12-26, phase 1 without another review
-- [x] 3 Build, phases 1 and 2. The owner looked at the numbers of phase 1 and asked for phase 2 on 2026-12-26
-- [ ] 4 Review
+- [x] 3 Build, all six phases. The owner looked at the numbers of phase 1 and asked for phase 2 on 2026-12-26
+- [x] 4 Review: results and merges are in the PRs
+
+**Before the next release:** build the Mac app and try it with a real engine; neither was done after #118.
 
 ## Decisions (owner, 2026-12-26)
 

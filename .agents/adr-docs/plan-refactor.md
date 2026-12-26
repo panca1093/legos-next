@@ -1,6 +1,6 @@
 # Plan: Refactor, the whole route
 
-Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. Its changes are on `main` and not released yet. Next: rows 5, 6 and 8. Row 8 has started.
+Status: building · Started 2026-12-23 · **Rows 0 to 4, 7 and 8 are done.** Row 7 went before row 5, as the owner asked on 2026-12-24. The changes of rows 7 and 8 are on `main` and not released yet. Next: rows 5 and 6.
 
 **Goal:** the same app with a cleaner structure, then new features on top of it.
 
@@ -19,7 +19,7 @@ Status: building · Started 2026-12-23 · **Rows 0 to 4 and 7 are done.** Row 7 
 | 5 | Automatic memory, phase 1 | [plan-auto-memory.md](plan-auto-memory.md) | 4 | Repair |
 | 6 | App and server apart | [plan-app-server-split.md](plan-app-server-split.md) | 3 | Repair |
 | 7 | Server: the other eight areas, and `legacy` removed. **Done 2026-12-25** | [plan-server-architecture.md](plan-server-architecture.md) phases 4 and 5 | 4 | Refactor |
-| 8 | One web source, new browser journeys, smaller screens | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
+| 8 | One web source, new browser journeys, smaller screens. **Done 2026-12-26** | [plan-one-web-source.md](plan-one-web-source.md) | 2 | Refactor |
 | 9 | Automatic memory, phases 2 to 4 | [plan-auto-memory.md](plan-auto-memory.md) | 5 and its gate | Feature |
 | 10 | Scheduler | [spec-scheduler.md](spec-scheduler.md) | 6, 7 | Feature |
 | 11 | Tasks | [spec-tasks.md](spec-tasks.md) | 7 | Feature |
