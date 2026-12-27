@@ -202,15 +202,12 @@ impl Engines {
         Some(match event {
             Event::Line(line) => {
                 engine.said += 1;
-                // Before a turn no later server asks for it, and a long chat that is loaded says much.
-                if !engine.note.is_empty() {
-                    engine.size += line.len();
-                    engine.lines.push_back(Line {
-                        number: engine.said,
-                        text: line.clone(),
-                        answered: false,
-                    });
-                }
+                engine.size += line.len();
+                engine.lines.push_back(Line {
+                    number: engine.said,
+                    text: line.clone(),
+                    answered: false,
+                });
                 if engine.size > UNSAVED {
                     engine
                         .complaints
@@ -242,9 +239,7 @@ impl Engines {
         let Some(engine) = self.held.get_mut(id) else {
             return;
         };
-        if let Some(number) = answers
-            && !engine.note.is_empty()
-        {
+        if let Some(number) = answers {
             // Saved already, or answered by the server before.
             let asked = engine.lines.iter_mut().find(|line| line.number == number);
             match asked {
@@ -262,8 +257,6 @@ impl Engines {
     pub fn rest(&mut self, id: &str) {
         if let Some(engine) = self.held.get_mut(id) {
             engine.note.clear();
-            engine.lines.clear();
-            engine.size = 0;
         }
     }
 
@@ -385,18 +378,25 @@ mod tests {
         assert!(!stopped(limit + 1, true, turn).await);
     }
 
-    /// A long chat is told again when it is loaded, before its next turn begins.
+    /// The server reads the question only when it listens again, after it has sent the prompt.
     #[tokio::test]
-    async fn a_chat_of_any_length_can_be_loaded() {
-        assert!(!stopped(2 * UNSAVED as u64 / LINE, false, None).await);
-    }
-
-    #[tokio::test]
-    async fn an_engine_that_asks_before_its_turn_is_answered() {
+    async fn a_question_from_before_the_turn_is_kept_and_answered_once() {
         let mut engines = echo();
         engines.take_in("eng_1".into(), Event::Line("may I?".into()));
-        engines.say("eng_1", "yes".into(), Some(1), None);
-        let echoed = tokio::time::timeout(Duration::from_secs(2), engines.next()).await;
-        assert!(matches!(echoed, Ok(Some((_, Event::Line(line)))) if line == "yes"));
+        engines.say("eng_1", "prompt".into(), None, Some("msg_1".into()));
+        let kept = format!("{:?}", engines.unsaved());
+        assert!(kept.contains("may I?"), "{kept}");
+        for answer in ["yes", "yes again", "last"] {
+            let answers = (answer != "last").then_some(1);
+            engines.say("eng_1", answer.into(), answers, None);
+        }
+        let mut heard = vec![];
+        while heard.last().is_none_or(|line| line != "last") {
+            let next = tokio::time::timeout(Duration::from_secs(2), engines.next());
+            if let Some((_, Event::Line(line))) = next.await.expect("an echo") {
+                heard.push(line);
+            }
+        }
+        assert_eq!(heard, ["prompt", "yes", "last"]);
     }
 }
