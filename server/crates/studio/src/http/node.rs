@@ -142,7 +142,7 @@ async fn stop(
     // Opening a terminal holds the settings too, so none opens between the look and the stop.
     let _settings = daemon.settings.lock().await;
     let mut running = Running::default();
-    let allowed = daemon.turns.close(|turns| {
+    let allowed = daemon.turns.close(keep, |turns| {
         running = Running {
             turns,
             goals: daemon.drivers.ids(),

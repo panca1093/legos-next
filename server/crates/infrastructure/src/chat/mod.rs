@@ -7,6 +7,7 @@ pub mod listen;
 pub mod peers;
 pub mod permissions;
 mod record;
+pub mod running;
 pub mod runs;
 mod sqlite;
 pub mod turns;
@@ -215,6 +216,7 @@ pub async fn delta(
     topic: &str,
     msg: &Value,
     delta: &Value,
+    at: &listen::Progress,
 ) -> Result<()> {
     let mut db = connection().await?;
     let mut tx = (*db)
@@ -222,6 +224,7 @@ pub async fn delta(
         .await
         .map_err(internal)?;
     save_message(&mut tx, msg).await?;
+    running::advance(&mut tx, field(msg, "id"), at).await?;
     emit(&mut tx, activity, topic, "message.delta", delta).await?;
     tx.commit().await.map_err(internal)?;
     Ok(())

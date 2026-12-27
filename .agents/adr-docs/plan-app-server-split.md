@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 4 and 2b are built; next is 2c, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
+Status: steps 1 to 4 and 2b are built; 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -136,3 +136,30 @@ A command counts as running when it has the terminal, when it is a job of the sh
 - [x] 2 Prove: the second test of the journey `chat`, red in 3 of 3 runs with "Local· offline"
 - [x] 3 Build: the stream now does the first load itself, so its growing delay also covers that; 12 of 12 runs pass
 - [ ] 4 Review: results and merge are in the PR
+
+## Progress (step 2c)
+
+- Way: owner review; the owner approved the design on 2026-12-27, chats first, then goals and handoffs
+- [x] 1 Understand: the trial below and the design in the [spec](spec-app-server-split.md#the-host-and-agents-step-2c-2026-12-27)
+- [x] 2 Prove: `server/crates/studio/tests/background/agents.rs`, with the real server, host and fake engine
+- [x] 3 Build: chats. The engine part of the host is `infrastructure/src/spaces/host/engines.rs`, going on with a turn is `studio/src/turn/left.rs`, and `running_turns` holds what the next server needs
+- [ ] 4 Review: results and merge are in the PR
+- [ ] Goals and handoffs, in a PR of their own: their drivers keep each step in memory
+
+### Trial: a turn whose server is killed (2026-12-27)
+
+A small host and a small server outside the product, with the fake engine of this repo. The server was ended with `SIGKILL`, so without a chance to hand anything over, and started again after 0.05 to 1 second.
+
+| Trial | Result |
+|---|---|
+| 150 pieces of text, server killed four times, server reads the pipe and saves every 150 ms as today | 24 of 24 turns end, 1 of 24 is complete; 1022 of 3600 pieces lost |
+| The same, host numbers and keeps the messages | 24 of 24 complete, nothing twice |
+| Killed while a permission question is open | 16 of 16 complete; asked again, one answer reaches the engine |
+| Killed at any moment around that question | 24 of 24 complete, always one answer |
+| Agent calls a tool of Studio while the server is away, server owns the port | 8 of 8 calls refused at once; the agent reads an error |
+| The same, the host holds the port | 8 of 8 calls wait and are answered |
+| Server killed while it works on a tool call | 8 of 8 agents read an error, although the tool ran |
+
+Read in the code, not tried: at its start the server cancels every unfinished message and question (`recover` in `schema.rs`) and blocks running goals (`repair_after_restart`); tool tokens live only in its memory (`leases.rs`); the skill copies lent to an engine are deleted with it (`peers.rs`).
+
+Not known yet: how long Claude Code and Codex wait for a tool call that is not answered (needs a turn with a real engine, so the owner's word). A connector that runs through `studio mcp-proxy` sends each call as its own request (`lease_cli`), so it should wait at the held port too; not tried.

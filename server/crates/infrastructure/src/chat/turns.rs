@@ -24,6 +24,8 @@ struct Active {
     engine: String,
     stop: watch::Sender<bool>,
     waiting: bool,
+    /// Its engine goes on without this server.
+    survives: bool,
     memory: Option<Arc<application::memory::Turn>>,
 }
 
@@ -106,6 +108,7 @@ impl<Q: Queued> Turns<Q> {
                 engine,
                 stop,
                 waiting: false,
+                survives: false,
                 memory: None,
             },
         );
@@ -121,11 +124,17 @@ impl<Q: Queued> Turns<Q> {
         self.waits.clone()
     }
 
-    /// Lets no new turn start, if `allowed` agrees with the ids of those that run or wait now.
-    pub fn close(&self, allowed: impl FnOnce(Vec<String>) -> Result<()>) -> Result<()> {
+    /// Lets no new turn start, if `allowed` agrees with the ids of those that run or wait now. For a
+    /// server that comes back only those count that do not survive it.
+    pub fn close(
+        &self,
+        comes_back: bool,
+        allowed: impl FnOnce(Vec<String>) -> Result<()>,
+    ) -> Result<()> {
         let active = self.active.lock().map_err(|_| Error::internal())?;
         let mut ids: Vec<String> = active
             .values()
+            .filter(|turn| !(comes_back && turn.survives))
             .map(|turn| format!("turn_{}", turn.number))
             .collect();
         if ids.is_empty() && Arc::strong_count(&self.waits) > 1 {
@@ -234,6 +243,10 @@ impl<Q: Queued> Turns<Q> {
         self.change(chat, agent, |turn| turn.waiting = waiting);
     }
 
+    pub fn survives(&self, chat: &str, agent: &str) {
+        self.change(chat, agent, |turn| turn.survives = true);
+    }
+
     pub fn stop(&self, chat: &str) {
         if let Ok(active) = self.active.lock() {
             for ((id, _), item) in &*active {
@@ -270,7 +283,7 @@ mod tests {
         let Ok(first) = start("one") else {
             panic!("free")
         };
-        let refused = turns.close(|running| {
+        let refused = turns.close(false, |running| {
             assert!(matches!(&running[..], [id] if id.starts_with("turn_")));
             Err(Error::new(Kind::ConfirmationRequired, "running"))
         });
@@ -280,7 +293,7 @@ mod tests {
 
         let ticket = turns.ticket();
         let mut waiting = vec![];
-        let _ = turns.close(|running| {
+        let _ = turns.close(false, |running| {
             waiting = running;
             Err(Error::new(Kind::ConfirmationRequired, "a message waits"))
         });
@@ -288,7 +301,7 @@ mod tests {
         drop(ticket);
 
         turns
-            .close(|running| {
+            .close(false, |running| {
                 assert!(running.is_empty());
                 Ok(())
             })

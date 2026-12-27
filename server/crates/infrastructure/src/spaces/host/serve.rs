@@ -1,7 +1,8 @@
-//! The host: starts shells and holds their terminals, so that they outlive the server.
+//! The host: starts shells and engines and holds them, so that they outlive the server.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use tokio::sync::{Mutex, Notify, watch};
 use tokio::task::JoinSet;
 
 use super::KEPT;
+use super::engines::Engines;
 use super::wire::{Reader, Spawn, ToHost, ToServer, VERSION, send};
 use crate::pty::{Pty, Size};
 
@@ -34,6 +36,15 @@ impl Held {
 }
 
 type Shells = JoinSet<(String, Option<i32>)>;
+
+/// What goes on without a server, besides the shells.
+#[derive(Default)]
+struct Rest {
+    engines: Engines,
+    port: Option<(String, OwnedFd)>,
+}
+
+const UNCLAIMED: Duration = Duration::from_secs(600);
 
 fn keep(output: &mut VecDeque<u8>, bytes: &[u8]) {
     output.extend(bytes);
@@ -122,6 +133,7 @@ async fn attend(
     gone: &mut Vec<(String, Option<i32>)>,
     shells: &mut Shells,
     alone: &watch::Sender<bool>,
+    Rest { engines, port }: &mut Rest,
 ) -> io::Result<()> {
     send(stream, &ToServer::Hello { version: VERSION }, None).await?;
     let mut reader = Reader::default();
@@ -142,7 +154,17 @@ async fn attend(
         let (note, code) = (note.clone(), *code);
         send(stream, &ToServer::Gone { note, code }, None).await?;
     }
+    for engine in engines.found() {
+        send(stream, &engine, None).await?;
+    }
+    if let Some((address, port)) = port {
+        let address = address.clone();
+        send(stream, &ToServer::Port { address }, Some(port.as_raw_fd())).await?;
+    }
     send(stream, &ToServer::Ready, None).await?;
+    for line in engines.unsaved() {
+        send(stream, &line, None).await?;
+    }
     gone.clear();
     for shell in held.values() {
         shell.output.lock().await.clear();
@@ -152,6 +174,12 @@ async fn attend(
             Some(Ok((id, code))) = shells.join_next(), if !shells.is_empty() => {
                 held.remove(&id);
                 send(stream, &ToServer::Exited { id, code }, None).await?;
+            }
+            event = engines.next() => {
+                let told = event.and_then(|(id, event)| engines.take_in(id, event));
+                if let Some(told) = told {
+                    send(stream, &told, None).await?;
+                }
             }
             message = reader.next::<ToHost>(stream) => match message? {
                 None => return Ok(()),
@@ -174,19 +202,29 @@ async fn attend(
                         keep(&mut *shell.output.lock().await, &STANDARD.decode(output).unwrap_or_default());
                     }
                 }
+                Some(ToHost::Engine(order)) => engines.start(order),
+                Some(ToHost::Say { id, line, answers, note }) => engines.say(&id, line, answers, note),
+                Some(ToHost::Rest { id }) => engines.rest(&id),
+                Some(ToHost::Saved { id, upto }) => engines.saved(&id, upto),
+                Some(ToHost::Port { address }) => *port = Some((address, reader.terminal()?)),
                 Some(ToHost::HangUp { id }) => {
+                    engines.let_go(&id);
                     if let Some(shell) = held.get_mut(&id) {
                         shell.end();
                     }
                 }
-                Some(ToHost::End) => held.values_mut().for_each(Held::end),
+                Some(ToHost::End) => {
+                    held.values_mut().for_each(Held::end);
+                    engines.let_all_go();
+                    *port = None;
+                }
                 Some(ToHost::Bye) => return send(stream, &ToServer::Bye, None).await,
             },
         }
     }
 }
 
-/// Runs until no shell is left and no server is there.
+/// Runs until nothing is left to hold and no server is there.
 pub async fn serve(socket: &Path) -> io::Result<()> {
     if UnixStream::connect(socket).await.is_ok() {
         return Err(io::ErrorKind::AddrInUse.into());
@@ -202,8 +240,10 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
     let (mut held, mut gone, mut shells) = (HashMap::new(), vec![], Shells::new());
     // SAFETY: getuid cannot fail.
     let me = unsafe { libc::getuid() };
+    let mut rest = Rest::default();
     let mut first = true;
-    while first || !shells.is_empty() {
+    while first || !shells.is_empty() || !rest.engines.is_empty() {
+        let idle = shells.is_empty() && !rest.engines.work();
         let next = async {
             tokio::select! {
                 accepted = listener.accept() => accepted.ok().map(|(stream, _)| stream),
@@ -211,6 +251,17 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
                     if let Some(Held { note, ending: false, .. }) = held.remove(&id) {
                         gone.push((note, code));
                     }
+                    None
+                }
+                event = rest.engines.next() => {
+                    if let Some((id, event)) = event {
+                        rest.engines.take_in(id, event);
+                    }
+                    None
+                }
+                // Turns that ended, but no server came for them.
+                () = tokio::time::sleep(UNCLAIMED), if idle && !first => {
+                    rest.engines.let_all_go();
                     None
                 }
                 () = tokio::time::sleep(Duration::from_secs(30)), if first => {
@@ -225,7 +276,16 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
         if stream.peer_cred().is_ok_and(|peer| peer.uid() == me) {
             first = false;
             alone.send_replace(false);
-            let _ = attend(&stream, &mut held, &mut gone, &mut shells, &alone).await;
+            let _ = attend(
+                &stream,
+                &mut held,
+                &mut gone,
+                &mut shells,
+                &alone,
+                &mut rest,
+            )
+            .await;
+            rest.engines.left_alone();
             alone.send_replace(true);
         }
     }

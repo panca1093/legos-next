@@ -60,6 +60,10 @@ pub async fn migrate(db: &mut SqliteConnection) -> Result<()> {
             12,
             include_str!("../../../database/migrations/0012_local_device.sql"),
         ),
+        (
+            13,
+            include_str!("../../../database/migrations/0013_running_turns.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
@@ -97,13 +101,13 @@ pub async fn prune_events(db: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-/// Permissions and messages that no process works on any more.
+/// Permissions and messages that no process works on any more. Those in `running_turns` go on.
 pub async fn recover(db: &mut SqliteConnection) -> Result<()> {
     sqlx::query("UPDATE entities SET data = json_set(data, '$.state', 'resolved', '$.outcome', 'cancelled') WHERE kind = 'permission' AND json_extract(data, '$.state') = 'pending'")
         .execute(&mut *db)
         .await
         .map_err(internal)?;
-    sqlx::query("UPDATE messages SET data = json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state') IN ('streaming','queued')")
+    sqlx::query("UPDATE messages SET data = json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state') IN ('streaming','queued') AND id NOT IN (SELECT message_id FROM running_turns)")
         .execute(db)
         .await
         .map_err(internal)?;

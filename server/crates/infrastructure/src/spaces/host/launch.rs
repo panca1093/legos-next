@@ -72,8 +72,37 @@ impl Place {
         self.data.join("host.sock")
     }
 
+    fn port(&self) -> PathBuf {
+        self.data.join("host.port")
+    }
+
+    /// Written down, because a host that hangs cannot be asked what it holds.
+    pub fn note_port(&self, address: &str) {
+        if let Err(error) = std::fs::write(self.port(), address) {
+            eprintln!("host: the port could not be noted: {error}");
+        }
+    }
+
+    pub fn holds_port(&self, address: &str) -> bool {
+        std::fs::read_to_string(self.port()).is_ok_and(|held| held == address)
+    }
+
     pub async fn running(&self) -> io::Result<(Arc<Host>, Inventory)> {
         Host::connect(&self.socket()).await
+    }
+
+    /// Ends a host that takes a connection and says nothing. It may hold the port of the server.
+    pub async fn end_silent(&self) {
+        let Ok(stream) = tokio::net::UnixStream::connect(self.socket()).await else {
+            return;
+        };
+        if let Some(pid) = stream.peer_cred().ok().and_then(|peer| peer.pid())
+            && pid > 0
+        {
+            // SAFETY: only a signal to the program at the other end of our own socket.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.readable()).await;
     }
 
     /// A host for new shells. One that still runs is one that this server lost: it is used again, without
@@ -83,6 +112,8 @@ impl Place {
             lost.running
                 .iter()
                 .for_each(|shell| host.hang_up(&shell.id));
+            // Their turns were shown as failed.
+            lost.engines.iter().for_each(|(_, far)| far.hold.let_go());
             return Ok(host);
         }
         if self.source.is_dir() {
@@ -175,7 +206,68 @@ impl Place {
 
 #[cfg(test)]
 mod tests {
-    use super::label;
+    use std::time::Duration;
+
+    use tokio::net::UnixStream;
+
+    use super::super::fake::in_app;
+    use super::super::serve;
+    use super::super::wire::{EngineOrder, ToHost, send};
+    use super::{Place, label};
+
+    /// The server lost its connection and showed the turn as failed.
+    #[tokio::test]
+    async fn an_engine_of_a_lost_connection_does_not_work_on_unseen() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = Place::of_test(folder.path());
+        let mark = folder.path().join("pid");
+        let server = async {
+            let stream = loop {
+                if let Ok(stream) = UnixStream::connect(place.socket()).await {
+                    break stream;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            let order = EngineOrder {
+                id: "eng_1".into(),
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "echo $$ > pid; exec /bin/sleep 300".into()],
+                cwd: folder.path().display().to_string(),
+                env: vec![],
+            };
+            let task = ToHost::Say {
+                id: "eng_1".into(),
+                line: "go".into(),
+                answers: None,
+                note: Some("msg_1".into()),
+            };
+            send(&stream, &ToHost::Engine(order), None).await.unwrap();
+            send(&stream, &task, None).await.unwrap();
+            let pid = loop {
+                let text = std::fs::read_to_string(&mark).unwrap_or_default();
+                if let Ok(pid) = text.trim().parse::<i32>() {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            drop(stream);
+            let _host = place.start().await.unwrap();
+            // SAFETY: signal 0 only asks whether it is there.
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let socket = place.socket();
+        let both = async {
+            tokio::select! {
+                ended = serve(&socket) => panic!("the host ended: {ended:?}"),
+                () = server => (),
+            }
+        };
+        in_app(tokio::time::timeout(Duration::from_secs(5), both))
+            .await
+            .expect("the engine works on");
+    }
 
     #[test]
     fn each_data_folder_has_a_job_of_its_own() {

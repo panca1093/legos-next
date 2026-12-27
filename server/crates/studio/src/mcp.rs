@@ -136,9 +136,34 @@ pub type Scope = Session<Chat>;
 pub struct Lease {
     _lease: leases::Lease<Chat>,
     pub servers: Value,
+    /// For the next server, when the engine outlives this one.
+    pub record: Value,
 }
 
 impl Lease {
+    /// The tokens of an engine that an earlier server started.
+    pub fn restore(
+        daemon: &std::sync::Arc<Daemon>,
+        scope: Scope,
+        record: &Value,
+        engine: &str,
+    ) -> Result<Self> {
+        let issue = leases::Issue {
+            space: scope.chat.space().to_owned(),
+            session: scope,
+            studio: false,
+            servers: vec![],
+            harness: harness_of(engine).map(str::to_owned),
+        };
+        let studio = record["studio"].as_str().map(str::to_owned);
+        let gateway = serde_json::from_value(record["gateway"].clone()).unwrap_or_default();
+        Ok(Self {
+            _lease: daemon.mcp.restore(issue, studio, gateway)?,
+            servers: Value::Null,
+            record: record.clone(),
+        })
+    }
+
     pub fn issue(
         daemon: &std::sync::Arc<Daemon>,
         scope: Scope,
@@ -176,7 +201,10 @@ impl Lease {
         )?;
         let mut servers = acp_servers(daemon.config.port, &lease).map_err(|_| Error::internal())?;
         servers.extend(plain);
+        let (studio, gateway) = lease.hashes();
+        let record = json!({"studio":studio,"gateway":gateway});
         Ok(Self {
+            record,
             _lease: lease,
             servers: Value::Array(servers),
         })

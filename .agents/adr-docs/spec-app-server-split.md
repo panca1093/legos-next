@@ -90,7 +90,7 @@ Update:  replace app -> restart server -> it finds its terminals and agents in t
 
 | Topic | Rule |
 |---|---|
-| What the host knows | Processes, their input and output, and a limited part of recent output. No database, no rules, no network port: a socket only this user can open |
+| What the host knows | Processes, their input and output, and a limited part of recent output. No database and no rules. It talks over a socket that only this user can open, and holds the port of the server open without reading from it |
 | Server and app | Always the same version, because the server can restart while work runs. So no new app has to work with an old server |
 | Host version | The messages between server and host have a version. A host that is idle is replaced. A busy one stays while the server still understands it; otherwise the owner chooses to wait or to stop |
 | Where it runs from | Its own copy, signed as the app, so that replacing the app does not touch it and folder permissions stay. Orca had to do this: a process whose app was replaced lost folder access |
@@ -116,12 +116,37 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Form | A small app bundle of its own, with the identifier and signature of Legos Studio, copied out of the app (see the experiment in the plan). It runs as its own launchd job |
 | Without a host | Outside the Mac app, or when the host does not start: the server holds the terminals itself, a restart ends them, and the question counts them |
 | Server as the child of the app | It uses the host and takes over what is there, but quitting the app ends all terminals, as Settings says |
-| Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds. A host that is silent while the server starts is tried until it answers, and a full stop asks about its terminals first. One that stays silent is not ended; the next start finds it |
+| Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds. A host that is silent while the server starts is tried until it answers, and a full stop asks about its terminals first. One that stays silent is not ended, unless it holds the port of the server (see step 2c); the next start finds it |
+
+### The host and agents (step 2c, 2026-12-27)
+
+Approved by the owner on 2026-12-27.
+
+```
+engine -> host: numbers every message and keeps it -> server: saves text and number together, then confirms
+```
+
+| Topic | Rule |
+|---|---|
+| What moves | Starting an engine, its input and output, and waiting for its end. Rules, permissions, budget and saving stay in the server |
+| Messages, not pipes | Unlike a terminal, the host reads the engine itself. A server that dies takes what it read from a pipe with it; in the trial that lost text in nearly every turn |
+| After a restart | The server asks for everything after the last number it saved. So nothing is missing and nothing is there twice |
+| What the server sends | Each message has a name, and the host passes the same name on once. So a prompt or an answer is never given twice |
+| A question about a permission | Asked again when the answer had not reached the engine |
+| Tools of Studio | The host holds the open port of the server without reading from it, so a call that comes during a restart waits. For an update the server first finishes the calls that run, for up to five seconds. After a crash in the middle of a call the agent gets an error, as today |
+| Access of a running agent | The server gets back which chat and agent a tool token belongs to. The host keeps only its hash |
+| Limit | At 64 MB that one engine said and nobody saved, also while it tells a loaded chat again, the turn ends as failed. It never goes on with a gap |
+| No server comes back | A turn that ended meanwhile is kept for ten minutes, or as long as other work runs in the host. After that only the part that was saved is left, and the turn is shown as cancelled |
+| Which engines | Only one that works on a turn outlives its server. One that waits for its next turn ends, and the next turn loads the chat again, as before |
+| A message that waits behind a turn | Lives only in the server, so an update still asks about it, and a crash cancels it |
+| A host that hangs | It may hold the port, and then no server can run. The next server asks it twice, for about ten seconds, and then ends it with all it holds. The port of the host is written down (`host.port`), so a host is never ended because another program took the port |
+| The host dies | The turn ends as failed and says that the background host ended |
+| Order | Chats first, then goals and handoffs, each its own PR. Until then an update still asks about running goals |
 
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 
 | # | Accept |
 |---|---|
 | 10 | Update while a terminal runs a command: it goes on, and its output is there afterwards |
-| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap |
+| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap. Built for chats; goals and handoffs follow |
 | 12 | The host crashes: the server says which work was lost and goes on |

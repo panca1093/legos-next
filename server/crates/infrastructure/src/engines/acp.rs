@@ -4,6 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use domain::engines::SessionMetaPolicy;
 pub use domain::engines::{Engine, Install, presets};
 
+pub use super::far::{Far, Heard, Hold};
 pub use super::redact::redact_secrets;
 use super::{install, models::Models};
 use crate::process;
@@ -133,26 +135,46 @@ pub fn engines(detected: &[(String, PathBuf)], custom: Option<&Path>) -> Result<
     Ok(engines)
 }
 
-pub struct Peer {
+struct Own {
     child: Child,
-    #[cfg(unix)]
     pgid: Option<i32>,
     input: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
+}
+
+enum Ends {
+    Own(Box<Own>),
+    Far(Far),
+}
+
+struct Said {
+    line: String,
+    answered: bool,
+}
+
+pub struct Peer {
+    ends: Ends,
+    /// The number of the last line that was read.
+    heard: Arc<AtomicU64>,
     stderr: Arc<Mutex<VecDeque<u8>>>,
     next_id: u64,
     pub native_id: String,
     pub models: Models,
     pub available_commands: Vec<String>,
     supports_skill_dirs: bool,
+    /// Tools that worked when an earlier server stopped.
+    active_tools: HashSet<String>,
 }
 
-#[cfg(unix)]
 impl Drop for Peer {
     fn drop(&mut self) {
-        if let Some(pgid) = self.pgid
+        let (child, pgid) = match &mut self.ends {
+            Ends::Own(own) => (&mut own.child, &own.pgid),
+            Ends::Far(far) => return far.hold.let_go(),
+        };
+        if let Some(pgid) = *pgid
             && pgid > 0
-            && matches!(self.child.try_wait(), Ok(None))
+            && matches!(child.try_wait(), Ok(None))
         {
             // Give the process group a brief chance to exit cleanly before SIGKILL
             // so subprocesses spawned by an engine are never orphaned.
@@ -161,7 +183,7 @@ impl Drop for Peer {
             }
             for _ in 0..5 {
                 std::thread::sleep(Duration::from_millis(20));
-                if !matches!(self.child.try_wait(), Ok(None)) {
+                if !matches!(child.try_wait(), Ok(None)) {
                     return;
                 }
             }
@@ -170,6 +192,34 @@ impl Drop for Peer {
             }
         }
     }
+}
+
+/// What starts an engine: its program, its folder and all that it may know.
+pub fn command(
+    engine: &Engine,
+    cwd: &Path,
+    read_only: bool,
+    auth: Option<&EngineAuth>,
+) -> tokio::process::Command {
+    let program =
+        install::resolve(&engine.command).unwrap_or_else(|| engine.command.clone().into());
+    let mut cmd = process::command(program);
+    cmd.args(&engine.args)
+        .env("PATH", install::spawn_path())
+        .envs(engine.env().iter().copied())
+        .current_dir(cwd)
+        .kill_on_drop(true)
+        .process_group(0);
+    process::scrub(&mut cmd, &process::gh_disabled());
+    if read_only {
+        for (k, v) in engine.read_only_env() {
+            cmd.env(k, v);
+        }
+    }
+    if let Some(EngineAuth::EnvVar { name, value }) = auth {
+        cmd.env(name, value);
+    }
+    cmd
 }
 
 impl Peer {
@@ -183,38 +233,24 @@ impl Peer {
         read_only: bool,
         auth: Option<&EngineAuth>,
     ) -> Result<Self> {
-        let program =
-            install::resolve(&engine.command).unwrap_or_else(|| engine.command.clone().into());
-        let mut cmd = process::command(program);
-        cmd.args(&engine.args)
-            .env("PATH", install::spawn_path())
-            .envs(engine.env().iter().copied())
-            .current_dir(cwd)
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
-        process::scrub(&mut cmd, &process::gh_disabled());
-        if read_only {
-            for (k, v) in engine.read_only_env() {
-                cmd.env(k, v);
-            }
-        }
-        if let Some(EngineAuth::EnvVar { name, value }) = auth {
-            cmd.env(name, value);
-        }
-        let mut child = cmd
+        let mut child = command(engine, cwd, read_only, auth)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("could not start {}", engine.name))?;
-        #[cfg(unix)]
         let pgid = child.id().and_then(|id| i32::try_from(id).ok());
         let input = child.stdin.take().context("missing engine stdin")?;
         let lines = BufReader::new(child.stdout.take().context("missing engine stdout")?).lines();
-        let stderr = Arc::new(Mutex::new(VecDeque::new()));
-        if let Some(err) = child.stderr.take() {
-            let buf = stderr.clone();
+        let err = child.stderr.take();
+        let peer = Self::new(Ends::Own(Box::new(Own {
+            child,
+            pgid,
+            input,
+            lines,
+        })));
+        if let Some(err) = err {
+            let buf = peer.stderr.clone();
             laravel::task::spawn(async move {
                 let mut reader = BufReader::new(err);
                 let mut line = Vec::new();
@@ -226,29 +262,86 @@ impl Peer {
                         .await
                     {
                         Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            let redacted = redact_secrets(&String::from_utf8_lossy(&line));
-                            if let Ok(mut guard) = buf.lock() {
-                                push_ring(&mut guard, redacted.as_bytes(), STDERR_CAP);
-                            }
-                        }
+                        Ok(_) => complain(&buf, &String::from_utf8_lossy(&line)),
                     }
                 }
             });
         }
-        Ok(Self {
-            child,
-            #[cfg(unix)]
-            pgid,
-            input,
-            lines,
-            stderr,
+        Ok(peer)
+    }
+
+    pub fn far(far: Far) -> Self {
+        Self::new(Ends::Far(far))
+    }
+
+    fn new(ends: Ends) -> Self {
+        Self {
+            ends,
+            heard: Arc::default(),
+            stderr: Arc::default(),
             next_id: 0,
             native_id: String::new(),
             models: Default::default(),
             available_commands: Vec::new(),
             supports_skill_dirs: false,
-        })
+            active_tools: HashSet::new(),
+        }
+    }
+
+    /// Outlives this server, when it does.
+    pub fn hold(&self) -> Option<Arc<dyn Hold>> {
+        match &self.ends {
+            Ends::Own(_) => None,
+            Ends::Far(far) => Some(far.hold.clone()),
+        }
+    }
+
+    /// The turn is over and saved.
+    pub fn rest(&self) {
+        if let Ends::Far(far) = &self.ends {
+            far.hold.rest();
+            far.hold.saved(self.heard.load(Ordering::Relaxed));
+        }
+    }
+
+    /// The number of the last line that was read, also while it is worked on.
+    pub fn heard(&self) -> Arc<AtomicU64> {
+        self.heard.clone()
+    }
+
+    async fn next_line(&mut self) -> Result<Option<Said>> {
+        let far = match &mut self.ends {
+            Ends::Own(own) => {
+                self.heard.fetch_add(1, Ordering::Relaxed);
+                return Ok(own.lines.next_line().await?.map(|line| Said {
+                    line,
+                    answered: false,
+                }));
+            }
+            Ends::Far(far) => far,
+        };
+        loop {
+            match far.heard.recv().await {
+                // An earlier server has saved it.
+                Some(Heard::Line { number, .. })
+                    if number <= self.heard.load(Ordering::Relaxed) => {}
+                Some(Heard::Line {
+                    number,
+                    line,
+                    answered,
+                }) => {
+                    self.heard.store(number, Ordering::Relaxed);
+                    return Ok(Some(Said { line, answered }));
+                }
+                Some(Heard::Complaint(text)) => complain(&self.stderr, &text),
+                // The next server tells how it went.
+                None if far.hold.leaving() => std::future::pending().await,
+                None if far.hold.lost() => {
+                    bail!("the background host ended, and the engine with it")
+                }
+                None => return Ok(None),
+            }
+        }
     }
 
     pub fn stderr_tail(&self) -> Option<String> {
@@ -280,15 +373,32 @@ impl Peer {
     }
 
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        match &mut self.ends {
+            Ends::Own(own) => matches!(own.child.try_wait(), Ok(None)),
+            Ends::Far(far) => !far.heard.is_closed(),
+        }
     }
 
-    async fn write(&mut self, mut frame: Value) -> Result<()> {
+    async fn write(&mut self, frame: Value) -> Result<()> {
+        self.write_as(frame, None, None).await
+    }
+
+    async fn write_as(
+        &mut self,
+        mut frame: Value,
+        answers: Option<u64>,
+        note: Option<String>,
+    ) -> Result<()> {
         frame["jsonrpc"] = json!("2.0");
-        let mut line = serde_json::to_vec(&frame)?;
-        line.push(b'\n');
-        self.input.write_all(&line).await?;
-        self.input.flush().await?;
+        let mut line = serde_json::to_string(&frame)?;
+        match &mut self.ends {
+            Ends::Own(own) => {
+                line.push('\n');
+                own.input.write_all(line.as_bytes()).await?;
+                own.input.flush().await?;
+            }
+            Ends::Far(far) => far.hold.say(line, answers, note),
+        }
         Ok(())
     }
 
@@ -311,27 +421,59 @@ impl Peer {
         method: &str,
         params: Value,
         idle_timeout: Option<Duration>,
+        incoming: F,
+    ) -> Result<Value>
+    where
+        F: FnMut(Value) -> Fut,
+        Fut: Future<Output = Result<IncomingReply>>,
+    {
+        let id = self.ask(method, params, None).await?;
+        self.listen(&id, method, idle_timeout, incoming).await
+    }
+
+    /// Sends a request and returns its id. `turn` lets the engine go on without this server.
+    pub async fn ask(&mut self, method: &str, params: Value, turn: Option<&str>) -> Result<String> {
+        self.next_id += 1;
+        let id = self.next_id.to_string();
+        let frame = json!({"id":id,"method":method,"params":params});
+        self.write_as(frame, None, turn.map(str::to_owned)).await?;
+        Ok(id)
+    }
+
+    /// The id that the next request gets.
+    pub fn next_request(&self) -> String {
+        (self.next_id + 1).to_string()
+    }
+
+    /// Goes on after what an earlier server has saved.
+    pub fn go_on(&mut self, heard: u64, active_tools: HashSet<String>) {
+        self.heard.store(heard, Ordering::Relaxed);
+        self.active_tools = active_tools;
+    }
+
+    /// Takes in what the engine does until it answers the request `id`.
+    pub async fn listen<F, Fut>(
+        &mut self,
+        id: &str,
+        method: &str,
+        idle_timeout: Option<Duration>,
         mut incoming: F,
     ) -> Result<Value>
     where
         F: FnMut(Value) -> Fut,
         Fut: Future<Output = Result<IncomingReply>>,
     {
-        self.next_id += 1;
-        let id = json!(self.next_id.to_string());
-        self.write(json!({"id":id,"method":method,"params":params}))
-            .await?;
-        let mut active_tools: HashSet<String> = HashSet::new();
+        let mut active_tools = std::mem::take(&mut self.active_tools);
         loop {
             let next = match idle_timeout.filter(|_| active_tools.is_empty()) {
-                Some(limit) => tokio::time::timeout(limit, self.lines.next_line())
+                Some(limit) => tokio::time::timeout(limit, self.next_line())
                     .await
                     .map_err(|_| {
                         anyhow!("engine became inactive for {limit:?} during {method}")
                     })??,
-                None => self.lines.next_line().await?,
+                None => self.next_line().await?,
             };
-            let Some(line) = next else {
+            let Some(Said { line, answered }) = next else {
                 break;
             };
             if line.len() > 8 * 1024 * 1024 {
@@ -363,17 +505,24 @@ impl Peer {
             }
             if frame["method"].is_string() {
                 let request_id = frame.get("id").cloned();
+                if request_id.is_some() && answered {
+                    continue;
+                }
+                let asked = self.heard.load(Ordering::Relaxed);
                 let result = incoming(frame).await?;
                 if let Some(request_id) = request_id {
-                    self.write(match result {
+                    let reply = match result {
                         IncomingReply::Result(result) => json!({"id":request_id,"result":result}),
                         IncomingReply::Error { code, message } => {
                             json!({"id":request_id,"error":{"code":code,"message":message}})
                         }
-                        IncomingReply::None => json!({"id":request_id,"error":{"code":-32601,"message":"Request unsupported by this client"}}),
-                    }).await?;
+                        IncomingReply::None => {
+                            json!({"id":request_id,"error":{"code":-32601,"message":"Request unsupported by this client"}})
+                        }
+                    };
+                    self.write_as(reply, Some(asked), None).await?;
                 }
-            } else if frame["id"] == id {
+            } else if frame["id"] == *id {
                 if let Some(error) = frame.get("error") {
                     if method == "session/new" && error["code"] == -32000 {
                         return Err(AuthRequired(redact_secrets(
@@ -448,8 +597,8 @@ impl Peer {
             return self.available_commands.clone();
         }
         let deadline = tokio::time::Instant::now() + wait;
-        while let Ok(Ok(Some(line))) =
-            tokio::time::timeout_at(deadline, self.lines.next_line()).await
+        while let Ok(Ok(Some(Said { line, .. }))) =
+            tokio::time::timeout_at(deadline, self.next_line()).await
         {
             if let Ok(frame) = serde_json::from_str::<Value>(&line)
                 && frame["method"] == "session/update"
@@ -506,6 +655,12 @@ impl Peer {
             .context("session/new returned no sessionId")?
             .into();
         Ok(())
+    }
+}
+
+fn complain(ring: &Mutex<VecDeque<u8>>, text: &str) {
+    if let Ok(mut ring) = ring.lock() {
+        push_ring(&mut ring, redact_secrets(text).as_bytes(), STDERR_CAP);
     }
 }
 

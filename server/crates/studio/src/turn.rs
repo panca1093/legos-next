@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -12,14 +13,19 @@ use application::chat::run::{
 };
 use domain::chat::prompt::{Source, Space};
 use domain::chat::turn::EngineUsage;
-use infrastructure::chat::listen::{self, Listener, RunStats, Scene};
+use infrastructure::chat::listen::{self, Listener, Progress, RunStats, Scene, Task};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
+use infrastructure::chat::running;
 use infrastructure::chat::turns;
 use infrastructure::chat::worktrees;
 use infrastructure::db::OwnSession;
 
+pub mod left;
+
 #[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
+
+use left::Left;
 
 use crate::{
     Daemon, acp,
@@ -262,10 +268,18 @@ impl Tools for Around<'_> {
                 .map_or_else(|| json!([]), |lease| lease.servers.clone()),
             skill_dirs,
             delivered_skills,
+            lease_record: lease
+                .as_ref()
+                .map_or(Value::Null, |lease| lease.record.clone()),
             lease: lease.map(|lease| Box::new(lease) as Box<dyn Any + Send + Sync>),
             revision: selection.revision,
         })
     }
+}
+
+/// Goals and handoffs follow their agents in memory, so their turns still end with the server.
+fn outlives(chat: &Chat) -> bool {
+    chat.kind != Kind::Issue && chat.data["handoff_id"].is_null()
 }
 
 async fn acquire(
@@ -315,6 +329,7 @@ async fn acquire(
         read_only,
         chat_read_only: chat.read_only(),
         model,
+        host: outlives(chat).then_some(&daemon.terminals),
     };
     daemon.peers.acquire(seat, &around, stderr).await
 }
@@ -362,6 +377,7 @@ type Tx = OwnSession<ActivityLog>;
 impl Stage<Tx> for Running {
     /// The engine, and whether it remembers the chat.
     type Open = (Live, bool);
+    type Left = Left;
 
     fn turn_chat(&self, chat: &Chat) -> TurnChat {
         turn_chat(chat)
@@ -450,6 +466,23 @@ impl Stage<Tx> for Running {
                 ask.trigger,
             ))),
         );
+        let message_id = field(writing.message, "id").to_owned();
+        let turn = live.peer.hold().is_some().then_some(message_id);
+        if let Some(turn) = &turn {
+            let record = json!({
+                "chat_kind":chat.kind.name(),"chat":chat.data,"agent":reservation.profile,
+                "engine_id":reservation.engine.id(),"run_id":writing.run_id,"trigger":ask.trigger,
+                "folder":ask.folder,"read_only":live.read_only,"native_id":live.peer.native_id,
+                "request":live.peer.next_request(),"lease":live.lease_record,
+                "skills":live.skills.path,"delivered_skills":live.delivered_skills,
+                "started_at":chrono::Utc::now().timestamp_millis(),
+            });
+            let heard = live.peer.heard().load(Ordering::Relaxed);
+            let at = stats.lock().map_err(|_| Error::internal())?.at(heard);
+            running::begin(turn, &record, &at).await?;
+            self.0.turns.survives(chat.id(), &reservation.agent);
+        }
+        let task = Task::New { input, turn };
         let listener = Telling {
             daemon: &self.0,
             chat,
@@ -464,7 +497,7 @@ impl Stage<Tx> for Running {
         };
         let spoken = listen::speak(
             &mut live.peer,
-            input,
+            task,
             writing.message,
             &stats,
             &mut reservation.slot.stop,
@@ -508,6 +541,23 @@ impl Stage<Tx> for Running {
             }
         };
         Ok(reply)
+    }
+
+    async fn go_on(
+        &self,
+        left: Left,
+        chat: &Chat,
+        reservation: &mut Reservation,
+        headroom: Option<i64>,
+        writing: Writing<'_>,
+    ) -> Result<turn_run::Reply> {
+        left::go_on(&self.0, left, chat, reservation, headroom, writing).await
+    }
+
+    fn settled(&self, chat: &str, agent: &str) {
+        let key = (chat.to_owned(), agent.to_owned());
+        self.0.peers.rest(&key);
+        self.0.left.lock().unwrap().remove(&key);
     }
 
     async fn offer(
@@ -742,8 +792,8 @@ struct Telling<'a> {
 }
 
 impl Listener for Telling<'_> {
-    async fn delta(&self, msg: &Value, delta: &Value) -> domain::Result<()> {
-        infrastructure::chat::delta(&ActivityLog, &self.chat.topic(), msg, delta).await?;
+    async fn delta(&self, msg: &Value, delta: &Value, at: &Progress) -> domain::Result<()> {
+        infrastructure::chat::delta(&ActivityLog, &self.chat.topic(), msg, delta, at).await?;
         hub::notify(self.daemon);
         Ok(())
     }

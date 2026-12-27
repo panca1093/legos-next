@@ -2,7 +2,8 @@
 
 use std::future::Future;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use domain::chat::turn::turn_cost;
@@ -18,7 +19,12 @@ use crate::engines::acp;
 /// What a running turn asks of the node around it.
 pub trait Listener: Sync {
     /// Saves the message as it is now and tells the piece that is new.
-    fn delta(&self, msg: &Value, delta: &Value) -> impl Future<Output = Result<()>> + Send;
+    fn delta(
+        &self,
+        msg: &Value,
+        delta: &Value,
+        at: &Progress,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// The answer to a `session/request_permission`.
     fn permission(&self, params: &Value) -> impl Future<Output = anyhow::Result<Value>> + Send;
 }
@@ -35,7 +41,41 @@ pub struct RunStats {
     pub stderr_tail: Option<String>,
 }
 
+/// How far the message has come: the last line of the engine in it, and what was measured by then.
+pub struct Progress {
+    pub heard: u64,
+    /// JSON, as it is stored.
+    pub stats: String,
+}
+
 impl RunStats {
+    fn text(&self) -> String {
+        json!({"native_id":self.native_id,"ttft_ms":self.ttft_ms.map(|ms| ms as u64),
+            "permission_wait_ms":self.permission_wait_ms as u64,
+            "baseline_cost":self.baseline_cost,"cumulative_cost":self.cumulative_cost})
+        .to_string()
+    }
+
+    pub fn at(&self, heard: u64) -> Progress {
+        Progress {
+            heard,
+            stats: self.text(),
+        }
+    }
+
+    /// As an earlier server stored it.
+    pub fn read(stored: &Value) -> Self {
+        Self {
+            native_id: stored["native_id"].as_str().map(str::to_owned),
+            start: None,
+            ttft_ms: stored["ttft_ms"].as_u64().map(u128::from),
+            permission_wait_ms: stored["permission_wait_ms"].as_u64().unwrap_or(0).into(),
+            baseline_cost: stored["baseline_cost"].as_i64(),
+            cumulative_cost: stored["cumulative_cost"].as_i64(),
+            stderr_tail: None,
+        }
+    }
+
     pub fn turn_cost(&self) -> Option<i64> {
         turn_cost(self.cumulative_cost, self.baseline_cost)
     }
@@ -60,6 +100,14 @@ pub struct Scene<'a, L> {
     pub budget_headroom: Option<i64>,
 }
 
+/// What the engine works on.
+pub enum Task {
+    /// `turn` names it for the next server, when the engine outlives this one.
+    New { input: Value, turn: Option<String> },
+    /// Asked by an earlier server, with this request.
+    Begun { request: String },
+}
+
 pub enum Reply {
     /// The engine answered, with its whole reply.
     Answered(Value),
@@ -71,7 +119,7 @@ pub enum Reply {
 /// `msg` keeps what was written also when this fails.
 pub async fn speak<L: Listener>(
     peer: &mut acp::Peer,
-    input: Value,
+    task: Task,
     msg: &mut Value,
     stats: &Mutex<RunStats>,
     stop: &mut watch::Receiver<bool>,
@@ -83,6 +131,9 @@ pub async fn speak<L: Listener>(
         scene,
         message: &state,
         stats,
+        heard: peer.heard(),
+        written: AtomicU64::new(0),
+        hold: peer.hold(),
         budget_stop,
         batch: tokio::sync::Mutex::new(Batch {
             pending: None,
@@ -91,6 +142,13 @@ pub async fn speak<L: Listener>(
     };
     let idle_timeout = idle_timeout();
     let (over, prompt_over) = watch::channel(false);
+    scope
+        .written
+        .store(scope.heard.load(Ordering::Relaxed), Ordering::Relaxed);
+    let request = match task {
+        Task::New { input, turn } => peer.ask("session/prompt", input, turn.as_deref()).await?,
+        Task::Begun { request } => request,
+    };
     let prompt = async {
         let result = tokio::select! {
         biased;
@@ -98,7 +156,7 @@ pub async fn speak<L: Listener>(
         _ = budget_rx.wait_for(|stop| *stop) => None,
         reply = tokio::time::timeout(
             Duration::from_secs(900),
-            peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
+            peer.listen(&request, "session/prompt", Some(idle_timeout), |frame| scope.incoming(frame)),
         ) => Some(reply),
         };
         over.send_replace(true);
@@ -144,6 +202,11 @@ struct FrameScope<'a, L> {
     scene: Scene<'a, L>,
     message: &'a tokio::sync::Mutex<Value>,
     stats: &'a Mutex<RunStats>,
+    /// The line that the engine's listener is at.
+    heard: Arc<AtomicU64>,
+    /// The last line that the message holds. Changed only while the message is locked.
+    written: AtomicU64,
+    hold: Option<Arc<dyn acp::Hold>>,
     budget_stop: watch::Sender<bool>,
     batch: tokio::sync::Mutex<Batch>,
 }
@@ -177,7 +240,14 @@ impl<L: Listener> FrameScope<'_, L> {
         let Some(delta) = batch.pending.take() else {
             return Ok(());
         };
-        let told = self.scene.listener.delta(msg, &delta).await;
+        let heard = self.written.load(Ordering::Relaxed);
+        let at = self.stats.lock().map_err(|_| Error::internal())?.at(heard);
+        let told = self.scene.listener.delta(msg, &delta, &at).await;
+        if told.is_ok()
+            && let Some(hold) = &self.hold
+        {
+            hold.saved(heard);
+        }
         if told.is_err() {
             batch.pending = Some(delta);
         }
@@ -217,6 +287,8 @@ impl<L: Listener> FrameScope<'_, L> {
             },
             "session/update" => {
                 let mut msg = self.message.lock().await;
+                let heard = self.heard.load(Ordering::Relaxed);
+                self.written.store(heard, Ordering::Relaxed);
                 self.update(&params["update"], &mut msg).await?;
                 Ok(acp::IncomingReply::None)
             }
@@ -366,7 +438,7 @@ mod tests {
     struct SlowListener(Mutex<Vec<String>>);
 
     impl Listener for SlowListener {
-        async fn delta(&self, _: &Value, delta: &Value) -> Result<()> {
+        async fn delta(&self, _: &Value, delta: &Value, _: &Progress) -> Result<()> {
             tokio::time::sleep(Duration::from_millis(300)).await;
             let mut told = self.0.lock().map_err(|_| Error::internal())?;
             told.push(field(delta, "append").into());
@@ -408,7 +480,11 @@ mod tests {
                 read_only: false,
                 budget_headroom: None,
             };
-            let reply = speak(&mut peer, json!({}), &mut msg, &stats, &mut stop, scene).await;
+            let task = Task::New {
+                input: json!({}),
+                turn: None,
+            };
+            let reply = speak(&mut peer, task, &mut msg, &stats, &mut stop, scene).await;
             assert!(matches!(reply, Ok(Reply::Answered(_))));
             assert_eq!(*listener.0.lock().unwrap(), ["last words"]);
         })

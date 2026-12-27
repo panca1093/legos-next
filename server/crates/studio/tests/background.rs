@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "background/agents.rs"]
+mod agents;
+
 struct Server {
     child: Child,
     base: String,
@@ -22,7 +25,8 @@ impl Drop for Server {
 /// Each test gets another one. The system would hand out the same twice when tests run side by side.
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 20_000 + (std::process::id() % 250) as u16 * 100;
+    // Below what the system hands out by itself, on Linux from 32768.
+    let first = 10_000 + (std::process::id() % 200) as u16 * 100;
     loop {
         let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
@@ -79,15 +83,22 @@ impl Server {
     }
 
     async fn healthy(&self) -> bool {
-        reqwest::get(format!("{}/health", self.base))
+        // A host may hold the port while nobody answers there.
+        reqwest::Client::new()
+            .get(format!("{}/health", self.base))
+            .timeout(Duration::from_millis(500))
+            .send()
             .await
             .is_ok_and(|answer| answer.status() == 200)
     }
 
     async fn post(&self, token: &str, path: &str, body: Value) -> (u16, Value) {
+        static ASKED: AtomicU16 = AtomicU16::new(0);
+        let key = ASKED.fetch_add(1, Ordering::Relaxed);
         let answer = reqwest::Client::new()
             .post(format!("{}{path}", self.base))
             .bearer_auth(token)
+            .header("idempotency-key", key.to_string())
             .json(&body)
             .send()
             .await
