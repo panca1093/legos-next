@@ -53,7 +53,12 @@ impl<Q> Default for Turns<Q> {
             queued: Default::default(),
             closed: Default::default(),
             waits: Default::default(),
-            started: Default::default(),
+            // Not from 0: a number shown before a crash must not name a turn after it.
+            started: AtomicU64::new(
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |since| since.as_micros() as u64),
+            ),
         }
     }
 }
@@ -266,7 +271,7 @@ mod tests {
             panic!("free")
         };
         let refused = turns.close(|running| {
-            assert_eq!(running, ["turn_0"]);
+            assert!(matches!(&running[..], [id] if id.starts_with("turn_")));
             Err(Error::new(Kind::ConfirmationRequired, "running"))
         });
         assert!(refused.is_err());

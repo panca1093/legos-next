@@ -166,10 +166,11 @@ async fn stopping_asks_about_an_open_terminal_and_then_ends_cleanly() {
     let seen = running["ids"].clone();
     server.open_terminal(&token, home.path()).await;
     let since = json!({"may_end":seen});
-    assert_eq!(server.post(&token, "/node/stop", since).await.0, 409);
+    let (status, answer) = server.post(&token, "/node/stop", since).await;
+    assert_eq!((status, &answer["running"]["terminals"]), (409, &json!(2)));
     assert!(server.healthy().await, "a refused stop changes nothing");
 
-    let agreed = json!({"end_terminals":true});
+    let agreed = json!({"may_end":answer["running"]["ids"]});
     assert_eq!(server.post(&token, "/node/stop", agreed).await.0, 202);
     // The service starts the server again after any other exit.
     assert_eq!(server.exit_code().await, Some(0));
