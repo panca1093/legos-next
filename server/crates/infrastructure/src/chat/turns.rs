@@ -1,10 +1,11 @@
 //! The turns that run now, and the messages that wait for one. Kept in memory only.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use domain::chat::{Running, chat_taken, may_start};
-use domain::{Error, Result};
+use domain::{Error, Kind, Result};
 use tokio::sync::watch;
 
 /// A chat and an agent.
@@ -18,6 +19,8 @@ pub trait Queued {
 }
 
 struct Active {
+    /// Tells this turn from the next one of the same agent in the same chat.
+    number: u64,
     engine: String,
     stop: watch::Sender<bool>,
     waiting: bool,
@@ -37,6 +40,10 @@ fn running(active: &HashMap<Key, Active>) -> impl Iterator<Item = Running<'_>> +
 pub struct Turns<Q> {
     active: Actives,
     queued: Mutex<HashMap<Key, VecDeque<Q>>>,
+    /// Changed only while `active` is locked.
+    closed: AtomicBool,
+    waits: Arc<()>,
+    started: AtomicU64,
 }
 
 impl<Q> Default for Turns<Q> {
@@ -44,6 +51,14 @@ impl<Q> Default for Turns<Q> {
         Self {
             active: Default::default(),
             queued: Default::default(),
+            closed: Default::default(),
+            waits: Default::default(),
+            // Not from 0: a number shown before a crash must not name a turn after it.
+            started: AtomicU64::new(
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |since| since.as_micros() as u64),
+            ),
         }
     }
 }
@@ -78,12 +93,16 @@ impl<Q: Queued> Turns<Q> {
         engine: String,
     ) -> Result<Slot> {
         let mut active = self.active.lock().map_err(|_| Error::internal())?;
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(Error::new(Kind::ShuttingDown, "Studio is stopping"));
+        }
         may_start(running(&active), chat, agent, read_only, &engine)?;
         let key = (chat.to_owned(), agent.to_owned());
         let (stop, rx) = watch::channel(false);
         active.insert(
             key.clone(),
             Active {
+                number: self.started.fetch_add(1, Ordering::Relaxed),
                 engine,
                 stop,
                 waiting: false,
@@ -95,6 +114,26 @@ impl<Q: Queued> Turns<Q> {
             key,
             stop: rx,
         })
+    }
+
+    /// Every waiting message holds one, so it also counts between leaving the queue and its turn.
+    pub fn ticket(&self) -> Arc<()> {
+        self.waits.clone()
+    }
+
+    /// Lets no new turn start, if `allowed` agrees with the ids of those that run or wait now.
+    pub fn close(&self, allowed: impl FnOnce(Vec<String>) -> Result<()>) -> Result<()> {
+        let active = self.active.lock().map_err(|_| Error::internal())?;
+        let mut ids: Vec<String> = active
+            .values()
+            .map(|turn| format!("turn_{}", turn.number))
+            .collect();
+        if ids.is_empty() && Arc::strong_count(&self.waits) > 1 {
+            ids.push("queued".into());
+        }
+        allowed(ids)?;
+        self.closed.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn taken(&self, chat: &str, agent: &str, read_only: bool) -> bool {
@@ -203,5 +242,58 @@ impl<Q: Queued> Turns<Q> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Message;
+
+    impl Queued for Message {
+        fn chat_id(&self) -> &str {
+            "chat"
+        }
+        fn agent_id(&self) -> &str {
+            "agent"
+        }
+        fn message_id(&self) -> &str {
+            "message"
+        }
+    }
+
+    #[test]
+    fn no_turn_starts_after_a_stop_was_agreed_and_a_refused_stop_changes_nothing() {
+        let turns = Turns::<Message>::default();
+        let start = |chat| turns.take_slot(chat, "agent", false, "engine".into());
+        let Ok(first) = start("one") else {
+            panic!("free")
+        };
+        let refused = turns.close(|running| {
+            assert!(matches!(&running[..], [id] if id.starts_with("turn_")));
+            Err(Error::new(Kind::ConfirmationRequired, "running"))
+        });
+        assert!(refused.is_err());
+        drop(first);
+        assert!(start("one").is_ok(), "still open");
+
+        let ticket = turns.ticket();
+        let mut waiting = vec![];
+        let _ = turns.close(|running| {
+            waiting = running;
+            Err(Error::new(Kind::ConfirmationRequired, "a message waits"))
+        });
+        assert_eq!(waiting, ["queued"]);
+        drop(ticket);
+
+        turns
+            .close(|running| {
+                assert!(running.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        let kind = start("two").err().map(|error| error.kind);
+        assert_eq!(kind, Some(Kind::ShuttingDown));
     }
 }

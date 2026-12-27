@@ -1645,6 +1645,31 @@ paths:
       responses:
         "200": {description: Node settings, content: {application/json: {schema: {$ref: "#/components/schemas/NodeSettings"}}}}
         "403": {$ref: "#/components/responses/Problem"}
+  /node/stop:
+    post:
+      tags: [system]
+      operationId: stopNode
+      security: [{}, {deviceToken: []}]
+      description: |
+        Stops the server. For a device with the `terminal` permission, or for the app on the same
+        machine, which sends the content of `local.token` instead of a login. Without the matching consent it answers
+        `409 confirmation_required` with what still runs, and nothing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                local_token: {type: string, description: Proof of the app on this machine}
+                may_end: {type: array, items: {type: string}, description: The `ids` of an earlier answer that the owner agreed to end. Anything newer is refused again}
+                end_terminals: {type: boolean, description: Any open terminal may be closed}
+      responses:
+        "202": {description: Stopping, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, const: stopping}}}}}}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+        "409": {description: Something still runs, content: {application/problem+json: {schema: {$ref: "#/components/schemas/StopRefused"}}}}
   /devices/{device_id}/permissions:
     parameters: [{$ref: "#/components/parameters/DeviceId"}]
     put:
@@ -3152,6 +3177,20 @@ components:
       properties:
         ticket: {type: string}
         expires_at: {type: string, format: date-time}
+    StopRefused:
+      type: object
+      required: [code, detail, running]
+      properties:
+        code: {type: string, const: confirmation_required}
+        detail: {type: string}
+        running:
+          type: object
+          required: [turns, goals, terminals, ids]
+          properties:
+            turns: {type: integer}
+            goals: {type: integer}
+            terminals: {type: integer}
+            ids: {type: array, items: {type: string}, description: "One for each turn, goal and terminal"}
     NodeSettings:
       type: object
       required: [terminal]

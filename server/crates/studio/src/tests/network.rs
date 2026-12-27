@@ -344,6 +344,46 @@ fn generated_unit_content() {
 }
 
 #[test]
+fn the_mac_service_finds_programs_and_stays_stopped_after_a_clean_stop() {
+    let plist = service::plist(Path::new("/usr/local/bin/studio"), &sample());
+    let path = std::env::var("PATH").unwrap().replace('&', "&amp;");
+    for want in [
+        format!("<key>PATH</key>\n    <string>{path}</string>"),
+        "<key>SuccessfulExit</key>\n    <false/>".to_owned(),
+    ] {
+        assert!(plist.contains(&want), "{want} missing in {plist}");
+    }
+    assert_eq!(plist.matches("<key>EnvironmentVariables</key>").count(), 1);
+}
+
+#[test]
+fn the_app_keeps_its_own_service_file_up_to_date_and_leaves_one_of_the_user() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home
+        .path()
+        .join("Library/LaunchAgents/dev.legos.studio.plist");
+    let write = |exe: &str| service::write(&sample(), Path::new(exe), home.path());
+
+    assert!(write("/Applications/A.app/studio").unwrap());
+    assert!(!write("/Applications/A.app/studio").unwrap());
+    assert!(write("/Applications/B.app/studio").unwrap());
+    assert!(fs::read_to_string(&path).unwrap().contains("B.app"));
+
+    fs::write(&path, "custom").unwrap();
+    assert!(!write("/Applications/A.app/studio").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "custom");
+
+    fs::remove_file(&path).unwrap();
+    for gone_later in [
+        "/Volumes/Legos Studio/Legos Studio.app/studio",
+        "/private/var/folders/x/AppTranslocation/y/d/Legos Studio.app/studio",
+    ] {
+        assert!(write(gone_later).is_err(), "{gone_later}");
+        assert!(!path.exists());
+    }
+}
+
+#[test]
 fn service_install_refuses_to_overwrite_a_differing_unit() {
     let home = tempfile::tempdir().unwrap();
     let exe = Path::new("/usr/local/bin/studio");

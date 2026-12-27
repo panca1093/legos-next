@@ -268,6 +268,7 @@ impl Desk<Tx> for Running {
             message_id: message.into(),
             text: text.into(),
             has_files,
+            _ticket: self.0.turns.ticket(),
         }
     }
     fn waiting<'a>(&self, item: &'a QueuedTurn) -> Waiting<'a> {

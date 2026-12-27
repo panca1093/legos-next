@@ -1,6 +1,9 @@
 //! The node itself: health, counts, doctor, and its terminal switch.
 
+use std::sync::atomic::Ordering;
+
 use axum::http::StatusCode;
+use domain::stopping::{Agreed, Running, may_stop};
 use infrastructure::across;
 use laravel::db::sqlx::Connection;
 use laravel::http::Response;
@@ -12,6 +15,7 @@ use crate::{Daemon, hub, security, spaces, store};
 
 pub fn public_routes(route: &mut Router) {
     route.get("/health", health);
+    route.post("/node/stop", stop);
 }
 
 pub fn routes(route: &mut Router) {
@@ -91,6 +95,55 @@ async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     crate::node::save_config(&next)?;
     let data = apply_terminal_setting(&daemon, &mut config, enabled).await?;
     Ok(json_response(StatusCode::OK, data))
+}
+
+/// For the app on this machine, which proves itself with `local.token`, and for devices that may use terminals.
+async fn stop(
+    daemon: Inject<Daemon>,
+    cases: Inject<security::Cases>,
+    req: Request,
+) -> Result<Response> {
+    let input = body(&req)?;
+    if let Some(token) = input["local_token"].as_str() {
+        api::security::check_same_machine(&req)?;
+        cases.is_on_this_machine(token)?;
+    } else {
+        security::auth(req.headers()).await?.may_change_devices()?;
+    }
+    let ids = input["may_end"].as_array().into_iter().flatten();
+    let agreed = Agreed {
+        ids: ids.filter_map(Value::as_str).map(str::to_owned).collect(),
+        terminals: input["end_terminals"] == true,
+    };
+    // Opening a terminal holds the settings too, so none opens between the look and the stop.
+    let _settings = daemon.settings.lock().await;
+    let mut running = Running::default();
+    let allowed = daemon.turns.close(|turns| {
+        running = Running {
+            turns,
+            goals: daemon.drivers.ids(),
+            terminals: daemon.terminals.ids(),
+        };
+        may_stop(&running, &agreed)
+    });
+    if let Err(error) = allowed {
+        let (status, code) = api::error::status(error.kind);
+        let ids: Vec<_> = running.ids().collect();
+        let extra = json!({"running":{"turns":running.turns.len(),"goals":running.goals.len(),
+            "terminals":running.terminals.len(),"ids":ids}});
+        return Ok(api::error::problem(
+            status,
+            code,
+            &error.detail,
+            Some(extra),
+        ));
+    }
+    daemon.shutting_down.store(true, Ordering::Release);
+    daemon.stop.notify_one();
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        json!({"status":"stopping"}),
+    ))
 }
 
 pub async fn apply_terminal_setting(

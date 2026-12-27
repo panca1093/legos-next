@@ -46,6 +46,8 @@ use infrastructure::security::SqliteDevices;
 use laravel::prelude::*;
 use tokio::sync::watch;
 
+const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 struct Daemon {
     config: node::Config,
     engines: Vec<acp::Engine>,
@@ -63,6 +65,8 @@ struct Daemon {
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
+    /// Told when a client asked the server to stop.
+    stop: tokio::sync::Notify,
     config_rev: AtomicU64,
 }
 
@@ -132,13 +136,13 @@ pub async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(command_line)?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio [start] | <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
+            "studio [start] | <init|pair|doctor|serve|service|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
         );
         return Ok(());
     }
     if !matches!(
         args.command.as_str(),
-        "start" | "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
+        "start" | "init" | "pair" | "doctor" | "serve" | "service" | "config" | "revoke"
     ) {
         anyhow::bail!("unknown command {}", args.command);
     }
@@ -153,11 +157,30 @@ pub async fn run() -> anyhow::Result<()> {
         println!("terminal.enabled = {enabled}");
         return Ok(());
     }
+    if args.command == "service" {
+        anyhow::ensure!(
+            cfg!(target_os = "macos"),
+            "studio service is only for macOS"
+        );
+        if !config.data.join("config.toml").is_file() {
+            node::init(&config).await?;
+        }
+        let home = std::env::var_os("HOME").context("HOME is not set")?;
+        return service::start(
+            &config,
+            &std::env::current_exe()?,
+            std::path::Path::new(&home),
+        );
+    }
     let first_run = args.command == "start" && !config.data.join("config.toml").is_file();
     if args.command == "init" || first_run {
         node::init(&config).await?;
     }
     node::health_dir(&config)?;
+    if matches!(args.command.as_str(), "start" | "serve") {
+        // Never released here: the app takes a free lock as the end of this process.
+        std::mem::forget(node::lock(&config.data)?);
+    }
     let engines = acp::engines(&config.detected_paths(), args.engines.as_deref())?;
     let db_path = config.data.clone();
     let boot_config = config.clone();
@@ -235,6 +258,7 @@ pub async fn run() -> anyhow::Result<()> {
                 apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
+                stop: Default::default(),
                 config_rev: AtomicU64::new(0),
             });
         })
@@ -364,15 +388,26 @@ pub async fn run() -> anyhow::Result<()> {
                 }
                 None => router,
             };
-            axum::serve(
+            let (stopping, stopped) = tokio::sync::oneshot::channel();
+            let serving = axum::serve(
                 listener,
                 router
                     .layer(cors)
                     .layer(axum::middleware::from_fn(hub::redact_stream_query))
                     .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
-            .with_graceful_shutdown(shutdown(daemon))
-            .await?;
+            .with_graceful_shutdown(async {
+                shutdown(daemon).await;
+                let _ = stopping.send(());
+            });
+            tokio::select! {
+                ended = serving => ended?,
+                // A client that keeps its connection must not hold up the next server.
+                () = async {
+                    let _ = stopped.await;
+                    tokio::time::sleep(STOP_WITHIN).await;
+                } => (),
+            }
             Ok(())
         }
         _ => unreachable!(),
@@ -385,6 +420,7 @@ async fn shutdown(daemon: std::sync::Arc<Daemon>) {
     tokio::select! {
         _ = terminate.recv() => (),
         _ = tokio::signal::ctrl_c() => (),
+        _ = daemon.stop.notified() => (),
     }
     let _settings = daemon.settings.lock().await;
     daemon.shutting_down.store(true, Ordering::Release);

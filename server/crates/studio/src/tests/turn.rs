@@ -377,6 +377,7 @@ async fn a_queued_message_that_cannot_start_says_why() {
                     message_id: store::field(&message, "id").to_owned(),
                     text: "later".into(),
                     has_files: false,
+                    _ticket: Default::default(),
                 })
                 .unwrap();
             let next = crate::turn::next_queued(&env.daemon, &chat, &kai).await;

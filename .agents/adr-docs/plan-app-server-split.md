@@ -1,14 +1,18 @@
 # Plan: App and server apart
 
-Status: step 3 is built, the others can start · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
+Status: steps 1 to 3 are built, 2b is next · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 on a test account, not on the owner's running app |
+| 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 and 7 to 9, with an isolated copy: own service name, port and data folder in the owner's account (owner, 2026-12-26) |
 | 2 | Update app and server together; an older server is replaced (S3) | Acceptance 6 |
 | 3 | Device list: browser stays paired, real names and last seen (S5). Built apart: [plan-devices-and-pairing.md](plan-devices-and-pairing.md) | Acceptance 4 |
+| 2b | The host owns the terminals (S7) | Acceptance 10 and 12 |
+| 2c | The host owns the agents (S7) | Acceptance 11 and 12 |
 | 4 | List of open terminals; closing the view only detaches (S6) | Acceptance 5 |
 | 5 | "This Mac" and "Other servers" in Settings (S4) | Switch between two test servers |
+
+Each of 2b and 2c is its own PR. Before 2b: a signed copy outside the app must keep the folder permissions, tried with a self-signed build; before 2c: a turn that goes on after a server restart, tried with the fake engine.
 
 Steps 1 and 2 are one release: a server that keeps running must also be replaced correctly by an update.
 
@@ -22,6 +26,54 @@ It touches mostly the app shell and web, so it can run next to the server archit
 | The service does not start | The app starts the server itself, as today, and says so |
 | It runs forever unnoticed | A menu item stops it, and Settings shows that it runs |
 
+## Progress (steps 1 and 2)
+
+- Way: owner review, because closing the app behaves differently, the API gets a route, and app updates change
+- [x] 1 Understand
+- [x] 2 Prove: red in "test: one server per data folder, and stopping it without losing work"; approved by the owner on 2026-12-27, with update work that survives (2b, 2c) as the next two PRs
+- [x] 3 Build: [#121](https://github.com/panca1093/legos-next/pull/121)
+- [ ] 4 Review: results and merge are in the PR
+
 ## Results
 
-None yet.
+To try with the next release: *Quit and Stop Background Work* in the menu, one real update between two versions, login after a restart of the Mac, folder permissions of the server, and closing the app while an agent works.
+
+### Experiment: folder access under launchd (2026-12-26)
+
+A throw-away app with a helper, started by launchd under its own name, opened `~/Documents`.
+
+| Question | Result |
+|---|---|
+| Whose permission does macOS ask for? | The app around the helper, by its bundle identifier. So the permission of Legos Studio should carry over; not yet seen with a real build |
+| Which `PATH` does launchd give? | `/usr/bin:/bin:/usr/sbin:/sbin` |
+
+### Red tests (2026-12-26)
+
+| Test | Why it is red |
+|---|---|
+| `stopping`: work and terminals end only when the caller agreed to each | The rule is `todo!()` |
+| `the_mac_service_finds_programs_and_stays_stopped_after_a_clean_stop` | The service file has no `PATH` and always restarts |
+| `a_second_server_on_the_same_data_folder_stops_and_says_why` | The second server keeps running |
+| `stopping_asks_about_an_open_terminal_and_then_ends_cleanly` | `/node/stop` answers 404 |
+| `a_device_without_the_terminal_permission_cannot_stop_the_server` | `/node/stop` answers 404 |
+
+`a_server_that_was_killed_does_not_block_the_next_one` is green on purpose: it guards the lock.
+
+Without a red test yet: that no turn starts after a stop was agreed, the choice of the app between service and child, and the order of an update. Each gets its test first in step 3. Acceptance 1, 2 and 6 are shown with the isolated build.
+
+### Trial of the built app (2026-12-27)
+
+A debug build of its own name, port, data folder and service, on the owner's Mac beside the installed app.
+
+| Check | Result |
+|---|---|
+| The app starts the server through launchd | Yes, parent process 1 |
+| `PATH` in the service file | Has the folders of the owner's shell; it is the only variable |
+| The app is gone | Same server process, and the open terminal still runs |
+| The app is opened again | Uses the same server |
+| Stop without consent | `409`, with one open terminal |
+| The server is killed | Started again by launchd |
+| Stop with consent | Ends, and stays stopped |
+| The app is opened after that | Starts it again |
+
+The app was ended with a signal, not with *Quit* in the menu. Not tried yet: the menu item, a real update between two builds, login after a restart of the Mac, the folder permissions of a release build, and a running agent (only a terminal was open).

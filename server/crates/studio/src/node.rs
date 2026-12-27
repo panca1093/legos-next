@@ -379,6 +379,18 @@ fn ensure_token(data: &Path, filename: &str) -> Result<()> {
     Ok(())
 }
 
+/// Holds the data folder for one server, until the file is dropped or the process ends.
+pub fn lock(data: &Path) -> Result<std::fs::File> {
+    let file = std::fs::File::create(data.join("server.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            bail!("another Studio server already uses {}", data.display())
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 pub fn health_dir(config: &Config) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mode = config

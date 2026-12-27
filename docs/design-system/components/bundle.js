@@ -254,19 +254,20 @@
 
   function UpdateCard(p) {
     var phase = p.phase || "available", busy = phase === "installing" || phase === "restarting";
-    var title = phase === "failed" ? "Couldn't update to " + p.latest : busy ? "Updating to " + p.latest : "Legos Studio " + p.latest + " is available";
+    var title = phase === "failed" ? "Couldn't update to " + p.latest : phase === "waiting" ? "Legos Studio " + p.latest + " is ready" : busy ? "Updating to " + p.latest : "Legos Studio " + p.latest + " is available";
     var body = phase === "installing"
       ? h("div", { className: "lx-update-progress" }, h("span", null, "Downloading " + p.latest + "… " + (p.progress || 0) + "%"), h("span", { className: "lx-update-bar" }, h("span", { style: { width: (p.progress || 0) + "%" } })))
       : phase === "restarting" ? h("span", null, "Restarting Legos Studio…")
+      : phase === "waiting" ? h("span", null, "It starts when the running work is finished.")
       : phase === "failed" ? h("span", null, "The download stopped. Check your connection, then try again.")
-      : h("span", null, "Updating restarts the app and its local node. Running work pauses and picks up again after.");
+      : h("span", null, "Updating restarts the app and its server. If agents are working, you choose first.");
     return h("aside", { className: cx("lx-update", p.floating && "lx-update-floating", p.className), role: "status", "aria-label": "App update", style: p.style },
       h(Icon, { name: phase === "failed" ? "alert" : "arrowUp", size: 16, className: phase === "failed" ? "lx-update-icon-failed" : "lx-update-icon" }),
       h("div", { className: "lx-update-main" },
         h("div", { className: "lx-update-title" }, title),
         h("div", { className: "lx-update-body" }, body),
-        !busy && h("div", null, h(Button, { variant: "accent", size: "sm", icon: phase === "failed" ? "refresh" : undefined, onClick: p.onUpdate }, phase === "failed" ? "Retry" : "Update and restart"))),
-      !busy && p.onSkip && h(IconButton, { icon: "x", label: "Skip " + p.latest, onClick: p.onSkip }));
+        !busy && h("div", null, h(Button, { variant: phase === "waiting" ? "danger" : "accent", size: "sm", icon: phase === "failed" ? "refresh" : undefined, onClick: p.onUpdate }, phase === "failed" ? "Retry" : phase === "waiting" ? "Stop work and update" : "Update and restart"))),
+      !busy && p.onSkip && h(IconButton, { icon: "x", label: phase === "waiting" ? "Cancel update" : "Skip " + p.latest, onClick: p.onSkip }));
   }
 
   function QuickReplies(p) {

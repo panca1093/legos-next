@@ -10,6 +10,7 @@ pub mod network;
 pub mod ops;
 pub mod security;
 pub mod spaces;
+pub mod stopping;
 pub mod stream;
 pub mod work;
 

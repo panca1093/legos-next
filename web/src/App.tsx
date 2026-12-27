@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppUpdateCard, useAppUpdate } from './components/app/AppUpdate';
+import { useServerStop } from './components/app/useServerStop';
 import { Onboarding } from './components/onboarding/Onboarding';
 import { Workbench } from './components/app/Workbench';
 import { isDark, parseTheme, useSystemDark, type Theme } from './lib/theme';
@@ -17,7 +18,8 @@ export default function App() {
   const dark = isDark(theme, useSystemDark());
   const [error, setError] = useState('');
   const nodeGen = useRef(0);
-  const update = useAppUpdate();
+  const server = useServerStop();
+  const update = useAppUpdate(server.stop);
 
   const activeNode = nodeStore?.nodes.find((node) => node.id === nodeStore.activeId) || null;
 
@@ -120,6 +122,7 @@ export default function App() {
       }}
     />
     <AppUpdateCard u={update} />
+    {server.view}
   </>;
   return <>
     <Workbench key={JSON.stringify([activeNode.id, activeNode.deviceId])} node={activeNode} nodes={nodeStore.nodes} dark={dark} theme={theme}
@@ -134,5 +137,6 @@ export default function App() {
         if (!remaining) setWizard(true);
       }} />
     <AppUpdateCard u={update} />
+    {server.view}
   </>;
 }

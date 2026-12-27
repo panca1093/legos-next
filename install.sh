@@ -42,7 +42,7 @@ install_app() {
   mkdir -p "$dest"
 
   if [ -e "$dest/$name" ] && pgrep -f "$dest/$name/Contents/MacOS" >/dev/null 2>&1; then
-    die "Legos Studio is running; quit it and run the installer again"
+    die "Legos Studio or its server is running; quit it, with Quit and Stop Background Work if its menu has that, and run the installer again"
   fi
 
   echo "==> Installing to $dest"

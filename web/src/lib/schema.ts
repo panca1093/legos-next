@@ -1996,6 +1996,27 @@ export interface paths {
         patch: operations["updateNodeSettings"];
         trace?: never;
     };
+    "/node/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Stops the server. For a device with the `terminal` permission, or for the app on the same
+         *     machine, which sends the content of `local.token` instead of a login. Without the matching consent it answers
+         *     `409 confirmation_required` with what still runs, and nothing changes.
+         */
+        post: operations["stopNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/devices/{device_id}/permissions": {
         parameters: {
             query?: never;
@@ -3859,6 +3880,18 @@ export interface components {
             ticket: string;
             /** Format: date-time */
             expires_at: string;
+        };
+        StopRefused: {
+            /** @constant */
+            code: "confirmation_required";
+            detail: string;
+            running: {
+                turns: number;
+                goals: number;
+                terminals: number;
+                /** @description One for each turn, goal and terminal */
+                ids: string[];
+            };
         };
         NodeSettings: {
             terminal: {
@@ -8303,6 +8336,52 @@ export interface operations {
                 };
             };
             403: components["responses"]["Problem"];
+        };
+    };
+    stopNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Proof of the app on this machine */
+                    local_token?: string;
+                    /** @description The `ids` of an earlier answer that the owner agreed to end. Anything newer is refused again */
+                    may_end?: string[];
+                    /** @description Any open terminal may be closed */
+                    end_terminals?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Stopping */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        status: "stopping";
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            /** @description Something still runs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["StopRefused"];
+                };
+            };
+            429: components["responses"]["Problem"];
         };
     };
     updateDevicePermissions: {

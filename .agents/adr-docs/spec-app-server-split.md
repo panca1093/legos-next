@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), the rest not started · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 are built, S7 is next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -16,7 +16,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 |---|---|
 | S1 | **Server as a background service.** The app installs it on first start. `studio init --service` already writes the service file; today nobody loads it |
 | S2 | **Closing or quitting the app leaves the server running.** A separate menu item, "Quit and stop background work", stops both and warns when something is running |
-| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts |
+| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts. Open terminals never hold it up: the dialog counts them and ends them (owner, 2026-12-26) |
 | S4 | **One app, one local server.** Settings shows **This Mac** and **Other servers**, such as a VPS. The owner switches between them; each keeps its own data |
 | S5 | **Clean device list** (see below) |
 | S6 | **Terminals survive closing the app** (see below) |
@@ -49,7 +49,55 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 | 4 | Opening the same browser again adds no new device |
 | 5 | Close the app with a running command in a terminal: it still runs, and the output is there after opening |
 | 6 | An update never cuts a run without asking |
+| 7 | A second server on the same data folder stops with a clear message and changes nothing |
+| 8 | A server started by the service finds the same programs as one started by the app |
+| 9 | A device without the `terminal` permission cannot stop the server |
 
-## Open for the owner
+## Background service (S1 to S3)
 
-Start the server when the Mac starts? *Recommended: yes. Otherwise schedules miss their time until the app is opened.*
+Decided by the owner on 2026-12-26: the server starts at login; an update warns about open terminals and then ends them. The rest was approved with the design on 2026-12-27.
+
+| Topic | Rule |
+|---|---|
+| Service | On a Mac the app writes `~/Library/LaunchAgents/dev.legos.studio.plist` and loads it. It starts at login and again after a crash, and stays stopped after a clean stop |
+| `PATH` | The service file carries the `PATH` of the owner's interactive shell and no other variable. launchd gives only the system folders, and the server alone reads the login shell without `.zshrc` |
+| A service file the owner wrote | Never changed. The app loads it as it is |
+| No service possible | The app runs the server as its child, as before, and says so. Also when it runs from a disk image or a quarantine folder, whose path is gone later, and for a build that is not inside an `.app` |
+| One server per data folder | A server holds a lock on its data folder. A second one stops at once and says why, also on another port |
+| Stopping | `POST /node/stop` refuses with `409 confirmation_required` and the numbers and ids of running turns, goals and open terminals, unless the caller sends the ids back as agreed. So only what the owner was shown can end; anything that started since is asked about again. Terminals may be agreed to as a whole. Two limits: queued messages share one id, so a new one can take the place of the one shown; and a message that waits behind a running turn is not listed, so it is cancelled with that turn. It is for the app on the same machine, which proves itself with `local.token`, and for devices with the `terminal` permission, because it ends work on the machine. From the moment it agrees, no new turn starts |
+| A stop that hangs | Ends after a fixed time, so that a stuck server never blocks the next one. Orca uses five seconds |
+| Name in macOS | The service file names Legos Studio as its app (`AssociatedBundleIdentifiers`), for the list of Login Items |
+| Quit | *Quit* leaves the server running. *Quit and stop background work* asks when something runs |
+| Update, until S7 is built | Download, stop the server, install, reopen, start the new server. The server never runs while its app is replaced. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
+| Older server | The app compares versions with the server on this Mac. If they differ it restarts an idle server, and asks the same question about a busy one. It tries once: when the server comes back with the same old version, for example from the owner's own service file, it says so. A server that does not start again is reported with its last message |
+
+macOS counts the background server as part of the app: measured on macOS 27.3 on 2026-12-26 with a throw-away app, the permission subject was the app around the program, not the program itself.
+
+## Work that survives an update (S7)
+
+Direction chosen by the owner on 2026-12-27, after comparing with Orca and herdr: an update must not end running work, as in Orca. The details below are proposed.
+
+A small program, the **host**, owns the terminals and the engine processes. The server connects to it and may restart at any time.
+
+```
+Now:     server -> terminals, agents
+Target:  server <-> host -> terminals, agents
+Update:  replace app -> restart server -> it finds its terminals and agents in the host
+```
+
+| Topic | Rule |
+|---|---|
+| What the host knows | Processes, their input and output, and a limited part of recent output. No database, no rules, no network port: a socket only this user can open |
+| Server and app | Always the same version, because the server can restart while work runs. So no new app has to work with an old server |
+| Host version | The messages between server and host have a version. A host that is idle is replaced. A busy one stays while the server still understands it; otherwise the owner chooses to wait or to stop |
+| Where it runs from | Its own copy, signed as the app, so that replacing the app does not touch it and folder permissions stay. Orca had to do this: a process whose app was replaced lost folder access |
+| A turn during a server restart | The host keeps what the agent says; the server reads it after the restart and goes on. An answer to a permission question is asked for again if it was not sent |
+| Tools of Studio | An agent that calls one while the server restarts must get an answer after it, not an error |
+
+Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
+
+| # | Accept |
+|---|---|
+| 10 | Update while a terminal runs a command: it goes on, and its output is there afterwards |
+| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap |
+| 12 | The host crashes: the server says which work was lost and goes on |
