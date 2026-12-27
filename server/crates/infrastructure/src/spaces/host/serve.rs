@@ -175,8 +175,9 @@ async fn attend(
                 held.remove(&id);
                 send(stream, &ToServer::Exited { id, code }, None).await?;
             }
-            (id, event) = engines.next() => {
-                if let Some(told) = engines.take_in(id, event) {
+            event = engines.next() => {
+                let told = event.and_then(|(id, event)| engines.take_in(id, event));
+                if let Some(told) = told {
                     send(stream, &told, None).await?;
                 }
             }
@@ -252,8 +253,10 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
                     }
                     None
                 }
-                (id, event) = rest.engines.next() => {
-                    rest.engines.take_in(id, event);
+                event = rest.engines.next() => {
+                    if let Some((id, event)) = event {
+                        rest.engines.take_in(id, event);
+                    }
                     None
                 }
                 // Turns that ended, but no server came for them.

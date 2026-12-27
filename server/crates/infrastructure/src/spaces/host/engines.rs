@@ -148,7 +148,6 @@ async fn watch_over(
 
 impl Engines {
     pub fn start(&mut self, order: EngineOrder) {
-        while self.tasks.try_join_next().is_some() {}
         let mut command = process::command(&order.program);
         command
             .args(&order.args)
@@ -189,11 +188,11 @@ impl Engines {
         self.held.insert(order.id, engine);
     }
 
-    /// Cancel safe.
-    pub async fn next(&mut self) -> (String, Event) {
-        match self.events.recv().await {
-            Some(event) => event,
-            None => std::future::pending().await,
+    /// `None` when only something about the engines that end has changed. Cancel safe.
+    pub async fn next(&mut self) -> Option<(String, Event)> {
+        tokio::select! {
+            event = self.events.recv() => event,
+            Some(_) = self.tasks.join_next(), if !self.tasks.is_empty() => None,
         }
     }
 
@@ -292,8 +291,9 @@ impl Engines {
         });
     }
 
+    /// Also those that were let go have ended, with all that they started.
     pub fn is_empty(&self) -> bool {
-        self.held.is_empty()
+        self.held.is_empty() && self.tasks.is_empty()
     }
 
     pub fn work(&self) -> bool {
@@ -329,5 +329,45 @@ impl Engines {
             }
         }
         told
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the engine is stopped after this many of the longest lines.
+    async fn stopped(lines: u64, saved: bool) -> bool {
+        let mut engines = Engines::default();
+        engines.start(EngineOrder {
+            id: "eng_1".into(),
+            program: "/bin/cat".into(),
+            args: vec![],
+            cwd: "/".into(),
+            env: vec![],
+        });
+        for number in 1..=lines {
+            let line = Event::Line("x".repeat(LINE as usize));
+            engines.take_in("eng_1".into(), line);
+            if saved {
+                engines.saved("eng_1", number);
+            }
+        }
+        let complains = engines.held["eng_1"].complaints.contains("nobody saved");
+        let stopped = tokio::time::timeout(Duration::from_millis(300), async {
+            while !engines.tasks.is_empty() {
+                engines.tasks.join_next().await;
+            }
+        });
+        assert_eq!(stopped.await.is_ok(), complains);
+        complains
+    }
+
+    #[tokio::test]
+    async fn an_engine_ends_when_too_much_of_it_is_not_saved() {
+        let limit = UNSAVED as u64 / LINE;
+        assert!(!stopped(limit, false).await);
+        assert!(stopped(limit + 1, false).await);
+        assert!(!stopped(limit + 1, true).await);
     }
 }

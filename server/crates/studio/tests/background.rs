@@ -25,7 +25,8 @@ impl Drop for Server {
 /// Each test gets another one. The system would hand out the same twice when tests run side by side.
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 20_000 + (std::process::id() % 250) as u16 * 100;
+    // Below what the system hands out by itself, on Linux from 32768.
+    let first = 10_000 + (std::process::id() % 200) as u16 * 100;
     loop {
         let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {

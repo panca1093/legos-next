@@ -233,10 +233,11 @@ struct Connection {
 }
 
 impl Connection {
-    fn hand_port(&self, host: &Host) {
+    fn hand_port(&self, place: &Place, host: &Host) {
         if let Some((address, port)) = &self.port
             && let Ok(port) = port.try_clone()
         {
+            place.note_port(address);
             host.hold_port(address.clone(), port);
         }
     }
@@ -254,7 +255,7 @@ impl Connection {
         let Ok((host, found)) = answer else {
             return;
         };
-        self.hand_port(&host);
+        self.hand_port(place, &host);
         self.running = Some(host);
         self.found = Some(found);
     }
@@ -288,7 +289,8 @@ impl Terminals {
     /// Asks a silent host once more for the port, and then ends it: without the port no server runs.
     pub async fn wrest_port(&self, address: &str) -> Option<OwnedFd> {
         let place = self.0.place.as_ref()?;
-        if !self.host_is_silent().await {
+        // Another program may have it. Then ending the host would help nobody.
+        if !self.host_is_silent().await || !place.holds_port(address) {
             return None;
         }
         let port = self.meet(address).await;
@@ -304,8 +306,8 @@ impl Terminals {
     pub async fn hold_port(&self, address: String, port: OwnedFd) {
         let mut connection = self.0.host.lock().await;
         connection.port = Some((address, port));
-        if let Some(host) = &connection.running {
-            connection.hand_port(host);
+        if let (Some(host), Some(place)) = (&connection.running, &self.0.place) {
+            connection.hand_port(place, host);
         }
     }
 
@@ -351,7 +353,7 @@ impl Terminals {
             let started = place.start().await;
             host.running = match started {
                 Ok(started) => {
-                    host.hand_port(&started);
+                    host.hand_port(place, &started);
                     Some(started)
                 }
                 Err(error) => {
@@ -549,6 +551,8 @@ impl Shells for Terminals {
             return resumed;
         };
         drop(connection);
+        // Found only now, when their turns were given up already.
+        found.engines.iter().for_each(|(_, far)| far.hold.let_go());
         for (note, code) in found.gone {
             if let Some((_, terminal)) = read_note(&note, "exited", code) {
                 self.registry().remember(terminal.clone());

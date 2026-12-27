@@ -28,17 +28,23 @@ fn said(from: usize, to: usize) -> String {
     (from..to).map(|i| format!("{i};")).collect()
 }
 
+fn program(home: &Path, name: &str, body: &str) {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).expect("program");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join(name), mode).expect("mode");
+}
+
 async fn serve(home: &Path, port: u16) -> Server {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fakeengine");
     assert!(engine.exists(), "run server/scripts/build-fakeengine.sh");
     let bin = home.join("bin");
-    if !bin.exists() {
-        std::fs::create_dir(&bin).expect("bin");
+    if !bin.join("codex").exists() {
+        program(home, "codex", "echo 'Logged in using ChatGPT'");
+    }
+    if !bin.join("codex-acp").exists() {
         symlink(&engine, bin.join("codex-acp")).expect("engine");
-        let codex = bin.join("codex");
-        std::fs::write(&codex, "#!/bin/sh\necho 'Logged in using ChatGPT'\n").expect("codex");
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(codex, mode).expect("mode");
     }
     let child = studio(home, port)
         .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
@@ -66,7 +72,10 @@ async fn until(what: &str, done: impl AsyncFn() -> bool) {
 impl Desk {
     /// A chat in which the agent has just been asked something.
     async fn open(steps: Vec<Value>) -> Self {
-        let home = tempfile::tempdir().expect("tempdir");
+        Self::open_in(tempfile::tempdir().expect("tempdir"), steps).await
+    }
+
+    async fn open_in(home: tempfile::TempDir, steps: Vec<Value>) -> Self {
         let turns = json!({"Rhea":[steps]});
         std::fs::write(home.path().join("turns.json"), turns.to_string()).expect("turns");
         let port = free_port();
@@ -321,4 +330,54 @@ async fn an_engine_that_goes_on_still_has_its_skills() {
     let copies = desk.home.path().join("data/skill-copies");
     let left = || std::fs::read_dir(&copies).map_or(0, Iterator::count);
     until("the copies stay after the turn", async || left() == 0).await;
+}
+
+#[tokio::test]
+async fn what_an_engine_started_ends_with_it() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fakeengine");
+    // Only in a session: Studio also starts engines to ask what they offer.
+    let body = format!(
+        "case \"$PWD\" in *ses_*) sleep 300 >/dev/null 2>&1 & echo $! > \"$HOME/child\";; esac\nexec '{}'",
+        engine.display()
+    );
+    program(home.path(), "codex-acp", &body);
+    let mut desk = Desk::open_in(home, pieces(0, 400)).await;
+    desk.until_said("5;").await;
+    let child = std::fs::read_to_string(desk.home.path().join("child")).expect("child");
+    let runs = || {
+        let asked = Command::new("kill").args(["-0", child.trim()]).output();
+        asked.expect("kill").status.success()
+    };
+    assert!(runs());
+    let (_, answer) = desk.server.post(&desk.token, "/node/stop", json!({})).await;
+    let agreed = json!({"may_end":answer["running"]["ids"]});
+    assert_eq!(
+        desk.server.post(&desk.token, "/node/stop", agreed).await.0,
+        202
+    );
+    desk.server.exit_code().await;
+    until("its child still runs", async || !runs()).await;
+}
+
+#[tokio::test]
+async fn a_silent_host_stays_when_another_program_has_the_port() {
+    let mut desk = Desk::open(pieces(0, 60)).await;
+    desk.until_said("5;").await;
+    desk.server.stop_and_keep_terminals(&desk.token).await;
+    signal_host(desk.home.path(), "-STOP");
+    let foreign = std::net::TcpListener::bind("127.0.0.1:0").expect("foreign");
+    let port = foreign.local_addr().expect("address").port();
+    let refused = studio(desk.home.path(), port)
+        .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start studio");
+    let refused = ends(refused, Duration::from_secs(25)).expect("it runs without a port");
+    assert!(!refused.status.success());
+    assert_eq!(hosts_of(desk.home.path()), 1);
+    signal_host(desk.home.path(), "-CONT");
+    desk.back().await;
+    assert_eq!(desk.until_over().await, completed(said(0, 60)));
 }

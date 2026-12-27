@@ -138,7 +138,7 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 | Limit | At 64 MB of one engine that nobody saved, the turn ends as failed. It never goes on with a gap |
 | Which engines | Only one that works on a turn outlives its server. One that waits for its next turn ends, and the next turn loads the chat again, as before |
 | A message that waits behind a turn | Lives only in the server, so an update still asks about it, and a crash cancels it |
-| A host that hangs | It may hold the port, and then no server can run. The next server asks it twice, for about ten seconds, and then ends it with all it holds |
+| A host that hangs | It may hold the port, and then no server can run. The next server asks it twice, for about ten seconds, and then ends it with all it holds. The port of the host is written down (`host.port`), so a host is never ended because another program took the port |
 | The host dies | The turn ends as failed and says that the background host ended |
 | Order | Chats first, then goals and handoffs, each its own PR. Until then an update still asks about running goals |
 
