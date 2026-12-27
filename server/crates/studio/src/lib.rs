@@ -136,13 +136,13 @@ pub async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(command_line)?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio [start] | <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
+            "studio [start] | <init|pair|doctor|serve|service|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
         );
         return Ok(());
     }
     if !matches!(
         args.command.as_str(),
-        "start" | "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
+        "start" | "init" | "pair" | "doctor" | "serve" | "service" | "config" | "revoke"
     ) {
         anyhow::bail!("unknown command {}", args.command);
     }
@@ -156,6 +156,21 @@ pub async fn run() -> anyhow::Result<()> {
         node::save_config(&config)?;
         println!("terminal.enabled = {enabled}");
         return Ok(());
+    }
+    if args.command == "service" {
+        anyhow::ensure!(
+            cfg!(target_os = "macos"),
+            "studio service is only for macOS"
+        );
+        if !config.data.join("config.toml").is_file() {
+            node::init(&config).await?;
+        }
+        let home = std::env::var_os("HOME").context("HOME is not set")?;
+        return service::start(
+            &config,
+            &std::env::current_exe()?,
+            std::path::Path::new(&home),
+        );
     }
     let first_run = args.command == "start" && !config.data.join("config.toml").is_file();
     if args.command == "init" || first_run {

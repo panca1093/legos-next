@@ -243,17 +243,19 @@ mod tests {
     fn no_turn_starts_after_a_stop_was_agreed_and_a_refused_stop_changes_nothing() {
         let turns = Turns::<Message>::default();
         let start = |chat| turns.take_slot(chat, "agent", false, "engine".into());
-        let first = start("one").ok().expect("free");
+        let Ok(first) = start("one") else {
+            panic!("free")
+        };
         let refused = turns.close(|running| {
             assert_eq!(running, 1);
             Err(Error::new(Kind::ConfirmationRequired, "running"))
         });
         assert!(refused.is_err());
         drop(first);
-        drop(start("one").ok().expect("still open"));
+        assert!(start("one").is_ok(), "still open");
 
         turns.close(|_| Ok(())).unwrap();
-        let error = start("two").err().expect("closed");
-        assert_eq!(error.kind, Kind::ShuttingDown);
+        let kind = start("two").err().map(|error| error.kind);
+        assert_eq!(kind, Some(Kind::ShuttingDown));
     }
 }
