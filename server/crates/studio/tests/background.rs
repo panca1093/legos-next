@@ -222,7 +222,9 @@ async fn the_app_on_this_machine_stops_the_server_without_a_login() {
     assert!(server.healthy().await);
 
     let local = std::fs::read_to_string(home.path().join("data/local.token")).expect("token");
-    let proof = json!({"local_token":local.trim()});
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let proof = json!({"local_token":local.trim(),"end_terminals":true});
     assert_eq!(server.post("", "/node/stop", proof).await.0, 202);
     assert_eq!(server.exit_code().await, Some(0));
 }
