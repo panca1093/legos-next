@@ -1,5 +1,6 @@
 //! Agents, spaces and their folders: the records, git, the files of a worktree and the shells.
 
+mod commands;
 mod files;
 pub mod git;
 pub mod host;

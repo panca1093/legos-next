@@ -1846,7 +1846,7 @@ paths:
       operationId: listTerminals
       parameters: [{name: space_id, in: query, schema: {type: string}}, {name: worktree_id, in: query, schema: {type: string}}]
       responses:
-        "200": {description: Terminals, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Terminal"}}}}}}}
+        "200": {description: Terminals, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: "#/components/schemas/OpenTerminal"}}}}}}}
         "403": {$ref: "#/components/responses/Problem"}
     post:
       tags: [terminals]
@@ -1881,9 +1881,11 @@ paths:
     delete:
       tags: [terminals]
       operationId: closeTerminal
+      parameters: [{name: only_idle, in: query, schema: {type: boolean}, description: "Refuse with `409 confirmation_required` while a command runs in it, also in the background"}]
       responses:
         "204": {description: Closed}
         "403": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
   /terminals/{terminal_id}/resize:
     parameters: [{name: terminal_id, in: path, required: true, schema: {type: string}}]
@@ -3228,6 +3230,13 @@ components:
         state: {type: string, enum: [running, exited]}
         exit_code: {type: [integer, "null"]}
         created_at: {type: string, format: date-time}
+    OpenTerminal:
+      allOf:
+        - $ref: "#/components/schemas/Terminal"
+        - type: object
+          properties:
+            command: {type: string, description: "The command that runs, also in the background. Absent when the shell only waits. Never stored"}
+            device_id: {type: string, description: The device that opened it. Absent when it has ended}
     UsagePage:
       type: object
       properties:

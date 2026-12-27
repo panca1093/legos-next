@@ -724,6 +724,56 @@ async fn a_full_stop_asks_about_a_host_that_was_silent_and_then_ends_it() {
 }
 
 #[tokio::test]
+async fn a_terminal_that_works_says_so_and_is_not_closed_as_an_idle_one() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let list = async || {
+        let asked = reqwest::Client::new()
+            .get(format!("{}/terminals", server.base))
+            .bearer_auth(&token);
+        let body: Value = asked
+            .send()
+            .await
+            .expect("list")
+            .json()
+            .await
+            .expect("json");
+        body["items"][0].clone()
+    };
+    let close = async |id: &str| {
+        let asked = reqwest::Client::new()
+            .delete(format!("{}/terminals/{id}?only_idle=true", server.base))
+            .bearer_auth(&token);
+        asked.send().await.expect("close").status().as_u16()
+    };
+    let id = list().await["id"].as_str().expect("id").to_owned();
+    assert!(list().await["device_id"].is_string());
+    server
+        .type_into(&token, &id, "echo re''ady\n", "ready")
+        .await;
+    assert_eq!(list().await.get("command"), None);
+
+    for (typed, end) in [
+        ("sleep 61", "\u{3}echo o''ver\n"),
+        ("sleep 62 &", "kill %1; wait; echo o''ver\n"),
+    ] {
+        server
+            .type_into(&token, &id, &format!("{typed}\n"), "sleep")
+            .await;
+        let command = typed.trim_end_matches(" &");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while list().await["command"] != command {
+            assert!(Instant::now() < deadline, "{typed}: {}", list().await);
+        }
+        assert_eq!(close(&id).await, 409, "{typed}");
+        server.type_into(&token, &id, end, "over").await;
+    }
+    assert_eq!(close(&id).await, 204);
+}
+
+#[tokio::test]
 async fn without_a_host_a_restart_still_asks_about_terminals() {
     let home = tempfile::tempdir().expect("tempdir");
     let server = Server::start(home.path()).await;

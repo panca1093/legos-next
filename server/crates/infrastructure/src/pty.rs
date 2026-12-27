@@ -193,11 +193,14 @@ impl Pty {
         }
     }
 
+    /// The process group that has the terminal now.
+    pub fn foreground(&self) -> i32 {
+        self.master()
+            .map_or(-1, |fd| unsafe { libc::tcgetpgrp(fd.as_raw_fd()) })
+    }
+
     pub fn hang_up(&self) -> ProcessGroups {
-        let foreground = self
-            .master()
-            .map_or(-1, |fd| unsafe { libc::tcgetpgrp(fd.as_raw_fd()) });
-        let groups = ProcessGroups([self.pid, foreground]);
+        let groups = ProcessGroups([self.pid, self.foreground()]);
         groups.signal(libc::SIGHUP);
         groups
     }

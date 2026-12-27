@@ -119,7 +119,10 @@ async fn stop(
     let keep = input["keep_terminals"] == true;
     // The owner has to be asked about these too.
     if !keep && daemon.terminals.host_is_silent().await {
+        // The retries would queue before this one, and the app does not wait that long.
+        daemon.asked_to_stop.store(true, Ordering::Release);
         spaces::take_over().await;
+        daemon.asked_to_stop.store(false, Ordering::Release);
     }
     // Opening a terminal holds the settings too, so none opens between the look and the stop.
     let _settings = daemon.settings.lock().await;

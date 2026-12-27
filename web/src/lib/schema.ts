@@ -3923,6 +3923,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        OpenTerminal: components["schemas"]["Terminal"] & {
+            /** @description The command that runs, also in the background. Absent when the shell only waits. Never stored */
+            command?: string;
+            /** @description The device that opened it. Absent when it has ended */
+            device_id?: string;
+        };
         UsagePage: {
             items?: components["schemas"]["Usage"][];
         };
@@ -8846,7 +8852,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items?: components["schemas"]["Terminal"][];
+                        items: components["schemas"]["OpenTerminal"][];
                     };
                 };
             };
@@ -8909,7 +8915,10 @@ export interface operations {
     };
     closeTerminal: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refuse with `409 confirmation_required` while a command runs in it, also in the background */
+                only_idle?: boolean;
+            };
             header?: never;
             path: {
                 terminal_id: string;
@@ -8927,6 +8936,7 @@ export interface operations {
             };
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     renameTerminal: {

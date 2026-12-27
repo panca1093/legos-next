@@ -6,7 +6,7 @@ use std::future::Future;
 use domain::Result;
 use domain::engines::Engine;
 use domain::spaces::{
-    Agent, Diff, DirListing, Entry, Repo, Source, Space, Terminal, What, Worktree,
+    Agent, Diff, DirListing, Entry, OpenTerminal, Repo, Source, Space, Terminal, What, Worktree,
 };
 
 use crate::agents::ports::{Files, Identities};
@@ -317,7 +317,9 @@ pub trait Shells: Send + Sync {
     fn keep(&self, shell: &Self::Shell);
     fn discard(&self, shell: &Self::Shell);
     fn follow(&self, shell: Self::Shell) -> impl Future<Output = Ended> + Send + 'static;
-    fn list(&self) -> Vec<Terminal>;
+    fn list(&self) -> impl Future<Output = Vec<OpenTerminal>> + Send;
+    /// The command that runs in a terminal, if any.
+    fn command(&self, id: &str) -> impl Future<Output = Option<String>> + Send;
     fn detail(&self, id: &str, title: Option<&str>) -> Result<Terminal>;
     /// The terminal that was closed, and whether it was still running.
     fn close(&self, id: &str, code: u16) -> Result<(Terminal, bool)>;

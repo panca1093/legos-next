@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use application::spaces::ports::{Ended, Next, Resumed, Shells, View};
-use domain::spaces::Terminal;
+use domain::spaces::{OpenTerminal, Terminal};
 use domain::{Error, Kind, Result};
 use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 use tokio::sync::watch;
 
+use super::commands::{self, Process, Seat};
 use super::host::{Exit, Found, Host, KEPT, Order, Place};
 use crate::pty::{self, Size};
 
@@ -114,6 +115,15 @@ impl Session {
         self.ended.send_replace(Some(End::Closed(code)));
     }
 
+    fn command(&self, processes: &[Process]) -> Option<String> {
+        let seat = Seat {
+            shell: self.pty.pid(),
+            program: &self.terminal.lock().unwrap().shell,
+            foreground: self.pty.foreground(),
+        };
+        commands::running(processes, &seat)
+    }
+
     fn resize(&self, cols: u16, rows: u16) -> Result<()> {
         if self.ended.borrow().is_some() {
             return Err(exited());
@@ -182,15 +192,15 @@ impl Registry {
 pub struct Shell {
     terminal: Terminal,
     session: Arc<Session>,
-    process: Process,
+    process: Holder,
 }
 
-enum Process {
+enum Holder {
     Own(Child),
     Hosted(Exit),
 }
 
-impl Process {
+impl Holder {
     async fn wait(&mut self) -> Option<i32> {
         match self {
             Self::Own(child) => child.wait().await.ok().and_then(|status| status.code()),
@@ -400,7 +410,7 @@ impl Shells for Terminals {
                     note: note(owner, &terminal),
                 };
                 let spawned = host.spawn(order).await;
-                spawned.map(|(pty, exit)| (pty, Process::Hosted(exit)))
+                spawned.map(|(pty, exit)| (pty, Holder::Hosted(exit)))
             }
             None => pty::Pty::spawn(
                 Path::new(&terminal.shell),
@@ -412,7 +422,7 @@ impl Shells for Terminals {
                 },
                 pty::own_env(),
             )
-            .map(|(pty, child)| (pty, Process::Own(child))),
+            .map(|(pty, child)| (pty, Holder::Own(child))),
         }
         .map_err(|_| Error::internal())?;
         Ok(Shell {
@@ -469,7 +479,7 @@ impl Shells for Terminals {
                 end: output.len(),
                 bytes: output.into(),
             };
-            let process = Process::Hosted(exit);
+            let process = Holder::Hosted(exit);
             resumed.running.push((
                 owner,
                 Shell {
@@ -555,7 +565,7 @@ impl Shells for Terminals {
                             .to_vec();
                         host.keep(&terminal.id, &output);
                     }
-                    (Process::Own(child), _) => {
+                    (Holder::Own(child), _) => {
                         if let Some(groups) = groups {
                             groups.wait_or_kill(child, &session.pty).await;
                         }
@@ -575,17 +585,42 @@ impl Shells for Terminals {
         }
     }
 
-    fn list(&self) -> Vec<Terminal> {
-        let mut registry = self.registry();
-        registry.prune();
-        let mut items = registry
-            .running
-            .values()
-            .map(|s| s.terminal.lock().unwrap().clone())
-            .chain(registry.exited.iter().map(|(_, t)| t.clone()))
-            .collect::<Vec<_>>();
-        items.sort_by(|a, b| a.id.cmp(&b.id));
+    async fn list(&self) -> Vec<OpenTerminal> {
+        let (running, mut items) = {
+            let mut registry = self.registry();
+            registry.prune();
+            let running: Vec<_> = registry.running.values().cloned().collect();
+            let ended = registry.exited.iter().map(|(_, terminal)| OpenTerminal {
+                terminal: terminal.clone(),
+                command: None,
+                device_id: None,
+            });
+            (running, ended.collect::<Vec<_>>())
+        };
+        let processes = match running.is_empty() {
+            true => vec![],
+            false => commands::processes().await.unwrap_or_default(),
+        };
+        items.extend(running.iter().map(|session| {
+            // First, because looking for the command takes the same lock.
+            let terminal = session.terminal.lock().unwrap().clone();
+            OpenTerminal {
+                terminal,
+                command: session.command(&processes),
+                device_id: Some(session.owner.clone()),
+            }
+        }));
+        items.sort_by(|a, b| a.terminal.id.cmp(&b.terminal.id));
         items
+    }
+
+    async fn command(&self, id: &str) -> Option<String> {
+        let session = self.registry().running.get(id).cloned()?;
+        match commands::processes().await {
+            Some(processes) => session.command(&processes),
+            // Not knowing is no reason to end it.
+            None => Some(commands::UNKNOWN.into()),
+        }
     }
 
     fn detail(&self, id: &str, title: Option<&str>) -> Result<Terminal> {

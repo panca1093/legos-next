@@ -1,7 +1,7 @@
 //! Who may open a terminal, where it starts, and what is told about it.
 
 use domain::security::{may_use_terminals, terminal_target};
-use domain::spaces::{Given, Terminal, dimension};
+use domain::spaces::{Given, OpenTerminal, Terminal, dimension};
 use domain::{Error, Kind, Result};
 
 use super::ports::{Adapters, Ended, Event, Node, Records, Repos, Shells};
@@ -245,10 +245,10 @@ impl<A: Adapters> Spaces<A> {
         token: Option<&str>,
         space: Option<&str>,
         worktree: Option<&str>,
-    ) -> Result<Vec<Terminal>> {
+    ) -> Result<Vec<OpenTerminal>> {
         let _switch = self.authorized(token).await?;
-        let mut items = self.shells.list();
-        items.retain(|t| {
+        let mut items = self.shells.list().await;
+        items.retain(|OpenTerminal { terminal: t, .. }| {
             space.is_none_or(|id| t.space_id == id)
                 && worktree.is_none_or(|id| t.worktree_id.as_deref() == Some(id))
         });
@@ -283,8 +283,20 @@ impl<A: Adapters> Spaces<A> {
             .resize(id, dimension(cols, "cols")?, dimension(rows, "rows")?)
     }
 
-    pub async fn close_terminal(&self, token: Option<&str>, id: &str) -> Result<()> {
+    /// With `only_idle` a terminal stays open while a command runs in it.
+    pub async fn close_terminal(
+        &self,
+        token: Option<&str>,
+        id: &str,
+        only_idle: bool,
+    ) -> Result<()> {
         let _switch = self.authorized(token).await?;
+        if only_idle && let Some(command) = self.shells.command(id).await {
+            return Err(Error::new(
+                Kind::ConfirmationRequired,
+                format!("{command} is still running"),
+            ));
+        }
         let (terminal, was_running) = self.shells.close(id, 1000)?;
         if was_running {
             self.record_closed(vec![(terminal.space_id, id.to_owned())])
