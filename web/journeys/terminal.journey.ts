@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { expect, fileIn, test } from './studio';
 
-test('terminal: it opens in the worktree of its session, works on while hidden, and survives a second view', async ({ page, studio }) => {
+test('terminal: it opens in the worktree of its session, works on while hidden, survives a second view and a reload, and comes back from the list', async ({ page, studio }) => {
   studio.script([[{ text: 'Ready.' }]]);
   await studio.open(page);
   const { folder } = await studio.startSession(page, 'open a shell');
@@ -40,4 +40,33 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   await run('echo still-$((50+5))');
   await expect(screen).toContainText('still-55');
   expect((await studio.api('/terminals')).items).toEqual([expect.objectContaining({ id: terminal.id, state: 'running' })]);
+
+  // Another load of the page goes on with it.
+  await page.reload();
+  await expect(page.getByLabel('1 open')).toBeVisible();
+  await toggle.click();
+  await expect(screen).toContainText('still-55');
+  const open = async () => (await studio.api('/terminals')).items.map((item: { id: string; command?: string }) => [item.id, item.command]);
+  expect(await open()).toEqual([[terminal.id, undefined]]);
+
+  // Closing its pane while a command runs only hides it; the list brings it back.
+  await run('sleep 61');
+  await expect.poll(open).toEqual([[terminal.id, 'sleep 61']]);
+  const close = page.getByRole('button', { name: 'Close pane' });
+  await page.locator('.terminal-pane').hover();
+  await close.click();
+  await expect(screen).toBeHidden();
+  const list = page.getByRole('navigation', { name: 'Open terminals' });
+  await list.getByRole('button', { name: /^sleep 61/ }).click();
+  await expect(screen).toContainText('sleep 61');
+  expect(await open()).toEqual([[terminal.id, 'sleep 61']]);
+
+  // An idle shell ends with its pane.
+  await page.locator('.xterm').click();
+  await page.keyboard.press('Control+c');
+  await expect.poll(open).toEqual([[terminal.id, undefined]]);
+  await page.locator('.terminal-pane').hover();
+  await close.click();
+  await expect.poll(open).toEqual([]);
+  await expect(list).toBeHidden();
 });

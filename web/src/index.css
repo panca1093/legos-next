@@ -1286,6 +1286,12 @@ a.explorer-source:hover { background: var(--surface-3); }
 .terminal-list-end { position: absolute; top: var(--space-1); right: var(--space-1); opacity: 0; }
 .terminal-list li:hover .terminal-list-end, .terminal-list-end:focus-visible { opacity: 1; }
 .terminal-list li:hover time, .terminal-list li:focus-within time { visibility: hidden; }
+.terminal-count { color: var(--accent); font-weight: 600; }
+@media (max-width: 767px) {
+  .terminal-workspace:has(.terminal-list) { flex-direction: column; }
+  .terminal-list { width: auto; max-height: 30%; border-left: 0; border-top: thin solid var(--line); }
+  .terminal-list-end { opacity: 1; }
+}
 .terminal-list-ask { display: grid; gap: var(--space-2); padding: var(--space-2); font-size: var(--type-body-sm-size); color: var(--ink-2); }
 .terminal-list-ask div { display: flex; gap: var(--space-2); }
 .terminal-notice {
