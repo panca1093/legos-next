@@ -94,6 +94,24 @@ Update:  replace app -> restart server -> it finds its terminals and agents in t
 | A turn during a server restart | The host keeps what the agent says; the server reads it after the restart and goes on. An answer to a permission question is asked for again if it was not sent |
 | Tools of Studio | An agent that calls one while the server restarts must get an answer after it, not an error |
 
+### The host and terminals (step 2b, proposed 2026-12-27)
+
+```
+host:    starts the shell, keeps the terminal open, keeps output while no server is there
+server:  gets the open terminal from the host, then reads and writes it as today
+```
+
+| Topic | Rule |
+|---|---|
+| What moves | Only starting a shell, waiting for its end, and holding the terminal. Replay, views, limits and permissions stay in the server |
+| How the server gets a terminal | The host passes the open file over its socket. So output does not run through a second program |
+| Server away | The host reads the output, up to the size of the replay, so that no command stands still. It hands it over when a server connects |
+| Socket | In the data folder, only for this user, and the host checks who connects |
+| Rights after a restart | The server closes every terminal whose device was removed or lost its permission, and all when terminals are switched off |
+| Stop | An update or restart leaves terminals alone, so they are no longer in the question. *Quit and Stop Background Work* ends them and the host |
+| Form | A small app bundle of its own, with the identifier and signature of Legos Studio, copied out of the app (see the experiment in the plan). It runs as its own launchd job |
+| Without the Mac app | The server holds the terminals itself, as today: a restart ends them, and the question still counts them |
+
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 
 | # | Accept |

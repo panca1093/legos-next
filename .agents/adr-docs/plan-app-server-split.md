@@ -47,6 +47,24 @@ A throw-away app with a helper, started by launchd under its own name, opened `~
 | Whose permission does macOS ask for? | The app around the helper, by its bundle identifier. So the permission of Legos Studio should carry over; not yet seen with a real build |
 | Which `PATH` does launchd give? | `/usr/bin:/bin:/usr/sbin:/sbin` |
 
+### Experiment: a signed copy outside the app (2026-12-27)
+
+A throw-away app with a self-signed identity, like ours, got the Documents permission once. Then launchd started a small helper bundle with the same identifier and signature.
+
+| Case | Documents |
+|---|---|
+| Copy outside the app | Readable, no question |
+| Copy, while the app is gone | Readable |
+| Copy, after the app was replaced | Readable |
+| Helper inside the app, first look after the app was replaced | **Refused**, without a question. This is the fault Orca describes |
+| Plain program with the same identifier, not a bundle | macOS asks again |
+
+So the host must be a bundle, copied out of the app. The refused case also holds for today's server when somebody replaces the app by hand while it runs; the app then restarts the server, because the versions differ.
+
+### Found while reading for 2b (2026-12-27)
+
+The terminal view ends its shells when the page goes away (`closeOnPageHide` in `TerminalWorkspace.tsx`), and a new view never asks which terminals are open. So a terminal opened on screen does not survive a reload, and one that does survive is not shown again. The trial of step 1 opened its terminal through the API and did not see this. Step 4 repairs it, and 2b is of no use to the owner without it.
+
 ### Red tests (2026-12-26)
 
 | Test | Why it is red |
