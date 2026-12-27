@@ -158,10 +158,15 @@ async fn stopping_asks_about_an_open_terminal_and_then_ends_cleanly() {
         (status, &answer["code"]),
         (409, &json!("confirmation_required"))
     );
+    let running = &answer["running"];
     assert_eq!(
-        answer["running"],
-        json!({"turns":0,"goals":0,"terminals":1})
+        (&running["turns"], &running["terminals"]),
+        (&json!(0), &json!(1))
     );
+    let seen = running["ids"].clone();
+    server.open_terminal(&token, home.path()).await;
+    let since = json!({"may_end":seen});
+    assert_eq!(server.post(&token, "/node/stop", since).await.0, 409);
     assert!(server.healthy().await, "a refused stop changes nothing");
 
     let agreed = json!({"end_terminals":true});

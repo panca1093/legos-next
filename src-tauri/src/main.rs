@@ -285,7 +285,7 @@ fn reveal_agent_folder(id: String) -> Result<(), String> {
 #[tauri::command]
 async fn stop_server(
     app: AppHandle,
-    end_work: bool,
+    may_end: Vec<String>,
     end_terminals: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let data = data_dir().ok_or("HOME is not set")?;
@@ -294,7 +294,7 @@ async fn stop_server(
     }
     let token = read_local_token().await?;
     let body = serde_json::json!({
-        "local_token": token, "end_work": end_work, "end_terminals": end_terminals,
+        "local_token": token, "may_end": may_end, "end_terminals": end_terminals,
     });
     let answer = ask_node(
         "POST /api/v1/node/stop",

@@ -1,7 +1,7 @@
 //! The turns that run now, and the messages that wait for one. Kept in memory only.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use domain::chat::{Running, chat_taken, may_start};
@@ -19,6 +19,8 @@ pub trait Queued {
 }
 
 struct Active {
+    /// Tells this turn from the next one of the same agent in the same chat.
+    number: u64,
     engine: String,
     stop: watch::Sender<bool>,
     waiting: bool,
@@ -41,6 +43,7 @@ pub struct Turns<Q> {
     /// Changed only while `active` is locked.
     closed: AtomicBool,
     waits: Arc<()>,
+    started: AtomicU64,
 }
 
 impl<Q> Default for Turns<Q> {
@@ -50,6 +53,7 @@ impl<Q> Default for Turns<Q> {
             queued: Default::default(),
             closed: Default::default(),
             waits: Default::default(),
+            started: Default::default(),
         }
     }
 }
@@ -93,6 +97,7 @@ impl<Q: Queued> Turns<Q> {
         active.insert(
             key.clone(),
             Active {
+                number: self.started.fetch_add(1, Ordering::Relaxed),
                 engine,
                 stop,
                 waiting: false,
@@ -111,11 +116,17 @@ impl<Q: Queued> Turns<Q> {
         self.waits.clone()
     }
 
-    /// Lets no new turn start, if `allowed` agrees with the number that runs now.
-    pub fn close(&self, allowed: impl FnOnce(usize) -> Result<()>) -> Result<()> {
+    /// Lets no new turn start, if `allowed` agrees with the ids of those that run or wait now.
+    pub fn close(&self, allowed: impl FnOnce(Vec<String>) -> Result<()>) -> Result<()> {
         let active = self.active.lock().map_err(|_| Error::internal())?;
-        let waits = Arc::strong_count(&self.waits) > 1;
-        allowed(active.len().max(waits.into()))?;
+        let mut ids: Vec<String> = active
+            .values()
+            .map(|turn| format!("turn_{}", turn.number))
+            .collect();
+        if ids.is_empty() && Arc::strong_count(&self.waits) > 1 {
+            ids.push("queued".into());
+        }
+        allowed(ids)?;
         self.closed.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -255,7 +266,7 @@ mod tests {
             panic!("free")
         };
         let refused = turns.close(|running| {
-            assert_eq!(running, 1);
+            assert_eq!(running, ["turn_0"]);
             Err(Error::new(Kind::ConfirmationRequired, "running"))
         });
         assert!(refused.is_err());
@@ -263,17 +274,17 @@ mod tests {
         assert!(start("one").is_ok(), "still open");
 
         let ticket = turns.ticket();
-        let mut waiting = 0;
+        let mut waiting = vec![];
         let _ = turns.close(|running| {
             waiting = running;
             Err(Error::new(Kind::ConfirmationRequired, "a message waits"))
         });
-        assert_eq!(waiting, 1);
+        assert_eq!(waiting, ["queued"]);
         drop(ticket);
 
         turns
             .close(|running| {
-                assert_eq!(running, 0);
+                assert!(running.is_empty());
                 Ok(())
             })
             .unwrap();

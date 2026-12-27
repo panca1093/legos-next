@@ -1662,8 +1662,8 @@ paths:
               type: object
               properties:
                 local_token: {type: string, description: Proof of the app on this machine}
-                end_work: {type: boolean, description: Running turns and goals may be ended}
-                end_terminals: {type: boolean, description: Open terminals may be closed}
+                may_end: {type: array, items: {type: string}, description: The `ids` of an earlier answer that the owner agreed to end. Anything newer is refused again}
+                end_terminals: {type: boolean, description: Any open terminal may be closed}
       responses:
         "202": {description: Stopping, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, const: stopping}}}}}}
         "401": {$ref: "#/components/responses/Problem"}
@@ -3185,8 +3185,12 @@ components:
         detail: {type: string}
         running:
           type: object
-          required: [turns, goals, terminals]
-          properties: {turns: {type: integer}, goals: {type: integer}, terminals: {type: integer}}
+          required: [turns, goals, terminals, ids]
+          properties:
+            turns: {type: integer}
+            goals: {type: integer}
+            terminals: {type: integer}
+            ids: {type: array, items: {type: string}, description: One for each turn, goal and terminal}
     NodeSettings:
       type: object
       required: [terminal]

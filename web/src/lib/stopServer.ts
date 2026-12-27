@@ -1,11 +1,11 @@
-export type RunningWork = { turns: number; goals: number; terminals: number };
+export type RunningWork = { turns: number; goals: number; terminals: number; ids: string[] };
 export type Answer = 'stop' | 'wait' | 'cancel';
 
-/** Asks the server to stop. Answers what still runs when it needs consent first, or null when it stopped. */
-type Stop = (endWork: boolean, endTerminals: boolean) => Promise<RunningWork | null>;
+/** Asks the server to stop. Answers what still runs when some of it is not in `mayEnd`, or null when it stopped. */
+type Stop = (mayEnd: string[], endTerminals: boolean) => Promise<RunningWork | null>;
 
 /**
- * Stops the server without ending work unasked. True once it stopped, false when the owner changed their mind.
+ * Stops the server without ending work the owner did not see. True once it stopped, false when they changed their mind.
  * `next` waits for the next try, and answers earlier when the owner decides while waiting.
  */
 export async function stopServer({ stop, ask, next }: {
@@ -13,27 +13,24 @@ export async function stopServer({ stop, ask, next }: {
   ask: (running: RunningWork) => Promise<Answer>;
   next: () => Promise<Exclude<Answer, 'wait'> | undefined>;
 }): Promise<boolean> {
-  let running = await stop(false, false);
+  let running = await stop([], false);
   while (running) {
     const answer = await ask(running);
     if (answer === 'cancel') return false;
-    if (answer === 'wait') return waitForWork();
-    // Only what the question showed may end. Anything newer is asked about again.
-    running = await stop(running.turns + running.goals > 0, running.terminals > 0);
+    // Anything that started since the question is refused by the server, and asked about again.
+    running = await stop(answer === 'stop' ? running.ids : [], answer === 'wait');
+    while (running && answer === 'wait') {
+      const decided = await next();
+      if (decided === 'cancel') return false;
+      running = await stop([], true);
+      // The question shows what runs by now, which can be other work than at the start of the wait.
+      if (decided === 'stop') break;
+    }
   }
   return true;
-
-  async function waitForWork() {
-    let decided: Exclude<Answer, 'wait'> | undefined;
-    while (await stop(decided === 'stop', true)) {
-      decided = await next();
-      if (decided === 'cancel') return false;
-    }
-    return true;
-  }
 }
 
-const NOTHING: RunningWork = { turns: 0, goals: 0, terminals: 0 };
+const NOTHING: RunningWork = { turns: 0, goals: 0, terminals: 0, ids: [] };
 
 /** Rejections of the app shell are plain strings. */
 const reason = (failure: unknown) => failure instanceof Error ? failure.message : String(failure);
@@ -55,14 +52,16 @@ export function serverStopper<Purpose>({ stop, ask, waiting, pause }: {
     // Kept here, because a click can also come while the server is being asked again.
     let decided: 'stop' | 'cancel' | undefined;
     let wake = () => {};
-    const decide = (answer: 'stop' | 'cancel') => { decided = answer; waiting(purpose); wake(); };
+    const decide = (answer: 'stop' | 'cancel') => { decided = answer; decideNow = undefined; waiting(purpose); wake(); };
     const next = async () => {
       if (!decided) {
         decideNow = decide;
         waiting(purpose, decide);
         await Promise.race([new Promise<void>((done) => { wake = done; }), pause()]);
       }
-      return decided;
+      const answer = decided;
+      decided = undefined;
+      return answer;
     };
     try {
       return await stopServer({ stop, ask: (running) => ask(purpose, running), next });

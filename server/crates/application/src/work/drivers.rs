@@ -26,8 +26,11 @@ impl Drivers {
         self.0.lock().is_ok_and(|live| live.contains_key(goal))
     }
 
-    pub fn count(&self) -> usize {
-        self.0.lock().map_or(0, |live| live.len())
+    pub fn ids(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .map(|live| live.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn is_idle(&self) -> bool {

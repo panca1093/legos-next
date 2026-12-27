@@ -2006,7 +2006,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Stops the server. Needs the `terminal` permission. Without the matching consent it answers
+         * @description Stops the server. For a device with the `terminal` permission, or for the app on the same
+         *     machine, which sends the content of `local.token` instead of a login. Without the matching consent it answers
          *     `409 confirmation_required` with what still runs, and nothing changes.
          */
         post: operations["stopNode"];
@@ -3888,6 +3889,8 @@ export interface components {
                 turns: number;
                 goals: number;
                 terminals: number;
+                /** @description One for each turn */
+                ids: string[];
             };
         };
         NodeSettings: {
@@ -8345,9 +8348,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Running turns and goals may be ended */
-                    end_work?: boolean;
-                    /** @description Open terminals may be closed */
+                    /** @description Proof of the app on this machine */
+                    local_token?: string;
+                    /** @description The `ids` of an earlier answer that the owner agreed to end. Anything newer is refused again */
+                    may_end?: string[];
+                    /** @description Any open terminal may be closed */
                     end_terminals?: boolean;
                 };
             };
@@ -8365,6 +8370,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             /** @description Something still runs */
             409: {
@@ -8375,6 +8381,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["StopRefused"];
                 };
             };
+            429: components["responses"]["Problem"];
         };
     };
     updateDevicePermissions: {

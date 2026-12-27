@@ -2,7 +2,6 @@
 
 use std::sync::atomic::Ordering;
 
-use application::spaces::ports::Shells;
 use axum::http::StatusCode;
 use domain::stopping::{Agreed, Running, may_stop};
 use infrastructure::across;
@@ -111,26 +110,27 @@ async fn stop(
     } else {
         security::auth(req.headers()).await?.may_change_devices()?;
     }
+    let ids = input["may_end"].as_array().into_iter().flatten();
     let agreed = Agreed {
-        work: input["end_work"] == true,
+        ids: ids.filter_map(Value::as_str).map(str::to_owned).collect(),
         terminals: input["end_terminals"] == true,
     };
-    // Opening a terminal holds the settings too, so none opens between the count and the stop.
+    // Opening a terminal holds the settings too, so none opens between the look and the stop.
     let _settings = daemon.settings.lock().await;
     let mut running = Running::default();
     let allowed = daemon.turns.close(|turns| {
         running = Running {
             turns,
-            goals: daemon.drivers.count(),
-            terminals: daemon.terminals.occupied(),
+            goals: daemon.drivers.ids(),
+            terminals: daemon.terminals.ids(),
         };
-        may_stop(running, agreed)
+        may_stop(&running, &agreed)
     });
     if let Err(error) = allowed {
         let (status, code) = api::error::status(error.kind);
-        let running =
-            json!({"turns":running.turns,"goals":running.goals,"terminals":running.terminals});
-        let extra = json!({"running":running});
+        let ids: Vec<_> = running.ids().collect();
+        let extra = json!({"running":{"turns":running.turns.len(),"goals":running.goals.len(),
+            "terminals":running.terminals.len(),"ids":ids}});
         return Ok(api::error::problem(
             status,
             code,

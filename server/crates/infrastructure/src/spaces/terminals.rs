@@ -115,6 +115,13 @@ impl Terminals {
         self.0.lock().unwrap()
     }
 
+    /// The terminals that a stop would end, with those that are closing.
+    pub fn ids(&self) -> Vec<String> {
+        let registry = self.registry();
+        let (running, closing) = (registry.running.keys(), registry.closing.keys());
+        running.chain(closing).cloned().collect()
+    }
+
     /// Ends the terminals of a device, or all, and its views of others. Returns space and id of each.
     pub fn revoke(&self, device: Option<&str>, code: u16) -> Vec<(String, String)> {
         let mut registry = self.registry();

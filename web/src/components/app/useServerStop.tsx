@@ -18,7 +18,7 @@ export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boole
   const [starting, setStarting] = useState(false);
 
   const stop = useMemo(() => serverStopper<StopPurpose>({
-    stop: (endWork, endTerminals) => invoke<RunningWork | null>('stop_server', { endWork, endTerminals }),
+    stop: (mayEnd, endTerminals) => invoke<RunningWork | null>('stop_server', { mayEnd, endTerminals }),
     ask: (purpose, running, error) => new Promise((answer) => {
       setQuestion({ purpose, running, error, answer: (value) => { setQuestion(undefined); answer(value); } });
     }),
