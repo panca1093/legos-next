@@ -62,14 +62,14 @@ Decided by the owner on 2026-12-26: the server starts at login; an update warns 
 | Service | On a Mac the app writes `~/Library/LaunchAgents/dev.legos.studio.plist` and loads it. It starts at login and again after a crash, and stays stopped after a clean stop |
 | `PATH` | The service file carries the `PATH` of the owner's interactive shell and no other variable. launchd gives only the system folders, and the server alone reads the login shell without `.zshrc` |
 | A service file the owner wrote | Never changed. The app loads it as it is |
-| No service possible | The app runs the server as its child, as before, and says so. Also when it runs from a disk image or a quarantine folder, whose path is gone later |
+| No service possible | The app runs the server as its child, as before, and says so. Also when it runs from a disk image or a quarantine folder, whose path is gone later, and for a build that is not inside an `.app` |
 | One server per data folder | A server holds a lock on its data folder. A second one stops at once and says why, also on another port |
-| Stopping | `POST /node/stop` refuses with `409 confirmation_required` and the numbers of running turns, goals and open terminals, unless the caller agreed to end them. It needs the `terminal` permission, because it ends work on the machine. From the moment it agrees, no new turn starts |
+| Stopping | `POST /node/stop` refuses with `409 confirmation_required` and the numbers of running turns, goals and open terminals, unless the caller agreed to end them. It is for the app on the same machine, which proves itself with `local.token`, and for devices with the `terminal` permission, because it ends work on the machine. From the moment it agrees, no new turn starts |
 | A stop that hangs | Ends after a fixed time, so that a stuck server never blocks the next one. Orca uses five seconds |
 | Name in macOS | The service file names Legos Studio as its app (`AssociatedBundleIdentifiers`), for the list of Login Items |
 | Quit | *Quit* leaves the server running. *Quit and stop background work* asks when something runs |
-| Update, until S7 is built | Download, stop the server, install, start the new server, reopen. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
-| Older server | The app compares versions with the server on this Mac. If they differ it offers to restart it, through the same question |
+| Update, until S7 is built | Download, stop the server, install, reopen, start the new server. The server never runs while its app is replaced. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
+| Older server | The app compares versions with the server on this Mac. If they differ it restarts an idle server, and asks the same question about a busy one |
 
 macOS counts the background server as part of the app: measured on macOS 27.3 on 2026-12-26 with a throw-away app, the permission subject was the app around the program, not the program itself.
 

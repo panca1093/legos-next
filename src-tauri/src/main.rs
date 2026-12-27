@@ -138,11 +138,14 @@ fn start_node() -> Option<Child> {
         .append(true)
         .open(data.join("app.log"))
         .ok()?;
-    let service = node("service")
-        .stdout(log.try_clone().ok()?)
-        .stderr(log.try_clone().ok()?)
-        .status();
-    if service.is_ok_and(|status| status.success()) {
+    // A build started from the source folder must not become the login service of the user.
+    let service = bundle_of(&exe).is_some()
+        && node("service")
+            .stdout(log.try_clone().ok()?)
+            .stderr(log.try_clone().ok()?)
+            .status()
+            .is_ok_and(|status| status.success());
+    if service {
         return None;
     }
     node("start")
@@ -352,12 +355,16 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
         .map(|update| update.version))
 }
 
+/// The `.app` folder around a program.
+fn bundle_of(exe: &std::path::Path) -> Option<&std::path::Path> {
+    exe.ancestors()
+        .nth(3)
+        .filter(|folder| folder.extension().is_some_and(|end| end == "app"))
+}
+
 // Tauri's `app.restart()` reopens with `open -g`, which leaves the new window behind other apps.
 fn reopen_command(exe: &std::path::Path) -> Option<Command> {
-    let bundle = exe.ancestors().nth(3)?;
-    if bundle.extension()? != "app" {
-        return None;
-    }
+    let bundle = bundle_of(exe)?;
     let mut command = Command::new("/usr/bin/open");
     command.arg("-n").arg(bundle);
     Some(command)

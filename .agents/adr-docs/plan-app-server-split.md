@@ -30,7 +30,7 @@ It touches mostly the app shell and web, so it can run next to the server archit
 
 - Way: owner review, because closing the app behaves differently, the API gets a route, and app updates change
 - [x] 1 Understand
-- [ ] 2 Prove: red in "test: one server per data folder, and stopping it without losing work"; waits for the owner
+- [x] 2 Prove: red in "test: one server per data folder, and stopping it without losing work"; approved by the owner on 2026-12-27, with update work that survives (2b, 2c) as the next two PRs
 - [ ] 3 Build
 - [ ] 4 Review
 
@@ -58,3 +58,20 @@ A throw-away app with a helper, started by launchd under its own name, opened `~
 `a_server_that_was_killed_does_not_block_the_next_one` is green on purpose: it guards the lock.
 
 Without a red test yet: that no turn starts after a stop was agreed, the choice of the app between service and child, and the order of an update. Each gets its test first in step 3. Acceptance 1, 2 and 6 are shown with the isolated build.
+
+### Trial of the built app (2026-12-27)
+
+A debug build of its own name, port, data folder and service, on the owner's Mac beside the installed app.
+
+| Check | Result |
+|---|---|
+| The app starts the server through launchd | Yes, parent process 1 |
+| `PATH` in the service file | Has the folders of the owner's shell; it is the only variable |
+| The app is gone | Same server process, and the open terminal still runs |
+| The app is opened again | Uses the same server |
+| Stop without consent | `409`, with one open terminal |
+| The server is killed | Started again by launchd |
+| Stop with consent | Ends, and stays stopped |
+| The app is opened after that | Starts it again |
+
+The app was ended with a signal, not with *Quit* in the menu. Not tried yet: the menu item, a real update between two builds, login after a restart of the Mac, the folder permissions of a release build, and a running agent (only a terminal was open).
