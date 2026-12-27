@@ -1,6 +1,6 @@
 # Spec: Tasks
 
-Status: the list of tasks was agreed 2026-12-23. **One task instead of goals and handoffs: direction chosen by the owner on 2026-12-27, the details below are proposed.** Not started. A plan file is written when it is approved.
+Status: the list of tasks was agreed 2026-12-23. **One task instead of goals and handoffs: chosen by the owner on 2026-12-27,** after four rounds with a prototype. Plan: [plan-tasks.md](plan-tasks.md).
 
 ## Problem
 
@@ -27,6 +27,8 @@ any chat, or New task --owner starts--> task "Discount coupon"   Rhea, checks, o
                                          |- Coupon tests         Tio,  waits for the logic, in the folder of the task
                                          `- Review               Bima, reads only
 ```
+
+**Big or small, it is one task** (owner, 2026-12-27). When a chat hands work to several agents, that is one task with a job for each agent, on one card. A task with one agent is the same thing with one job. The card, both pages and the page of a task look the same for both.
 
 | Today | Becomes |
 |---|---|
@@ -87,10 +89,10 @@ Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f
 | Part | What it does |
 |---|---|
 | Head | Space and chat it came from, title, state, who is responsible, folder and branch |
-| Stages | Brief, Plan, Build, Review, Ship. Without sub-tasks no Plan; a task that only reads has Brief, Work, Report. A click opens the tab that belongs to it |
-| Now | One sentence: who acts. The only place on the page with the decisions: *Start now*, *Stop*, *Accept and open PR*, *Request changes*, *Decline*. A question of an agent is answered here too |
-| Tab Activity | Who said what to whom, each with its kind (Task 1, Result, Feedback, Verdict, Message). Filters: All, Tasks, Feedback, You, System. Brief and Plan unfold at the top |
-| Tab Progress | The sub-tasks from left to right by what they wait for, and what each working agent does now: step, last sign of life, tools. A click opens the conversation of the sub-task |
+| Stages | The four of today's board: **Planned, Working, Needs you, Done** (owner, 2026-12-27). They fit any work. Brief and planning are no stages, because they often happen in the chat before; the task links to that chat and shows its brief when it has one |
+| Now | One sentence: who acts. The only place on the page with the decisions: *Start*, *Pause* and *Resume*, *Stop*, *Accept and open PR*, *Request changes*, *Decline*. A question of an agent is answered here too |
+| Tab Activity | Who said what to whom, each with its kind (Task 1, Result, Feedback, Verdict, Message). Filters: All, Tasks, Feedback, You, System. The brief unfolds at the top |
+| Tab Progress | The jobs as a graph, from left to right by what they wait for. It can be dragged, zoomed and fitted, with keys too (owner, 2026-12-27). A click opens the conversation of the job. Shown when there is more than one job |
 | Tab Review | The output of each check. Earlier runs stay, marked as made for older code. Notes of the reviewer: *Fix it* or *Not a problem* |
 | Composer | Writes to the agent of the task, or to one that works now |
 
@@ -99,7 +101,9 @@ Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f
 - A sub-task has only the head, what its agent does now, and its conversation.
 - A working agent without a sign of life for a while says so (in v2: "may be stuck").
 
-Not taken: the fixed crew (Foreman, Architect, Builder, Inspector), because agents are the owner's; *Pause*, because an engine cannot be paused in the middle of a turn; the graph to drag and zoom, too much for a handful of sub-tasks; the three steps of a new work order, because *New task* is one drawer.
+**Pause** starts no new job and no new review; a turn that runs is finished, because an engine cannot stop halfway and go on. The same as *Pause* in v2.
+
+Not taken: the fixed crew (Foreman, Architect, Builder, Inspector), because agents are the owner's; the five stages of v2; the three steps of a new work order, because *New task* is one drawer.
 
 ## Behaviour
 
@@ -164,13 +168,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 
 ## Order
 
-| Step | Work | The owner sees |
-|---|---|---|
-| 0 | The screens in `web/` with sample data: Tasks, Work Items, card, task tab | The look, before any other code |
-| 1 | The task record and both pages; a handoff becomes a task, with report and pull request; findings go to the list | One agent, one task |
-| 2 | Sub-tasks with their own folder, putting together, checks; proposed in one card, also with new agents | What a goal does today, and every job can be opened |
-| 3 | Goals, handoffs and their routes are removed; packets are reduced | One word everywhere |
-| 4 | Schedules ([Scheduler](spec-scheduler.md)), then tasks from a tracker | More ways in |
+The steps, with files and checks, are in [plan-tasks.md](plan-tasks.md).
 
 ## Acceptance
 
