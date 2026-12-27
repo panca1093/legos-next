@@ -61,7 +61,7 @@ A task belongs to a space, not to a chat. It works the same from everywhere:
 | A question that needs looking into | The agent starts a task that only reads, at once and without a card |
 | What an agent finds | Each thing to repair becomes a task on the list by itself. The owner starts one of them, or all together as one task with one pull request |
 | "Later", "before Friday", "every Monday" | The agent puts the task on the list with its time. The owner agrees to the schedule once, because it then starts without asking |
-| The page *Tasks* | *New task*, or one line and Enter |
+| The page *Tasks* | *New task* opens a drawer beside the list, as for an agent (owner, 2026-12-27); or one line and Enter. Enter only puts it on the list, it never starts it |
 | A task that runs | Its agent or the owner adds a sub-task |
 
 **The agent understands it by itself** (owner, 2026-12-27): there is no button that turns a session or a message into a task. Putting something on the list is free and needs no card, because nothing runs. Starting work that changes something, or that costs a team, needs the owner.
