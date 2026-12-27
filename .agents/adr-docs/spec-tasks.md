@@ -21,10 +21,10 @@ Paperclip has one thing for both: a task with one agent, its own conversation, i
 **A task is something to be done, with one agent who is responsible.** Technically it is a session of today with a status, so chat, diff, terminal, permissions and surviving a restart are there already.
 
 ```
-chat with Rhea --card, owner starts--> task "Discount coupon"   Rhea, checks, one pull request
-                                         |- Coupon logic         Dara, own branch
-                                         |- Error texts          Sari, own branch
-                                         |- Coupon tests         Tio,  own branch, waits for the logic
+any chat, or New task --owner starts--> task "Discount coupon"   Rhea, checks, one pull request
+                                         |- Coupon logic         Dara, in the folder of the task
+                                         |- Error texts          Sari, at the same time, so in a folder of its own
+                                         |- Coupon tests         Tio,  waits for the logic, in the folder of the task
                                          `- Review               Bima, reads only
 ```
 
@@ -45,11 +45,26 @@ chat with Rhea --card, owner starts--> task "Discount coupon"   Rhea, checks, on
 | Two levels | The same: tasks and sub-tasks, no deeper |
 | Blockers start the next task | The same. Sub-tasks without a blocker run side by side, at most two turns per engine as today |
 | Agents create tasks freely | **Changed:** the owner starts a task on a card. Inside a started task its agent may add sub-tasks within the limits. A new agent always needs the card |
-| Every sub-task has its own folder; code is shared through pushed or merged branches | **Changed:** own folder and branch, but nothing is pushed before the owner accepts. Studio puts the finished commits together (below) |
+| Every sub-task has its own folder; code is shared through pushed or merged branches | **Changed:** an own folder only for sub-tasks that edit side by side, and nothing is pushed before the owner accepts. Studio puts the finished commits together (below) |
 | Done when the agent says so, reviewer by assignment | **Changed:** checks stay. The server runs them on one exact commit |
 | The agent of the chat is woken when a task ends, and tells the owner | The same, one turn per task, not per sub-task |
 | Tasks made by agents are hidden in lists unless asked for | Sub-tasks are shown inside their task, not as rows of their own |
 | Company, heartbeat, permissions skipped | Not taken, see [decisions](../../docs/wiki/decisions.md) |
+
+## Where a task starts
+
+A task belongs to a space, not to a chat. It works the same from everywhere:
+
+| From | How |
+|---|---|
+| A session in a space | An agent proposes it on a card, or the owner makes a message into a task |
+| The chat of an agent, or the home chat | The same. If the chat has no space, the card asks for one |
+| The space itself or the Board | *New task*: the owner writes it and picks an agent. No card, because the owner made it |
+| A task that runs | Its agent adds a sub-task, or the owner does |
+| A session that became work | *Make this a task*: the session keeps its conversation, folder and branch, and gets a status and checks |
+| A schedule, later a tracker | See below |
+
+The report goes to the chat the task came from. A task without a chat shows its result in itself, and in *Needs you* when the owner has to accept it.
 
 ## Behaviour
 
@@ -57,14 +72,14 @@ chat with Rhea --card, owner starts--> task "Discount coupon"   Rhea, checks, on
 |---|---|
 | Card | Title, agents (also those that will be created or added to the space), sub-tasks with their order, checks, limits. One button starts all of it. Small work stays one task: a step is no reason for a sub-task |
 | States | proposed, waiting, working, needs you, done, cancelled. The Board and the cards use the same words |
-| Folder | A task that edits has a worktree and a branch. A sub-task starts from the branch of its main task, so it sees what its blockers finished. A task that reads or reviews gets no branch |
-| Putting together | When a sub-task is done, Studio copies its commits to the branch of the main task, in the order of finishing. On a conflict the sub-task goes back to its agent with that conflict |
+| Folder | A task that edits has a worktree and a branch. Its sub-tasks work in that same folder, one editor at a time. Only a sub-task that edits **while another one edits** gets a folder and branch of its own, which starts from the branch of the main task. A task that reads or reviews gets none |
+| Putting together | Only for a sub-task with a branch of its own: when it is done, Studio copies its commits to the branch of the main task, in the order of finishing. On a conflict the sub-task goes back to its agent with that conflict |
 | Checks | Run on the main task's branch when all sub-tasks are in it. A failed check wakes the agent of the main task, who repairs it or gives it back to a sub-task. At most two rounds, as today |
 | Review | A sub-task that reads only. Its verdict is its result; "changes needed" is a finished review, not a blocked one |
 | End | With changes: the owner accepts, then Studio pushes and opens one pull request. Also for a task without sub-tasks. Without changes: done when the agent has answered |
 | Report | The agent of the chat gets one turn and tells the owner what came out. Its text comes from the server: state, checks, links |
 | Limits | Tokens and time belong to the main task; its sub-tasks count too. The monthly budgets stay |
-| Access | A task keeps the access level of the chat it comes from, read live, as jobs do today |
+| Access | A task keeps the access level of the chat it comes from, read live, as jobs do today. Without a chat it has its own, which starts as the default of the workspace |
 | Restart or update | As for a chat: the turn goes on in the host. The end of a task is saved together with the end of its turn |
 | Sidebar | A task is listed under the chat it came from, with a count of its sub-tasks. It opens to show them |
 | Clean-up | The folder of a sub-task is removed once its commits are in the main task. The branch of the main task stays until the pull request is open |
@@ -86,7 +101,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 | Now | Would become |
 |---|---|
 | "No code path may run `git merge`" ([decisions](../../docs/wiki/decisions.md)) | Stays, word for word. New next to it: Studio may copy commits between its own branches that nobody has pushed. It still never touches the base branch |
-| One worktree per goal, one editor at a time ([goals](spec-goals.md)) | One worktree per task; sub-tasks may edit side by side |
+| One worktree per goal, one editor at a time ([goals](spec-goals.md)) | One worktree per task, plus one for each sub-task that edits side by side |
 | Accepting a handoff opens a session without a pull request; the lead is not woken by a result ([handoff](spec-agent-handoff.md)) | A task, with a pull request if the owner accepts one, and one report |
 | Packets `DELEGATE`, `REVIEW_REQUEST` and `CHANGE_REQUEST` ([coordination](spec-agent-coordination.md)) | Creating a sub-task, a review sub-task, and a message to a task. Escalation and memory packets stay |
 | Goals and handoffs in the host ([app and server apart](spec-app-server-split.md)) | Not built for the old goal driver: tasks get it from the chats. Until then an update asks about goals, as today |
@@ -95,7 +110,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 
 | Risk | Answer |
 |---|---|
-| More folders: each sub-task may have to install its packages again | Only sub-tasks that edit get one, and it is removed after putting together. Measure it with a real repo before step 2 is merged |
+| More folders: a sub-task with its own folder may have to install its packages again | Only side by side edits need one, and it is removed after putting together. Measure it with a real repo before step 2 is merged |
 | Side by side means more conflicts | The agent that proposes sets blockers when two sub-tasks touch the same files. Without blockers a conflict costs one more turn |
 | One more turn for each report | One per main task, never per sub-task |
 | Old goals and handoffs | Finished ones stay readable. Running ones finish in the old way before the old code is removed |
@@ -123,4 +138,6 @@ Only the owner changes these. They stay as they are until the owner approves thi
 | 6 | Nothing is pushed before the owner accepts; the base branch of the repo never changes |
 | 7 | A failed check is repaired at most twice, then the owner is asked |
 | 8 | An update while three sub-tasks work: all three finish, without a question |
-| 9 | A task from a chat and one imported from a connected tracker both appear once, can be given to an agent, and show the right status |
+| 9 | A task made in a session, in the chat of an agent, and with *New task* behaves the same |
+| 10 | Sub-tasks one after another use one folder, and nothing has to be copied |
+| 11 | A task from a chat and one imported from a connected tracker both appear once, can be given to an agent, and show the right status |
