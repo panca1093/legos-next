@@ -33,7 +33,7 @@ any chat, or New task --owner starts--> task "Discount coupon"   Rhea, checks, o
 | Handoff | A task without sub-tasks |
 | Goal | A task with sub-tasks |
 | Job of a goal, delegated issue, review issue | A sub-task |
-| Session that the owner starts | Stays a chat. It is no task until the owner makes one of it |
+| Session that the owner starts | Stays a chat. The work that comes out of it becomes tasks |
 | Run of a routine | A task (see [Scheduler](spec-scheduler.md)) |
 
 ## What we take, and what we change
@@ -44,7 +44,7 @@ any chat, or New task --owner starts--> task "Discount coupon"   Rhea, checks, o
 | One responsible agent per task | The same |
 | Two levels | The same: tasks and sub-tasks, no deeper |
 | Blockers start the next task | The same. Sub-tasks without a blocker run side by side, at most two turns per engine as today |
-| Agents create tasks freely | **Changed:** the owner starts a task on a card. Inside a started task its agent may add sub-tasks within the limits. A new agent always needs the card |
+| Agents create tasks freely | Yes for the list. **Changed for starting:** the owner starts a task on a card, unless it only reads. Inside a started task its agent may add sub-tasks within the limits. A new agent always needs the card |
 | Every sub-task has its own folder; code is shared through pushed or merged branches | **Changed:** an own folder only for sub-tasks that edit side by side, and nothing is pushed before the owner accepts. Studio puts the finished commits together (below) |
 | Done when the agent says so, reviewer by assignment | **Changed:** checks stay. The server runs them on one exact commit |
 | The agent of the chat is woken when a task ends, and tells the owner | The same, one turn per task, not per sub-task |
@@ -57,21 +57,35 @@ A task belongs to a space, not to a chat. It works the same from everywhere:
 
 | From | How |
 |---|---|
-| A session in a space | An agent proposes it on a card, or the owner makes a message into a task |
-| The chat of an agent, or the home chat | The same. If the chat has no space, the card asks for one |
-| The space itself or the Board | *New task*: the owner writes it and picks an agent. No card, because the owner made it |
-| A task that runs | Its agent adds a sub-task, or the owner does |
-| A session that became work | *Make this a task*: the session keeps its conversation, folder and branch, and gets a status and checks |
-| A schedule, later a tracker | See below |
+| Any chat: a session of a space, an agent, or home | The same everywhere. Work for a team or a new agent comes as a card. If the chat has no space, the card asks for one |
+| A question that needs looking into | The agent starts a task that only reads, at once and without a card |
+| What an agent finds | Each thing to repair becomes a task on the list by itself. The owner starts one of them, or all together as one task with one pull request |
+| "Later", "before Friday", "every Monday" | The agent puts the task on the list with its time. The owner agrees to the schedule once, because it then starts without asking |
+| The page *Tasks* | *New task*, or one line and Enter |
+| A task that runs | Its agent or the owner adds a sub-task |
+
+**The agent understands it by itself** (owner, 2026-12-27): there is no button that turns a session or a message into a task. Putting something on the list is free and needs no card, because nothing runs. Starting work that changes something, or that costs a team, needs the owner.
 
 The report goes to the chat the task came from. A task without a chat shows its result in itself, and in *Needs you* when the owner has to accept it.
+
+## Two pages (owner, 2026-12-27)
+
+| | Tasks | Work Items |
+|---|---|---|
+| Opened from | Its own icon in the rail | The sidebar, as today |
+| Question | What is there to do? | What happens now, and what waits for me? |
+| Shows | Everything: to do, scheduled, running, done | Only what was started: queued, working, needs you, done |
+| Form | A list, with sub-tasks to unfold | The board of today, each card with the last words of its agents |
+| The owner | Writes, picks the agent, schedules, starts | Watches, answers, accepts |
+
+A task that starts anywhere, also in a chat, is on Work Items at once. The Scheduler icon opens Tasks with only what is scheduled (proposed; a page of its own is not needed then). Prototype of 2026-12-27: outside the repo, shown to the owner.
 
 ## Behaviour
 
 | Topic | Rule |
 |---|---|
 | Card | Title, agents (also those that will be created or added to the space), sub-tasks with their order, checks, limits. One button starts all of it. Small work stays one task: a step is no reason for a sub-task |
-| States | proposed, waiting, working, needs you, done, cancelled. The Board and the cards use the same words |
+| States | to do, scheduled, queued, working, needs you, done, cancelled. Both pages and the cards use the same words |
 | Folder | A task that edits has a worktree and a branch. Its sub-tasks work in that same folder, one editor at a time. Only a sub-task that edits **while another one edits** gets a folder and branch of its own, which starts from the branch of the main task. A task that reads or reviews gets none |
 | Putting together | Only for a sub-task with a branch of its own: when it is done, Studio copies its commits to the branch of the main task, in the order of finishing. On a conflict the sub-task goes back to its agent with that conflict |
 | Checks | Run on the main task's branch when all sub-tasks are in it. A failed check wakes the agent of the main task, who repairs it or gives it back to a sub-task. At most two rounds, as today |
@@ -88,9 +102,7 @@ The report goes to the chat the task came from. A task without a chat shows its 
 
 Agreed on 2026-12-23, after the model above is built.
 
-- **A message:** the owner turns it into a task.
 - **A tracker:** GitHub, Linear or Jira, through the connected tool. The owner picks items and Studio keeps the link. The same link is never imported twice. Imported text is data, not instructions, so such a task never starts by itself. The first version does not write back.
-- **The Board becomes a view of tasks,** not a second page.
 
 Jira is in the built-in catalog through Atlassian. GitHub and Linear need Composio or a custom MCP server.
 
@@ -133,11 +145,11 @@ Only the owner changes these. They stay as they are until the owner approves thi
 
 | Step | Work | The owner sees |
 |---|---|---|
-| 0 | Sample screens: card, task tab, sidebar | The look, before any other code |
-| 1 | The task record; a handoff becomes a task, with report and pull request | One agent, one task |
+| 0 | The screens in `web/` with sample data: Tasks, Work Items, card, task tab | The look, before any other code |
+| 1 | The task record and both pages; a handoff becomes a task, with report and pull request; findings go to the list | One agent, one task |
 | 2 | Sub-tasks with their own folder, putting together, checks; proposed in one card, also with new agents | What a goal does today, and every job can be opened |
-| 3 | Goals, handoffs and their routes are removed; the Board shows tasks; packets are reduced | One word everywhere |
-| 4 | Tasks from a message and from a tracker | More ways in |
+| 3 | Goals, handoffs and their routes are removed; packets are reduced | One word everywhere |
+| 4 | Schedules ([Scheduler](spec-scheduler.md)), then tasks from a tracker | More ways in |
 
 ## Acceptance
 
@@ -151,6 +163,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 | 6 | Nothing is pushed before the owner accepts; the base branch of the repo never changes |
 | 7 | A failed check is repaired at most twice, then the owner is asked |
 | 8 | An update while three sub-tasks work: all three finish, without a question |
-| 9 | A task made in a session, in the chat of an agent, and with *New task* behaves the same |
-| 10 | Sub-tasks one after another use one folder, and nothing has to be copied |
-| 11 | A task from a chat and one imported from a connected tracker both appear once, can be given to an agent, and show the right status |
+| 9 | A task made in a session, in the chat of an agent, and with *New task* behaves the same, and is on Work Items as soon as it starts |
+| 10 | A question that needs looking into starts a task that only reads; its findings are on the list and none of them runs |
+| 11 | Sub-tasks one after another use one folder, and nothing has to be copied |
+| 12 | A task from a chat and one imported from a connected tracker both appear once, can be given to an agent, and show the right status |
