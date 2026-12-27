@@ -90,6 +90,17 @@ impl Server {
         (status, answer.json().await.unwrap_or_default())
     }
 
+    async fn exit_code(&mut self) -> Option<i32> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.try_wait().expect("status") {
+                return status.code();
+            }
+            assert!(Instant::now() < deadline, "studio did not stop");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// The token of the app on this machine, which may use terminals.
     async fn app(&self, home: &Path) -> String {
         let local = std::fs::read_to_string(home.join("data/local.token")).expect("local token");
@@ -155,16 +166,35 @@ async fn stopping_asks_about_an_open_terminal_and_then_ends_cleanly() {
 
     let agreed = json!({"end_terminals":true});
     assert_eq!(server.post(&token, "/node/stop", agreed).await.0, 202);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = server.child.try_wait().expect("status") {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "studio did not stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
     // The service starts the server again after any other exit.
-    assert_eq!(status.code(), Some(0));
+    assert_eq!(server.exit_code().await, Some(0));
+}
+
+#[tokio::test]
+async fn a_client_that_stays_connected_does_not_hold_up_the_stop() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = Server::start(home.path()).await;
+    let token = server.app(home.path()).await;
+    let ask = json!({"target":"stream"});
+    let (_, ticket) = server.post(&token, "/stream-tickets", ask).await;
+    let url = format!(
+        "{}/stream?ticket={}",
+        server.base.replacen("http", "ws", 1),
+        ticket["ticket"].as_str().expect("ticket")
+    );
+    let (_open, _) = tokio_tungstenite::connect_async(url).await.expect("stream");
+    // A request that never ends, which the server would wait for.
+    let host = server.base.trim_start_matches("http://").split('/').next();
+    let mut half = std::net::TcpStream::connect(host.expect("host")).expect("connect");
+    std::io::Write::write_all(
+        &mut half,
+        b"POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{",
+    )
+    .expect("half a request");
+
+    assert_eq!(server.post(&token, "/node/stop", json!({})).await.0, 202);
+    assert_eq!(server.exit_code().await, Some(0));
+    drop(half);
 }
 
 #[tokio::test]

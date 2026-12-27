@@ -1,6 +1,6 @@
 //! When a server may stop, and what the caller must have agreed to first.
 
-use crate::Result;
+use crate::{Error, Kind, Result};
 
 /// What a stop would end.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,8 +17,15 @@ pub struct Agreed {
     pub terminals: bool,
 }
 
-pub fn may_stop(_running: Running, _agreed: Agreed) -> Result<()> {
-    todo!()
+pub fn may_stop(running: Running, agreed: Agreed) -> Result<()> {
+    let works = running.turns + running.goals > 0;
+    if (works && !agreed.work) || (running.terminals > 0 && !agreed.terminals) {
+        return Err(Error::new(
+            Kind::ConfirmationRequired,
+            "Work or terminals are still running",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

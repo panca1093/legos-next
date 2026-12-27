@@ -1,10 +1,11 @@
 //! The turns that run now, and the messages that wait for one. Kept in memory only.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use domain::chat::{Running, chat_taken, may_start};
-use domain::{Error, Result};
+use domain::{Error, Kind, Result};
 use tokio::sync::watch;
 
 /// A chat and an agent.
@@ -37,6 +38,8 @@ fn running(active: &HashMap<Key, Active>) -> impl Iterator<Item = Running<'_>> +
 pub struct Turns<Q> {
     active: Actives,
     queued: Mutex<HashMap<Key, VecDeque<Q>>>,
+    /// Changed only while `active` is locked.
+    closed: AtomicBool,
 }
 
 impl<Q> Default for Turns<Q> {
@@ -44,6 +47,7 @@ impl<Q> Default for Turns<Q> {
         Self {
             active: Default::default(),
             queued: Default::default(),
+            closed: Default::default(),
         }
     }
 }
@@ -78,6 +82,9 @@ impl<Q: Queued> Turns<Q> {
         engine: String,
     ) -> Result<Slot> {
         let mut active = self.active.lock().map_err(|_| Error::internal())?;
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(Error::new(Kind::ShuttingDown, "Studio is stopping"));
+        }
         may_start(running(&active), chat, agent, read_only, &engine)?;
         let key = (chat.to_owned(), agent.to_owned());
         let (stop, rx) = watch::channel(false);
@@ -95,6 +102,14 @@ impl<Q: Queued> Turns<Q> {
             key,
             stop: rx,
         })
+    }
+
+    /// Lets no new turn start, if `allowed` agrees with the number that runs now.
+    pub fn close(&self, allowed: impl FnOnce(usize) -> Result<()>) -> Result<()> {
+        let active = self.active.lock().map_err(|_| Error::internal())?;
+        allowed(active.len())?;
+        self.closed.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn taken(&self, chat: &str, agent: &str, read_only: bool) -> bool {
@@ -203,5 +218,42 @@ impl<Q: Queued> Turns<Q> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Message;
+
+    impl Queued for Message {
+        fn chat_id(&self) -> &str {
+            "chat"
+        }
+        fn agent_id(&self) -> &str {
+            "agent"
+        }
+        fn message_id(&self) -> &str {
+            "message"
+        }
+    }
+
+    #[test]
+    fn no_turn_starts_after_a_stop_was_agreed_and_a_refused_stop_changes_nothing() {
+        let turns = Turns::<Message>::default();
+        let start = |chat| turns.take_slot(chat, "agent", false, "engine".into());
+        let first = start("one").ok().expect("free");
+        let refused = turns.close(|running| {
+            assert_eq!(running, 1);
+            Err(Error::new(Kind::ConfirmationRequired, "running"))
+        });
+        assert!(refused.is_err());
+        drop(first);
+        drop(start("one").ok().expect("still open"));
+
+        turns.close(|_| Ok(())).unwrap();
+        let error = start("two").err().expect("closed");
+        assert_eq!(error.kind, Kind::ShuttingDown);
     }
 }

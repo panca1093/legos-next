@@ -1,6 +1,10 @@
 //! The node itself: health, counts, doctor, and its terminal switch.
 
+use std::sync::atomic::Ordering;
+
+use application::spaces::ports::Shells;
 use axum::http::StatusCode;
+use domain::stopping::{Agreed, Running, may_stop};
 use infrastructure::across;
 use laravel::db::sqlx::Connection;
 use laravel::http::Response;
@@ -19,6 +23,7 @@ pub fn routes(route: &mut Router) {
     route.get("/node/doctor", doctor);
     route.get("/node/settings", settings);
     route.patch("/node/settings", update_settings);
+    route.post("/node/stop", stop);
 }
 
 async fn health() -> Json<Value> {
@@ -91,6 +96,44 @@ async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     crate::node::save_config(&next)?;
     let data = apply_terminal_setting(&daemon, &mut config, enabled).await?;
     Ok(json_response(StatusCode::OK, data))
+}
+
+async fn stop(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    security::auth(req.headers()).await?.may_change_devices()?;
+    let input = body(&req)?;
+    let agreed = Agreed {
+        work: input["end_work"] == true,
+        terminals: input["end_terminals"] == true,
+    };
+    // Opening a terminal holds the settings too, so none opens between the count and the stop.
+    let _settings = daemon.settings.lock().await;
+    let mut running = Running::default();
+    let allowed = daemon.turns.close(|turns| {
+        running = Running {
+            turns,
+            goals: daemon.drivers.count(),
+            terminals: daemon.terminals.occupied(),
+        };
+        may_stop(running, agreed)
+    });
+    if let Err(error) = allowed {
+        let (status, code) = api::error::status(error.kind);
+        let running =
+            json!({"turns":running.turns,"goals":running.goals,"terminals":running.terminals});
+        let extra = json!({"running":running});
+        return Ok(api::error::problem(
+            status,
+            code,
+            &error.detail,
+            Some(extra),
+        ));
+    }
+    daemon.shutting_down.store(true, Ordering::Release);
+    daemon.stop.notify_one();
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        json!({"status":"stopping"}),
+    ))
 }
 
 pub async fn apply_terminal_setting(

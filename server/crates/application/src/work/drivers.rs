@@ -26,6 +26,10 @@ impl Drivers {
         self.0.lock().is_ok_and(|live| live.contains_key(goal))
     }
 
+    pub fn count(&self) -> usize {
+        self.0.lock().map_or(0, |live| live.len())
+    }
+
     pub fn is_idle(&self) -> bool {
         self.0.lock().is_ok_and(|live| live.is_empty())
     }

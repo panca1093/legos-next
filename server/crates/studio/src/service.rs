@@ -34,10 +34,12 @@ pub fn plist(exe: &Path, config: &Config) -> String {
         .map(|a| format!("    <string>{}</string>\n", xml(&a)))
         .collect();
     let log = xml(&config.data.join("daemon.log").display().to_string());
+    // launchd gives only the system folders, where neither git tools nor engines of the user are.
+    let path = xml(&std::env::var("PATH").unwrap_or_default());
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>dev.legos.studio</string>\n  <key>ProgramArguments</key>\n  <array>\n{argv}  </array>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n  <key>StandardOutPath</key>\n  <string>{log}</string>\n  <key>StandardErrorPath</key>\n  <string>{log}</string>\n</dict>\n</plist>\n"
+<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>dev.legos.studio</string>\n  <key>ProgramArguments</key>\n  <array>\n{argv}  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n  <key>AssociatedBundleIdentifiers</key>\n  <string>com.legos.studio</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>{log}</string>\n  <key>StandardErrorPath</key>\n  <string>{log}</string>\n</dict>\n</plist>\n"
     )
 }
 

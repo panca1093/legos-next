@@ -1996,6 +1996,26 @@ export interface paths {
         patch: operations["updateNodeSettings"];
         trace?: never;
     };
+    "/node/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Stops the server. Needs the `terminal` permission. Without the matching consent it answers
+         *     `409 confirmation_required` with what still runs, and nothing changes.
+         */
+        post: operations["stopNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/devices/{device_id}/permissions": {
         parameters: {
             query?: never;
@@ -3859,6 +3879,16 @@ export interface components {
             ticket: string;
             /** Format: date-time */
             expires_at: string;
+        };
+        StopRefused: {
+            /** @constant */
+            code: "confirmation_required";
+            detail: string;
+            running: {
+                turns: number;
+                goals: number;
+                terminals: number;
+            };
         };
         NodeSettings: {
             terminal: {
@@ -8303,6 +8333,48 @@ export interface operations {
                 };
             };
             403: components["responses"]["Problem"];
+        };
+    };
+    stopNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Running turns and goals may be ended */
+                    end_work?: boolean;
+                    /** @description Open terminals may be closed */
+                    end_terminals?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Stopping */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        status: "stopping";
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+            /** @description Something still runs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["StopRefused"];
+                };
+            };
         };
     };
     updateDevicePermissions: {
