@@ -3889,7 +3889,7 @@ export interface components {
                 turns: number;
                 goals: number;
                 terminals: number;
-                /** @description One for each turn */
+                /** @description One for each turn, goal and terminal */
                 ids: string[];
             };
         };

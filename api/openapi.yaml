@@ -3190,7 +3190,7 @@ components:
             turns: {type: integer}
             goals: {type: integer}
             terminals: {type: integer}
-            ids: {type: array, items: {type: string}, description: One for each turn, goal and terminal}
+            ids: {type: array, items: {type: string}, description: "One for each turn, goal and terminal"}
     NodeSettings:
       type: object
       required: [terminal]
