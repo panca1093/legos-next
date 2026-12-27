@@ -1292,8 +1292,8 @@ a.explorer-source:hover { background: var(--surface-3); }
   .terminal-list { width: auto; max-height: 30%; border-left: 0; border-top: thin solid var(--line); }
 }
 @media (max-width: 767px), (hover: none) {
-  .terminal-list-end { opacity: 1; }
-  .terminal-list-row { padding-right: var(--space-8); }
+  .terminal-list-end { top: 0; bottom: 0; margin-block: auto; opacity: 1; }
+  .terminal-list-row { padding-right: calc(var(--space-8) + var(--space-4)); }
   .terminal-list li:hover time, .terminal-list li:focus-within time { visibility: visible; }
 }
 .terminal-list-ask { display: grid; gap: var(--space-2); padding: var(--space-2); font-size: var(--type-body-sm-size); color: var(--ink-2); }
