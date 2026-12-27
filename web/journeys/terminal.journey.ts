@@ -110,8 +110,10 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   await expect(list).toBeHidden();
 
   // A server that dies takes its terminals along, and the status bar does not go on counting them.
+  const stream = page.waitForEvent('websocket', (socket) => socket.url().includes('/api/v1/stream?'));
   await toggle.click();
   await expect(page.getByLabel('1 open')).toBeVisible();
+  await (await stream).waitForEvent('framereceived');
   await studio.crash();
   await expect(page.getByLabel('1 open')).toBeHidden({ timeout: 15_000 });
 });
