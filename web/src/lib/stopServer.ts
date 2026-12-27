@@ -14,21 +14,31 @@ export async function stopServer({ stop, ask, next }: {
   next: () => Promise<Exclude<Answer, 'wait'> | undefined>;
 }): Promise<boolean> {
   let running = await stop(false, false);
-  if (!running) return true;
-  let answer: Answer | undefined = await ask(running);
-  while (answer !== 'cancel') {
-    const now = answer === 'stop';
-    running = await stop(now, true);
-    if (!running) return true;
-    answer = await next();
+  while (running) {
+    const answer = await ask(running);
+    if (answer === 'cancel') return false;
+    if (answer === 'wait') return waitForWork();
+    // Only what the question showed may end. Anything newer is asked about again.
+    running = await stop(running.turns + running.goals > 0, running.terminals > 0);
   }
-  return false;
+  return true;
+
+  async function waitForWork() {
+    let decided: Exclude<Answer, 'wait'> | undefined;
+    while (await stop(decided === 'stop', true)) {
+      decided = await next();
+      if (decided === 'cancel') return false;
+    }
+    return true;
+  }
 }
 
 const NOTHING: RunningWork = { turns: 0, goals: 0, terminals: 0 };
 
 /** Rejections of the app shell are plain strings. */
-export const reason = (failure: unknown) => failure instanceof Error ? failure.message : String(failure);
+const reason = (failure: unknown) => failure instanceof Error ? failure.message : String(failure);
+
+export const notStarted = (failure: unknown) => `The server does not start: ${reason(failure)}`;
 
 /** One stop at a time: a new purpose takes over from one that waits for work, but not from an open question. */
 export function serverStopper<Purpose>({ stop, ask, waiting, pause }: {
@@ -76,7 +86,7 @@ export function serverStopper<Purpose>({ stop, ask, waiting, pause }: {
     if (current) {
       if (!decideNow) return false;
       decideNow('cancel');
-      if (await current) return false;
+      if (await current || current) return false;
     }
     current = run(purpose).finally(() => { current = undefined; });
     return current;
@@ -97,7 +107,7 @@ export async function matchServer({ version, state, stop, start, reload }: {
   try {
     await start();
   } catch (failure) {
-    return reason(failure);
+    return notStarted(failure);
   }
   const after = await state();
   if (after.version !== version) return `The server started again as version ${after.version}, and the app is ${version}. Check your own service file in Library/LaunchAgents.`;

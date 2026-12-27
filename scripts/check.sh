@@ -89,6 +89,7 @@ app_mac() {
   packages web
   cargo build --locked --manifest-path server/Cargo.toml
   STUDIO_BIN="${CARGO_TARGET_DIR:-$ROOT/server/target}/debug/studio" LEGOS_APP_DEBUG=1 LEGOS_APP_OUT="$out" scripts/build-app.sh
+  cargo test --locked --manifest-path src-tauri/Cargo.toml
   hdiutil verify -quiet "$out/legos-studio-aarch64-apple-darwin.dmg"
   inside=$(HOME="$out" "$bundle/Contents/MacOS/studio" version)
   case "$inside" in *"$version"*) ;; *) echo "the app is $version, but the server inside says: $inside" >&2; exit 1 ;; esac

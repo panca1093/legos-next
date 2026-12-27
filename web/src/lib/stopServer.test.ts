@@ -55,7 +55,28 @@ function studio(replies: (RunningWork | null | Error)[], answers: Answer[]) {
   return { run, asked, questions, shown };
 }
 
+describe('what the owner did not see', () => {
+  const terminal: RunningWork = { turns: 0, goals: 0, terminals: 1 };
+  it('asks again when a turn started while the question was open', async () => {
+    const { run, asked, questions } = studio([terminal, busy], ['stop', 'cancel']);
+    assert.equal(await run('update'), false);
+    assert.deepEqual([asked, questions], [['/', '/terminals'], ['update', 'update']]);
+  });
+  it('asks again when a terminal opened while the question was open', async () => {
+    const { run, asked } = studio([{ turns: 1, goals: 0, terminals: 0 }, busy, null], ['stop', 'stop']);
+    assert.equal(await run('update'), true);
+    assert.deepEqual(asked, ['/', 'work/', 'work/terminals']);
+  });
+});
+
 describe('serverStopper', () => {
+  it('runs one quit when two come while an update is asked again', async () => {
+    const { run, questions, shown } = studio([busy, busy, busy], ['wait', 'cancel']);
+    const update = run('update');
+    await shown();
+    assert.deepEqual(await Promise.all([run('quit'), run('quit'), update]), [false, false, false]);
+    assert.deepEqual(questions, ['update', 'quit']);
+  });
   it('forgets an earlier "stop" after a failure: waiting again ends no work', async () => {
     const { run, asked, shown } = studio([busy, busy, new Error('no answer'), busy, busy], ['wait', 'stop', 'wait']);
     const done = run('update');
@@ -103,7 +124,7 @@ describe('matchServer', () => {
   });
   it('says why the server did not start', async () => {
     const { steps, said } = await match(versions('1'), async () => { throw 'port is taken'; });
-    assert.deepEqual([steps, said], [['stop', 'start'], 'port is taken']);
+    assert.deepEqual([steps, said], [['stop', 'start'], 'The server does not start: port is taken']);
   });
   it('says so when no server runs', async () => {
     const { steps, said } = await match(versions(null));

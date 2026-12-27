@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Button, UpdateCard } from 'virtual:legos-design-system';
-import { matchServer, reason, serverStopper, type Answer, type RunningWork } from '../../lib/stopServer';
+import { matchServer, notStarted, serverStopper, type Answer, type RunningWork } from '../../lib/stopServer';
 import { StopServerDialog, type StopPurpose } from './StopServerDialog';
 
 const TRY_AGAIN = 10_000;
@@ -49,7 +49,7 @@ export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boole
       await invoke('start_server');
       window.location.reload();
     } catch (failure) {
-      setProblem(reason(failure));
+      setProblem(notStarted(failure));
       setStarting(false);
     }
   }, []);
@@ -59,7 +59,7 @@ export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boole
       onStop={() => question.answer('stop')} onWait={() => question.answer('wait')} onClose={() => question.answer('cancel')} />}
     {waiting && <UpdateCard floating latest={waiting.version} phase="waiting"
       onUpdate={() => waiting.decide('stop')} onSkip={() => waiting.decide('cancel')} />}
-    {problem && <div role="alert" className="fixed right-4 bottom-10 z-40 w-[320px] space-y-3 rounded-ds-md border border-[var(--danger)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]">
+    {problem && <div role="alert" className="fixed right-4 top-16 z-60 w-[320px] space-y-3 rounded-ds-md border border-[var(--danger)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]">
       <p className="break-words text-body-sm text-[var(--ink)]">{problem}</p>
       <div className="flex gap-2">
         <Button variant="accent" size="sm" disabled={starting} onClick={() => void startAgain()}>{starting ? 'Starting…' : 'Start the server'}</Button>

@@ -178,6 +178,10 @@ fn start_node() -> Option<Child> {
 }
 
 fn stop_node(mut child: Child) {
+    // The number of a process that ended may belong to another program by now.
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
     let _ = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status();

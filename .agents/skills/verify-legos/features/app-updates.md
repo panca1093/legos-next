@@ -13,6 +13,7 @@ Desktop users see a floating update card whenever a newer release is available, 
 - `UPD-8` Before an update is installed the server stops. An idle one without a question; with running work the dialog offers *Update when finished* and *Stop and update* (rules in `web/src/lib/stopServer.test.ts`). While it waits the card says so, and can stop the work or cancel the update.
 - `UPD-9` *Quit and Stop Background Work* in the app menu asks the same way; plain *Quit* leaves the server running (native only).
 - `UPD-10` Settings says whether background work goes on after quitting.
+- `UPD-11` A card at the top right says why the server on this Mac does not run, does not start, or came back with another version than the app, also during onboarding. *Start the server* tries again and shows the new reason when that fails.
 - `UPD-7` After `Update and restart` the new app comes to the front (native only).
 
 ## How to get to it (user POV)
@@ -36,6 +37,8 @@ Needed when the updater, the restart or the timers change. The browser mock cann
 - Hard-code `data_dir()` to a temporary folder, skip `take_keychain_pairing()` (it moves the real keychain pairing), use another port than 7420 and an empty program as the sidecar. Shorten the timings in `updateSchedule.ts`, and install automatically when an update is found, so nothing has to be clicked.
 - Build the next version too, serve it, and watch the front app with `lsappinfo info -only name "$(lsappinfo front)"`. Note the idle time (`ioreg -c IOHIDSystem`): a click by the user changes the answer.
 - Stop only the processes you started, then `lsregister -u` the test apps.
+
+- **Exercise the server card (`UPD-11`)**: the same stubs, with `server_state` → `{version: null}` and `start_server` rejecting with a text; then `server_state` staying on an old version while `start_server` succeeds. The page loads again only when the version matches.
 
 ## Native check of the background server (`UPD-9`)
 
