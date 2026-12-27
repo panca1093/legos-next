@@ -52,6 +52,15 @@ async fn space_goals<A: Adapters>(
     list(&*work, &req, Some(&id)).await
 }
 
+async fn write_goal<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let goal = work.write(&id, &body(&req)?).await?;
+    Ok(json_response(StatusCode::CREATED, goal))
+}
+
 async fn goal<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -76,6 +85,14 @@ async fn issue<A: Adapters>(
 ) -> Answer {
     let (issue, head) = work.issue(&id).await?;
     Ok(snapshot(issue, head, None))
+}
+
+async fn conversation<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(listed(work.conversation(&id).await?))
 }
 
 async fn comments<A: Adapters>(
@@ -213,6 +230,22 @@ async fn cancel<A: Adapters>(
     _req: Request,
 ) -> Answer {
     Ok(json_response(StatusCode::ACCEPTED, work.cancel(&id).await?))
+}
+
+async fn pause<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::OK, work.pause(&id, true).await?))
+}
+
+async fn resume<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::OK, work.pause(&id, false).await?))
 }
 
 async fn limits<A: Adapters>(
@@ -587,6 +620,8 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/goals/{id}/start", start::<A>);
     route.post("/goals/{id}/decline", decline::<A>);
     route.post("/goals/{id}/cancel", cancel::<A>);
+    route.post("/goals/{id}/pause", pause::<A>);
+    route.post("/goals/{id}/resume", resume::<A>);
     route.post("/goals/{id}/limits", limits::<A>);
     route.post("/goals/{id}/reopen", reopen::<A>);
     route.post("/goals/{id}/review-notes/{note}/resolve", resolve_note::<A>);
@@ -594,9 +629,11 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/issues/{id}/cancel", cancel_issue::<A>);
     route.get("/goals", goals::<A>);
     route.get("/spaces/{id}/goals", space_goals::<A>);
+    route.post("/spaces/{id}/goals", write_goal::<A>);
     route.get("/goals/{id}", goal::<A>);
     route.get("/spaces/{id}/issues", space_issues::<A>);
     route.get("/issues/{id}", issue::<A>);
+    route.get("/issues/{id}/messages", conversation::<A>);
     route.get("/issues/{id}/comments", comments::<A>);
     route.post("/issues/{id}/comments", comment::<A>);
     route.get("/packets", packets::<A>);

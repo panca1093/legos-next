@@ -35,7 +35,10 @@ pub async fn tell_changes(
     before: &Value,
     after: &Value,
 ) -> Result<()> {
-    if before["status"] != after["status"] || before["phase"] != after["phase"] {
+    if ["status", "phase", "paused"]
+        .iter()
+        .any(|key| before[key] != after[key])
+    {
         let data = status_payload(before, after);
         tell_goal(tx, after, "goal.status_changed", &data).await?;
     }

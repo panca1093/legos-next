@@ -99,6 +99,25 @@ impl<A: Adapters> Work<A> {
         Ok(())
     }
 
+    /// While a goal is paused no new turn of it starts. Turns that run are finished.
+    pub async fn pause(&self, id: &str, paused: bool) -> Result<Value> {
+        let goal = self.current(id).await?;
+        if goal["status"] != "running" || (goal["paused"] == true) == paused {
+            return Err(refused(if paused {
+                "Only a running goal can be paused"
+            } else {
+                "The goal is not paused"
+            }));
+        }
+        let goal = self
+            .change_goal(id, None, |goal| goal["paused"] = json!(paused))
+            .await?;
+        if !paused && goal["phase"] != "blocked" {
+            self.node.drive(id);
+        }
+        self.current(id).await
+    }
+
     pub async fn start(&self, id: &str) -> Result<Value> {
         let mut tx = self.db.begin().await?;
         let (goal, _) = tx.get(Table::Goal, id).await?;

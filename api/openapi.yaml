@@ -1160,6 +1160,15 @@ paths:
       parameters: [{name: status, in: query, schema: {$ref: "#/components/schemas/GoalStatus"}}, {name: type, in: query, schema: {$ref: "#/components/schemas/GoalType"}}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Goal"}}}}}}}
+    post:
+      tags: [goals]
+      operationId: writeGoal
+      description: "The user writes a goal. It is proposed, as if an agent had planned it, and starts with /start. No chat hears of it."
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/GoalPlan"}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     get:
@@ -1186,6 +1195,23 @@ paths:
   /goals/{goal_id}/cancel:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post: {tags: [goals], operationId: cancelGoal, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
+  /goals/{goal_id}/pause:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: pauseGoal
+      description: No new turn of the goal starts until it is resumed. Turns that run are finished.
+      responses:
+        "200": {description: Paused, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/resume:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: resumeGoal
+      responses:
+        "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/limits:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -1240,6 +1266,15 @@ paths:
       operationId: getIssue
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Issue"}}}}
+  /issues/{issue_id}/messages:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    get:
+      tags: [goals]
+      operationId: listIssueMessages
+      description: What was said in the turns of the issue. The newest 500, oldest first.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /issues/{issue_id}/comments:
     parameters: [{$ref: "#/components/parameters/IssueId"}]
     get:
@@ -2956,6 +2991,7 @@ components:
         type: {$ref: "#/components/schemas/GoalType"}
         status: {$ref: "#/components/schemas/GoalStatus"}
         phase: {type: [string, "null"], enum: [working, checking, blocked, null]}
+        paused: {type: boolean, description: "No new turn starts until the goal is resumed"}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
         origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}}}

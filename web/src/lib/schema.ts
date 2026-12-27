@@ -1288,7 +1288,8 @@ export interface paths {
         };
         get: operations["listGoals"];
         put?: never;
-        post?: never;
+        /** @description The user writes a goal. It is proposed, as if an agent had planned it, and starts with /start. No chat hears of it. */
+        post: operations["writeGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1362,6 +1363,43 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["cancelGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals/{goal_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description No new turn of the goal starts until it is resumed. Turns that run are finished. */
+        post: operations["pauseGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals/{goal_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resumeGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1471,6 +1509,25 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues/{issue_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: components["parameters"]["IssueId"];
+            };
+            cookie?: never;
+        };
+        /** @description What was said in the turns of the issue. The newest 500, oldest first. */
+        get: operations["listIssueMessages"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3570,6 +3627,8 @@ export interface components {
             status?: components["schemas"]["GoalStatus"];
             /** @enum {string|null} */
             phase?: "working" | "checking" | "blocked" | null;
+            /** @description No new turn starts until the goal is resumed */
+            paused?: boolean;
             delivery?: components["schemas"]["GoalDelivery"];
             proposed_by?: string;
             /** @description Links a goal to the message that prompted it */
@@ -7048,6 +7107,34 @@ export interface operations {
             };
         };
     };
+    writeGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalPlan"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     getGoal: {
         parameters: {
             query?: never;
@@ -7161,6 +7248,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    pauseGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    resumeGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goes on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
             };
             409: components["responses"]["Problem"];
         };
@@ -7320,6 +7453,31 @@ export interface operations {
                     "application/json": components["schemas"]["Issue"];
                 };
             };
+        };
+    };
+    listIssueMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: components["parameters"]["IssueId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["Message"][];
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
         };
     };
     listIssueComments: {

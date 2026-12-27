@@ -157,6 +157,23 @@ impl<A: Adapters> Work<A> {
         Ok((body, head, version))
     }
 
+    /// A goal that the user writes. It waits like a proposed one, and no chat hears of it.
+    pub async fn write(&self, space: &str, input: &Value) -> Result<Value> {
+        let mut tx = self.db.begin().await?;
+        let plan = normalize(&mut tx, space, input).await?;
+        let from = create::Proposal {
+            space_id: space,
+            session_id: None,
+            proposed_by: text(&plan["issues"][0], "agent_id"),
+            origin: json!({"by":"user"}),
+        };
+        let goal = create::goal(&mut tx, from, &plan).await?;
+        let goal = view(&mut tx, goal).await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok(goal)
+    }
+
     /// A lead agent proposes a goal in a chat, or changes the one it proposed there.
     pub async fn propose(&self, chat: &ChatInfo, agent_id: &str, args: &Value) -> Result<Value> {
         let mut tx = self.db.begin().await?;

@@ -11,7 +11,7 @@ use super::actions::last_editor;
 use super::deliver::check_name;
 use super::escalate::{on_issue_done, on_issue_started};
 use super::plan::{agent_for, strings};
-use super::ports::{Adapters, Desk, Node, Records, Table};
+use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
     change_check, change_issue, drive_state, limit_reached, tell_changes, tell_chat, tell_parts,
@@ -22,7 +22,7 @@ use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
 use crate::ops::ports::Limits;
 use crate::ops::reconcile;
-use crate::ports::{Changes, Database, Transaction};
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use domain::ops::{Waiting, Whose};
 
 enum Next {
@@ -30,6 +30,21 @@ enum Next {
     Review,
     Blocked(String),
     Stop,
+}
+
+/// A review that has to wait is used by its check later, so that no second one starts.
+async fn keep_review(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    issue: &Value,
+) -> Result<()> {
+    if let Some(check) = issue["review_check_id"].as_str() {
+        change_check(tx, check, |check| {
+            check["state"] = json!("pending");
+            check["budget_issue_id"] = issue["id"].clone();
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 impl<A: Adapters> Work<A> {
@@ -76,7 +91,7 @@ impl<A: Adapters> Work<A> {
             self.tick(id, last).await?;
             self.prepare(id).await?;
             let goal = self.current(id).await?;
-            if goal["status"] != "running" {
+            if goal["status"] != "running" || goal["paused"] == true {
                 return Ok(());
             }
             if let Some(reason) = limit_reached(&goal) {
@@ -374,6 +389,11 @@ impl<A: Adapters> Work<A> {
             if current["status"] != "running" || latest["status"] != "todo" {
                 return Ok(false);
             }
+            if current["paused"] == true {
+                keep_review(&mut tx, issue).await?;
+                tx.commit().await?;
+                return Ok(false);
+            }
             let (agent, _) = tx.get(Table::Agent, text(&agent, "id")).await?;
             match self.node.admit_issue(&mut tx, &chat, &agent).await {
                 Ok(turn) => {
@@ -403,13 +423,7 @@ impl<A: Adapters> Work<A> {
                         agent_id: text(&agent, "id").to_owned(),
                     };
                     tx.queue(&waiting).await?;
-                    if let Some(check_id) = issue["review_check_id"].as_str() {
-                        change_check(&mut tx, check_id, |check| {
-                            check["state"] = json!("pending");
-                            check["budget_issue_id"] = issue["id"].clone();
-                        })
-                        .await?;
-                    }
+                    keep_review(&mut tx, issue).await?;
                     let whose = Whose {
                         space: Some(&chat.space_id),
                         agent: Some(text(&agent, "id")),
