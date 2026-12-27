@@ -80,6 +80,27 @@ The report goes to the chat the task came from. A task without a chat shows its 
 
 A task that starts anywhere, also in a chat, is on Work Items at once. The Scheduler icon opens Tasks with only what is scheduled (proposed; a page of its own is not needed then). Prototype of 2026-12-27: outside the repo, shown to the owner.
 
+## Inside a task (owner, 2026-12-27: as the work order of `legos-factory-v2`)
+
+Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f0564`, with the agents and states of Studio. In React with our design system; no code is copied from its Vue app.
+
+| Part | What it does |
+|---|---|
+| Head | Space and chat it came from, title, state, who is responsible, folder and branch |
+| Stages | Brief, Plan, Build, Review, Ship. Without sub-tasks no Plan; a task that only reads has Brief, Work, Report. A click opens the tab that belongs to it |
+| Now | One sentence: who acts. The only place on the page with the decisions: *Start now*, *Stop*, *Accept and open PR*, *Request changes*, *Decline*. A question of an agent is answered here too |
+| Tab Activity | Who said what to whom, each with its kind (Task 1, Result, Feedback, Verdict, Message). Filters: All, Tasks, Feedback, You, System. Brief and Plan unfold at the top |
+| Tab Progress | The sub-tasks from left to right by what they wait for, and what each working agent does now: step, last sign of life, tools. A click opens the conversation of the sub-task |
+| Tab Review | The output of each check. Earlier runs stay, marked as made for older code. Notes of the reviewer: *Fix it* or *Not a problem* |
+| Composer | Writes to the agent of the task, or to one that works now |
+
+- It opens on the tab of its stage and stays there while the task goes on.
+- *Request changes* and *Fix it* go to one agent. Then checks and review run again.
+- A sub-task has only the head, what its agent does now, and its conversation.
+- A working agent without a sign of life for a while says so (in v2: "may be stuck").
+
+Not taken: the fixed crew (Foreman, Architect, Builder, Inspector), because agents are the owner's; *Pause*, because an engine cannot be paused in the middle of a turn; the graph to drag and zoom, too much for a handful of sub-tasks; the three steps of a new work order, because *New task* is one drawer.
+
 ## Behaviour
 
 | Topic | Rule |
