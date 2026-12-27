@@ -56,6 +56,17 @@ pub fn routes(route: &mut Router) {
     api::spaces::routes::<Wired>(route);
 }
 
+/// Takes over the terminals that a host kept. What fails here must not keep the server from starting.
+pub async fn resume() {
+    let resumed = match current().await {
+        Ok(spaces) => api::spaces::resume::<Wired>(Arc::from(spaces)).await,
+        Err(_) => return eprintln!("terminals: could not be taken over"),
+    };
+    if let Err(error) = resumed {
+        eprintln!("terminals: {}", error.detail);
+    }
+}
+
 /// The use cases of the running application, for old code that only has the daemon.
 pub async fn current() -> http::Result<Inject<Spaces<Wired>>> {
     Ok(laravel::container::resolve::<Spaces<Wired>>().await?)

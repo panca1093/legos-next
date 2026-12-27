@@ -1,0 +1,141 @@
+//! Finds the host program and starts it apart from the server.
+
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use super::{Host, Inventory};
+use crate::process::std_without_tokens;
+
+const PROGRAM: &str = "Contents/MacOS/legos-host";
+
+/// Where the host runs, and what starts it.
+pub struct Place {
+    data: PathBuf,
+    /// The bundle inside the Mac app, or a plain program in tests.
+    source: PathBuf,
+    label: String,
+}
+
+impl Place {
+    /// `None` when there is no host program, as outside the Mac app. The server then holds its terminals itself.
+    pub fn find(data: &Path, service: &str) -> Option<Self> {
+        let source = std::env::var_os("STUDIO_HOST")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let exe = std::env::current_exe().ok()?;
+                Some(exe.parent()?.parent()?.join("Helpers/Legos Host.app"))
+            })
+            .filter(|source| source.exists())?;
+        Some(Self {
+            data: data.to_owned(),
+            source,
+            label: format!("{service}.terminals"),
+        })
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.data.join("host.sock")
+    }
+
+    pub async fn running(&self) -> io::Result<(Arc<Host>, Inventory)> {
+        Host::connect(&self.socket()).await
+    }
+
+    pub async fn start(&self) -> io::Result<Arc<Host>> {
+        if self.source.is_dir() {
+            self.start_bundle()?;
+        } else {
+            let mut command = std_without_tokens(&self.source);
+            command.arg(self.socket()).stdin(Stdio::null());
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            // SAFETY: setsid may run between fork and exec.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+            let mut child = command.spawn()?;
+            std::thread::spawn(move || child.wait());
+        }
+        for _ in 0..100 {
+            if let Ok((host, _)) = self.running().await {
+                return Ok(host);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+
+    /// Runs a copy outside the app. macOS takes the folder permissions from a program whose app is
+    /// replaced, but not from a copy with the same signature.
+    fn start_bundle(&self) -> io::Result<()> {
+        let run = |program: &str, args: &[&std::ffi::OsStr]| {
+            std_without_tokens(program).args(args).output()
+        };
+        // SAFETY: getuid cannot fail.
+        let domain = format!("gui/{}", unsafe { libc::getuid() });
+        let service = format!("{domain}/{}", self.label);
+        let state = run("/bin/launchctl", &["print".as_ref(), service.as_ref()])?;
+        if state.status.success() {
+            if String::from_utf8_lossy(&state.stdout).contains("\tstate = running") {
+                return Err(io::Error::other("a host runs that does not answer"));
+            }
+            run("/bin/launchctl", &["bootout".as_ref(), service.as_ref()])?;
+        }
+        let digest = Sha256::digest(std::fs::read(self.source.join(PROGRAM))?);
+        let name: String = digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let folder = self.data.join("host");
+        let copy = folder.join(&name).join("Legos Host.app");
+        if !copy.exists() {
+            // No host runs, so nothing uses an older copy.
+            let _ = std::fs::remove_dir_all(&folder);
+            let new = folder.join("new");
+            std::fs::create_dir_all(&new)?;
+            let to = new.join("Legos Host.app");
+            let copied = run(
+                "/bin/cp",
+                &["-Rc".as_ref(), self.source.as_ref(), to.as_ref()],
+            )?;
+            if !copied.status.success() {
+                return Err(io::Error::other("could not copy the terminal host"));
+            }
+            std::fs::rename(new, folder.join(&name))?;
+        }
+        let xml = |path: &Path| {
+            let text = path.display().to_string();
+            text.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+        let (label, program, socket) = (&self.label, xml(&copy.join(PROGRAM)), xml(&self.socket()));
+        let job = folder.join("job.plist");
+        std::fs::write(
+            &job,
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>{label}</string>\
+<key>ProgramArguments</key><array><string>{program}</string><string>{socket}</string></array>\
+<key>AssociatedBundleIdentifiers</key><string>com.legos.studio</string>\
+<key>ProcessType</key><string>Interactive</string><key>RunAtLoad</key><true/></dict></plist>\n"
+            ),
+        )?;
+        let started = run(
+            "/bin/launchctl",
+            &["bootstrap".as_ref(), domain.as_ref(), job.as_ref()],
+        )?;
+        if !started.status.success() {
+            let why = String::from_utf8_lossy(&started.stderr).trim().to_owned();
+            return Err(io::Error::other(why));
+        }
+        Ok(())
+    }
+}

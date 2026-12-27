@@ -65,6 +65,8 @@ struct Daemon {
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
+    /// False once somebody asked to end everything.
+    keep_terminals: AtomicBool,
     /// Told when a client asked the server to stop.
     stop: tokio::sync::Notify,
     config_rev: AtomicU64,
@@ -242,6 +244,9 @@ pub async fn run() -> anyhow::Result<()> {
                     daemon.config.port,
                 ))
             });
+            let place =
+                infrastructure::spaces::host::Place::find(&app_config.data, &service::label());
+            let terminals = infrastructure::spaces::Terminals::at(place);
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
@@ -253,11 +258,12 @@ pub async fn run() -> anyhow::Result<()> {
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
                 node_subscribers: Default::default(),
-                terminals: Default::default(),
+                terminals,
                 logins: Default::default(),
                 apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
+                keep_terminals: AtomicBool::new(true),
                 stop: Default::default(),
                 config_rev: AtomicU64::new(0),
             });
@@ -351,6 +357,7 @@ pub async fn run() -> anyhow::Result<()> {
             let _ = std::fs::remove_dir_all(lent);
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
+            app.scope(spaces::resume).await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || {
                 ops::start(daemon.into());
@@ -424,5 +431,9 @@ async fn shutdown(daemon: std::sync::Arc<Daemon>) {
     }
     let _settings = daemon.settings.lock().await;
     daemon.shutting_down.store(true, Ordering::Release);
+    if !daemon.keep_terminals.load(Ordering::Acquire) {
+        daemon.terminals.revoke(None, 1000);
+    }
+    daemon.terminals.leave().await;
     daemon.terminals.revoke(None, 1000);
 }

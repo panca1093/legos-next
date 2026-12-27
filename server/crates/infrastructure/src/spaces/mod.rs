@@ -2,6 +2,7 @@
 
 mod files;
 pub mod git;
+pub mod host;
 mod record;
 mod repos;
 mod sqlite;

@@ -396,6 +396,14 @@ async fn open_terminal<A: Json>(spaces: Inject<Spaces<A>>, req: Request) -> Answ
     answer
 }
 
+/// Goes on with the terminals that outlived the server before this one.
+pub async fn resume<A: Json>(spaces: std::sync::Arc<Spaces<A>>) -> domain::Result<()> {
+    for shell in spaces.resume_terminals().await? {
+        laravel::task::spawn(follow(spaces.clone(), shell));
+    }
+    Ok(())
+}
+
 async fn follow<A: Json>(
     spaces: std::sync::Arc<Spaces<A>>,
     shell: application::spaces::terminals::Shell<A>,

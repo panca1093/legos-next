@@ -8,7 +8,7 @@ use crate::node::Config;
 const MARK: &str = "<!-- Written by Legos Studio, which replaces it -->";
 
 /// Another name lets a trial build run beside the installed one.
-fn label() -> String {
+pub fn label() -> String {
     std::env::var("STUDIO_SERVICE").unwrap_or_else(|_| "dev.legos.studio".into())
 }
 

@@ -277,6 +277,22 @@ pub struct Ended {
 }
 
 /// The running shells.
+/// What a host held while no server was there.
+pub struct Resumed<S> {
+    /// Each with the device that opened it.
+    pub running: Vec<(String, S)>,
+    pub ended: Vec<Ended>,
+}
+
+impl<S> Default for Resumed<S> {
+    fn default() -> Self {
+        Self {
+            running: vec![],
+            ended: vec![],
+        }
+    }
+}
+
 pub trait Shells: Send + Sync {
     type Shell: Send + 'static;
     type View: View;
@@ -288,7 +304,14 @@ pub trait Shells: Send + Sync {
     fn occupied(&self) -> usize;
     /// The shell that a new terminal runs.
     fn program(&self) -> String;
-    fn spawn(&self, terminal: Terminal, owner: &str) -> Result<Self::Shell>;
+    fn spawn(
+        &self,
+        terminal: Terminal,
+        owner: &str,
+    ) -> impl Future<Output = Result<Self::Shell>> + Send;
+    /// Takes over the shells of the server before this one.
+    fn resume(&self) -> impl Future<Output = Resumed<Self::Shell>> + Send;
+    fn id<'a>(&self, shell: &'a Self::Shell) -> &'a str;
     fn keep(&self, shell: &Self::Shell);
     fn discard(&self, shell: &Self::Shell);
     fn follow(&self, shell: Self::Shell) -> impl Future<Output = Ended> + Send + 'static;

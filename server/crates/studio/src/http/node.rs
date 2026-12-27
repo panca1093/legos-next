@@ -115,6 +115,8 @@ async fn stop(
         ids: ids.filter_map(Value::as_str).map(str::to_owned).collect(),
         terminals: input["end_terminals"] == true,
     };
+    // For a server that comes back: terminals that live in a host go on.
+    let keep = input["keep_terminals"] == true;
     // Opening a terminal holds the settings too, so none opens between the look and the stop.
     let _settings = daemon.settings.lock().await;
     let mut running = Running::default();
@@ -122,7 +124,11 @@ async fn stop(
         running = Running {
             turns,
             goals: daemon.drivers.ids(),
-            terminals: daemon.terminals.ids(),
+            terminals: if keep {
+                daemon.terminals.ids_without_host()
+            } else {
+                daemon.terminals.ids()
+            },
         };
         may_stop(&running, &agreed)
     });
@@ -138,6 +144,7 @@ async fn stop(
             Some(extra),
         ));
     }
+    daemon.keep_terminals.store(keep, Ordering::Release);
     daemon.shutting_down.store(true, Ordering::Release);
     daemon.stop.notify_one();
     Ok(json_response(

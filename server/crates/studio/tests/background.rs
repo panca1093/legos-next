@@ -243,3 +243,208 @@ async fn a_device_without_the_terminal_permission_cannot_stop_the_server() {
     assert_eq!(server.post("", "/node/stop", json!({})).await.0, 401);
     assert!(server.healthy().await);
 }
+
+/// A server whose terminals live in a host of their own, as in the Mac app.
+async fn start_with_host(home: &Path) -> Server {
+    let port = free_port();
+    let child = studio(home, port)
+        .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start studio");
+    let base = format!("http://127.0.0.1:{port}/api/v1");
+    let server = Server { child, base };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !server.healthy().await {
+        assert!(Instant::now() < deadline, "studio did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    server
+}
+
+impl Server {
+    async fn terminals(&self, token: &str) -> Vec<(String, String)> {
+        let answer = reqwest::Client::new()
+            .get(format!("{}/terminals", self.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("answer");
+        let body: Value = answer.json().await.expect("terminals");
+        let text = |item: &Value, key: &str| item[key].as_str().expect("text").to_owned();
+        body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| (text(item, "id"), text(item, "state")))
+            .collect()
+    }
+
+    /// Types `input` into the terminal and reads until `until` shows, or the socket closes.
+    async fn type_into(&self, token: &str, id: &str, input: &str, until: &str) -> String {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let ask = json!({"target":"terminal","terminal_id":id});
+        let (_, ticket) = self.post(token, "/stream-tickets", ask).await;
+        let url = format!(
+            "{}/terminals/{id}/stream?ticket={}",
+            self.base.replacen("http", "ws", 1),
+            ticket["ticket"].as_str().expect("ticket")
+        );
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.expect("socket");
+        if !input.is_empty() {
+            let bytes = Message::Binary(input.as_bytes().to_vec().into());
+            socket.send(bytes).await.expect("input");
+        }
+        let mut seen = String::new();
+        let read = async {
+            while let Some(Ok(frame)) = socket.next().await {
+                if let Message::Binary(bytes) = frame {
+                    seen.push_str(&String::from_utf8_lossy(&bytes));
+                    if seen.contains(until) {
+                        break;
+                    }
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(10), read).await;
+        seen
+    }
+
+    async fn stop_and_keep_terminals(&mut self, token: &str) {
+        let keep = json!({"keep_terminals":true});
+        assert_eq!(self.post(token, "/node/stop", keep).await.0, 202);
+        assert_eq!(self.exit_code().await, Some(0));
+    }
+}
+
+fn hosts_of(home: &Path) -> usize {
+    let listed = Command::new("pgrep")
+        .args(["-f", &home.join("data/host.sock").display().to_string()])
+        .output()
+        .expect("pgrep");
+    String::from_utf8_lossy(&listed.stdout).lines().count()
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_command_runs_on_while_the_server_restarts_and_its_output_is_there() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let open = server.terminals(&token).await;
+    let id = &open[0].0;
+    // Longer than what the system keeps of unread output, so it would stand still without a reader.
+    let command =
+        "echo be''fore; (sleep 1; yes filler | head -c 200000; echo; echo a''way; touch ran) &\n";
+    let seen = server.type_into(&token, id, command, "before").await;
+    assert!(seen.contains("before"), "{seen}");
+
+    server.stop_and_keep_terminals(&token).await;
+    let ran = home.path().join("ran");
+    until("the command stood still without a server", || ran.exists()).await;
+    let mut server = start_with_host(home.path()).await;
+
+    assert_eq!(server.terminals(&token).await, open);
+    let seen = server.type_into(&token, id, "", "away").await;
+    assert!(seen.contains("away"), "output of the time without a server");
+    assert!(seen.contains("before"), "output from before the restart");
+    let seen = server
+        .type_into(&token, id, "echo al''ive\n", "alive")
+        .await;
+    assert!(seen.contains("alive"), "input after the restart");
+
+    // A full stop ends the shells and then the host.
+    assert_eq!(server.post(&token, "/node/stop", json!({})).await.0, 409);
+    let all = json!({"end_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+    assert_eq!(server.exit_code().await, Some(0));
+    until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn a_terminal_survives_a_crash_and_an_end_meanwhile_is_told() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let open = server.terminals(&token).await;
+    let (stays, ends) = (&open[0].0, &open[1].0);
+    let left = "echo go''ing; (sleep 1; kill -9 $$) &\n";
+    server.type_into(&token, ends, left, "going").await;
+    drop(server);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let mut server = start_with_host(home.path()).await;
+    let now = server.terminals(&token).await;
+    assert!(now.contains(&(stays.clone(), "running".into())), "{now:?}");
+    assert!(now.contains(&(ends.clone(), "exited".into())), "{now:?}");
+    let all = json!({"end_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+    server.exit_code().await;
+    until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn a_device_that_was_removed_meanwhile_loses_its_terminal() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let old = server.app(home.path()).await;
+    server.open_terminal(&old, home.path()).await;
+    server.stop_and_keep_terminals(&old).await;
+    assert_eq!(hosts_of(home.path()), 1);
+    let database = home.path().join("data/legos-rs.db");
+    let removed = Command::new("sqlite3")
+        .arg(database)
+        .arg("UPDATE devices SET revoked_at='2026-01-01T00:00:00.000Z'")
+        .status()
+        .expect("sqlite3");
+    assert!(removed.success());
+
+    let server = start_with_host(home.path()).await;
+    let new = server.app(home.path()).await;
+    let running = server.terminals(&new).await;
+    assert!(running.iter().all(|(_, state)| state != "running"));
+    drop(server);
+    until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn terminals_that_were_switched_off_meanwhile_end() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    server.stop_and_keep_terminals(&token).await;
+    let switched = Command::new(env!("CARGO_BIN_EXE_studio"))
+        .args(["config", "set", "terminal.enabled", "false", "--data"])
+        .arg(home.path().join("data"))
+        .env("HOME", home.path())
+        .status()
+        .expect("config");
+    assert!(switched.success());
+
+    let server = start_with_host(home.path()).await;
+    drop(server);
+    until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn without_a_host_a_restart_still_asks_about_terminals() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let server = Server::start(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let keep = json!({"keep_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", keep).await.0, 409);
+}

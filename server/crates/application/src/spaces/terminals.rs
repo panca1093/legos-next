@@ -7,6 +7,7 @@ use domain::{Error, Kind, Result};
 use super::ports::{Adapters, Ended, Event, Node, Records, Repos, Shells};
 use super::{Spaces, conflict, invalid};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use crate::security::ports::Devices as _;
 use crate::security::{self, authenticate};
 
 const MAX_RUNNING: usize = 16;
@@ -136,7 +137,7 @@ impl<A: Adapters> Spaces<A> {
             exit_code: None,
             created_at,
         };
-        let shell = self.shells.spawn(terminal.clone(), &device.id)?;
+        let shell = self.shells.spawn(terminal.clone(), &device.id).await?;
         let created = Event::<Raw<A>>::TerminalCreated(terminal.clone());
         let saved = async {
             let mut tx = self.db.begin().await?;
@@ -150,6 +151,38 @@ impl<A: Adapters> Spaces<A> {
         self.shells.keep(&shell);
         self.node.notify();
         Ok(Opened::Ran(Box::new(terminal), shell))
+    }
+
+    /// Takes over the terminals that ran on without a server. All of them have to be followed;
+    /// those whose device may not use terminals any more are ending.
+    pub async fn resume_terminals(&self) -> Result<Vec<Shell<A>>> {
+        let switch = self.node.hold_switch().await;
+        let enabled = A::Node::terminals_enabled(&switch);
+        let resumed = self.shells.resume().await;
+        let mut shells = vec![];
+        for (owner, shell) in resumed.running {
+            self.shells.keep(&shell);
+            // Not knowing is no reason to leave a shell open.
+            if !enabled
+                || !self
+                    .devices
+                    .may_use_terminals(&owner)
+                    .await
+                    .unwrap_or(false)
+            {
+                let (terminal, _) = self.shells.close(self.shells.id(&shell), 4009)?;
+                self.record_closed(vec![(terminal.space_id, terminal.id)])
+                    .await?;
+            }
+            shells.push(shell);
+        }
+        for Ended { terminal, code } in resumed.ended {
+            let (space, id) = (terminal.space_id, terminal.id);
+            let code = code.flatten();
+            self.publish_one(Event::TerminalExited { space, id, code })
+                .await?;
+        }
+        Ok(shells)
     }
 
     /// Runs as long as the shell does.
