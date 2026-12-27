@@ -90,7 +90,7 @@ Update:  replace app -> restart server -> it finds its terminals and agents in t
 
 | Topic | Rule |
 |---|---|
-| What the host knows | Processes, their input and output, and a limited part of recent output. No database, no rules, no network port: a socket only this user can open |
+| What the host knows | Processes, their input and output, and a limited part of recent output. No database and no rules. It talks over a socket that only this user can open, and holds the port of the server open without reading from it |
 | Server and app | Always the same version, because the server can restart while work runs. So no new app has to work with an old server |
 | Host version | The messages between server and host have a version. A host that is idle is replaced. A busy one stays while the server still understands it; otherwise the owner chooses to wait or to stop |
 | Where it runs from | Its own copy, signed as the app, so that replacing the app does not touch it and folder permissions stay. Orca had to do this: a process whose app was replaced lost folder access |
@@ -118,7 +118,9 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Server as the child of the app | It uses the host and takes over what is there, but quitting the app ends all terminals, as Settings says |
 | Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds. A host that is silent while the server starts is tried until it answers, and a full stop asks about its terminals first. One that stays silent is not ended; the next start finds it |
 
-### The host and agents (step 2c, proposed 2026-12-27, not yet decided)
+### The host and agents (step 2c, 2026-12-27)
+
+Approved by the owner on 2026-12-27.
 
 ```
 engine -> host: numbers every message and keeps it -> server: saves text and number together, then confirms

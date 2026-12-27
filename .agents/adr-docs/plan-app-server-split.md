@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 4 and 2b are built; 2c is being designed, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
+Status: steps 1 to 4 and 2b are built; 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -139,7 +139,11 @@ A command counts as running when it has the terminal, when it is a job of the sh
 
 ## Progress (step 2c)
 
-- [ ] 1 Understand: trial done, the design in the [spec](spec-app-server-split.md#the-host-and-agents-step-2c-proposed-2026-12-27-not-yet-decided) waits for the owner
+- Way: owner review; the owner approved the design on 2026-12-27, chats first, then goals and handoffs
+- [x] 1 Understand: the trial below and the design in the [spec](spec-app-server-split.md#the-host-and-agents-step-2c-2026-12-27)
+- [ ] 2 Prove
+- [ ] 3 Build
+- [ ] 4 Review
 
 ### Trial: a turn whose server is killed (2026-12-27)
 
