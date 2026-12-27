@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 4 and 2b are built; next is 2c, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
+Status: steps 1 to 4 and 2b are built; next is 2c, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
 
 | Step | Work | Done when |
 |---|---|---|
