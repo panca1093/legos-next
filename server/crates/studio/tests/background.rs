@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "background/agents.rs"]
+mod agents;
+
 struct Server {
     child: Child,
     base: String,
@@ -85,9 +88,12 @@ impl Server {
     }
 
     async fn post(&self, token: &str, path: &str, body: Value) -> (u16, Value) {
+        static ASKED: AtomicU16 = AtomicU16::new(0);
+        let key = ASKED.fetch_add(1, Ordering::Relaxed);
         let answer = reqwest::Client::new()
             .post(format!("{}{path}", self.base))
             .bearer_auth(token)
+            .header("idempotency-key", key.to_string())
             .json(&body)
             .send()
             .await

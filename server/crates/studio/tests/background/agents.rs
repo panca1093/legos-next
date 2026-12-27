@@ -1,0 +1,254 @@
+//! A turn of an agent goes on while the server restarts, is updated or crashes.
+
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+struct Desk {
+    home: tempfile::TempDir,
+    port: u16,
+    server: Server,
+    token: String,
+    session: String,
+}
+
+fn text(piece: &str) -> Value {
+    json!({"text":piece})
+}
+
+/// Pieces that take about a second.
+fn pieces(from: usize, to: usize) -> Vec<Value> {
+    (from..to)
+        .flat_map(|i| [text(&format!("{i};")), json!({"sleep_ms":20})])
+        .collect()
+}
+
+fn said(from: usize, to: usize) -> String {
+    (from..to).map(|i| format!("{i};")).collect()
+}
+
+async fn serve(home: &Path, port: u16) -> Server {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fakeengine");
+    assert!(engine.exists(), "run server/scripts/build-fakeengine.sh");
+    let bin = home.join("bin");
+    if !bin.exists() {
+        std::fs::create_dir(&bin).expect("bin");
+        symlink(&engine, bin.join("codex-acp")).expect("engine");
+        let codex = bin.join("codex");
+        std::fs::write(&codex, "#!/bin/sh\necho 'Logged in using ChatGPT'\n").expect("codex");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(codex, mode).expect("mode");
+    }
+    let child = studio(home, port)
+        .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("LEGOS_FAKE_SCRIPT", home.join("turns.json"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start studio");
+    let base = format!("http://127.0.0.1:{port}/api/v1");
+    let server = Server { child, base };
+    until("studio did not start", async || server.healthy().await).await;
+    server
+}
+
+async fn until(what: &str, done: impl AsyncFn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done().await {
+        assert!(Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+impl Desk {
+    /// A chat in which the agent has just been asked something.
+    async fn open(steps: Vec<Value>) -> Self {
+        let home = tempfile::tempdir().expect("tempdir");
+        let turns = json!({"Rhea":[steps, [text("next turn")]]});
+        std::fs::write(home.path().join("turns.json"), turns.to_string()).expect("turns");
+        let port = free_port();
+        let server = serve(home.path(), port).await;
+        let token = server.app(home.path()).await;
+        let made = async |path: &str, body: Value| {
+            let (status, answer) = server.post(&token, path, body).await;
+            assert!(status < 300, "{path}: {status} {answer}");
+            answer["id"].as_str().unwrap_or_default().to_owned()
+        };
+        let space = made("/spaces", json!({"name":"Payments"})).await;
+        let agent = json!({"name":"Rhea","role":"Lead","engine_id":"eng_codex","can_lead":true,
+            "character":"maker","space_ids":[space]});
+        let agent = made("/agents", agent).await;
+        let session = json!({"mode":"none","title":"Refunds","lead_agent_id":agent});
+        let session = made(&format!("/spaces/{space}/sessions"), session).await;
+        made(&format!("/sessions/{session}/messages"), text("go")).await;
+        Self {
+            home,
+            port,
+            server,
+            token,
+            session,
+        }
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let asked = reqwest::Client::new()
+            .get(format!("{}{path}", self.server.base))
+            .bearer_auth(&self.token);
+        let answer = asked.send().await.expect("answer");
+        answer.json().await.expect("json")
+    }
+
+    /// What the agent wrote, one entry for each of its messages, with the state.
+    async fn replies(&self) -> Vec<(String, String)> {
+        let messages = self
+            .get(&format!("/sessions/{}/messages", self.session))
+            .await;
+        let of_agent = messages["items"].as_array().expect("items").iter();
+        of_agent
+            .filter(|message| message["author"]["kind"] == "agent")
+            .map(|message| {
+                let parts = message["parts"].as_array().expect("parts").iter();
+                let words = parts.filter_map(|part| part["text"].as_str()).collect();
+                (words, message["state"].as_str().expect("state").to_owned())
+            })
+            .collect()
+    }
+
+    async fn until_said(&self, piece: &str) {
+        until(piece, async || {
+            let replies = self.replies().await;
+            replies
+                .last()
+                .is_some_and(|(words, _)| words.contains(piece))
+        })
+        .await;
+    }
+
+    async fn until_over(&self) -> Vec<(String, String)> {
+        until("the turn did not end", async || {
+            let replies = self.replies().await;
+            replies
+                .last()
+                .is_some_and(|(_, state)| state != "streaming")
+        })
+        .await;
+        self.replies().await
+    }
+
+    async fn crash(&mut self) {
+        self.server.child.kill().expect("kill");
+        self.server.child.wait().expect("wait");
+    }
+
+    async fn back(&mut self) {
+        self.server = serve(self.home.path(), self.port).await;
+    }
+
+    fn engines(&self) -> usize {
+        let bin: PathBuf = self.home.path().join("bin/codex-acp");
+        let listed = Command::new("pgrep")
+            .args(["-f", &bin.display().to_string()])
+            .output()
+            .expect("pgrep");
+        String::from_utf8_lossy(&listed.stdout).lines().count()
+    }
+}
+
+fn completed(words: String) -> Vec<(String, String)> {
+    vec![(words, "completed".to_owned())]
+}
+
+#[tokio::test]
+async fn an_update_in_the_middle_of_a_turn_does_not_ask_and_the_turn_ends_whole() {
+    let mut desk = Desk::open(pieces(0, 60)).await;
+    desk.until_said("10;").await;
+    desk.server.stop_and_keep_terminals(&desk.token).await;
+    desk.back().await;
+    assert_eq!(desk.until_over().await, completed(said(0, 60)));
+}
+
+#[tokio::test]
+async fn a_turn_survives_a_crash_and_is_saved_once_without_a_gap() {
+    let mut desk = Desk::open(pieces(0, 90)).await;
+    for piece in ["10;", "40;"] {
+        desk.until_said(piece).await;
+        desk.crash().await;
+        desk.back().await;
+    }
+    assert_eq!(desk.until_over().await, completed(said(0, 90)));
+    // The chat goes on as always.
+    let path = format!("/sessions/{}/messages", desk.session);
+    assert_eq!(
+        desk.server
+            .post(&desk.token, &path, text("and now"))
+            .await
+            .0,
+        202
+    );
+    desk.until_said("next turn").await;
+}
+
+#[tokio::test]
+async fn a_permission_that_was_open_in_a_crash_is_asked_again_and_answered_once() {
+    let ask = json!({"permission":{"kind":"execute","title":"make deploy"}});
+    let mut desk = Desk::open(vec![text("before;"), ask, text("after;")]).await;
+    let pending = async |desk: &Desk| {
+        until("nothing is asked", async || {
+            let asked = desk.get("/permissions?state=pending").await;
+            asked["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1)
+        })
+        .await;
+        desk.get("/permissions?state=pending").await["items"][0].clone()
+    };
+    let first = pending(&desk).await;
+    desk.crash().await;
+    desk.back().await;
+    let again = pending(&desk).await;
+    assert_ne!(first["id"], again["id"]);
+    let path = format!("/permissions/{}/answer", again["id"].as_str().expect("id"));
+    let (status, answer) = desk
+        .server
+        .post(&desk.token, &path, json!({"option_id":"yes"}))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(desk.until_over().await, completed("before;after;".into()));
+}
+
+#[tokio::test]
+async fn a_tool_call_while_the_server_is_away_waits_for_it() {
+    let steps = vec![
+        text("before;"),
+        json!({"sleep_ms":700}),
+        json!({"mcp":"memory_search","args":{"query":"refunds"}}),
+    ];
+    let mut desk = Desk::open(steps).await;
+    desk.until_said("before;").await;
+    desk.crash().await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    desk.back().await;
+    let replies = desk.until_over().await;
+    assert_eq!(replies.len(), 1);
+    assert!(replies[0].0.starts_with("before;MCP ok:"), "{replies:?}");
+}
+
+#[tokio::test]
+async fn a_full_stop_asks_about_a_turn_and_ends_its_engine() {
+    let mut desk = Desk::open(pieces(0, 400)).await;
+    desk.until_said("5;").await;
+    assert_eq!(desk.engines(), 1);
+    let (status, answer) = desk.server.post(&desk.token, "/node/stop", json!({})).await;
+    assert_eq!((status, &answer["running"]["turns"]), (409, &json!(1)));
+    let agreed = json!({"may_end":answer["running"]["ids"]});
+    assert_eq!(
+        desk.server.post(&desk.token, "/node/stop", agreed).await.0,
+        202
+    );
+    desk.server.exit_code().await;
+    until("the engine still runs", async || desk.engines() == 0).await;
+    desk.back().await;
+    assert_eq!(desk.until_over().await[0].1, "cancelled");
+}
