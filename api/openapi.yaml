@@ -1666,7 +1666,9 @@ paths:
                 end_terminals: {type: boolean, description: Open terminals may be closed}
       responses:
         "202": {description: Stopping, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, const: stopping}}}}}}
+        "401": {$ref: "#/components/responses/Problem"}
         "403": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
         "409": {description: Something still runs, content: {application/problem+json: {schema: {$ref: "#/components/schemas/StopRefused"}}}}
   /devices/{device_id}/permissions:
     parameters: [{$ref: "#/components/parameters/DeviceId"}]

@@ -193,8 +193,17 @@ async fn a_client_that_stays_connected_does_not_hold_up_the_stop() {
     .expect("half a request");
 
     assert_eq!(server.post(&token, "/node/stop", json!({})).await.0, 202);
+    while server.healthy().await {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // It answers no more, but the app must see that it has not ended yet.
+    let lock = std::fs::File::open(home.path().join("data/server.lock")).expect("lock");
+    assert!(server.child.try_wait().expect("status").is_none());
+    assert!(lock.try_lock().is_err(), "free before the process ended");
     assert_eq!(server.exit_code().await, Some(0));
-    drop(half);
+    assert!(lock.try_lock().is_ok());
+    drop((half, lock));
+    assert!(Server::start(home.path()).await.healthy().await);
 }
 
 #[tokio::test]

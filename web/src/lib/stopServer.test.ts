@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { stopServer, type Answer, type RunningWork } from './stopServer.ts';
+import { matchServer, serverStopper, stopServer, type Answer, type RunningWork } from './stopServer.ts';
 
 const busy: RunningWork = { turns: 1, goals: 0, terminals: 2 };
 
@@ -32,5 +32,82 @@ describe('stopServer', () => {
   it('lets the owner stop or cancel while waiting', async () => {
     assert.deepEqual(await play([busy, busy, null], 'wait', ['stop']), { done: true, asked: ['/', '/terminals', 'work/terminals'], questions: 1 });
     assert.deepEqual(await play([busy, busy], 'wait', ['cancel']), { done: false, asked: ['/', '/terminals'], questions: 1 });
+  });
+});
+
+/** The owner in front of the app: `answers` are given to the questions, one after the other. */
+function studio(replies: (RunningWork | null | Error)[], answers: Answer[]) {
+  const asked: string[] = [];
+  const questions: string[] = [];
+  let decide: ((answer: 'stop' | 'cancel') => void) | undefined;
+  const run = serverStopper<string>({
+    stop: async (work, terminals) => {
+      asked.push(`${work ? 'work' : ''}/${terminals ? 'terminals' : ''}`);
+      const reply = replies.shift() ?? null;
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+    ask: async (purpose, _, error) => { questions.push(error ? `${purpose}: ${error}` : purpose); return answers.shift() ?? 'cancel'; },
+    waiting: (_, now) => { decide = now; },
+    pause: () => new Promise(() => {}),
+  });
+  const shown = async () => { while (!decide) await new Promise((done) => setTimeout(done)); return decide; };
+  return { run, asked, questions, shown };
+}
+
+describe('serverStopper', () => {
+  it('forgets an earlier "stop" after a failure: waiting again ends no work', async () => {
+    const { run, asked, shown } = studio([busy, busy, new Error('no answer'), busy, busy], ['wait', 'stop', 'wait']);
+    const done = run('update');
+    (await shown())('stop');
+    await new Promise((later) => setTimeout(later, 5));
+    (await shown())('cancel');
+    assert.equal(await done, false);
+    assert.deepEqual(asked, ['/', '/terminals', 'work/terminals', '/', '/terminals']);
+  });
+  it('lets a quit take over from an update that waits', async () => {
+    const { run, questions, shown } = studio([busy, busy, busy, null], ['wait', 'stop']);
+    const update = run('update');
+    await shown();
+    assert.equal(await run('quit'), true);
+    assert.equal(await update, false);
+    assert.deepEqual(questions, ['update', 'quit']);
+  });
+  it('asks one question at a time', async () => {
+    const { run, questions } = studio([busy, busy], ['cancel']);
+    const [first, second] = await Promise.all([run('update'), run('quit')]);
+    assert.deepEqual([first, second, questions], [false, false, ['update']]);
+  });
+});
+
+describe('matchServer', () => {
+  const versions = (...list: (string | null)[]) => async () => ({ version: list.length > 1 ? list.shift()! : list[0] });
+  const match = async (state: () => Promise<{ version: string | null }>, start = async () => {}) => {
+    const steps: string[] = [];
+    const said = await matchServer({
+      version: '2', state, stop: async () => { steps.push('stop'); return true; },
+      start: async () => { steps.push('start'); await start(); }, reload: () => { steps.push('reload'); },
+    });
+    return { steps, said };
+  };
+  it('leaves a server of the same version alone', async () => {
+    assert.deepEqual(await match(versions('2')), { steps: [], said: undefined });
+  });
+  it('restarts an older one and loads again', async () => {
+    assert.deepEqual(await match(versions('1', '2')), { steps: ['stop', 'start', 'reload'], said: undefined });
+  });
+  it('does not load again when the same old one comes back', async () => {
+    const { steps, said } = await match(versions('1'));
+    assert.deepEqual(steps, ['stop', 'start']);
+    assert.match(said ?? '', /version 1/);
+  });
+  it('says why the server did not start', async () => {
+    const { steps, said } = await match(versions('1'), async () => { throw 'port is taken'; });
+    assert.deepEqual([steps, said], [['stop', 'start'], 'port is taken']);
+  });
+  it('says so when no server runs', async () => {
+    const { steps, said } = await match(versions(null));
+    assert.deepEqual(steps, []);
+    assert.match(said ?? '', /does not run/);
   });
 });

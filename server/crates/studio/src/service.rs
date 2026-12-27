@@ -44,8 +44,10 @@ pub fn write(config: &Config, exe: &Path, home: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Starts the server as a login service. Only for a server that does not run.
+/// Starts the server as a login service.
 pub fn start(config: &Config, exe: &Path, home: &Path) -> Result<()> {
+    // A server that only answers slowly must not be ended by the `bootout` below.
+    drop(crate::node::lock(&config.data)?);
     let changed = write(config, exe, home)?;
     let launchctl = |args: &[&str]| {
         infrastructure::process::std_without_tokens("/bin/launchctl")
@@ -114,7 +116,7 @@ pub fn plist(exe: &Path, config: &Config) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-{MARK}\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>{label}</string>\n  <key>ProgramArguments</key>\n  <array>\n{argv}  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n  <key>AssociatedBundleIdentifiers</key>\n  <string>com.legos.studio</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>{log}</string>\n  <key>StandardErrorPath</key>\n  <string>{log}</string>\n</dict>\n</plist>\n"
+{MARK}\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>{label}</string>\n  <key>ProgramArguments</key>\n  <array>\n{argv}  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n  <key>AssociatedBundleIdentifiers</key>\n  <string>com.legos.studio</string>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>{log}</string>\n  <key>StandardErrorPath</key>\n  <string>{log}</string>\n</dict>\n</plist>\n"
     )
 }
 

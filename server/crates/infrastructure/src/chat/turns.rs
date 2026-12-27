@@ -40,6 +40,7 @@ pub struct Turns<Q> {
     queued: Mutex<HashMap<Key, VecDeque<Q>>>,
     /// Changed only while `active` is locked.
     closed: AtomicBool,
+    waits: Arc<()>,
 }
 
 impl<Q> Default for Turns<Q> {
@@ -48,6 +49,7 @@ impl<Q> Default for Turns<Q> {
             active: Default::default(),
             queued: Default::default(),
             closed: Default::default(),
+            waits: Default::default(),
         }
     }
 }
@@ -104,10 +106,16 @@ impl<Q: Queued> Turns<Q> {
         })
     }
 
+    /// Every waiting message holds one, so it also counts between leaving the queue and its turn.
+    pub fn ticket(&self) -> Arc<()> {
+        self.waits.clone()
+    }
+
     /// Lets no new turn start, if `allowed` agrees with the number that runs now.
     pub fn close(&self, allowed: impl FnOnce(usize) -> Result<()>) -> Result<()> {
         let active = self.active.lock().map_err(|_| Error::internal())?;
-        allowed(active.len())?;
+        let waits = Arc::strong_count(&self.waits) > 1;
+        allowed(active.len().max(waits.into()))?;
         self.closed.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -254,7 +262,21 @@ mod tests {
         drop(first);
         assert!(start("one").is_ok(), "still open");
 
-        turns.close(|_| Ok(())).unwrap();
+        let ticket = turns.ticket();
+        let mut waiting = 0;
+        let _ = turns.close(|running| {
+            waiting = running;
+            Err(Error::new(Kind::ConfirmationRequired, "a message waits"))
+        });
+        assert_eq!(waiting, 1);
+        drop(ticket);
+
+        turns
+            .close(|running| {
+                assert_eq!(running, 0);
+                Ok(())
+            })
+            .unwrap();
         let kind = start("two").err().map(|error| error.kind);
         assert_eq!(kind, Some(Kind::ShuttingDown));
     }

@@ -77,6 +77,28 @@ fn healthy() -> bool {
     health().is_some()
 }
 
+/// Whether the process of the server ended. It answers no more a while before that.
+fn ended(data: &std::path::Path) -> bool {
+    let held = std::fs::File::open(data.join("server.lock"))
+        .is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    !held && !healthy()
+}
+
+/// What the server or the start of it said last.
+fn last_words(data: &std::path::Path) -> Option<String> {
+    ["app.log", "daemon.log"]
+        .map(|name| data.join(name))
+        .into_iter()
+        .filter_map(|log| Some((log.metadata().ok()?.modified().ok()?, log)))
+        .max()
+        .and_then(|(_, log)| {
+            let text = String::from_utf8_lossy(&std::fs::read(log).ok()?).into_owned();
+            text.lines()
+                .rfind(|line| !line.trim().is_empty())
+                .map(str::to_owned)
+        })
+}
+
 fn wait_with_timeout(mut command: Command, limit: Duration) -> Option<String> {
     let mut child = command
         .stdout(Stdio::piped())
@@ -262,6 +284,10 @@ async fn stop_server(
     end_work: bool,
     end_terminals: bool,
 ) -> Result<Option<serde_json::Value>, String> {
+    let data = data_dir().ok_or("HOME is not set")?;
+    if ended(&data) {
+        return Ok(None);
+    }
     let token = read_local_token().await?;
     let body = serde_json::json!({
         "local_token": token, "end_work": end_work, "end_terminals": end_terminals,
@@ -272,7 +298,7 @@ async fn stop_server(
         Duration::from_secs(10),
     );
     match answer {
-        None if !healthy() => return Ok(None),
+        None if ended(&data) => return Ok(None),
         Some((202, _)) => (),
         Some((409, body)) => return Ok(Some(body["running"].clone())),
         // Servers before 0.5.6 cannot be asked. The app stops the one it started itself.
@@ -289,7 +315,7 @@ async fn stop_server(
         None => return Err("The server did not answer".into()),
     }
     let deadline = Instant::now() + Duration::from_secs(15);
-    while healthy() {
+    while !ended(&data) {
         if Instant::now() > deadline {
             return Err("The server did not stop in time".into());
         }
@@ -297,6 +323,14 @@ async fn stop_server(
     }
     app.state::<Node>().0.lock().unwrap().take();
     Ok(None)
+}
+
+fn has_child(app: &AppHandle) -> bool {
+    let state = app.state::<Node>();
+    let mut child = state.0.lock().unwrap();
+    child
+        .as_mut()
+        .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
 }
 
 #[derive(serde::Serialize)]
@@ -310,7 +344,7 @@ struct ServerState {
 async fn server_state(app: AppHandle) -> ServerState {
     let version = health().and_then(|body| body["version"].as_str().map(str::to_owned));
     ServerState {
-        in_background: version.is_some() && app.state::<Node>().0.lock().unwrap().is_none(),
+        in_background: version.is_some() && !has_child(&app),
         version,
     }
 }
@@ -318,14 +352,20 @@ async fn server_state(app: AppHandle) -> ServerState {
 /// Starts the server again after `stop_server`.
 #[tauri::command]
 async fn start_server(app: AppHandle) -> Result<(), String> {
-    let child = start_node();
-    if child.is_some() {
-        *app.state::<Node>().0.lock().unwrap() = child;
-    }
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut tried: Option<Instant> = None;
     while !healthy() {
         if Instant::now() > deadline {
-            return Err("The server did not start".into());
+            let why = data_dir().and_then(|data| last_words(&data));
+            return Err(why.unwrap_or_else(|| "The server did not start".into()));
+        }
+        // launchd ignores a start while it still clears away the process before.
+        if !has_child(&app) && tried.is_none_or(|at| at.elapsed() > Duration::from_secs(5)) {
+            let child = start_node();
+            if child.is_some() {
+                *app.state::<Node>().0.lock().unwrap() = child;
+            }
+            tried = Some(Instant::now());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -408,7 +448,7 @@ async fn download_update(app: AppHandle) -> Result<(), String> {
 /// permissions from a program whose app is replaced while it runs.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
-    if healthy() {
+    if !ended(&data_dir().ok_or("HOME is not set")?) {
         return Err("The server still runs".into());
     }
     let (update, bytes) = app
@@ -541,6 +581,24 @@ mod tests {
             (404, serde_json::Value::Null)
         );
         assert!(parse_reply("").is_none());
+    }
+
+    #[test]
+    fn a_server_that_answers_no_more_has_ended_only_when_its_lock_is_free() {
+        let dir = std::env::temp_dir().join(format!("legos-lock-{}", std::process::id()));
+        create_data_dir(&dir).unwrap();
+        // SAFETY: only this test reads the port, and nothing listens on it.
+        unsafe { std::env::set_var("STUDIO_PORT", "1") };
+        assert!(ended(&dir), "a server from before the lock");
+        let lock = std::fs::File::create(dir.join("server.lock")).unwrap();
+        lock.lock().unwrap();
+        assert!(!ended(&dir));
+        drop(lock);
+        assert!(ended(&dir));
+
+        std::fs::write(dir.join("daemon.log"), "old\nport is taken\n\n").unwrap();
+        assert_eq!(last_words(&dir).as_deref(), Some("port is taken"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

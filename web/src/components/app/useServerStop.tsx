@@ -1,54 +1,30 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { UpdateCard } from 'virtual:legos-design-system';
-import { errorText } from '../../lib/client';
-import { stopServer, type Answer, type RunningWork } from '../../lib/stopServer';
+import { Button, UpdateCard } from 'virtual:legos-design-system';
+import { matchServer, reason, serverStopper, type Answer, type RunningWork } from '../../lib/stopServer';
 import { StopServerDialog, type StopPurpose } from './StopServerDialog';
 
 const TRY_AGAIN = 10_000;
-const NOTHING: RunningWork = { turns: 0, goals: 0, terminals: 0 };
 type Question = { purpose: StopPurpose; running: RunningWork; error?: string; answer: (answer: Answer) => void };
-type Waiting = { version: string; answer: (answer: 'stop' | 'cancel') => void };
+type Waiting = { version: string; decide: (answer: 'stop' | 'cancel') => void };
 type ServerState = { version: string | null; in_background: boolean };
 
 /** Stops the server on this Mac for an update, a restart or a full quit, after asking about running work. */
 export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boolean>; view: ReactNode } {
   const [question, setQuestion] = useState<Question>();
   const [waiting, setWaiting] = useState<Waiting>();
-  const active = useRef(false);
+  const [problem, setProblem] = useState<string>();
+  const [starting, setStarting] = useState(false);
 
-  const stop = useCallback(async (purpose: StopPurpose) => {
-    if (active.current) return false;
-    active.current = true;
-    const ask = (running: RunningWork, error?: string) => new Promise<Answer>((answer) => {
+  const stop = useMemo(() => serverStopper<StopPurpose>({
+    stop: (endWork, endTerminals) => invoke<RunningWork | null>('stop_server', { endWork, endTerminals }),
+    ask: (purpose, running, error) => new Promise((answer) => {
       setQuestion({ purpose, running, error, answer: (value) => { setQuestion(undefined); answer(value); } });
-    });
-    // Kept here, because a click can also come while the server is being asked again.
-    let decided: 'stop' | 'cancel' | undefined;
-    let wake = () => {};
-    const decide = (value: 'stop' | 'cancel') => { decided = value; setWaiting(undefined); wake(); };
-    const next = async () => {
-      if (!decided) {
-        setWaiting({ version: purpose.kind === 'quit' ? '' : purpose.version, answer: decide });
-        await new Promise<void>((done) => { wake = done; window.setTimeout(done, TRY_AGAIN); });
-      }
-      return decided;
-    };
-    const request = (endWork: boolean, endTerminals: boolean) => invoke<RunningWork | null>('stop_server', { endWork, endTerminals });
-    try {
-      for (;;) {
-        try {
-          return await stopServer({ stop: request, ask, next });
-        } catch (failure) {
-          if (await ask(NOTHING, errorText(failure)) === 'cancel') return false;
-        }
-      }
-    } finally {
-      setWaiting(undefined);
-      active.current = false;
-    }
-  }, []);
+    }),
+    waiting: (purpose, decide) => setWaiting(decide && { version: purpose.kind === 'quit' ? '' : purpose.version, decide }),
+    pause: () => new Promise((done) => { window.setTimeout(done, TRY_AGAIN); }),
+  }), []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -61,18 +37,35 @@ export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boole
   // An app that was replaced by hand can meet a server of another version.
   useEffect(() => {
     if (!isTauri()) return;
-    void Promise.all([invoke<ServerState>('server_state'), invoke<string>('current_version')]).then(async ([server, version]) => {
-      if (!server.version || server.version === version || !await stop({ kind: 'restart', version })) return;
+    void invoke<string>('current_version').then((version) => matchServer({
+      version, state: () => invoke<ServerState>('server_state'), stop: () => stop({ kind: 'restart', version }),
+      start: () => invoke('start_server'), reload: () => window.location.reload(),
+    })).then(setProblem, () => undefined);
+  }, [stop]);
+
+  const startAgain = useCallback(async () => {
+    setStarting(true);
+    try {
       await invoke('start_server');
       window.location.reload();
-    }).catch(() => undefined);
-  }, [stop]);
+    } catch (failure) {
+      setProblem(reason(failure));
+      setStarting(false);
+    }
+  }, []);
 
   const view = <>
     {question && <StopServerDialog purpose={question.purpose} running={question.running} error={question.error}
       onStop={() => question.answer('stop')} onWait={() => question.answer('wait')} onClose={() => question.answer('cancel')} />}
     {waiting && <UpdateCard floating latest={waiting.version} phase="waiting"
-      onUpdate={() => waiting.answer('stop')} onSkip={() => waiting.answer('cancel')} />}
+      onUpdate={() => waiting.decide('stop')} onSkip={() => waiting.decide('cancel')} />}
+    {problem && <div role="alert" className="fixed right-4 bottom-10 z-40 w-[320px] space-y-3 rounded-ds-md border border-[var(--danger)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]">
+      <p className="break-words text-body-sm text-[var(--ink)]">{problem}</p>
+      <div className="flex gap-2">
+        <Button variant="accent" size="sm" disabled={starting} onClick={() => void startAgain()}>{starting ? 'Starting…' : 'Start the server'}</Button>
+        <Button variant="ghost" size="sm" disabled={starting} onClick={() => setProblem(undefined)}>Close</Button>
+      </div>
+    </div>}
   </>;
   return { stop, view };
 }

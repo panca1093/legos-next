@@ -69,7 +69,7 @@ Decided by the owner on 2026-12-26: the server starts at login; an update warns 
 | Name in macOS | The service file names Legos Studio as its app (`AssociatedBundleIdentifiers`), for the list of Login Items |
 | Quit | *Quit* leaves the server running. *Quit and stop background work* asks when something runs |
 | Update, until S7 is built | Download, stop the server, install, reopen, start the new server. The server never runs while its app is replaced. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
-| Older server | The app compares versions with the server on this Mac. If they differ it restarts an idle server, and asks the same question about a busy one |
+| Older server | The app compares versions with the server on this Mac. If they differ it restarts an idle server, and asks the same question about a busy one. It tries once: when the server comes back with the same old version, for example from the owner's own service file, it says so. A server that does not start again is reported with its last message |
 
 macOS counts the background server as part of the app: measured on macOS 27.3 on 2026-12-26 with a throw-away app, the permission subject was the app around the program, not the program itself.
 

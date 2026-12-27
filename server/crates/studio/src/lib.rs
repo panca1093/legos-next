@@ -177,9 +177,10 @@ pub async fn run() -> anyhow::Result<()> {
         node::init(&config).await?;
     }
     node::health_dir(&config)?;
-    let _only_one = matches!(args.command.as_str(), "start" | "serve")
-        .then(|| node::lock(&config.data))
-        .transpose()?;
+    if matches!(args.command.as_str(), "start" | "serve") {
+        // Never released here: the app takes a free lock as the end of this process.
+        std::mem::forget(node::lock(&config.data)?);
+    }
     let engines = acp::engines(&config.detected_paths(), args.engines.as_deref())?;
     let db_path = config.data.clone();
     let boot_config = config.clone();

@@ -7440,6 +7440,7 @@ async fn g1_6_next_queued_requeues_on_conflict_instead_of_failing() {
                         message_id: store::field(&msg, "id").to_owned(),
                         text: text.into(),
                         has_files: false,
+                        _ticket: Default::default(),
                     })
                     .unwrap();
             }

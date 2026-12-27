@@ -154,8 +154,8 @@ export function useAppUpdate(stopServer: (purpose: StopPurpose) => Promise<boole
         }
         // Ends with the new app in front and this one gone.
         await invoke('install_update').catch(async (cause) => {
-          await invoke('start_server').catch(() => undefined);
-          throw cause;
+          const dead = await invoke('start_server').then(() => '', (why) => ` The server did not start again: ${errorText(why)}`);
+          throw errorText(cause) + dead;
         });
       } catch (cause) {
         setFailedKind('install');

@@ -49,6 +49,7 @@ pub struct QueuedTurn {
     pub message_id: String,
     pub text: String,
     pub has_files: bool,
+    pub _ticket: Arc<()>,
 }
 
 impl turns::Queued for QueuedTurn {
