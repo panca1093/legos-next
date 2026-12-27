@@ -48,7 +48,7 @@ pub fn write(config: &Config, exe: &Path, home: &Path) -> Result<bool> {
 pub fn start(config: &Config, exe: &Path, home: &Path) -> Result<()> {
     let changed = write(config, exe, home)?;
     let launchctl = |args: &[&str]| {
-        std::process::Command::new("/bin/launchctl")
+        infrastructure::process::std_without_tokens("/bin/launchctl")
             .args(args)
             .output()
     };
