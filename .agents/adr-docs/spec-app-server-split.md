@@ -143,6 +143,35 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 | The host dies | The turn ends as failed and says that the background host ended |
 | Order | Chats first, then goals and handoffs, each its own PR. Until then an update still asks about running goals |
 
+### Goals and handoffs in the host (step 2c, second part)
+
+**Proposed on 2026-12-27; waits for the owner.** Their engines go into the host as those of chats do. The rows below are what differs.
+
+| Topic | Rule |
+|---|---|
+| Handoff | Needs nothing more: its end is saved together with the end of its turn already |
+| End of an issue | Saved together with the end of its turn, as for a handoff: tokens, report, answer, retry, done or blocked. Today these are steps of their own after the turn, and a restart between them loses the result |
+| Goal | Reads its next step from the database, as it does today. So after a restart the server drives every running goal again, except one that waits for the owner or for its budget |
+| Issue whose engine still works | The server goes on with the turn, then with the goal |
+| Issue whose engine is lost | Blocked with "interrupted by a daemon restart", as today. This is what a restart of the Mac does. The owner decides, because nobody knows how far the agent came |
+| Command or HTTP check | Runs again from the start. Its result was not saved, and a check may run again anyway after each fix |
+| Review | A verdict that was given is used, not asked for again |
+| Server that is stopping | Starts no new turn, and the goal stays as it is. Today the refusal would block the goal |
+| Time limit of a goal | Time while the server was away counts when the agent worked |
+| Delivery (push and pull request) | Not changed: one that was cut off is shown as failed, and the owner delivers again. It writes outside Studio, so it never starts again by itself |
+| Update | No longer asks about goals and handoffs. It still asks about a turn whose engine is just starting, a waiting message, and everything without a host |
+
+After a crash or a login a goal between two steps therefore goes on by itself and may start a new turn. Today it waits for the owner.
+
+| # | Accept |
+|---|---|
+| 13 | The server is killed while an agent works on an issue: the issue ends once, its tokens count once, and the goal goes on to review |
+| 14 | Killed during a command check: the check runs again and the goal goes on |
+| 15 | Killed during a review: the verdict counts and no second review starts |
+| 16 | Killed during the turn of a handoff: the result reaches the chat that asked, once |
+| 17 | An update while a goal runs does not ask, and the goal is not blocked by it |
+| 18 | The host is lost too: the issue is blocked and says why |
+
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 
 | # | Accept |
