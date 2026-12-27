@@ -7,8 +7,12 @@ Status: step 3 is built, steps 1 and 2 are being proven · Spec: [spec-app-serve
 | 1 | The app installs and starts the background service; closing the app leaves it running (S1, S2) | Acceptance 1 to 3 and 7 to 9, with an isolated copy: own service name, port and data folder in the owner's account (owner, 2026-12-26) |
 | 2 | Update app and server together; an older server is replaced (S3) | Acceptance 6 |
 | 3 | Device list: browser stays paired, real names and last seen (S5). Built apart: [plan-devices-and-pairing.md](plan-devices-and-pairing.md) | Acceptance 4 |
+| 2b | The host owns the terminals (S7) | Acceptance 10 and 12 |
+| 2c | The host owns the agents (S7) | Acceptance 11 and 12 |
 | 4 | List of open terminals; closing the view only detaches (S6) | Acceptance 5 |
 | 5 | "This Mac" and "Other servers" in Settings (S4) | Switch between two test servers |
+
+Each of 2b and 2c is its own PR. Before 2b: a signed copy outside the app must keep the folder permissions, tried with a self-signed build; before 2c: a turn that goes on after a server restart, tried with the fake engine.
 
 Steps 1 and 2 are one release: a server that keeps running must also be replaced correctly by an update.
 

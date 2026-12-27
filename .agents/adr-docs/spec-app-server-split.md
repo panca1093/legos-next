@@ -65,8 +65,39 @@ Decided by the owner on 2026-12-26: the server starts at login; an update warns 
 | No service possible | The app runs the server as its child, as before, and says so. Also when it runs from a disk image or a quarantine folder, whose path is gone later |
 | One server per data folder | A server holds a lock on its data folder. A second one stops at once and says why, also on another port |
 | Stopping | `POST /node/stop` refuses with `409 confirmation_required` and the numbers of running turns, goals and open terminals, unless the caller agreed to end them. It needs the `terminal` permission, because it ends work on the machine. From the moment it agrees, no new turn starts |
+| A stop that hangs | Ends after a fixed time, so that a stuck server never blocks the next one. Orca uses five seconds |
+| Name in macOS | The service file names Legos Studio as its app (`AssociatedBundleIdentifiers`), for the list of Login Items |
 | Quit | *Quit* leaves the server running. *Quit and stop background work* asks when something runs |
-| Update | Download, stop the server, install, start the new server, reopen. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
+| Update, until S7 is built | Download, stop the server, install, start the new server, reopen. While work runs the owner chooses *Update when finished* or *Stop and update*. While it waits, the update card says so and Studio stays usable |
 | Older server | The app compares versions with the server on this Mac. If they differ it offers to restart it, through the same question |
 
 macOS counts the background server as part of the app: measured on macOS 27.3 on 2026-12-26 with a throw-away app, the permission subject was the app around the program, not the program itself.
+
+## Work that survives an update (S7)
+
+Direction chosen by the owner on 2026-12-27, after comparing with Orca and herdr: an update must not end running work, as in Orca. The details below are proposed.
+
+A small program, the **host**, owns the terminals and the engine processes. The server connects to it and may restart at any time.
+
+```
+Now:     server -> terminals, agents
+Target:  server <-> host -> terminals, agents
+Update:  replace app -> restart server -> it finds its terminals and agents in the host
+```
+
+| Topic | Rule |
+|---|---|
+| What the host knows | Processes, their input and output, and a limited part of recent output. No database, no rules, no network port: a socket only this user can open |
+| Server and app | Always the same version, because the server can restart while work runs. So no new app has to work with an old server |
+| Host version | The messages between server and host have a version. A host that is idle is replaced. A busy one stays while the server still understands it; otherwise the owner chooses to wait or to stop |
+| Where it runs from | Its own copy, signed as the app, so that replacing the app does not touch it and folder permissions stay. Orca had to do this: a process whose app was replaced lost folder access |
+| A turn during a server restart | The host keeps what the agent says; the server reads it after the restart and goes on. An answer to a permission question is asked for again if it was not sent |
+| Tools of Studio | An agent that calls one while the server restarts must get an answer after it, not an error |
+
+Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
+
+| # | Accept |
+|---|---|
+| 10 | Update while a terminal runs a command: it goes on, and its output is there afterwards |
+| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap |
+| 12 | The host crashes: the server says which work was lost and goes on |
