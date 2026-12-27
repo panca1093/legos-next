@@ -9,13 +9,36 @@ use tokio::io::Interest;
 use tokio::net::UnixStream;
 
 /// Raise it when an older host would misread the server, or the reverse.
-pub const VERSION: u32 = 1;
-const LARGEST: usize = 8 * 1024 * 1024;
+pub const VERSION: u32 = 2;
+/// A line of an engine, with every character escaped.
+const LARGEST: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ToHost {
     Spawn(Spawn),
+    Engine(EngineOrder),
+    /// A line for an engine. `answers` is the number of the line that asked; it is answered once.
+    Say {
+        id: String,
+        line: String,
+        answers: Option<u64>,
+        /// The turn that begins with this line.
+        note: Option<String>,
+    },
+    /// The turn of an engine is over.
+    Rest {
+        id: String,
+    },
+    /// The server has these lines in its database.
+    Saved {
+        id: String,
+        upto: u64,
+    },
+    /// Comes with the open port of the server.
+    Port {
+        address: String,
+    },
     /// What the host keeps for the next server, without looking at it.
     Note {
         id: String,
@@ -32,6 +55,15 @@ pub enum ToHost {
     /// Hangs up everything.
     End,
     Bye,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct EngineOrder {
+    pub id: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,8 +95,31 @@ pub enum ToServer {
         note: String,
         code: Option<i32>,
     },
-    /// All that ran is told.
+    /// An engine that works on a turn.
+    Engine {
+        id: String,
+        note: String,
+    },
+    /// Comes with the port that the last server had open.
+    Port {
+        address: String,
+    },
+    /// All that ran is told. What engines said meanwhile follows.
     Ready,
+    Said {
+        id: String,
+        number: u64,
+        line: String,
+        answered: bool,
+    },
+    /// What an engine wrote to its error output.
+    Complained {
+        id: String,
+        text: String,
+    },
+    EngineEnded {
+        id: String,
+    },
     /// Comes with the open terminal.
     Spawned {
         id: String,

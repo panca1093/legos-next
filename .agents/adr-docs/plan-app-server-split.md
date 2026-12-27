@@ -141,9 +141,10 @@ A command counts as running when it has the terminal, when it is a job of the sh
 
 - Way: owner review; the owner approved the design on 2026-12-27, chats first, then goals and handoffs
 - [x] 1 Understand: the trial below and the design in the [spec](spec-app-server-split.md#the-host-and-agents-step-2c-2026-12-27)
-- [ ] 2 Prove
-- [ ] 3 Build
-- [ ] 4 Review
+- [x] 2 Prove: `server/crates/studio/tests/background/agents.rs`, with the real server, host and fake engine
+- [x] 3 Build: chats. The engine part of the host is `infrastructure/src/spaces/host/engines.rs`, going on with a turn is `studio/src/turn/left.rs`, and `running_turns` holds what the next server needs
+- [ ] 4 Review: results and merge are in the PR
+- [ ] Goals and handoffs, in a PR of their own: their drivers keep each step in memory
 
 ### Trial: a turn whose server is killed (2026-12-27)
 

@@ -82,7 +82,11 @@ impl Server {
     }
 
     async fn healthy(&self) -> bool {
-        reqwest::get(format!("{}/health", self.base))
+        // A host may hold the port while nobody answers there.
+        reqwest::Client::new()
+            .get(format!("{}/health", self.base))
+            .timeout(Duration::from_millis(500))
+            .send()
             .await
             .is_ok_and(|answer| answer.status() == 200)
     }

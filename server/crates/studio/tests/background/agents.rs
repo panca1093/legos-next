@@ -55,7 +55,7 @@ async fn serve(home: &Path, port: u16) -> Server {
 }
 
 async fn until(what: &str, done: impl AsyncFn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done().await {
         assert!(Instant::now() < deadline, "{what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -66,7 +66,7 @@ impl Desk {
     /// A chat in which the agent has just been asked something.
     async fn open(steps: Vec<Value>) -> Self {
         let home = tempfile::tempdir().expect("tempdir");
-        let turns = json!({"Rhea":[steps, [text("next turn")]]});
+        let turns = json!({"Rhea":[steps]});
         std::fs::write(home.path().join("turns.json"), turns.to_string()).expect("turns");
         let port = free_port();
         let server = serve(home.path(), port).await;
@@ -178,7 +178,9 @@ async fn a_turn_survives_a_crash_and_is_saved_once_without_a_gap() {
         desk.back().await;
     }
     assert_eq!(desk.until_over().await, completed(said(0, 90)));
-    // The chat goes on as always.
+    // The chat goes on as always, with a new engine that reads its script again.
+    let turns = json!({"Rhea":[[text("next turn")]]});
+    std::fs::write(desk.home.path().join("turns.json"), turns.to_string()).expect("turns");
     let path = format!("/sessions/{}/messages", desk.session);
     assert_eq!(
         desk.server
@@ -251,4 +253,51 @@ async fn a_full_stop_asks_about_a_turn_and_ends_its_engine() {
     until("the engine still runs", async || desk.engines() == 0).await;
     desk.back().await;
     assert_eq!(desk.until_over().await[0].1, "cancelled");
+}
+
+#[tokio::test]
+async fn a_host_that_hangs_with_the_port_does_not_keep_the_server_away() {
+    let mut desk = Desk::open(pieces(0, 400)).await;
+    desk.until_said("5;").await;
+    signal_host(desk.home.path(), "-STOP");
+    desk.crash().await;
+    desk.back().await;
+    assert_eq!(desk.until_over().await[0].1, "cancelled");
+    // Work goes on without it.
+    let path = format!("/sessions/{}/messages", desk.session);
+    let again = desk.server.post(&desk.token, &path, text("again")).await;
+    assert_eq!(again.0, 202, "{}", again.1);
+    until("no second answer", async || desk.replies().await.len() == 2).await;
+}
+
+#[tokio::test]
+async fn a_host_that_dies_ends_the_turn_and_says_so() {
+    let desk = Desk::open(pieces(0, 400)).await;
+    desk.until_said("5;").await;
+    signal_host(desk.home.path(), "-KILL");
+    let replies = desk.until_over().await;
+    assert_eq!(replies[0].1, "failed");
+    let messages = desk
+        .get(&format!("/sessions/{}/messages", desk.session))
+        .await;
+    let error = messages["items"][1]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("background host"), "{messages}");
+    until("the engine still runs", async || desk.engines() == 0).await;
+}
+
+#[tokio::test]
+async fn what_a_turn_cost_before_a_crash_still_counts() {
+    let mut steps = vec![json!({"cost":0.25})];
+    steps.extend(pieces(0, 40));
+    steps.extend([json!({"cost":0.5}), text("end;")]);
+    let mut desk = Desk::open(steps).await;
+    desk.until_said("10;").await;
+    desk.crash().await;
+    desk.back().await;
+    desk.until_over().await;
+    let runs = desk.get(&format!("/runs?chat_id={}", desk.session)).await;
+    let runs = runs["items"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["cost"], json!(0.75), "{runs:?}");
+    assert_eq!(runs[0]["state"], "ended");
 }

@@ -108,6 +108,38 @@ impl<C> Leases<C> {
         Ok(lease)
     }
 
+    /// A lease that an earlier server gave out, by the hashes of its tokens.
+    pub fn restore(
+        self: &Arc<Self>,
+        issue: Issue<C>,
+        studio: Option<String>,
+        gateway: Vec<(String, String)>,
+    ) -> Result<Lease<C>> {
+        let mut lease = Lease {
+            leases: Arc::downgrade(self),
+            studio: None,
+            gateway: Vec::new(),
+            studio_token: None,
+            servers: Vec::new(),
+        };
+        for (digest, server) in gateway {
+            let grant = Grant {
+                agent: issue.session.agent.clone(),
+                space: issue.space.clone(),
+                server,
+                harness: issue.harness.clone(),
+            };
+            let mut grants = self.grants.lock().map_err(|_| Error::internal())?;
+            grants.insert(digest.clone(), grant);
+            lease.gateway.push(digest);
+        }
+        if let Some(digest) = studio {
+            self.add_session(digest.clone(), issue.session)?;
+            lease.studio = Some(digest);
+        }
+        Ok(lease)
+    }
+
     pub fn add_session(&self, digest: String, session: Session<C>) -> Result<()> {
         self.sessions
             .lock()
@@ -125,6 +157,15 @@ impl<C> Leases<C> {
 
     pub fn grant(&self, digest: &str) -> Option<Grant> {
         self.grants.lock().ok()?.get(digest).cloned()
+    }
+}
+
+impl<C> Lease<C> {
+    /// The hashes that `restore` takes: of Studio's own token, and of each server's with its id.
+    pub fn hashes(&self) -> (Option<&str>, Vec<(&str, &str)>) {
+        let servers = self.servers.iter().map(|reach| reach.server.id.as_str());
+        let gateway = self.gateway.iter().map(String::as_str).zip(servers);
+        (self.studio.as_deref(), gateway.collect())
     }
 }
 

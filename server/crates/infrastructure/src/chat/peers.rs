@@ -21,9 +21,11 @@ use super::turns::Key;
 use crate::agents::AgentFolders;
 use crate::connections::skill_files::lend;
 use crate::db::{connection, internal, new_id};
+use crate::engines::acp::Hold;
 use crate::engines::keys::ApiKeys;
 use crate::engines::{acp, models, save_probe};
 use crate::exec::executable;
+use crate::spaces::Terminals;
 
 /// Starts an engine in an empty folder, asks what it offers and stores what came of it.
 pub async fn probe(
@@ -82,6 +84,8 @@ pub struct Delivery {
     pub delivered_skills: Vec<Value>,
     /// Kept as long as the engine runs.
     pub lease: Option<Box<dyn Any + Send + Sync>>,
+    /// What the next server needs to honour that lease.
+    pub lease_record: Value,
     pub revision: String,
 }
 
@@ -111,6 +115,32 @@ pub struct Seat<'a> {
     /// The chat changes no files.
     pub chat_read_only: bool,
     pub model: Value,
+    /// Where the engine outlives this server, if it should.
+    pub host: Option<&'a Terminals>,
+}
+
+/// The skill copies of an engine, gone with it.
+#[derive(Default)]
+pub struct Lent {
+    pub path: Option<PathBuf>,
+    hold: Option<Arc<dyn Hold>>,
+}
+
+impl Lent {
+    pub fn new(path: Option<PathBuf>, peer: &acp::Peer) -> Self {
+        let hold = peer.hold();
+        Self { path, hold }
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if !self.hold.as_ref().is_some_and(|hold| hold.leaving())
+            && let Some(path) = &self.path
+        {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
 }
 
 pub struct Live {
@@ -119,7 +149,8 @@ pub struct Live {
     tag: String,
     cwd: PathBuf,
     _lease: Option<Box<dyn Any + Send + Sync>>,
-    _skills: Option<tempfile::TempDir>,
+    pub skills: Lent,
+    pub lease_record: Value,
     pub images: bool,
     /// It can reach Studio's own tools.
     pub studio_tools: bool,
@@ -185,6 +216,7 @@ impl Peers {
         stderr: &mut Option<String>,
     ) -> anyhow::Result<(Live, bool)> {
         let Seat {
+            host,
             key,
             engine,
             cwd,
@@ -223,7 +255,17 @@ impl Peers {
             return Ok((cached, true));
         }
         let engine_auth = auth(keys, engine)?;
-        let mut peer = acp::Peer::spawn_with_auth(engine, cwd, read_only, engine_auth.as_ref())?;
+        let far = match host {
+            Some(host) => {
+                let command = acp::command(engine, cwd, read_only, engine_auth.as_ref());
+                host.engine(command.as_std()).await
+            }
+            None => None,
+        };
+        let mut peer = match far {
+            Some(far) => acp::Peer::far(far),
+            None => acp::Peer::spawn_with_auth(engine, cwd, read_only, engine_auth.as_ref())?,
+        };
         let caps = match peer.initialize(cwd, read_only || chat_read_only).await {
             Ok(caps) => caps,
             Err(err) => {
@@ -265,7 +307,8 @@ impl Peers {
         };
         let native = saved.as_ref().map(|(id, _)| id.as_str());
         let lent = lend(&delivery.skill_dirs).await?;
-        let dirs: Vec<PathBuf> = lent.iter().map(|dir| dir.path().into()).collect();
+        let skills = Lent::new(lent.map(tempfile::TempDir::keep), &peer);
+        let dirs: Vec<PathBuf> = skills.path.iter().cloned().collect();
         if let Err(err) = peer
             .session(engine, cwd, read_only, delivery.servers, &dirs, native)
             .await
@@ -289,7 +332,8 @@ impl Peers {
                 tag: new_id("idle"),
                 cwd: cwd.to_path_buf(),
                 _lease: delivery.lease,
-                _skills: lent,
+                skills,
+                lease_record: delivery.lease_record,
                 images: capability["promptCapabilities"]["image"] == true,
                 studio_tools,
                 delivered_skills: delivery.delivered_skills,
@@ -302,6 +346,15 @@ impl Peers {
             },
             resumed,
         ))
+    }
+
+    /// The turn of this engine is saved: it ends with the server now.
+    pub fn rest(&self, key: &Key) {
+        if let Ok(cached) = self.0.lock()
+            && let Some(live) = cached.get(key)
+        {
+            live.peer.rest();
+        }
     }
 
     /// Keeps the engine for the next turn, a while and not too many of one kind.

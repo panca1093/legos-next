@@ -1,0 +1,206 @@
+//! Turns whose engine outlived the last server: finding them at the start and going on with them.
+
+use std::any::Any;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use application::chat::run::{self as turn_run, Turn, Writing};
+use infrastructure::chat::listen::{self, Scene, Task};
+use infrastructure::chat::peers;
+use infrastructure::chat::running::{self, Begun};
+
+use super::{Reservation, Take, Telling, engine_usage};
+use crate::{
+    Daemon, acp,
+    chat::{Chat, Kind},
+    chat_area,
+    http::{Error, Result},
+    hub, mcp,
+    store::{self, field},
+};
+
+/// An engine that an earlier server left in the middle of a turn, with what belongs to it.
+pub struct Left {
+    peer: acp::Peer,
+    _lease: mcp::Lease,
+    _skills: peers::Lent,
+    begun: Begun,
+}
+
+/// What ends when the turn is saved.
+pub type Kept = Box<dyn Any + Send>;
+
+pub struct Ready {
+    chat: Chat,
+    reservation: Reservation,
+    left: Left,
+}
+
+/// Finds the turns that the last server left. After this, what is not in `running_turns` was interrupted.
+pub async fn find(daemon: &Arc<Daemon>) -> Vec<Ready> {
+    let mut ready = vec![];
+    let mut messages = vec![];
+    for (message, far) in daemon.terminals.left_engines().await {
+        // An engine that nobody goes on with ends as it is dropped.
+        match prepare(daemon, &message, far).await {
+            Ok(Some(turn)) => {
+                ready.push(turn);
+                messages.push(message);
+            }
+            Ok(None) => (),
+            Err(error) => eprintln!("a turn could not go on: {}", error.2),
+        }
+    }
+    let kept: Vec<&str> = messages.iter().map(String::as_str).collect();
+    if let Err(error) = running::keep_only(&kept).await {
+        eprintln!("turns of the last server: {}", error.detail);
+    }
+    ready
+}
+
+/// Goes on with them, once all that was interrupted is cleared away: that also drops open questions.
+pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
+    for Ready {
+        chat,
+        reservation,
+        left,
+    } in turns
+    {
+        let data = &left.begun.data;
+        let started = data["started_at"].as_i64().unwrap_or(i64::MAX);
+        let before = chrono::Utc::now()
+            .timestamp_millis()
+            .saturating_sub(started);
+        let begun = turn_run::Begun {
+            message: left.begun.message.clone(),
+            run_id: field(data, "run_id").into(),
+            created_at: left.begun.run_created_at.clone(),
+            elapsed: std::time::Duration::from_millis(before.max(0) as u64),
+            skills: serde_json::from_value(data["delivered_skills"].clone()).unwrap_or_default(),
+            left,
+        };
+        let turn = Turn {
+            chat,
+            place: reservation,
+        };
+        let daemon = daemon.clone();
+        laravel::task::spawn(async move {
+            chat_area::cases(daemon).go_on(turn, begun).await;
+        });
+    }
+}
+
+async fn prepare(daemon: &Arc<Daemon>, message: &str, far: acp::Far) -> Result<Option<Ready>> {
+    let mut peer = acp::Peer::far(far);
+    let Some(begun) = running::find(message).await? else {
+        return Ok(None);
+    };
+    peer.go_on(begun.heard, begun.active_tools());
+    let data = &begun.data;
+    peer.native_id = field(data, "native_id").into();
+    let chat = Chat {
+        kind: if data["chat_kind"] == Kind::Session.name() {
+            Kind::Session
+        } else {
+            Kind::Agent
+        },
+        data: data["chat"].clone(),
+    };
+    let agent = &data["agent"];
+    let engine = daemon.engine(field(data, "engine_id"))?;
+    let reservation = daemon.turns.reserve(&chat, agent, engine)?;
+    daemon.turns.survives(chat.id(), &reservation.agent);
+    let scope = mcp::Scope {
+        chat: chat.clone(),
+        agent: reservation.agent.clone(),
+    };
+    let lease = mcp::Lease::restore(daemon, scope, &data["lease"], &engine.key)?;
+    let skills = data["skills"].as_str().map(PathBuf::from);
+    let skills = peers::Lent::new(skills, &peer);
+    Ok(Some(Ready {
+        chat,
+        reservation,
+        left: Left {
+            peer,
+            _lease: lease,
+            _skills: skills,
+            begun,
+        },
+    }))
+}
+
+/// Hears the engine out, as `speak` does for a turn of its own.
+pub async fn go_on(
+    daemon: &Arc<Daemon>,
+    left: Left,
+    chat: &Chat,
+    reservation: &mut Reservation,
+    headroom: Option<i64>,
+    writing: Writing<'_>,
+) -> Result<turn_run::Reply> {
+    let Left {
+        mut peer,
+        _lease,
+        _skills,
+        begun,
+    } = left;
+    let trigger = field(&begun.data, "trigger");
+    daemon.turns.set_memory(
+        chat.id(),
+        &reservation.agent,
+        Some(Arc::new(application::memory::Turn::new(
+            field(writing.message, "id"),
+            trigger,
+        ))),
+    );
+    // A client that was cut off gets what the last server saved but did not tell.
+    {
+        let mut db = store::connection().await?;
+        hub::emit(&mut db, &chat.topic(), "message.created", writing.message).await?;
+    }
+    hub::notify(daemon);
+    let listener = Telling {
+        daemon,
+        chat,
+        agent: &reservation.profile,
+        engine: &reservation.engine,
+    };
+    let folder = PathBuf::from(field(&begun.data, "folder"));
+    let scene = Scene {
+        listener: &listener,
+        cwd: &folder,
+        read_only: begun.data["read_only"] == true || chat.read_only(),
+        budget_headroom: headroom,
+    };
+    let task = Task::Begun {
+        request: field(&begun.data, "request").into(),
+    };
+    let stats = Mutex::new(begun.stats);
+    let stop = &mut reservation.slot.stop;
+    let spoken = listen::speak(&mut peer, task, writing.message, &stats, stop, scene).await;
+    let mut stats = stats.into_inner().map_err(|_| Error::internal())?;
+    let stopped = |reason: &str| turn_run::Reply {
+        stop_reason: reason.into(),
+        usage: None,
+    };
+    let reply = match spoken {
+        Ok(listen::Reply::Answered(reply)) => {
+            let stop_reason = field(&reply, "stopReason").to_owned();
+            if domain::chat::turn::keeps_stderr(&stop_reason) {
+                stats.stderr_tail = peer.stderr_tail();
+            }
+            let usage = engine_usage(&reply["usage"]);
+            Ok(turn_run::Reply { stop_reason, usage })
+        }
+        Ok(listen::Reply::OverBudget) => Ok(stopped("budget")),
+        Ok(listen::Reply::Cancelled) => Ok(stopped("cancelled")),
+        Err(error) => Err(Error::engine(error.to_string())),
+    };
+    writing.measured.take(stats, &reservation.engine);
+    // It ends when its answer is saved. The next turn starts one that loads the chat.
+    daemon.left.lock().unwrap().insert(
+        reservation.slot.key().clone(),
+        Box::new((peer, _lease, _skills)),
+    );
+    reply
+}

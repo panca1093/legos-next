@@ -297,6 +297,7 @@ sys.exit(proc.wait())
                         engines,
                         changed,
                         turns: Default::default(),
+                        left: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),
                         drivers: Default::default(),

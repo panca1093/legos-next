@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use tokio::process::Child;
 use tokio::sync::watch;
 
 use super::commands::{self, Process, Seat};
-use super::host::{Exit, Found, Host, KEPT, Order, Place};
+use super::host::{EngineOrder, Exit, Found, Host, Inventory, KEPT, Order, Place};
+use crate::engines::acp::Far;
 use crate::pty::{self, Size};
 
 const FRAME: usize = 64 * 1024;
@@ -224,6 +226,38 @@ struct Connection {
     failed: bool,
     /// One is there with terminals of an earlier server, and did not answer yet.
     silent: bool,
+    /// What the last server left, until it is taken over.
+    found: Option<Inventory>,
+    /// The open port of this server, for the host to hold.
+    port: Option<(String, OwnedFd)>,
+}
+
+impl Connection {
+    fn hand_port(&self, host: &Host) {
+        if let Some((address, port)) = &self.port
+            && let Ok(port) = port.try_clone()
+        {
+            host.hold_port(address.clone(), port);
+        }
+    }
+
+    /// Finds the host of the last server and what it holds.
+    async fn meet(&mut self, place: &Place) {
+        if self.running.is_some() {
+            return;
+        }
+        let answer = place.running().await;
+        use std::io::ErrorKind::{ConnectionRefused, NotFound, Unsupported};
+        self.silent = answer.as_ref().is_err_and(|error| {
+            !matches!(error.kind(), NotFound | ConnectionRefused | Unsupported)
+        });
+        let Ok((host, found)) = answer else {
+            return;
+        };
+        self.hand_port(&host);
+        self.running = Some(host);
+        self.found = Some(found);
+    }
 }
 
 #[derive(Default, Clone)]
@@ -242,13 +276,84 @@ impl Terminals {
         }))
     }
 
+    /// Finds what the last server left in the host: the port `address`, if it had that one open.
+    pub async fn meet(&self, address: &str) -> Option<OwnedFd> {
+        let place = self.0.place.as_ref()?;
+        let mut connection = self.0.host.lock().await;
+        connection.meet(place).await;
+        let port = connection.found.as_mut()?.port.take();
+        port.filter(|(of, _)| of == address).map(|(_, port)| port)
+    }
+
+    /// Asks a silent host once more for the port, and then ends it: without the port no server runs.
+    pub async fn wrest_port(&self, address: &str) -> Option<OwnedFd> {
+        let place = self.0.place.as_ref()?;
+        if !self.host_is_silent().await {
+            return None;
+        }
+        let port = self.meet(address).await;
+        if self.host_is_silent().await {
+            eprintln!("host: it holds the port and does not answer, so it is ended with its work");
+            place.end_silent().await;
+            self.0.host.lock().await.silent = false;
+        }
+        port
+    }
+
+    /// The host keeps this port open while the server is away.
+    pub async fn hold_port(&self, address: String, port: OwnedFd) {
+        let mut connection = self.0.host.lock().await;
+        connection.port = Some((address, port));
+        if let Some(host) = &connection.running {
+            connection.hand_port(host);
+        }
+    }
+
+    /// The engines that an earlier server left in the middle of a turn, by the note of that turn.
+    pub async fn left_engines(&self) -> Vec<(String, Far)> {
+        let mut connection = self.0.host.lock().await;
+        let found = connection.found.as_mut();
+        found
+            .map(|found| std::mem::take(&mut found.engines))
+            .unwrap_or_default()
+    }
+
+    /// Starts an engine in the host. `None` when there is no host.
+    pub async fn engine(&self, command: &std::process::Command) -> Option<Far> {
+        let host = self.host().await?;
+        let text = |text: &std::ffi::OsStr| text.to_str().map(str::to_owned);
+        let mut env: std::collections::HashMap<_, _> = std::env::vars_os().collect();
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(value) => env.insert(key.into(), value.into()),
+                None => env.remove(key),
+            };
+        }
+        let env = env.into_iter();
+        Some(
+            host.engine(EngineOrder {
+                id: crate::db::new_id("eng"),
+                program: text(command.get_program())?,
+                args: command.get_args().map(text).collect::<Option<_>>()?,
+                cwd: text(command.get_current_dir()?.as_os_str())?,
+                env: env
+                    .filter_map(|(k, v)| Some((text(&k)?, text(&v)?)))
+                    .collect(),
+            }),
+        )
+    }
+
     /// The host, started if need be. `None` when this server holds its terminals itself.
     async fn host(&self) -> Option<Arc<Host>> {
         let place = self.0.place.as_ref()?;
         let mut host = self.0.host.lock().await;
         if !host.failed && !host.silent && host.running.as_ref().is_none_or(|host| host.is_gone()) {
-            host.running = match place.start().await {
-                Ok(started) => Some(started),
+            let started = place.start().await;
+            host.running = match started {
+                Ok(started) => {
+                    host.hand_port(&started);
+                    Some(started)
+                }
                 Err(error) => {
                     eprintln!("terminal host: {error}; terminals end with the server");
                     host.failed = true;
@@ -439,18 +544,10 @@ impl Shells for Terminals {
             return resumed;
         };
         let mut connection = self.0.host.lock().await;
-        if connection.running.is_some() {
-            return resumed;
-        }
-        let answer = place.running().await;
-        use std::io::ErrorKind::{ConnectionRefused, NotFound, Unsupported};
-        connection.silent = answer.as_ref().is_err_and(|error| {
-            !matches!(error.kind(), NotFound | ConnectionRefused | Unsupported)
-        });
-        let Ok((host, found)) = answer else {
+        connection.meet(place).await;
+        let Some((found, host)) = connection.found.take().zip(connection.running.clone()) else {
             return resumed;
         };
-        connection.running = Some(host.clone());
         drop(connection);
         for (note, code) in found.gone {
             if let Some((_, terminal)) = read_note(&note, "exited", code) {

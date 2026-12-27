@@ -76,6 +76,20 @@ impl Place {
         Host::connect(&self.socket()).await
     }
 
+    /// Ends a host that takes a connection and says nothing. It may hold the port of the server.
+    pub async fn end_silent(&self) {
+        let Ok(stream) = tokio::net::UnixStream::connect(self.socket()).await else {
+            return;
+        };
+        if let Some(pid) = stream.peer_cred().ok().and_then(|peer| peer.pid())
+            && pid > 0
+        {
+            // SAFETY: only a signal to the program at the other end of our own socket.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.readable()).await;
+    }
+
     /// A host for new shells. One that still runs is one that this server lost: it is used again, without
     /// what it holds, because those terminals were shown as ended.
     pub async fn start(&self) -> io::Result<Arc<Host>> {

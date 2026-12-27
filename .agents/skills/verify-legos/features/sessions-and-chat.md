@@ -16,6 +16,7 @@ Users open a session in a space, exchange multi-turn messages with an ACP engine
 - `SES-9` Sidebar and session history: a branch with sessions sits in a bordered card and there is no "other branches" row (a branch without a worktree appears when the sidebar filter matches its repo name or its branch name (branch names are learned from the 5 s catalog poll while the repo is in the tree)); the repo header shows its session count only while collapsed; a space row has **+** and **More for <space>** (`…`), with **Space settings** (name, color, description) and **Hide from sidebar**; the hover colour covers the whole row, and the small fold arrow stands right of the name and shows on hover or focus only; Space settings saves with `PATCH /spaces/{id}`; the inspector's **Session history** lists closed sessions grouped per space with a count, under a Worktree / Space / All switch with centered labels and a "N sessions · Latest first" line; in a plain browser (not Tauri) the header uses the corner layout (`mac-app mac-fullscreen` on `<html>`). Check by hand: the history group header, the color in space settings, an external branch that is found by typing its name, and an unpinned branch that is hidden until filtered.
 - `SES-11` A file without content attaches (`202`). The Effort picker asks again when a running turn refused its levels (by hand; daemon side `cargo test a_file_without_content_is_attached`).
 - `SES-12` When the server goes away while a chat loads, the app tries again by itself: it connects, shows the chat and new replies, and takes its error message away.
+- `SES-13` In the Mac app a turn of a session or an agent chat goes on while the server restarts, is updated or crashes: its answer is saved once and whole, an open permission question is asked again, and a tool call of Studio waits. An update does not ask about it; goals, handoffs and waiting messages it still asks about. The engine lives in the host (`server/crates/infrastructure/src/spaces/host/engines.rs`).
 
 ## How to get to it (user POV)
 
@@ -48,6 +49,7 @@ Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-
 - **Chat rendering, composer edits and changed-files card (`SES-8`)**: by hand, with light and dark screenshots. Check also that file links show names and open at their line, and that wide code and tables in a list or quote do not widen the message, on desktop and phone.
 - **Growing reply, Stop and history; permission allowed, refused and under Plan**: `npm --prefix web run journeys` (needs `npm --prefix web run build`). All pass; a failure keeps a trace and prints its path.
 - **Server gone while a chat loads (`SES-12`)**: `npm --prefix web run journeys -- chat`.
+- **Turns across a restart (`SES-13`)**: `cargo test --locked --manifest-path server/Cargo.toml -p studio --test background agents::` -> all pass. It runs the real server, host and fake engine (`server/scripts/build-fakeengine.sh` first).
 
 ## Gotchas
 

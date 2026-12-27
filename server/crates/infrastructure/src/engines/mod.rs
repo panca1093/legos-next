@@ -1,6 +1,7 @@
 //! Engines as programs: installing, starting, signing in, and what they report.
 
 pub mod acp;
+mod far;
 pub mod install;
 pub mod keys;
 pub mod models;

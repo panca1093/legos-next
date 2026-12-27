@@ -1,14 +1,18 @@
-//! The terminal host as the server sees it: it holds the shells while the server restarts.
+//! The host as the server sees it: it holds shells and engines while the server restarts.
 
+mod engines;
 #[cfg(test)]
 pub(super) mod fake;
 mod launch;
+mod link;
 mod serve;
 mod wire;
 
 use std::collections::HashMap;
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,9 +21,11 @@ use base64::engine::general_purpose::STANDARD;
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::engines::acp::{Far, Heard};
 use crate::pty::Pty;
 pub use launch::Place;
 pub use serve::serve;
+pub use wire::EngineOrder;
 use wire::{Reader, Spawn, ToHost, ToServer, VERSION, send};
 
 /// How much output is kept for whoever looks next.
@@ -31,7 +37,10 @@ type Waiting = Mutex<HashMap<String, oneshot::Sender<io::Result<(Pty, Exit)>>>>;
 pub type Exit = oneshot::Receiver<Option<i32>>;
 
 pub struct Host {
-    say: mpsc::UnboundedSender<ToHost>,
+    say: mpsc::UnboundedSender<(ToHost, Option<OwnedFd>)>,
+    engines: Mutex<HashMap<String, mpsc::UnboundedSender<Heard>>>,
+    /// The server stops and leaves its work here.
+    leaving: AtomicBool,
     waiting: Waiting,
     /// Dropped with the connection, so everyone who waits for an end hears that the host is gone.
     exits: Mutex<HashMap<String, oneshot::Sender<Option<i32>>>>,
@@ -52,6 +61,10 @@ pub struct Inventory {
     pub running: Vec<Found>,
     /// Those that ended meanwhile, by their note.
     pub gone: Vec<(String, Option<i32>)>,
+    /// Engines in the middle of a turn, by its note.
+    pub engines: Vec<(String, Far)>,
+    /// The port that the last server had open.
+    pub port: Option<(String, OwnedFd)>,
 }
 
 pub struct Order<'a> {
@@ -70,6 +83,7 @@ impl Host {
         let mut reader = Reader::default();
         let mut inventory = Inventory::default();
         let mut exits = HashMap::new();
+        let (mut engines, mut found) = (HashMap::new(), vec![]);
         let hello = async {
             loop {
                 let Some(message) = reader.next::<ToServer>(&stream).await? else {
@@ -96,27 +110,45 @@ impl Host {
                         });
                     }
                     ToServer::Gone { note, code } => inventory.gone.push((note, code)),
+                    ToServer::Engine { id, note } => {
+                        let (tell, heard) = mpsc::unbounded_channel();
+                        engines.insert(id.clone(), tell);
+                        found.push((id, note, heard));
+                    }
+                    ToServer::Port { address } => {
+                        inventory.port = Some((address, reader.terminal()?));
+                    }
                     ToServer::Ready => return Ok(()),
                     _ => (),
                 }
             }
         };
         tokio::time::timeout(Duration::from_secs(5), hello).await??;
-        let (say, mut said) = mpsc::unbounded_channel::<ToHost>();
+        let (say, mut said) = mpsc::unbounded_channel::<(ToHost, Option<OwnedFd>)>();
         let (gone, closed) = watch::channel(false);
         let mut over = closed.clone();
         let host = Arc::new(Self {
             say,
+            engines: Mutex::new(engines),
+            leaving: AtomicBool::new(false),
             waiting: Mutex::default(),
             exits: Mutex::new(exits),
             closed,
         });
+        for (id, note, heard) in found {
+            let hold = Arc::new(link::Link {
+                host: host.clone(),
+                id,
+            });
+            inventory.engines.push((note, Far { heard, hold }));
+        }
         let stream = Arc::new(stream);
         let writes = stream.clone();
         laravel::task::spawn(async move {
             let write = async {
-                while let Some(message) = said.recv().await {
-                    if send(&writes, &message, None).await.is_err() {
+                while let Some((message, fd)) = said.recv().await {
+                    let fd = fd.as_ref().map(AsRawFd::as_raw_fd);
+                    if send(&writes, &message, fd).await.is_err() {
                         break;
                     }
                 }
@@ -137,11 +169,13 @@ impl Host {
                     break;
                 }
             }
+            // First, so that who hears the end of an engine knows why.
+            gone.send_replace(true);
             if let Some(host) = listener.upgrade() {
                 host.waiting.lock().unwrap().clear();
                 host.exits.lock().unwrap().clear();
+                host.engines.lock().unwrap().clear();
             }
-            gone.send_replace(true);
         });
         Ok((host, inventory))
     }
@@ -171,10 +205,49 @@ impl Host {
                     let _ = tell.send(code);
                 }
             }
+            ToServer::Said {
+                id,
+                number,
+                line,
+                answered,
+            } => self.heard(
+                &id,
+                Heard::Line {
+                    number,
+                    line,
+                    answered,
+                },
+            ),
+            ToServer::Complained { id, text } => self.heard(&id, Heard::Complaint(text)),
+            ToServer::EngineEnded { id } => {
+                self.engines.lock().unwrap().remove(&id);
+            }
             ToServer::Bye => return false,
             _ => (),
         }
         true
+    }
+
+    fn heard(&self, id: &str, heard: Heard) {
+        if let Some(engine) = self.engines.lock().unwrap().get(id) {
+            let _ = engine.send(heard);
+        }
+    }
+
+    /// Starts an engine. That it could not start is heard as its complaint and its end.
+    pub fn engine(self: &Arc<Self>, order: EngineOrder) -> Far {
+        let (tell, heard) = mpsc::unbounded_channel();
+        let id = order.id.clone();
+        self.engines.lock().unwrap().insert(id.clone(), tell);
+        self.tell(ToHost::Engine(order));
+        let host = self.clone();
+        let hold = Arc::new(link::Link { host, id });
+        Far { heard, hold }
+    }
+
+    /// Keeps the port of this server open, so that who calls while it restarts waits.
+    pub fn hold_port(&self, address: String, port: OwnedFd) {
+        let _ = self.say.send((ToHost::Port { address }, Some(port)));
     }
 
     pub fn is_gone(&self) -> bool {
@@ -226,6 +299,7 @@ impl Host {
 
     /// Waits until the host has heard everything. Without `keep` it ends all its shells.
     pub async fn leave(&self, keep: bool) {
+        self.leaving.store(keep, Ordering::Release);
         if !keep {
             self.tell(ToHost::End);
         }
@@ -235,7 +309,7 @@ impl Host {
     }
 
     fn tell(&self, message: ToHost) {
-        let _ = self.say.send(message);
+        let _ = self.say.send((message, None));
     }
 }
 

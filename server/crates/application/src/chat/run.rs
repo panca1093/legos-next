@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use domain::Result;
 use domain::chat::prompt::welcome;
@@ -160,6 +160,7 @@ pub struct Ask<'a> {
 
 /// The message of a reply while it is written, and what it measured.
 pub struct Writing<'a> {
+    pub run_id: &'a str,
     pub message: &'a mut Value,
     pub measured: &'a mut Measured,
 }
@@ -167,6 +168,8 @@ pub struct Writing<'a> {
 /// What a turn asks of its engine, and of the areas that have not moved.
 pub trait Stage<Tx: Send>: Desk<Tx> {
     type Open: Send;
+    /// An engine that an earlier server left in the middle of a turn.
+    type Left: Send;
 
     fn turn_chat(&self, chat: &Self::Chat) -> TurnChat;
     fn engine_of(&self, slot: &Self::Slot) -> Self::Engine;
@@ -201,6 +204,18 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         ask: Ask<'_>,
         writing: Writing<'_>,
     ) -> impl Future<Output = std::result::Result<Reply, Self::Error>> + Send;
+
+    /// Goes on with what an earlier server began.
+    fn go_on(
+        &self,
+        left: Self::Left,
+        chat: &Self::Chat,
+        slot: &mut Self::Slot,
+        headroom: Option<i64>,
+        writing: Writing<'_>,
+    ) -> impl Future<Output = std::result::Result<Reply, Self::Error>> + Send;
+    /// The end of the turn is saved, so no later server has to go on with it.
+    fn settled(&self, chat: &str, agent: &str);
 
     /// What the engine offers in this chat, after picking a model or an effort if one is named.
     fn offer(
@@ -320,6 +335,28 @@ pub struct Turn<A: Adapters> {
     pub place: Slot<A>,
 }
 
+/// A turn that an earlier server began, as it was saved.
+pub struct Begun<A: Adapters>
+where
+    A::Node: Stage<Tx<A>>,
+{
+    pub left: <A::Node as Stage<Tx<A>>>::Left,
+    pub message: Value,
+    pub run_id: String,
+    pub created_at: String,
+    /// How long it ran before.
+    pub elapsed: Duration,
+    pub skills: Vec<Value>,
+}
+
+enum Work<'a, A: Adapters>
+where
+    A::Node: Stage<Tx<A>>,
+{
+    New { task: &'a str, trigger: &'a str },
+    Begun(Begun<A>),
+}
+
 /// How a turn went, before it is saved.
 struct Outcome {
     stop_reason: String,
@@ -404,9 +441,18 @@ where
     /// Runs it and waits until the end is saved and told and the agent is free. It never fails:
     /// what went wrong is in `Ended`. `trigger` is the message it answers.
     pub async fn run(&self, turn: Turn<A>, task: &str, trigger: &str) -> Ended {
+        self.work(turn, Work::New { task, trigger }).await
+    }
+
+    /// The same for a turn that an earlier server began.
+    pub async fn go_on(&self, turn: Turn<A>, begun: Begun<A>) -> Ended {
+        self.work(turn, Work::Begun(begun)).await
+    }
+
+    async fn work(&self, turn: Turn<A>, work: Work<'_, A>) -> Ended {
         let Turn { chat, mut place } = turn;
         let agent = self.node.slot_agent(&place);
-        let outcome = self.turn(&chat, &mut place, task, trigger).await;
+        let outcome = self.turn(&chat, &mut place, work).await;
         let ended = match outcome {
             Ok(ended) => ended,
             Err(error) => {
@@ -490,12 +536,15 @@ where
         &self,
         origin: &ChatOf<A>,
         place: &mut Slot<A>,
-        task: &str,
-        trigger: &str,
+        work: Work<'_, A>,
     ) -> std::result::Result<Ended, Failed<A>> {
         let agent = self.node.slot_agent(place);
         self.typing(origin, &agent, true).await?;
         let started = Instant::now();
+        let before = match &work {
+            Work::New { .. } => Duration::ZERO,
+            Work::Begun(begun) => begun.elapsed,
+        };
         let chat = self.node.turn_chat(origin);
         let under = Under {
             origin,
@@ -504,7 +553,18 @@ where
             agent,
         };
         let engine = self.node.facts(&self.node.engine_of(place));
-        let (mut run, mut message) = {
+        let (mut run, mut message) = if let Work::Begun(begun) = &work {
+            let now = begun.created_at.clone();
+            let mut run = new_run(
+                &under.chat,
+                &under.info,
+                &under.agent,
+                engine.id.clone(),
+                now,
+            );
+            run.id = begun.run_id.clone();
+            (run, begun.message.clone())
+        } else {
             let mut tx = self.db.begin().await?;
             let mut run = new_run(
                 &under.chat,
@@ -529,9 +589,17 @@ where
         };
 
         let mut measured = Measured::default();
-        let result = self
-            .exchange(&under, place, task, trigger, &mut message, &mut measured)
-            .await;
+        let writing = Writing {
+            run_id: &run.id,
+            message: &mut message,
+            measured: &mut measured,
+        };
+        let result = match work {
+            Work::New { task, trigger } => {
+                self.exchange(&under, place, task, trigger, writing).await
+            }
+            Work::Begun(begun) => self.take_up(&under, place, begun, writing).await,
+        };
         let memory_turn = self.node.close_memory(&under.info.id, &under.agent);
         let _ = self.cancel_pending(&under.info.id, &under.agent).await;
 
@@ -603,7 +671,7 @@ where
         run.usage = usage.map(|u| Usage::new(u.input, u.output, u.total));
         run.skills = skills;
         run.cost = measured.cost.map(dollars);
-        run.elapsed_ms = Some(started.elapsed().as_millis() as u64);
+        run.elapsed_ms = Some((before + started.elapsed()).as_millis() as u64);
         run.ttft_ms = measured.ttft_ms;
         run.permission_wait_ms = Some(measured.permission_wait_ms);
         if state == TurnState::Failed {
@@ -620,11 +688,41 @@ where
             .await?;
         self.node.metrics_changed(&mut tx).await?;
         tx.commit().await?;
+        self.node.settled(&under.info.id, &under.agent);
         self.node.notify();
         Ok(Ended {
             state,
             error: failure,
             usage,
+        })
+    }
+
+    async fn headroom(&self, under: &Under<'_, ChatOf<A>>) -> Result<Option<i64>> {
+        let mut tx = self.db.read().await?;
+        let whose = Whose {
+            space: Some(&under.info.space_id),
+            agent: Some(&under.agent),
+        };
+        crate::ops::headroom(&mut tx, whose).await
+    }
+
+    /// The part of a turn that was left when its server stopped.
+    async fn take_up(
+        &self,
+        under: &Under<'_, ChatOf<A>>,
+        place: &mut Slot<A>,
+        begun: Begun<A>,
+        writing: Writing<'_>,
+    ) -> std::result::Result<Outcome, Failed<A>> {
+        let headroom = self.headroom(under).await?;
+        let reply = self
+            .node
+            .go_on(begun.left, under.origin, place, headroom, writing)
+            .await?;
+        Ok(Outcome {
+            stop_reason: reply.stop_reason,
+            usage: reply.usage,
+            skills: begun.skills,
         })
     }
 
@@ -635,13 +733,16 @@ where
         place: &mut Slot<A>,
         task: &str,
         trigger: &str,
-        message: &mut Value,
-        measured: &mut Measured,
+        writing: Writing<'_>,
     ) -> std::result::Result<Outcome, Failed<A>> {
         let origin = under.origin;
         let identity = self.node.identity(place, origin).await?;
         let folder = self.node.folder(origin, &under.agent).await?;
-        let Some(open) = self.node.start(origin, place, &folder, measured).await? else {
+        let Some(open) = self
+            .node
+            .start(origin, place, &folder, writing.measured)
+            .await?
+        else {
             return Ok(Outcome {
                 stop_reason: "cancelled".into(),
                 usage: None,
@@ -666,15 +767,8 @@ where
                 opened: &opened,
             })
             .await?;
-        message["memory"] = memory;
-        let headroom = {
-            let mut tx = self.db.read().await?;
-            let whose = Whose {
-                space: Some(&under.info.space_id),
-                agent: Some(&under.agent),
-            };
-            crate::ops::headroom(&mut tx, whose).await?
-        };
+        writing.message["memory"] = memory;
+        let headroom = self.headroom(under).await?;
         let ask = Ask {
             text,
             preamble_hash,
@@ -682,7 +776,6 @@ where
             trigger,
             folder: &folder,
         };
-        let writing = Writing { message, measured };
         let reply = self.node.speak(open, origin, place, ask, writing).await?;
         Ok(Outcome {
             stop_reason: reply.stop_reason,

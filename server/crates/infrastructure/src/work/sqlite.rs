@@ -182,7 +182,7 @@ where
         .execute(self.conn())
         .await
         .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running'")
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running' AND id NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)")
         .execute(self.conn())
         .await
         .map_err(internal)?;

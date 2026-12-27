@@ -53,6 +53,10 @@ struct Daemon {
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
     turns: turn::Turns,
+    /// Engines of an earlier server whose turn is over but not saved yet.
+    left: std::sync::Mutex<
+        std::collections::HashMap<infrastructure::chat::turns::Key, turn::left::Kept>,
+    >,
     peers: infrastructure::chat::peers::Peers,
     mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
     drivers: application::work::drivers::Drivers,
@@ -253,6 +257,7 @@ pub async fn run() -> anyhow::Result<()> {
                 engines,
                 changed,
                 turns: Default::default(),
+                left: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),
                 drivers: Default::default(),
@@ -343,7 +348,28 @@ pub async fn run() -> anyhow::Result<()> {
                     node::other_candidates(ip)
                 );
             }
-            let listener = tokio::net::TcpListener::bind((ip, config.port)).await?;
+            let daemon = app.resolve::<Daemon>().await;
+            let address = std::net::SocketAddr::from((ip, config.port)).to_string();
+            let port = app
+                .scope(async || daemon.terminals.meet(&address).await)
+                .await;
+            let bind = async || tokio::net::TcpListener::bind((ip, config.port)).await;
+            let listener = match port {
+                Some(port) => listener(port)?,
+                None => match bind().await {
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        let wrest = async || daemon.terminals.wrest_port(&address).await;
+                        match app.scope(wrest).await {
+                            Some(port) => listener(port)?,
+                            None => bind().await?,
+                        }
+                    }
+                    bound => bound?,
+                },
+            };
+            let held = std::os::fd::AsFd::as_fd(&listener).try_clone_to_owned()?;
+            app.scope(async || daemon.terminals.hold_port(address, held).await)
+                .await;
             if args.command == "start" {
                 println!(
                     "Studio is running at http://{ip}:{} (Ctrl+C stops it)",
@@ -356,9 +382,15 @@ pub async fn run() -> anyhow::Result<()> {
             let lent = config
                 .data
                 .join(infrastructure::connections::skill_files::LENT);
-            let _ = std::fs::remove_dir_all(lent);
+            let left = app
+                .scope(async || turn::left::find(&daemon.clone().into()).await)
+                .await;
+            app.scope(async || infrastructure::chat::running::drop_copies(&lent).await)
+                .await;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
+            app.scope(async || turn::left::take_up(&daemon.clone().into(), left))
+                .await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || spaces::resume(&daemon.clone().into()).await)
                 .await;
@@ -426,6 +458,12 @@ pub async fn run() -> anyhow::Result<()> {
         }
         _ => unreachable!(),
     }
+}
+
+fn listener(port: std::os::fd::OwnedFd) -> std::io::Result<tokio::net::TcpListener> {
+    let port = std::net::TcpListener::from(port);
+    port.set_nonblocking(true)?;
+    tokio::net::TcpListener::from_std(port)
 }
 
 async fn shutdown(daemon: std::sync::Arc<Daemon>) {
