@@ -10,7 +10,7 @@ Desktop users see a floating update card whenever a newer release is available, 
 - `UPD-4` Install failures show the real invoke error under the Retry card and in Settings; check failures stay in Settings and never show on the floating card as an install failure.
 - `UPD-5` The app checks at launch, every 4 hours, and on window `focus` 30 minutes or more after the last check (`web/src/lib/updateSchedule.ts`).
 - `UPD-6` A failed check, also one at launch, shows in Settings and is tried again after 5 minutes. A check that runs by itself never hides an update already found, and keeps an install error until a newer version.
-- `UPD-8` Before an update is installed the server stops. An idle one without a question; with running work the dialog offers *Update when finished* and *Stop and update* (rules in `web/src/lib/stopServer.test.ts`). While it waits the card says so, and can stop the work or cancel the update.
+- `UPD-8` Before an update is installed the server stops. An idle one without a question; with running work the dialog offers *Update when finished* and *Stop and update* (rules in `web/src/lib/stopServer.test.ts`). While it waits the card says so; its *Stop work and update* asks again with what runs by then, and its close button cancels the update.
 - `UPD-9` *Quit and Stop Background Work* in the app menu asks the same way; plain *Quit* leaves the server running (native only).
 - `UPD-10` Settings says whether background work goes on after quitting.
 - `UPD-11` A card at the top right says why the server on this Mac does not run, does not start, or came back with another version than the app, also during onboarding. *Start the server* tries again and shows the new reason when that fails.
