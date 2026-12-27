@@ -145,7 +145,7 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 
 ### Goals and handoffs in the host (step 2c, second part)
 
-**Proposed on 2026-12-27; waits for the owner.** Their engines go into the host as those of chats do. The rows below are what differs.
+**On hold since 2026-12-27:** [Tasks](spec-tasks.md) would replace goals and handoffs, and then the driver of a goal is not worth moving. The design is kept for the case that Tasks is not built. Their engines go into the host as those of chats do. The rows below are what differs.
 
 | Topic | Rule |
 |---|---|
