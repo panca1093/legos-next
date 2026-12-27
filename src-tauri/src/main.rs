@@ -303,7 +303,8 @@ async fn stop_server(
     let answer = ask_node(
         "POST /api/v1/node/stop",
         &body.to_string(),
-        Duration::from_secs(10),
+        // Longer than the server looks for a terminal host that does not answer.
+        Duration::from_secs(20),
     );
     match answer {
         None if ended(&data) => return Ok(None),

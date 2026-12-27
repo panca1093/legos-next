@@ -51,7 +51,7 @@ server -> welcome {seq, oldest_seq}, event {seq, topic, type, data}, resync_requ
 
 Limits: 128 topics, 16 KiB per frame from the app.
 
-A terminal has its own WebSocket and never uses this stream. It replays the last 256 KiB when an app attaches.
+A terminal has its own WebSocket and never uses this stream. It replays the last 256 KiB when an app attaches. `GET /terminals` also tells the running `command`; `DELETE /terminals/{id}?only_idle=true` refuses while one runs.
 
 ## Messages and cards
 

@@ -36,6 +36,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
   const [busy, setBusy] = useState(false);
   const [pairTick, setPairTick] = useState(0);
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
+  const [terminalTick, setTerminalTick] = useState(0);
   const terminalRequest = useRef(0);
   const refreshTerminal = useCallback(async () => {
     const request = ++terminalRequest.current;
@@ -170,6 +171,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       if (frame.topic === 'node' && ['node.settings_changed', 'terminal.permission_changed', 'device.revoked'].includes(frame.type)) {
         void refreshTerminal();
       }
+      if (/^terminal\.(created|exited|closed)$/.test(frame.type)) setTerminalTick((value) => value + 1);
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
         const next = frame.data as Schema['Usage'];
         setUsage((items) => items.some((item) => item.engine_id === next.engine_id)
@@ -308,7 +310,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
   return {
     usage, budgetCards, packetQuestions, homeTick, setHomeTick, permissions, goals, setGoals, handoffs, setHandoffs,
     packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy,
-    pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
+    pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
     refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets,
   };
 }

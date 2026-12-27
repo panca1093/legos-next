@@ -1,6 +1,6 @@
 //! The node itself: health, counts, doctor, and its terminal switch.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::http::StatusCode;
 use domain::stopping::{Agreed, Running, may_stop};
@@ -97,6 +97,22 @@ async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     Ok(json_response(StatusCode::OK, data))
 }
 
+/// Goes off also when the caller hangs up and the request is dropped halfway.
+struct Asked<'a>(&'a AtomicBool);
+
+impl<'a> Asked<'a> {
+    fn on(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// For the app on this machine, which proves itself with `local.token`, and for devices that may use terminals.
 async fn stop(
     daemon: Inject<Daemon>,
@@ -119,6 +135,8 @@ async fn stop(
     let keep = input["keep_terminals"] == true;
     // The owner has to be asked about these too.
     if !keep && daemon.terminals.host_is_silent().await {
+        // The retries would queue before this one, and the app does not wait that long.
+        let _asked = Asked::on(&daemon.asked_to_stop);
         spaces::take_over().await;
     }
     // Opening a terminal holds the settings too, so none opens between the look and the stop.

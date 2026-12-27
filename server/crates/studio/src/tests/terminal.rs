@@ -793,7 +793,16 @@ async fn a_terminal_is_opened_listed_renamed_and_ends() {
     );
     assert!(second.get("source_id").is_none());
 
-    let listed = async |query: &str| spaces::get(&env, &format!("/terminals{query}")).await;
+    let listed = async |query: &str| {
+        let mut found = spaces::get(&env, &format!("/terminals{query}")).await;
+        for item in found["items"].as_array_mut().unwrap() {
+            // What is only in the list has a test of its own.
+            let item = item.as_object_mut().unwrap();
+            item.remove("device_id");
+            item.remove("command");
+        }
+        found
+    };
     let both = json!({"items":[first, second]});
     assert_eq!(listed("").await, both);
     assert_eq!(listed(&format!("?space_id={space}")).await, both);

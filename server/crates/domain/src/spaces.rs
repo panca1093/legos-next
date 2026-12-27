@@ -313,6 +313,19 @@ pub fn dimension(value: Option<u64>, key: &str) -> Result<u16> {
         .ok_or_else(|| invalid(format!("{key} must be between 1 and 1000")))
 }
 
+/// A terminal in the list, with what is true of it at this moment.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OpenTerminal {
+    #[serde(flatten)]
+    pub terminal: Terminal,
+    /// The command that runs, also in the background. Absent when the shell only waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The device that opened it. Absent when it has ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Terminal {
     pub id: String,

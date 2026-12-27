@@ -65,6 +65,8 @@ struct Daemon {
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
+    /// While a stop looks for terminals of a silent host.
+    asked_to_stop: AtomicBool,
     /// False once somebody asked to end everything, or when the app ends this server.
     keep_terminals: AtomicBool,
     /// Told when a client asked the server to stop.
@@ -262,6 +264,7 @@ pub async fn run() -> anyhow::Result<()> {
                 apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
+                asked_to_stop: AtomicBool::new(false),
                 keep_terminals: AtomicBool::new(std::env::var_os("STUDIO_ENDS_WITH_APP").is_none()),
                 stop: Default::default(),
                 config_rev: AtomicU64::new(0),

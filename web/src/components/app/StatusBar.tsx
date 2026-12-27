@@ -19,6 +19,7 @@ export interface StatusBarProps {
   needsCount: number;
   onOpenNeeds: () => void;
   terminalOpen?: boolean;
+  terminalCount?: number;
   onToggleTerminal?: () => void;
 }
 
@@ -301,7 +302,7 @@ export function StatusBar({
   onAddNode,
   onForgetNode,
   needsCount,
-  onOpenNeeds, terminalOpen, onToggleTerminal,
+  onOpenNeeds, terminalOpen, terminalCount = 0, onToggleTerminal,
 }: StatusBarProps) {
   const [usageOpen, setUsageOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
@@ -509,7 +510,8 @@ export function StatusBar({
       {onToggleTerminal && <button type="button" className="status-button terminal-toggle"
         aria-label="Toggle terminal" aria-pressed={terminalOpen}
         title={terminalOpen ? 'Hide terminal (⌘J)' : 'Show terminal (⌘J)'}
-        onClick={onToggleTerminal}><SquareTerminal size={12} aria-hidden /> Terminal <kbd>⌘J</kbd></button>}
+        onClick={onToggleTerminal}><SquareTerminal size={12} aria-hidden /> Terminal
+        {!terminalOpen && terminalCount > 0 && <span className="terminal-count" aria-label={`${terminalCount} open`}>{terminalCount}</span>} <kbd>⌘J</kbd></button>}
     </footer>
   );
 }

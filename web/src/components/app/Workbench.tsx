@@ -37,6 +37,7 @@ import { column, needsText, type Goal } from '../../lib/goals';
 import { isPhone, usePhone } from '../../lib/pwa';
 import { useWorkspace } from './useWorkspace';
 import { useLiveData } from './useLiveData';
+import { useOpenTerminals } from '../work/useOpenTerminals';
 import { tabActions, useScopedTabs, type StudioTab, terminalTab } from './tabs';
 import { chatActions } from '../chat/chatActions';
 import { useCode } from '../work/useCode';
@@ -119,13 +120,15 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const {
     usage, budgetCards, packetQuestions, homeTick, setHomeTick, permissions, goals, setGoals, handoffs, setHandoffs,
     packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy,
-    pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
+    pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
     refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets,
   } = useLiveData({ api, node, trees, loadWorkspace, channel, path, setError, onStart: openFirstChat });
   const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const { feed, retry } = useActivityFeed(api, activity, goals);
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
+  const terminalShown = !settingsOpen && view === 'sessions' && fullTerminal;
+  const openTerminals = useOpenTerminals(api, terminalAvailable, `${terminalTick} ${connection}`, terminalShown);
   useEffect(() => {
     if (terminalAccess && !terminalAvailable) {
       setTabs((items) => items.filter(({ key }) => key !== terminalTab.key));
@@ -532,7 +535,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget}
-                    visible={!settingsOpen && view === 'sessions' && fullTerminal} dark={dark} />
+                    visible={terminalShown} dark={dark} terminals={openTerminals} devices={terminalAccess?.devices || []} deviceId={node.deviceId} />
                 </Suspense>
               </div>}
             </div>
@@ -594,7 +597,8 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
         onForgetNode={disconnect}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
-        terminalOpen={!settingsOpen && fullTerminal && view === 'sessions'}
+        terminalOpen={terminalShown}
+        terminalCount={openTerminals.items?.length}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
       {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}

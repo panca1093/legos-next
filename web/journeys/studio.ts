@@ -41,6 +41,7 @@ export class Studio {
   private pairing = { origin: '', token: '', deviceId: '' };
   private turns: Record<string, Step[][]> = {};
   private server?: ReturnType<typeof spawn>;
+  private serve = () => {};
 
   /** With `fresh`, nobody is paired yet and there is no agent, space or repository in Studio. */
   async start(fresh: boolean) {
@@ -66,7 +67,8 @@ export class Studio {
     const port = await freePort();
     const said = execFileSync(binary, ['init', '--port', String(port)], { env, encoding: 'utf8' });
     this.code = said.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)?.[1] ?? '';
-    this.server = spawn(binary, ['serve', '--web', app], { env, stdio: 'ignore' });
+    this.serve = () => { this.server = spawn(binary, ['serve', '--web', app], { env, stdio: 'ignore' }); };
+    this.serve();
     this.origin = `http://127.0.0.1:${port}`;
     await expect.poll(() => fetch(`${this.origin}/api/v1/health`).then((answer) => answer.ok, () => false)).toBe(true);
 
@@ -165,6 +167,15 @@ export class Studio {
   /** From now on `api` asks as the device of this page. */
   async askAs(page: Page) {
     this.pairing.token = await this.tokenOf(page);
+  }
+
+  /** The server dies and comes back at the same address. */
+  async crash() {
+    const gone = new Promise((done) => this.server?.once('exit', done));
+    this.server?.kill('SIGKILL');
+    await gone;
+    this.serve();
+    await expect.poll(() => fetch(`${this.origin}/api/v1/health`).then((answer) => answer.ok, () => false)).toBe(true);
   }
 
   /** The server is gone; the page stays open. */

@@ -66,7 +66,13 @@ pub async fn resume(daemon: &Arc<Daemon>) {
         laravel::task::spawn(async move {
             while daemon.terminals.host_is_silent().await {
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                take_over().await;
+                // A server that stops could not hand the terminals back any more.
+                if daemon.shutting_down.load(Ordering::Acquire) {
+                    return;
+                }
+                if !daemon.asked_to_stop.load(Ordering::Acquire) {
+                    take_over().await;
+                }
             }
         });
     }

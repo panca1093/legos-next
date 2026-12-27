@@ -674,21 +674,27 @@ async fn a_server_that_ends_with_the_app_ends_its_terminals_and_those_it_found()
     until("terminals outlive the app", || hosts_of(home.path()) == 0).await;
 }
 
+fn signal_host(home: &Path, name: &str) {
+    let socket = home.join("data/host.sock").display().to_string();
+    let sent = Command::new("pkill").args([name, "-f", &socket]).status();
+    assert!(sent.expect("pkill").success());
+}
+
 /// A server that started while the host of an open terminal was silent. The host answers again.
 async fn start_beside_a_silent_host(home: &Path) -> (Server, String, Vec<(String, String)>) {
+    let started = start_and_leave_the_host_silent(home).await;
+    signal_host(home, "-CONT");
+    started
+}
+
+async fn start_and_leave_the_host_silent(home: &Path) -> (Server, String, Vec<(String, String)>) {
     let mut server = start_with_host(home).await;
     let token = server.app(home).await;
     server.open_terminal(&token, home).await;
     let open = server.terminals(&token).await;
     server.stop_and_keep_terminals(&token).await;
-    let socket = home.join("data/host.sock").display().to_string();
-    let signal = |name: &str| {
-        let sent = Command::new("pkill").args([name, "-f", &socket]).status();
-        assert!(sent.expect("pkill").success());
-    };
-    signal("-STOP");
+    signal_host(home, "-STOP");
     let server = start_with_host(home).await;
-    signal("-CONT");
     (server, token, open)
 }
 
@@ -721,6 +727,88 @@ async fn a_full_stop_asks_about_a_host_that_was_silent_and_then_ends_it() {
     assert_eq!(server.post(&token, "/node/stop", seen).await.0, 202);
     assert_eq!(server.exit_code().await, Some(0));
     until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn a_stop_that_nobody_waits_for_does_not_end_the_search_for_a_host() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (server, token, open) = start_and_leave_the_host_silent(home.path()).await;
+    let stop = reqwest::Client::new()
+        .post(format!("{}/node/stop", server.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .timeout(Duration::from_secs(1));
+    let abandoned = stop.send().await;
+    // Until the try that already runs has given up too.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    signal_host(home.path(), "-CONT");
+    assert!(abandoned.expect_err("answered").is_timeout());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while server.terminals(&token).await != open {
+        assert!(Instant::now() < deadline, "never taken over");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let ids = json!({"may_end":[open[0].0]});
+    assert_eq!(server.post(&token, "/node/stop", ids).await.0, 202);
+}
+
+#[tokio::test]
+async fn a_terminal_that_works_says_so_and_is_not_closed_as_an_idle_one() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let server = start_with(home.path(), &[("SHELL", "/bin/bash")]).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let list = async || {
+        let asked = reqwest::Client::new()
+            .get(format!("{}/terminals", server.base))
+            .bearer_auth(&token);
+        let body: Value = asked
+            .send()
+            .await
+            .expect("list")
+            .json()
+            .await
+            .expect("json");
+        body["items"][0].clone()
+    };
+    let close = async |id: &str| {
+        let asked = reqwest::Client::new()
+            .delete(format!("{}/terminals/{id}?only_idle=true", server.base))
+            .bearer_auth(&token);
+        asked.send().await.expect("close").status().as_u16()
+    };
+    let id = list().await["id"].as_str().expect("id").to_owned();
+    assert!(list().await["device_id"].is_string());
+    server
+        .type_into(&token, &id, "echo re''ady\n", "ready")
+        .await;
+    assert_eq!(list().await.get("command"), None);
+
+    for (typed, end) in [
+        ("sleep 61", "\u{3}echo o''ver\n"),
+        ("sleep 62 &", "kill %1; wait; echo o''ver\n"),
+    ] {
+        server
+            .type_into(&token, &id, &format!("{typed}\n"), "sleep")
+            .await;
+        let command = typed.trim_end_matches(" &");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while list().await["command"] != command {
+            assert!(Instant::now() < deadline, "{typed}: {}", list().await);
+        }
+        assert_eq!(close(&id).await, 409, "{typed}");
+        server.type_into(&token, &id, end, "over").await;
+    }
+    // The shell itself is at work here, without another process.
+    server
+        .type_into(&token, &id, "echo lo''op; while :; do :; done\n", "loop")
+        .await;
+    assert!(list().await["command"].is_string());
+    assert_eq!(close(&id).await, 409, "a loop of the shell");
+    server
+        .type_into(&token, &id, "\u{3}echo o''ver\n", "over")
+        .await;
+    assert_eq!(close(&id).await, 204);
 }
 
 #[tokio::test]

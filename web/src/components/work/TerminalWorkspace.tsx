@@ -6,11 +6,14 @@ import { Select } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { streamUrl } from '../../lib/stream';
 import { terminalTheme } from '../../lib/theme';
+import { describe, resumeIn } from '../../lib/terminals';
 import { ResizeHandle } from '../ui/ResizeHandle';
+import { TerminalList } from './TerminalList';
+import type { OpenTerminals } from './useOpenTerminals';
 import '@xterm/xterm/css/xterm.css';
 
 export type TerminalTarget = { id: string; label: string; spaceId?: string; kind: 'source_id' | 'worktree_id' };
-type Layout = { id: string; target: TerminalTarget }
+type Layout = { id: string; target: TerminalTarget; terminal?: { id: string; title: string } }
   | { id: string; direction: 'right' | 'below'; size: number; first: Layout; second: Layout };
 type Bounds = { x: number; y: number; w: number; h: number };
 type Leaf = Extract<Layout, { target: TerminalTarget }>;
@@ -45,16 +48,18 @@ function place(layout: Layout, bounds: Bounds, panes: (Leaf & Bounds)[], divider
 }
 
 const whole = { x: 0, y: 0, w: 100, h: 100 };
-const newPane = (target: TerminalTarget): Leaf => ({ id: crypto.randomUUID(), target });
+const newPane = (target: TerminalTarget, terminal?: Leaf['terminal']): Leaf => ({ id: crypto.randomUUID(), target, terminal });
 const position = ({ x, y, w, h }: Bounds): CSSProperties => ({ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
 
-export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
+export function TerminalWorkspace({ api, targets, preferred, visible, dark, terminals, devices, deviceId }: {
   api: Client; targets: TerminalTarget[]; preferred?: TerminalTarget; visible: boolean;
-  dark: boolean;
+  dark: boolean; terminals: OpenTerminals; devices: Schema['Device'][]; deviceId: string;
 }) {
-  const [initial] = useState(() => preferred ? newPane(preferred) : null);
-  const [layout, setLayout] = useState<Layout | null>(initial);
-  const [focused, setFocused] = useState(initial?.id);
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const [focused, setFocused] = useState<string>();
+  const entered = useRef(false);
+  const { items: read, refresh } = terminals;
+  const items = read ?? [];
   const [zoom, setZoom] = useState<string>();
   const [measured, setMeasured] = useState({ width: 0, height: 0 });
   const frame = useRef<HTMLDivElement>(null);
@@ -69,11 +74,36 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
   const dividers: (Divider & Bounds)[] = [];
   if (layout) place(layout, whole, panes, dividers);
 
-  function start(target: TerminalTarget) {
-    const pane = newPane(target);
-    setLayout(pane);
-    setFocused(pane.id);
+  /** Puts `next` where the focused pane is. What was there goes on, in the list. */
+  function show(next: Leaf) {
+    const place = panes.find((pane) => pane.id === focused) || panes[0];
+    setLayout((old) => old && place ? edit(old, place.id, () => next) : next);
+    setFocused(next.id);
+    setZoom(undefined);
   }
+
+  const targetOf = (item: (typeof items)[number]): TerminalTarget => targets.find(({ id }) => id === item.worktree_id || id === item.source_id)
+    || { id: item.worktree_id || item.source_id || item.id, label: item.cwd.split('/').at(-1) || item.cwd, kind: item.worktree_id ? 'worktree_id' : 'source_id', spaceId: item.space_id };
+
+  function reopen(id: string) {
+    const pane = panes.find(({ terminal }) => terminal?.id === id);
+    if (pane) {
+      setFocused(pane.id);
+      if (zoom) setZoom(pane.id);
+      return;
+    }
+    const item = items.find((entry) => entry.id === id);
+    if (item) show(newPane(targetOf(item), item));
+  }
+
+  // The first look goes on with the last terminal of this folder, and starts one only when there is none.
+  useEffect(() => {
+    if (!read || entered.current) return;
+    entered.current = true;
+    const last = resumeIn(items, preferred?.id);
+    if (last) show(newPane(targetOf(last), last));
+    else if (preferred) show(newPane(preferred));
+  });
 
   function split(pane: Leaf, direction: Divider['direction']) {
     const next = newPane(pane.target);
@@ -84,16 +114,38 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
     setZoom(undefined);
   }
 
-  function close(id: string) {
+  function hide(id: string) {
     setLayout((old) => old && edit(old, id, () => null));
     if (zoom === id) setZoom(undefined);
     if (focused === id) setFocused(panes.find((pane) => pane.id !== id)?.id);
   }
 
+  /** The server keeps the terminal when a command runs in it, and ends an idle shell. */
+  const leave = ({ terminal }: Leaf) => terminal
+    ? api.request(`/terminals/${terminal.id}?only_idle=true`, 'DELETE').catch(() => undefined).then(refresh) : undefined;
+
+  /** False when a command runs and nobody agreed yet: the server knows better than the list, which is seconds old. */
+  async function end(id: string, agreed: boolean) {
+    try {
+      await api.request(`/terminals/${id}${agreed ? '' : '?only_idle=true'}`, 'DELETE');
+      const pane = panes.find(({ terminal }) => terminal?.id === id);
+      if (pane) hide(pane.id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) return false;
+    } finally {
+      void refresh();
+    }
+    return true;
+  }
+
+  const now = Date.now();
+  const rows = items.map((item) => ({ id: item.id, ...describe(item, targets, devices, deviceId, now) }));
+  const hidden = items.some(({ id }) => !panes.some(({ terminal }) => terminal?.id === id));
+
   return <div aria-label="Terminal workspace" className="terminal-workspace">
     <div className="terminal-grid" ref={frame}>
       {!layout && <div className="terminal-empty">
-        {preferred ? <button className="secondary-button" type="button" onClick={() => start(preferred)}>
+        {preferred ? <button className="secondary-button" type="button" onClick={() => show(newPane(preferred))}>
           <Plus size={14} aria-hidden /> New terminal
         </button> : <p>Add a repository or folder to open a terminal.</p>}
       </div>}
@@ -102,9 +154,18 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
         <Pane api={api} pane={pane} targets={targets} dark={dark} active={visible && (!zoom || zoom === pane.id)}
           focused={focused === pane.id} zoomed={zoom === pane.id} split={panes.length > 1}
           onFocus={() => setFocused(pane.id)}
-          onTarget={(target) => setLayout((old) => old && edit(old, pane.id, () => ({ id: pane.id, target })))}
+          onTarget={(target) => {
+            const next = newPane(target);
+            void leave(pane);
+            setLayout((old) => old && edit(old, pane.id, () => next));
+            setFocused(next.id);
+          }}
+          onOpened={(terminal) => {
+            setLayout((old) => old && edit(old, pane.id, (leaf) => ({ ...leaf, terminal })));
+            void refresh();
+          }}
           onSplit={(direction) => split(pane, direction)} onZoom={() => setZoom(zoom ? undefined : pane.id)}
-          onClose={() => close(pane.id)} />
+          onClose={() => { hide(pane.id); void leave(pane); }} />
       </div>)}
       {!zoom && dividers.map((divider) => {
         const vertical = divider.direction === 'right';
@@ -119,21 +180,28 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
         </div>;
       })}
     </div>
+    {(rows.length > 1 || hidden) && <TerminalList items={rows} focused={panes.find((pane) => pane.id === focused)?.terminal?.id}
+      onOpen={reopen} onEnd={end} onNew={preferred || panes[0] ? () => show(newPane(preferred || panes[0].target)) : undefined} />}
   </div>;
 }
 
 const themeOf = (css: CSSStyleDeclaration, dark: boolean) => terminalTheme((token) => css.getPropertyValue(`--${token}`).trim(), dark);
 
-function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocus, onTarget, onSplit, onZoom, onClose }: {
+function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocus, onTarget, onOpened, onSplit, onZoom, onClose }: {
   api: Client; pane: Leaf; targets: TerminalTarget[]; active: boolean; dark: boolean; focused: boolean;
   zoomed: boolean; split: boolean; onFocus: () => void; onTarget: (target: TerminalTarget) => void;
+  onOpened: (terminal: { id: string; title: string }) => void;
   onSplit: (direction: Divider['direction']) => void; onZoom: () => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const emulator = useRef<Terminal | null>(null);
   const wantsFocus = useRef(focused);
   wantsFocus.current = focused;
-  const [title, setTitle] = useState('Terminal');
+  const opened = useRef(onOpened);
+  opened.current = onOpened;
+  /** The terminal of this pane. Only a restart of the shell makes it a new one. */
+  const existing = useRef(pane.terminal?.id);
+  const [title, setTitle] = useState(pane.terminal?.title || 'Terminal');
   const [status, setStatus] = useState('Connecting…');
   const [retry, setRetry] = useState(0);
   const [finished, setFinished] = useState(false);
@@ -152,12 +220,10 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     term.loadAddon(fitter);
     term.open(element);
     emulator.current = term;
-    setTitle('Terminal');
     setStatus('Connecting…');
     setFinished(false);
     let alive = true;
     let socket: WebSocket | undefined;
-    let terminalId: string | undefined;
     let ready = false;
     let exited = false;
     let delay = 300;
@@ -258,30 +324,26 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
       await api.request(`/terminals/${id}`, 'DELETE', undefined, undefined, true).catch(() => undefined);
     }
 
-    function closeOnPageHide(event: PageTransitionEvent) {
-      if (!event.persisted && terminalId) void remove(terminalId);
-    }
-
     async function open() {
+      if (existing.current) { await attach(existing.current); return; }
       try {
         const { data } = await api.request<Schema['Terminal']>('/terminals', 'POST', {
           [pane.target.kind]: pane.target.id, cols: term.cols, rows: term.rows,
         });
-        terminalId = data.id;
+        // Nobody saw this one, and nothing runs in it yet.
         if (!alive) { await remove(data.id); return; }
+        existing.current = data.id;
         setTitle(data.title);
+        opened.current({ id: data.id, title: data.title });
         await attach(data.id);
       } catch (error) { fail(error); }
     }
 
-    window.addEventListener('pagehide', closeOnPageHide);
     fit();
     return () => {
       alive = false;
-      window.removeEventListener('pagehide', closeOnPageHide);
       clearTimeout(reconnect);
       socket?.close();
-      if (terminalId) void remove(terminalId);
       observer.disconnect();
       subscriptions.forEach((subscription) => subscription.dispose());
       emulator.current = null;
@@ -321,7 +383,10 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     <div className="terminal-screen" ref={host} />
     {status && <div className="terminal-notice" role="status">
       {status}
-      {finished && <button className="secondary-button" type="button" onClick={() => setRetry(retry + 1)}>Restart shell</button>}
+      {finished && <button className="secondary-button" type="button" onClick={() => {
+        existing.current = undefined;
+        setRetry(retry + 1);
+      }}>Restart shell</button>}
     </div>}
   </section>;
 }

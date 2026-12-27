@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 3 and 2b are built; next is 4, then 2c · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
+Status: steps 1 to 4 and 2b are built; next is 2c, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -117,4 +117,14 @@ A debug build of its own name, port, data folder and service, with a command tha
 | Server killed | Started again by launchd, the terminal still runs |
 | Full quit | Asks, then ends command and host |
 
-The app was replaced by hand, not by the updater, and typed into through the API. The terminal screen still ends its shells when it goes away, until step 4. The host adds 14 MB to the app. If every shell ends while no server runs, the host ends too and nobody is told their exit codes.
+The app was replaced by hand, not by the updater, and typed into through the API. The terminal screen still ended its shells when it went away; step 4 repaired that. The host adds 14 MB to the app. If every shell ends while no server runs, the host ends too and nobody is told their exit codes.
+
+## Progress (step 4)
+
+- Way: owner review; the owner approved the look and the rule for closing a pane on 2026-12-27
+- [x] 1 Understand
+- [x] 2 Prove: `server/crates/infrastructure/src/spaces/commands.rs`, `server/crates/studio/tests/background.rs`, `web/src/lib/terminals.test.ts` and the journey `terminal`
+- [x] 3 Build
+- [ ] 4 Review: results and merge are in the PR
+
+A command counts as running when it has the terminal, when it is a job of the shell in the background, or when it took the place of the shell with `exec`. A loop of the shell itself counts too: zsh, bash and fish switch the line mode of the terminal off only while they wait at the prompt. Helpers that a prompt starts for itself do not count: `gitstatusd`, and a worker with a terminal of its own (`zpty`). A process that is started so that the shell does not own it, such as `(command &)`, is not seen, and its shell counts as idle.

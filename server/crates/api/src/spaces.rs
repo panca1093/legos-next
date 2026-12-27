@@ -448,7 +448,13 @@ async fn close_terminal<A: Json>(
     Params(id): Params<String>,
     req: Request,
 ) -> Answer {
-    spaces.close_terminal(bearer(req.headers()), &id).await?;
+    spaces
+        .close_terminal(
+            bearer(req.headers()),
+            &id,
+            query(&req, "only_idle").as_deref() == Some("true"),
+        )
+        .await?;
     Ok(empty())
 }
 
