@@ -90,6 +90,15 @@ Not tried: a real engine, the built Mac app, a task with many jobs, a server wit
 
 A repeating task cannot carry files yet (step 7); the drawer says so.
 
+Second look, the same day:
+
+| The owner said | Now |
+|---|---|
+| Why a title and *Done* above every conversation | Gone. Activity is one conversation; the title of a job stands beside its first message, and its result ends it |
+| A blocked job should ask the manager or the lead first, as in Paperclip | It does. The chain of `reports_to` existed, but only for sub-issues. A job without a manager asks who planned the work, or the lead of the space. Each job asks once; the second time, or when nobody can answer, the owner is asked |
+
+Technical failures (time, budget, a broken engine) still go to the owner at once: another agent cannot answer them.
+
 ### Known limits of step 1
 
 - A job has no topic on the stream yet, so an open page asks every 2.5 seconds while an agent works. Step 2 gives it one.

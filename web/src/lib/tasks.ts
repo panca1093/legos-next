@@ -7,6 +7,8 @@ export type Issue = Schema['Issue'];
 export type Job = {
   id: string; key: string; title: string; brief: string; agentId?: string; agentName?: string; kind: 'edit' | 'review' | 'read';
   state: RunState; label: string; after: string[]; reason?: string; summary?: string;
+  /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
+  asked: Job[]; question?: string;
 };
 /** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
 export type Task = {
@@ -23,15 +25,20 @@ const added = (key: string) => /^(fix|review|followup)-/.test(key);
 
 function jobs(issues: Issue[]): Job[] {
   const all: Job[] = [];
+  const open = new Set(issues.filter(({ status }) => status === 'todo' || status === 'in_progress').map(({ id }) => id));
   for (const issue of issues) {
     const key = issue.key || issue.id || '';
     const [state, label] = JOB[issue.status || 'todo'];
     const waited = new Set(all.flatMap(({ after }) => after));
-    all.push({
+    const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
+    const job: Job = {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id, kind: issue.kind || 'edit', state, label,
       after: added(key) ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
-      reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined,
-    });
+      reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
+    };
+    if (!asker) { all.push(job); continue; }
+    asker.asked.push(job);
+    if (asker.state === 'needs' && open.has(issue.id)) Object.assign(asker, { state: 'queued', label: 'Waiting for an answer' });
   }
   return all;
 }
@@ -58,7 +65,7 @@ function ofHandoff(handoff: Schema['Handoff']): Task {
     id: handoff.id, title: handoff.title, column: at, state, label, spaceId: handoff.space_id || undefined, paused: false, handoff,
     sessionId: handoff.chat_kind === 'session' ? handoff.chat_external_id : undefined, leadId: agent.id || undefined,
     need: handoff.status === 'failed' ? handoff.error || 'Stopped' : undefined,
-    jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], summary: handoff.result || undefined }],
+    jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], asked: [], summary: handoff.result || undefined }],
   };
 }
 
@@ -96,38 +103,56 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
 export type Thread = { job: Job; n: number; entries: Entry[] };
 
 const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
 
+/** Whether a job has begun, also when it waits for an answer now. */
+export const begun = (job: Job) => job.state !== 'queued' || job.asked.length > 0;
+
 /** What was said in every job that started, oldest job first. `you` is the owner. */
 export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Schema['IssueComment'][]>): Thread[] {
-  const lead = task.leadId || '';
-  return task.jobs.flatMap((job, index): Thread[] => {
-    if (job.state === 'queued') return [];
+  const said = (job: Job, to: string) => {
     const agent = job.agentId || '';
-    const own = messages[job.id] || [];
-    const start = own[0]?.created_at || task.goal?.started_at || task.handoff?.created_at || '';
-    const last = own.at(-1);
-    const end = last?.completed_at || last?.created_at || start;
     const entry = (id: string, more: Omit<Entry, 'id'>): Entry => ({ id: `${job.id}:${id}`, ...more });
-    const said = [
+    const own = messages[job.id] || [];
+    const last = own.at(-1);
+    const start = own[0]?.created_at || task.goal?.started_at || task.handoff?.created_at || '';
+    const end = last?.completed_at || last?.created_at || start;
+    const entries = [
       ...own.flatMap((message): Entry[] => {
         const by = message.author.kind;
         const text = wordsOf(message);
         // A handed-off session begins with the brief, which stands above already.
         if (by === 'system' || text === job.brief.trim()) return [];
         if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
-        return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to: lead, kind: 'Said', text, message })];
+        return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
       }),
       ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body })),
-    ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    ];
+    return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
+  };
+  const byTime = (entries: Entry[]) => entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return task.jobs.filter(begun).map((job): Thread => {
+    const lead = task.leadId || '';
+    const { agent, entry, entries, start, end, repeats } = said(job, lead);
+    let asker = agent;
+    const hops = job.asked.filter(begun).flatMap((ask) => {
+      const hop = said(ask, asker);
+      const from = asker;
+      asker = hop.agent;
+      return [hop.entry('asked', { at: hop.start, from, to: hop.agent, kind: 'Question', text: ask.question || ask.brief }), ...hop.entries,
+        ...(ask.state === 'done' && ask.summary && !hop.repeats(ask.summary) ? [hop.entry('end', { at: hop.end, from: hop.agent, to: from, kind: 'Answer', text: ask.summary })] : [])];
+    });
+    // The answer of a lead was added to the brief for the agent; here it stands where it was given.
+    const brief = job.asked.length ? job.brief.replace(/\n\nLead: [\s\S]*?(?=\n\n(?:Lead|Answer): |$)/g, '') : job.brief;
     const summary = job.summary?.trim();
-    const answer = job.state === 'needs' ? [entry('end', { at: end, from: agent, to: lead, kind: 'Blocked', text: job.reason || task.need || 'Blocked' })]
-      : summary && !(last && wordsOf(last) === summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
-    return [{ job, n: index + 1, entries: [
-      entry('given', { at: start, from: lead, to: agent, kind: /^(fix|followup)-/.test(job.key) ? 'Feedback' : 'Task', text: job.brief || job.title }), ...said, ...answer] }];
+    const stuck = job.asked.at(-1);
+    const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
+      : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
+    return { job, n: task.jobs.indexOf(job) + 1, entries: [
+      entry('given', { at: start, from: lead, to: agent, kind: /^(fix|followup)-/.test(job.key) ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 

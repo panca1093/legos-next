@@ -140,7 +140,16 @@ pub(super) async fn one_hop(
         }
     }
 
-    let reports_to = text(caller, "reports_to");
+    // Without a manager, a stuck worker asks who planned the work, or else the lead of the space.
+    let asks_first = current.as_ref().is_none_or(|i| !i["escalates"].is_string());
+    let leads = [text(goal, "proposed_by"), text(space, "lead_agent_id")];
+    let reports_to = match text(caller, "reports_to") {
+        "" | "human" if asks_first => leads
+            .into_iter()
+            .find(|id| !id.is_empty() && *id != caller_id)
+            .unwrap_or_default(),
+        id => id,
+    };
     let manager = if !matches!(reports_to, "" | "human") && !visited.contains(reports_to) {
         tx.get(Table::Agent, reports_to)
             .await
@@ -178,7 +187,7 @@ pub(super) async fn one_hop(
             .map(|i| format!("Escalation: {}", text(i, "title")))
             .unwrap_or_else(|| format!("Escalation from {}", text(caller, "name")));
         let brief = format!(
-            "Escalated approval request from {}: {question}\n\nIf you can resolve it, call issue_report with status done and your answer in summary. Otherwise escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked).",
+            "Escalated approval request from {}: {question}\n\nIf you can resolve it, call issue_report with status done and your answer in summary. What only the owner can know or decide, such as a secret, money or a choice of theirs, is not yours to guess: escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked).",
             text(caller, "name")
         );
         let key = tx.new_id("esc");
@@ -187,7 +196,7 @@ pub(super) async fn one_hop(
             goal,
             json!({"key":key,"agent_id":manager_id,"kind":"read","chain_id":chain_id,
                 "escalates":(!root.is_empty()).then_some(&root),"title":title,"brief":brief,
-                "wake_reason":"packet","packet_id":packet_id,"token_budget":token_budget}),
+                "question":question,"wake_reason":"packet","packet_id":packet_id,"token_budget":token_budget}),
         )
         .await?;
         let issue_id = text(&issue, "id").to_owned();
@@ -316,13 +325,17 @@ pub(super) async fn complete_chain(
     Ok(())
 }
 
-/// A retried escalation issue answers its chain. Says whether the issue was one.
+/// A retry answers the chain of an escalation issue, or of the blocked issue that asked.
+/// Says whether there was one.
 pub async fn complete_from_retry(
     tx: &mut (impl Records + Events<Event> + Moment),
     issue: &Value,
     answer: Option<&str>,
 ) -> Result<bool> {
-    let root = text(issue, "escalates");
+    let root = match text(issue, "escalates") {
+        "" if issue["status"] == "blocked" && issue["chain_id"].is_string() => text(issue, "id"),
+        root => root,
+    };
     if root.is_empty() {
         return Ok(false);
     }
@@ -387,8 +400,8 @@ pub async fn on_issue_done(
 }
 
 impl<A: Adapters> Work<A> {
-    /// A blocked sub-issue or escalation issue asks one hop up. Says whether an agent has it now,
-    /// so that the goal does not block yet.
+    /// A blocked issue asks one hop up, once. Says whether an agent has it now, so that the goal
+    /// does not block yet.
     pub async fn escalate_blocked(
         &self,
         goal: &Value,
@@ -400,9 +413,6 @@ impl<A: Adapters> Work<A> {
         }
         let escalation = issue["escalates"].is_string();
         let requested = issue["escalation_requested"].is_string();
-        if !(issue["parent_id"].is_string() || escalation || requested) {
-            return Ok(false);
-        }
         if let Some(id) = issue["escalation"].as_str()
             && let Some(esc) = all.iter().find(|i| text(i, "id") == id)
         {
@@ -414,7 +424,7 @@ impl<A: Adapters> Work<A> {
         if issue["human_packet_id"].is_string() {
             return Ok(false);
         }
-        // A sub-issue has to say that it is blocked; an escalation issue goes on when it failed too.
+        // An issue has to say that it is blocked; an escalation issue goes on when it failed too.
         if !escalation && issue["report"]["status"] != "blocked" && !requested {
             return Ok(false);
         }

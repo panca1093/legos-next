@@ -576,6 +576,13 @@ impl<A: Adapters> Work<A> {
             rules::End::Silent if silent_is_done => ("done", None),
             rules::End::Silent => ("blocked", Some("no issue_report".to_owned())),
         };
+        // A lead whose turn broke has not answered: the user needs the question, not the error.
+        let reason = match latest["question"].as_str() {
+            Some(question) if to == "blocked" && report["status"] != "blocked" => {
+                Some(question.to_owned())
+            }
+            _ => reason,
+        };
         let ended = {
             let mut tx = self.db.begin().await?;
             let ended =

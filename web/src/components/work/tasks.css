@@ -97,28 +97,19 @@ dialog.task-drawer .task-time input { min-height: 0; padding: 0; border: 0; box-
 .task-back svg { transition: transform .16s ease-out; }
 .task-back:hover svg { transform: translateX(-2px); }
 .task-head .composer-files { padding-top: var(--space-1); }
-.task-thread { border: 1px solid var(--line); border-radius: var(--ds-radius-radius-lg); scroll-margin-top: var(--space-4); animation: task-rise .24s ease-out; }
-.task-thread > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: inherit; background: var(--surface-2); list-style: none; }
-.task-thread > summary::-webkit-details-marker { display: none; }
-.task-thread[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.task-thread > summary > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.task-thread > summary strong { display: block; font-weight: 600; }
-.task-thread > summary small { color: var(--muted); font-size: var(--type-label-size); font-weight: 400; }
-.task-thread > summary > svg { flex: none; color: var(--muted); transition: transform .2s ease-out; }
-.task-thread[open] > summary > svg { transform: rotate(90deg); }
-.task-thread > div { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4); }
+.task-thread { display: flex; flex-direction: column; gap: var(--space-5); scroll-margin-top: var(--space-4); animation: task-rise .24s ease-out; }
+.task-thread + .task-thread { padding-top: var(--space-5); border-top: 1px solid var(--line); }
 .task-said > :first-child:not(.message-body) { margin-top: var(--space-1); }
 .message.task-said header { align-items: center; flex-wrap: wrap; }
 .message.task-said header strong { font-weight: 600; }
 .message.task-said header time { margin-left: auto; color: var(--muted); font-size: var(--type-label-size); }
-.task-said:is([data-kind="Task"], [data-kind="Note"], [data-kind="Feedback"], [data-kind="Result"], [data-kind="Verdict"], [data-kind="Blocked"]) .message-body { padding: var(--space-3) var(--space-4); border-radius: var(--ds-radius-radius-lg); background: var(--surface-2); }
-.task-said:is([data-kind="Result"], [data-kind="Verdict"]) .message-body { background: var(--ok-tint); }
-.task-said:is([data-kind="Feedback"], [data-kind="Blocked"]) .message-body { background: var(--warn-tint); }
+.task-said:is([data-kind="Task"], [data-kind="Note"], [data-kind="Feedback"], [data-kind="Result"], [data-kind="Verdict"], [data-kind="Answer"], [data-kind="Question"], [data-kind="Blocked"]) .message-body { padding: var(--space-3) var(--space-4); border-radius: var(--ds-radius-radius-lg); background: var(--surface-2); }
+.task-said:is([data-kind="Result"], [data-kind="Verdict"], [data-kind="Answer"]) .message-body { background: var(--ok-tint); }
+.task-said:is([data-kind="Feedback"], [data-kind="Question"], [data-kind="Blocked"]) .message-body { background: var(--warn-tint); }
 .task-said[data-you] { align-self: flex-end; width: fit-content; min-width: min(320px, 100%); max-width: 78%; }
 .task-said[data-you] .message-body { background: var(--surface-3); }
 .task-review article > p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--type-body-sm-size); }
 .task-review article strong { color: var(--ink); font-weight: 600; }
-.task-you { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-md); background: var(--surface-3); color: var(--muted); font-size: var(--type-label-size); }
 .task-brief-text, .task-review details { padding: var(--space-2) var(--space-3); border-radius: var(--ds-radius-radius-md); background: var(--surface-2); }
 .task-page summary { cursor: pointer; font-weight: 500; }
 .task-brief-text ol { display: grid; gap: var(--space-3); padding-left: var(--space-5); list-style: decimal; }

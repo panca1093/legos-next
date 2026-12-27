@@ -52,7 +52,9 @@ export const SCRIPT = {
   'Kai/home if Coupon rules': [[{ text: 'I start with the calculation.\n\n' }, { write: { path: 'coupon.go', content: 'package main\n\nfunc discount(price, percent int) int { return price * min(percent, 50) / 100 }\n' } }, report({ summary: 'coupon.go takes off at most half of the price.' }), { cost: 0.21 }]],
   Mira: [[{ write: { path: 'errors.json', content: '{"unknown": "This code does not exist. Check the spelling."}\n' } }, report({ summary: 'Both error texts are in errors.json.' }), { cost: 0.04 }]],
   // Works until the sample server is cleaned up: an engine may be silent only while a tool runs.
-  'Iris/home if Coupon tests': [[{ text: 'The rules and the texts are here. I write the tests now.' }, { tool: { sessionUpdate: 'tool_call', toolCallId: 'tests', kind: 'execute', title: 'go test ./...', status: 'in_progress' } }, { sleep_ms: 86_400_000 }]],
+  'Iris/home if reason: answered\n- goal: Accept coupons at checkout': [[{ text: 'Clear. I write the tests now.' }, { tool: { sessionUpdate: 'tool_call', toolCallId: 'tests', kind: 'execute', title: 'go test ./...', status: 'in_progress' } }, { sleep_ms: 86_400_000 }]],
+  'Iris/home if reason: assigned\n- goal: Accept coupons at checkout': [[{ text: 'The rules and the texts are here.' }, report({ status: 'blocked', summary: '', reason: 'May two coupons be used in one order? The brief does not say.' })]],
+  'Rhea/home if Escalated approval request': [[{ text: 'I look at what we agreed for the checkout.' }, report({ summary: 'No, one coupon for each order. Test that the second one is refused.' })]],
   'Rhea/home if Plan the release notes': [goal('Write the release notes', 'NOTES.md')],
   Kai: [[{ write: { path: 'health.go', content: 'package main\n' } }, { write: { path: 'retry.go', content: 'package main\n\nconst retries = 3\n' } }, report(), { cost: 0.42 }]],
   Iris: [[report({ verdict: 'approve', summary: 'It retries safely.', notes: [{ file: 'retry.go', line: 3, text: 'Three tries may be too many when the provider is down.' }] })]],
@@ -122,7 +124,7 @@ export async function fill({ api, call, state, dir }) {
   await proposed('Plan the release notes', 'Write the release notes');
   const coupons = await proposed('Take coupons at checkout', 'Accept coupons at checkout');
   await api(`/goals/${coupons.id}/start`, 'POST');
-  await until('three agents on one task', async () => (await api(`/goals/${coupons.id}`)).issues[2].status === 'in_progress');
+  await until('an answer of the lead', async () => { const [, , tests] = (await api(`/goals/${coupons.id}`)).issues; return tests.status === 'in_progress' && tests.brief.includes('Lead: '); });
   await api(`/spaces/${space}/goals`, 'POST', { title: 'Compare the fees of three providers', checks: [], issues: [{ key: 'job', agent_id: iris.id, kind: 'read', title: 'Compare the fees of three providers', brief: 'One table with the fees, and which one you would take.' }] });
 
   const note = (title, body, scope, scope_id, more) => api('/memory', 'POST', { title, body, scope, scope_id, ...more });

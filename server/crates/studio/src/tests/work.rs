@@ -1,7 +1,8 @@
 //! Locks the packets between agents, drafts, routines and the events of a handoff.
 
 use super::goals::{
-    Team, at_rest, attach, lay, read_issue, repo, report, seeded, team, told, tool,
+    Team, at_rest, attach, lay, lead_takes_no_questions, read_issue, repo, report, seeded, team,
+    told, tool,
 };
 use super::home::scope_for;
 use super::spaces::{agent, get, post, refused, send, sql, stored};
@@ -624,7 +625,7 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
     );
     assert_eq!(
         asked["brief"],
-        "Escalated approval request from Kai: Which key?\n\nIf you can resolve it, call issue_report with status done and your answer in summary. Otherwise escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked)."
+        "Escalated approval request from Kai: Which key?\n\nIf you can resolve it, call issue_report with status done and your answer in summary. What only the owner can know or decide, such as a secret, money or a choice of theirs, is not yours to guess: escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked)."
     );
     let rhea = in_issue(&team, &team.rhea, &goal, &asked);
     let ask = json!({"type":"ESCALATE_APPROVAL","summary":"Only you know"});
@@ -783,6 +784,7 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
 async fn an_answer_that_waited_starts_the_issue_again() {
     let env = server().await;
     let team = team(&env).await;
+    lead_takes_no_questions(&env, &team).await;
     let script = json!({"Kai":[[{"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","summary":"Which key?"}},{"wait_for":"GO"}, report("done", json!({"summary":"Read"}))],[report("done", json!({"summary":"Read with key"}))]]});
     let marks = tempfile::tempdir().unwrap();
     let go = marks.path().join("go");

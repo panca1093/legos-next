@@ -78,6 +78,25 @@ it('tells job by job who said what to whom', () => {
   assert.equal(threads(taskOf(goal({ issues, origin: { by: 'user' } })), said, notes)[0].entries[0].from, 'you');
 });
 
+it('puts what a stuck job asked its lead between its own words', () => {
+  const ask = (more: Partial<Schema['Issue']>) => issue('esc_1', { agent_id: 'agt_lead', escalates: 'iss_code', question: 'Which currency?', ...more });
+  const stuck = issue('code', { status: 'blocked', reason: 'Which currency?' });
+  const waits = taskOf(goal({ issues: [stuck, ask({ status: 'in_progress' })] }));
+  assert.deepEqual([waits.jobs.length, waits.jobs[0].state, waits.jobs[0].label], [1, 'queued', 'Waiting for an answer']);
+
+  const answered = taskOf(goal({ issues: [issue('code', { status: 'done', brief: 'Do code\n\nLead: Rupiah\n\nAnswer: Go', report: { summary: 'Written' } }), ask({ status: 'done', report: { summary: 'Rupiah' } })] }));
+  const said = {
+    iss_code: [message('m1', 'agent', 'I am stuck', '2026-01-01T00:00:00Z'), message('m3', 'agent', 'I go on', '2026-01-01T00:02:00Z')],
+    iss_esc_1: [message('m2', 'agent', 'I look', '2026-01-01T00:01:00Z')],
+  };
+  assert.deepEqual(threads(answered, said, {}).map(({ entries }) => entries.map(({ from, to, kind, text }) => `${from} ${to} ${kind}: ${text}`)), [[
+    'agt_lead agt_code Task: Do code\n\nAnswer: Go', 'agt_iris agt_lead Said: I am stuck', 'agt_code agt_lead Question: Which currency?', 'agt_iris agt_code Said: I look',
+    'agt_lead agt_code Answer: Rupiah', 'agt_iris agt_lead Said: I go on', 'agt_code agt_lead Result: Written']]);
+
+  const [thread] = threads(taskOf(goal({ phase: 'blocked', issues: [stuck, ask({ status: 'blocked', reason: 'Only you know' })] })), said, {});
+  assert.deepEqual([thread.job.state, thread.entries.at(-1)?.from, thread.entries.at(-1)?.text], ['needs', 'agt_lead', 'Only you know']);
+});
+
 it('reads a handed-off session as one job, without the brief twice', () => {
   const session = [message('m1', 'user', 'Read it', '2026-01-01T00:00:00Z'), message('m2', 'agent', 'All fine', '2026-01-01T00:01:00Z'), message('m3', 'user', 'Sure?', '2026-01-01T00:02:00Z')];
   assert.deepEqual(threads(taskOf(handoff()), { hof_1: session }, {})[0].entries.map(({ kind, text }) => [kind, text]), [['Task', 'Read it'], ['Said', 'All fine'], ['Note', 'Sure?']]);

@@ -96,6 +96,16 @@ async fn started(env: &Env, team: &Team, args: Value) -> String {
     id
 }
 
+/// Questions go to the user at once, as when no lead takes them.
+pub(super) async fn lead_takes_no_questions(env: &Env, team: &Team) {
+    let path = format!("/agents/{}", team.rhea);
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let headers = [("If-Match", etag.as_deref().unwrap())];
+    let closed = Some(json!({"can_receive":false}));
+    let (status, ..) = env.call_raw(Method::PATCH, &path, closed, &headers).await;
+    assert_eq!(status, 200);
+}
+
 /// The goal once it has stopped: for the user, or for good.
 pub(super) async fn at_rest(env: &Env, id: &str) -> Value {
     let path = format!("/goals/{id}");
@@ -1553,6 +1563,7 @@ async fn an_engine_that_breaks_is_tried_again_twice_but_never_for_an_edit() {
 async fn an_issue_waits_for_others_and_is_told_what_happened() {
     let env = server().await;
     let team = team(&env).await;
+    lead_takes_no_questions(&env, &team).await;
     let logs = tempfile::tempdir().unwrap();
     let log = logs.path().join("prompts");
     unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &log) };
@@ -2148,6 +2159,101 @@ async fn a_goal_that_the_user_writes_waits_for_the_start_and_its_conversation_ca
     assert!(words.starts_with("Reading now."), "{words}");
     env.call(Method::GET, "/issues/iss_none/messages", None, 404)
         .await;
+}
+
+/// The issues of a goal as who has them, how they stand and why.
+fn standing(goal: &Value) -> Vec<(String, String, String)> {
+    let word = |issue: &Value, key: &str| store::field(issue, key).to_owned();
+    goal["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| {
+            (
+                word(issue, "agent_id"),
+                word(issue, "status"),
+                word(issue, "reason"),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_blocked_job_asks_the_lead_before_the_user() {
+    let env = server().await;
+    let team = team(&env).await;
+    let blocked = |why: &str| report("blocked", json!({"reason":why}));
+    let done = |what: &str| report("done", json!({"summary":what}));
+    let _script = set_fake_script(json!({
+        "Kai":[[blocked("Which currency?")],[blocked("Which key?")],[done("Written")]],
+        "Rhea":[[done("Use rupiah")]],
+    }));
+    let plan =
+        json!({"title":"Prices","type":"research","issues":[read_issue("one", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    let goal = at_rest(&env, &id).await;
+
+    let own = |status: &str, why: &str| (team.kai.clone(), status.to_owned(), why.to_owned());
+    let lead = (team.rhea.clone(), "done".to_owned(), String::new());
+    assert_eq!(goal["phase"], "blocked");
+    assert_eq!(
+        standing(&goal),
+        [own("blocked", "Which key?"), lead.clone()]
+    );
+    assert_eq!(goal["issues"][1]["question"], "Which currency?");
+    let brief = store::field(&goal["issues"][0], "brief");
+    assert!(brief.ends_with("Lead: Use rupiah"), "{brief}");
+
+    let job = store::field(&goal["issues"][0], "id");
+    let answer = json!({"answer":"The blue one"});
+    env.call(
+        Method::POST,
+        &format!("/issues/{job}/retry"),
+        Some(answer),
+        202,
+    )
+    .await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review");
+    assert_eq!(standing(&goal), [own("done", ""), lead]);
+}
+
+#[tokio::test]
+async fn the_user_answers_the_job_when_the_lead_cannot() {
+    let env = server().await;
+    let team = team(&env).await;
+    let blocked = |why: &str| report("blocked", json!({"reason":why}));
+    let _script = set_fake_script(json!({
+        "Kai":[[blocked("Which key?")],[report("done", json!({"summary":"Written"}))]],
+        "Rhea":[[blocked("Only the owner has it")]],
+    }));
+    // The user wrote it, so nobody planned it: the lead of the space is asked.
+    let plan = json!({"title":"Prices","type":"research","checks":[],
+        "issues":[{"key":"one","agent_id":team.kai,"kind":"read","title":"one","brief":"Read one"}]});
+    let made = post(&env, &format!("/spaces/{}/goals", team.space), plan).await;
+    let id = store::field(&made, "id").to_owned();
+    env.call(Method::POST, &format!("/goals/{id}/start"), None, 202)
+        .await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["reason"], "Only the owner has it");
+
+    let job = store::field(&goal["issues"][0], "id");
+    let answer = json!({"answer":"The blue one"});
+    env.call(
+        Method::POST,
+        &format!("/issues/{job}/retry"),
+        Some(answer),
+        202,
+    )
+    .await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{}", goal["reason"]);
+    let questions = get(&env, "/questions").await;
+    let open = questions["items"].as_array().unwrap();
+    assert!(
+        open.iter().all(|asked| asked["goal_id"] != json!(id)),
+        "{open:?}"
+    );
 }
 
 #[tokio::test]

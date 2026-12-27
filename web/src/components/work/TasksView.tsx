@@ -92,7 +92,7 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
           : <span title={task.column !== 'planned' && task.column !== 'done' ? 'The agent is fixed once the task started' : undefined}>{people.length ? <>{people.slice(0, 4).map((agent) => <AgentIcon key={agent.id} agent={agent} size="xs" />)}{people.length === 1 && people[0].name}</> : job?.agentName}</span>}</span>
         <span className="task-space">{spaceName(task.spaceId)}</span>
         <span className="task-end">{task.column === 'planned'
-          ? <Button size="sm" icon="play" busy={busy === task.id} disabled={Boolean(busy)} onClick={() => void run(task.id, () => onStart(task))} aria-label={`Start ${task.title}`}>Start</Button>
+          ? <Button size="sm" icon="play" busy={busy === task.id} disabled={Boolean(busy)} onClick={() => void run(task.id, () => onStart(task))}>Start</Button>
           : <Status state={task.state}>{task.label}</Status>}</span>
       </div>
       {big && unfolded && <ul className="task-jobs">{task.jobs.map((item) => <li key={item.id} className="task-row">

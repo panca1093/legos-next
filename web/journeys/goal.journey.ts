@@ -84,3 +84,23 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await page.getByRole('button', { name: 'Accept findings' }).click();
   await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
 });
+
+test('goal: a stuck agent asks the lead first, and the user only when it is stuck again', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const says = (status: string, words: string) => ({ mcp: 'issue_report', args: { status, ...(status === 'done' ? { summary: words } : { reason: words }) } });
+  studio.script([[says('blocked', 'Which currency?')], [says('blocked', 'Which key?')], [says('done', 'The prices are in')]], 'Kai');
+  studio.script([[says('done', 'Use rupiah')]], 'Rhea/home if Escalated approval request');
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }];
+  await studio.api(`/spaces/${studio.space}/goals`, { title: 'Read the prices', checks: [], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the prices/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  const said = page.getByRole('region', { name: 'Activity' });
+  await expect(said).toContainText(/Which currency\?.*Use rupiah.*Which key\?/s);
+  await page.getByRole('textbox', { name: 'Answer Kai' }).fill('The blue one');
+  await page.keyboard.press('Enter');
+  await expect(said).toContainText('The prices are in');
+});

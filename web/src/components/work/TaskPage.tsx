@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, ExternalLink, Paperclip } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, Paperclip } from 'lucide-react';
 import { Button, Composer, Segmented, Select, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
@@ -8,7 +8,7 @@ import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
 import { ACCEPT_LABEL, continueLimit, type Goal } from '../../lib/goals';
-import { steps, threads, type Entry, type Task } from '../../lib/tasks';
+import { begun, steps, threads, type Entry, type Job, type Task } from '../../lib/tasks';
 import type { GoalAction } from './GoalCard';
 import './tasks.css';
 
@@ -35,6 +35,8 @@ function usePolled<T>(read: () => Promise<T>, empty: T, key: string, live: boole
 }
 
 const nameOf = (agents: Agent[], id: string) => id === 'you' ? 'You' : agents.find((agent) => agent.id === id)?.name || 'Agent';
+/** The jobs, and the turns of leads that they asked. */
+const withAsked = (jobs: Job[]) => jobs.flatMap((job) => [job, ...job.asked]);
 const listed = (names: string[]) => names.length < 2 ? names[0] || 'An agent' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 export function TaskPage(props: Props) {
@@ -45,7 +47,7 @@ export function TaskPage(props: Props) {
   const reviewable = Boolean(task.goal && (task.goal.checks?.length || task.goal.issues?.some((issue) => issue.review_notes?.length)));
   // Chosen when the page opens, so that it does not change under the reader.
   const [tab, setTab] = useState<Tab>(() => props.startJob ? 'activity' : task.goal?.status === 'review' && reviewable ? 'review' : task.column === 'working' && big ? 'progress' : 'activity');
-  const asked = permissions.filter((item) => item.state === 'pending' && task.jobs.some(({ id }) => id === item.issue_id));
+  const asked = permissions.filter((item) => item.state === 'pending' && withAsked(task.jobs).some(({ id }) => id === item.issue_id));
   const spot = task.goal?.candidate?.branch || task.goal?.delivery?.branch;
 
   return <div className="task-page">
@@ -84,7 +86,8 @@ function Steps({ task }: { task: Task }) {
 function Now({ task, agents, onAction, onStart, onDecline, onSession, onDiff, onReview }: Props & { onReview?: () => void }) {
   const [busy, setBusy] = useState('');
   const { goal, handoff } = task;
-  const working = task.jobs.filter(({ state }) => state === 'working');
+  const working = withAsked(task.jobs).filter(({ state }) => state === 'working');
+  const asking = task.jobs.filter((job) => job.state === 'queued' && job.asked.length);
   const names = [...new Set((working.length ? working : task.jobs).map((job) => job.agentId ? nameOf(agents, job.agentId) : job.agentName || 'Agent'))];
   const finished = task.jobs.filter(({ state }) => state === 'done').length;
   const open = (goal?.issues || []).flatMap((issue) => issue.review_notes || []).filter(({ state }) => state === 'open').length;
@@ -117,7 +120,7 @@ function Now({ task, agents, onAction, onStart, onDecline, onSession, onDiff, on
   } else if (task.column === 'working') {
     title = task.paused ? working.length ? `Pausing. ${listed(names)} ${names.length > 1 ? 'finish' : 'finishes'} first` : 'Paused'
       : goal?.phase === 'checking' && !working.length ? 'The checks are running' : working.length ? `${listed(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'Waiting for a free agent';
-    body = task.paused ? 'Nothing new starts until you resume.' : task.jobs.length > 1 && `${finished} of ${task.jobs.length} jobs done.`;
+    body = task.paused ? 'Nothing new starts until you resume.' : asking.length ? `${listed([...new Set(asking.map((job) => nameOf(agents, job.agentId || '')))])} got stuck and asked first. You are asked only when nobody else can answer.` : task.jobs.length > 1 && `${finished} of ${task.jobs.length} jobs done.`;
     actions = <>{task.paused ? act('resume', 'Resume', 'play', 'accent') : act('pause', 'Pause', 'pause')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
   } else {
     title = goal?.status === 'discarded' ? 'Stopped' : delivery?.state === 'pr_open' ? `Pull request #${delivery.pr_number} is open` : 'Done';
@@ -134,19 +137,19 @@ function Now({ task, agents, onAction, onStart, onDecline, onSession, onDiff, on
 
 const FILTERS: { value: string; label: string; has: (entry: Entry) => boolean }[] = [
   { value: 'all', label: 'All', has: () => true },
-  { value: 'results', label: 'Results', has: ({ kind }) => ['Result', 'Verdict'].includes(kind) },
-  { value: 'feedback', label: 'Feedback', has: ({ kind }) => ['Feedback', 'Blocked'].includes(kind) },
+  { value: 'results', label: 'Results', has: ({ kind }) => ['Result', 'Verdict', 'Answer'].includes(kind) },
+  { value: 'feedback', label: 'Feedback', has: ({ kind }) => ['Feedback', 'Question', 'Blocked'].includes(kind) },
   { value: 'you', label: 'You', has: ({ from }) => from === 'you' },
 ];
 
 type Talk = { messages: Message[]; notes: Schema['IssueComment'][] };
 
-/** The conversation of every job, one below the other. */
+/** One conversation: every job from its brief to its result, one below the other. */
 function Activity({ api, task, agents, startJob }: { api: Client; task: Task; agents: Agent[]; startJob?: string }) {
   const [filter, setFilter] = useState('all');
   const ended = useRef(new Map<string, Talk>());
   const list = useRef<HTMLElement>(null);
-  const started = task.jobs.filter(({ state }) => state !== 'queued');
+  const started = withAsked(task.jobs.filter(begun)).filter(begun);
   const session = task.handoff?.session_id;
   const talks = usePolled(async () => Object.fromEntries(await Promise.all(started.map(async (job): Promise<[string, Talk]> => {
     const known = ended.current.get(job.id);
@@ -156,7 +159,7 @@ function Activity({ api, task, agents, startJob }: { api: Client; task: Task; ag
       : { messages: session ? await items<Message>(`/sessions/${session}/messages`) : [], notes: [] };
     if (task.goal && job.state === 'done') ended.current.set(job.id, talk);
     return [job.id, talk];
-  }))), {} as Record<string, Talk>, `${task.id}:${session}:${task.jobs.map(({ id, state }) => id + state).join()}`, task.column === 'working');
+  }))), {} as Record<string, Talk>, `${task.id}:${session}:${withAsked(task.jobs).map(({ id, state }) => id + state).join()}`, task.column === 'working');
   const all = useMemo(() => threads(task, Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.messages])), Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.notes]))), [task, talks]);
   const entries = all.flatMap((thread) => thread.entries);
   const has = FILTERS.find(({ value }) => value === filter)!.has;
@@ -168,15 +171,11 @@ function Activity({ api, task, agents, startJob }: { api: Client; task: Task; ag
   return <section className="task-activity" aria-label="Activity" ref={list}>
     {all.length > 1 && <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map(({ value, label, has }) => ({ value, label: `${label} ${entries.filter(has).length}` }))} />}
     {!all.length && <Brief task={task} agents={agents} />}
-    {all.map(({ job, n, entries }) => {
+    {all.map(({ job, entries }) => {
       const shown = entries.filter(has);
-      const face = agents.find(({ id }) => id === job.agentId);
-      return shown.length > 0 && <details key={job.id} className="task-thread" data-job={job.id} open>
-        <summary>{face ? <AgentIcon agent={face} size="md" working={job.state === 'working'} /> : <span className="task-you" aria-hidden>{n}</span>}
-          <span><strong>{job.title}</strong><small>{task.jobs.length > 1 && `Job ${n} · `}{face?.name || job.agentName}</small></span>
-          <Status state={job.state}>{job.label}</Status><ChevronRight size={14} aria-hidden /></summary>
-        <div>{shown.map((entry) => <Said key={entry.id} entry={entry} agents={agents} name={job.agentName} />)}</div>
-      </details>;
+      return shown.length > 0 && <section key={job.id} className="task-thread" data-job={job.id} aria-label={job.title}>
+        {shown.map((entry) => <Said key={entry.id} entry={entry} agents={agents} name={job.agentName} about={task.jobs.length > 1 && entry === entries[0] ? job.title : undefined} />)}
+      </section>;
     })}
     {all.length > 0 && !entries.some(has) && <p className="text-body-sm text-[var(--muted)]">Nothing here.</p>}
   </section>;
@@ -190,10 +189,10 @@ function Brief({ task, agents }: { task: Task; agents: Agent[] }) {
   </section>;
 }
 
-const MARK = { Result: 'done', Verdict: 'done', Blocked: 'needs', Feedback: 'needs' } as const;
+const MARK = { Result: 'done', Verdict: 'done', Answer: 'done', Question: 'needs', Blocked: 'needs', Feedback: 'needs' } as const;
 
 /** One message, as in a chat: what an agent is asked stands in a bubble, what it says stands free. */
-function Said({ entry, agents, name }: { entry: Entry; agents: Agent[]; name?: string }) {
+function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; name?: string; about?: string }) {
   const { kind, message, from } = entry;
   const face = agents.find(({ id }) => id === from);
   const who = (id: string) => id ? nameOf(agents, id) : name || 'Agent';
@@ -203,7 +202,7 @@ function Said({ entry, agents, name }: { entry: Entry; agents: Agent[]; name?: s
   return <article className="message task-said" data-kind={kind} data-you={from === 'you' || undefined}>
     {from !== 'you' && face && <AgentIcon agent={face} size="md" />}
     <div className="message-body">
-      <header><strong>{who(from)}</strong>{kind !== 'Said' && <span>to {who(entry.to)}</span>}{mark && <Status state={mark}>{kind}</Status>}
+      <header><strong>{who(from)}</strong>{kind !== 'Said' && <span>to {who(entry.to)}{about && ` · ${about}`}</span>}{mark && <Status state={mark}>{kind}</Status>}
         <time dateTime={entry.at}>{shortTime(entry.at)}</time></header>
       {message ? <MessageParts message={message} /> : <Markdown text={entry.text} />}
       {live && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}

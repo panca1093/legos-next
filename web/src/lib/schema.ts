@@ -3600,8 +3600,10 @@ export interface components {
             blocked_by?: string[];
             /** @description The delegating issue, for sub-issues created with issue_create */
             parent_id?: string | null;
-            /** @description The blocked sub-issue this issue asks the lead to resolve */
+            /** @description The blocked issue this issue asks a lead to resolve */
             escalates?: string | null;
+            /** @description What the agent of `escalates` asked */
+            question?: string;
             source_id?: string | null;
             /** @description Candidate (edit) or review checkout */
             worktree_id?: string | null;

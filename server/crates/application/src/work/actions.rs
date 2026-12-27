@@ -199,15 +199,15 @@ impl<A: Adapters> Work<A> {
     /// answers its chain instead.
     pub async fn retry_issue(&self, id: &str, answer: Option<&str>) -> Result<Value> {
         let existing = self.db.read().await?.get(Table::Issue, id).await?.0;
-        if existing["escalates"].is_string() {
-            let mut tx = self.db.begin().await?;
-            complete_from_retry(&mut tx, &existing, answer).await?;
+        let mut tx = self.db.begin().await?;
+        if complete_from_retry(&mut tx, &existing, answer).await? {
             let updated = tx.get(Table::Issue, id).await?.0;
             tx.commit().await?;
             self.node.notify();
             self.resume(text(&existing, "goal_id")).await?;
             return Ok(public(updated));
         }
+        drop(tx);
         let issue = self
             .change_issue(id, "todo", |issue| {
                 if let Some(answer) = answer {
