@@ -598,7 +598,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
         terminalOpen={terminalShown}
-        terminalCount={openTerminals.items.length}
+        terminalCount={openTerminals.items?.length}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
       {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}

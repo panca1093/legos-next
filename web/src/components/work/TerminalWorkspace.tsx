@@ -58,7 +58,8 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark, term
   const [layout, setLayout] = useState<Layout | null>(null);
   const [focused, setFocused] = useState<string>();
   const entered = useRef(false);
-  const { items, loaded, refresh } = terminals;
+  const { items: read, refresh } = terminals;
+  const items = read ?? [];
   const [zoom, setZoom] = useState<string>();
   const [measured, setMeasured] = useState({ width: 0, height: 0 });
   const frame = useRef<HTMLDivElement>(null);
@@ -97,7 +98,7 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark, term
 
   // The first look goes on with the last terminal of this folder, and starts one only when there is none.
   useEffect(() => {
-    if (!loaded || entered.current) return;
+    if (!read || entered.current) return;
     entered.current = true;
     const last = resumeIn(items, preferred?.id);
     if (last) show(newPane(targetOf(last), last));
