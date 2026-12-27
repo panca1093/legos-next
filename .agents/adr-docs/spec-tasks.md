@@ -77,7 +77,7 @@ The report goes to the chat the task came from. A task without a chat shows its 
 | Checks | Run on the main task's branch when all sub-tasks are in it. A failed check wakes the agent of the main task, who repairs it or gives it back to a sub-task. At most two rounds, as today |
 | Review | A sub-task that reads only. Its verdict is its result; "changes needed" is a finished review, not a blocked one |
 | End | With changes: the owner accepts, then Studio pushes and opens one pull request. Also for a task without sub-tasks. Without changes: done when the agent has answered |
-| Report | The agent of the chat gets one turn and tells the owner what came out. Its text comes from the server: state, checks, links |
+| Report | When the task is ready to accept, or done if there is nothing to accept, the agent of the chat gets one turn and tells the owner what came out. Opening the pull request adds a line without a turn. Its text comes from the server: state, checks, links |
 | Limits | Tokens and time belong to the main task; its sub-tasks count too. The monthly budgets stay |
 | Access | A task keeps the access level of the chat it comes from, read live, as jobs do today. Without a chat it has its own, which starts as the default of the workspace |
 | Restart or update | As for a chat: the turn goes on in the host. The end of a task is saved together with the end of its turn |
@@ -93,6 +93,19 @@ Agreed on 2026-12-23, after the model above is built.
 - **The Board becomes a view of tasks,** not a second page.
 
 Jira is in the built-in catalog through Atlassian. GitHub and Linear need Composio or a custom MCP server.
+
+## How this fits the refactor
+
+This is not extra work beside the [route](plan-refactor.md); it is row 11 with a wider scope.
+
+| Already planned | What happens to it |
+|---|---|
+| Row 11, Tasks: one list of all agent work (owner, 2026-12-23) | This spec. Its small task record that links to a goal or session is not built: the task is the session itself |
+| The `work` area: proposal, handoff, delegation and routine use one shared way to create work ([plan](plan-server-architecture.md)) | Three of the four share `create.rs` since row 7; the handoff stayed apart, because it opens a session. Tasks finish this |
+| Row 10, Scheduler | Keeps its own page and clock. Its runs become tasks, so it is better built after step 1. A run that needs an answer waits in *Needs you* like any task, which is the open problem of that spec |
+| Row 6, app and server apart | The rest of step 2c, goals in the host, falls away. Step 5, *This Mac* and *Other servers*, is untouched |
+| Rows 5 and 9, memory | Untouched. They ask only whether a goal is done; that question goes to the task |
+| Backlog: handoff from a chat without a space goes to the first space; goals of the old Goals chat get no messages; repairs are counted for the life of a goal | Solved or gone with the old code |
 
 ## Decisions this changes
 
