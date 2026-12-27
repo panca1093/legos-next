@@ -118,6 +118,24 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Server as the child of the app | It uses the host and takes over what is there, but quitting the app ends all terminals, as Settings says |
 | Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds. A host that is silent while the server starts is tried until it answers, and a full stop asks about its terminals first. One that stays silent is not ended; the next start finds it |
 
+### The host and agents (step 2c, proposed 2026-12-27, not yet decided)
+
+```
+engine -> host: numbers every message and keeps it -> server: saves text and number together, then confirms
+```
+
+| Topic | Rule |
+|---|---|
+| What moves | Starting an engine, its input and output, and waiting for its end. Rules, permissions, budget and saving stay in the server |
+| Messages, not pipes | Unlike a terminal, the host reads the engine itself. A server that dies takes what it read from a pipe with it; in the trial that lost text in nearly every turn |
+| After a restart | The server asks for everything after the last number it saved. So nothing is missing and nothing is there twice |
+| What the server sends | Each message has a name, and the host passes the same name on once. So a prompt or an answer is never given twice |
+| A question about a permission | Asked again when the answer had not reached the engine |
+| Tools of Studio | The host holds the open port of the server without reading from it, so a call that comes during a restart waits. For an update the server first finishes the calls that run. After a crash in the middle of a call the agent gets an error, as today |
+| Access of a running agent | The server gets back which chat and agent a tool token belongs to. The host keeps only its hash |
+| Limit | When the kept messages grow too large, the turn ends as failed and says why. It never goes on with a gap |
+| Order | Chats first, then goals and handoffs, each its own PR. Until then an update still asks about running goals |
+
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 
 | # | Accept |
