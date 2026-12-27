@@ -26,24 +26,25 @@ Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-ta
 | Scheduled | Routines of each space |
 | Waits for | `blocked_by` of an issue |
 | Brief | `brief` of the first job, or of the handoff; and a link to the session it came from |
-| Activity | Issues with their report and reason, their runs (time) and comments |
+| Activity | One thread per job that started: its brief, its messages (`threads` in `lib/tasks.ts`), comments, and its report or reason. A handoff shows its session |
 | Review | `checks` with their evidence, `review_notes` with *Fix it* and *Not a problem* |
 
-### Server, three small additions
+### Server, small additions
 
 | Route | What | Where |
 |---|---|---|
-| `POST /spaces/{id}/goals` | The owner writes a task. The same checks of a plan as for an agent; it is `proposed` and starts with `/start` | `write` in `application/src/work/plan.rs` |
+| `POST /spaces/{id}/goals` | The owner writes a task. The same checks of a plan as for an agent; it is `proposed` and starts with `/start`. It may carry files, which every agent of the task gets; they are kept like those of a message | `write` in `application/src/work/plan.rs` |
 | `GET /issues/{id}/messages` | The conversation of a job, which is stored already | `conversation` in `application/src/work/goals.rs` |
 | `POST /goals/{id}/pause`, `/resume` | No new turn starts until resumed. Kept as `paused` on the goal, so it survives a restart | `pause` in `actions.rs`, one look in `drive.rs` |
+| `PATCH /handoffs/{id}` | A waiting offer goes to another agent, checked as a new offer | `assign_handoff` in `handoff.rs` |
 
 ### Web
 
 | File | What |
 |---|---|
-| `lib/tasks.ts` + test | One view of a goal, a handoff and a routine; activity; the columns of the graph. Pure functions |
-| `components/work/TasksView.tsx` | The list, filters, one line to add, `Select` for the agent |
-| `components/work/NewTask.tsx` | The drawer |
+| `lib/tasks.ts` + test | One view of a goal, a handoff and a routine; the threads of its jobs; the columns of the graph. Pure functions |
+| `components/work/TasksView.tsx` | The list, filters, one line to add, `AgentPicker` for every job that has not started |
+| `components/work/NewTask.tsx` | The drawer: the editor of the chat with files, and `Choice` (new in the design system) for the agent, when, and what it may do |
 | `components/work/TaskPage.tsx` | Head, stages, *Now*, tabs, composer; a tab of the workbench |
 | `components/work/TaskGraph.tsx` | The graph with drag, zoom and fit |
 | `components/work/BoardView.tsx` | Work Items: only what was started, big and small |
@@ -73,7 +74,21 @@ It says so on the screen instead of pretending.
 
 The new journey found a mistake: `role="status"` on the sentence of *Now* hid it as a heading.
 
+After the changes of 2026-12-28: server (461 tests), web, documents and all 11 journeys pass again. Two new server tests: files reach the agent (fails when they are looked up by the turn), and an offer goes to another agent. Driven by hand in light and dark and at 390 px, without errors in the console.
+
 Not tried: a real engine, the built Mac app, a task with many jobs, a server without the new routes.
+
+### After the owner looked, 2026-12-28
+
+| The owner said | Now |
+|---|---|
+| Some agents can be changed and some cannot | Every task under *To do* can be given to another agent, jobs of a big one too. Fixed once it started. An offer that would make a new agent keeps it |
+| No way back from a task | A button at the top leads to where it was opened: Tasks, Work Items or the chat |
+| *What should be done* as in the chat | The same editor: lists, bold and code while typing, files and folders. Enter makes a new line, ⌘↵ starts |
+| Nicer form than dropdowns | Faces, cards and pills with icons, all in view |
+| Show the conversation at once | Activity is the conversation, job by job. The extra page of a job is gone |
+
+A repeating task cannot carry files yet (step 7); the drawer says so.
 
 ### Known limits of step 1
 

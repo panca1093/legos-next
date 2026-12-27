@@ -1,6 +1,6 @@
 //! Plans of goals: checked, proposed by an agent, edited by the user, and the report of an issue.
 
-use domain::chat::{ChatInfo, ChatKind};
+use domain::chat::{Attachment, ChatInfo, ChatKind};
 use domain::work::plan as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
@@ -158,9 +158,11 @@ impl<A: Adapters> Work<A> {
     }
 
     /// A goal that the user writes. It waits like a proposed one, and no chat hears of it.
-    pub async fn write(&self, space: &str, input: &Value) -> Result<Value> {
+    /// Every agent that works on it gets the files.
+    pub async fn write(&self, space: &str, input: &Value, files: Vec<Attachment>) -> Result<Value> {
         let mut tx = self.db.begin().await?;
-        let plan = normalize(&mut tx, space, input).await?;
+        let mut plan = normalize(&mut tx, space, input).await?;
+        plan["files"] = json!(files.iter().map(Attachment::info).collect::<Vec<_>>());
         let from = create::Proposal {
             space_id: space,
             session_id: None,
@@ -168,6 +170,9 @@ impl<A: Adapters> Work<A> {
             origin: json!({"by":"user"}),
         };
         let goal = create::goal(&mut tx, from, &plan).await?;
+        if !files.is_empty() {
+            tx.keep_files(text(&goal, "id"), files).await?;
+        }
         let goal = view(&mut tx, goal).await?;
         tx.commit().await?;
         self.node.notify();

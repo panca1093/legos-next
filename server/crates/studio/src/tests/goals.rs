@@ -2151,6 +2151,43 @@ async fn a_goal_that_the_user_writes_waits_for_the_start_and_its_conversation_ca
 }
 
 #[tokio::test]
+async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("prompts.log");
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &log) };
+    let _script = set_fake_script(
+        json!({"Kai":[[report("done", json!({"summary":"Read"}))]],"Rhea":[[report("done", json!({"summary":"Read"}))]]}),
+    );
+    let path = format!("/spaces/{}/goals", team.space);
+    let file = |name: &str| json!({"name":"prices.txt","kind":"file","files":[{"path":name,"data":"dGVhIDEyMzQ1"}]});
+    let mut plan = json!({"title":"Read the prices","type":"research","checks":[],
+        "issues":[{"key":"job","agent_id":team.rhea,"kind":"read","title":"Read","brief":"Read them"}],
+        "attachments":[file("../prices.txt")]});
+    env.call(Method::POST, &path, Some(plan.clone()), 400).await;
+    plan["attachments"] = json!([file("prices.txt")]);
+    let made = env.call(Method::POST, &path, Some(plan.clone()), 201).await;
+    let kept = json!([{"name":"prices.txt","kind":"file","size":9}]);
+    assert_eq!(made["files"], kept);
+
+    let goal = format!("/goals/{}", store::field(&made, "id"));
+    plan["issues"][0]["agent_id"] = json!(team.kai);
+    let (_, _, etag) = env.call_raw(Method::GET, &goal, None, &[]).await;
+    let headers = [("If-Match", etag.as_deref().unwrap())];
+    let (status, changed, _) = env
+        .call_raw(Method::PATCH, &goal, Some(plan), &headers)
+        .await;
+    assert_eq!((status, &changed["files"]), (200, &kept));
+    env.call(Method::POST, &format!("{goal}/start"), None, 202)
+        .await;
+    at_rest(&env, store::field(&made, "id")).await;
+    unsafe { std::env::remove_var("LEGOS_FAKE_PROMPT_LOG") };
+    let asked = std::fs::read_to_string(&log).unwrap();
+    assert!(asked.contains("tea 12345"), "{asked}");
+}
+
+#[tokio::test]
 async fn a_paused_goal_finishes_its_turn_and_starts_nothing_until_it_is_resumed() {
     let env = server().await;
     let team = team(&env).await;

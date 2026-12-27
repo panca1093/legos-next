@@ -434,9 +434,13 @@ impl Stage<Tx> for Running {
         mut ask: Ask<'_>,
         writing: Writing<'_>,
     ) -> Result<turn_run::Reply> {
+        let carries_files = match chat.kind {
+            Kind::Issue => field(&chat.data, "goal_id"),
+            _ => ask.trigger,
+        };
         let delivered = infrastructure::chat::attachments::deliver(
             &self.0.config.data,
-            ask.trigger,
+            carries_files,
             &reservation.agent,
             live.images,
             &mut ask.text,

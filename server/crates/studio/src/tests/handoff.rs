@@ -372,6 +372,40 @@ async fn accept_engine_target_offered_through_mcp() {
 }
 
 #[tokio::test]
+async fn a_waiting_offer_goes_to_another_agent_and_a_taken_one_stays() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Assign").await;
+    let first = agent(&env, json!({"space_ids": [space]})).await;
+    let second = agent(&env, json!({"space_ids": [space], "engine_id": "eng_fake"})).await;
+    let target = json!({"agent_id": first["id"], "model_id": "m1"});
+    let pending = offer(&env, "agent", &fake, target).await;
+    let path = format!("/handoffs/{}", pending["id"].as_str().unwrap());
+    let give = |id: &Value| Some(json!({"agent_id": id}));
+
+    env.call(Method::PATCH, &path, give(&json!(fake)), 400)
+        .await;
+    env.call(Method::PATCH, &path, Some(json!({})), 400).await;
+    assert_eq!(handoff(&env, &pending).await["agent"]["id"], first["id"]);
+    let given = env
+        .call(Method::PATCH, &path, give(&second["id"]), 200)
+        .await;
+    assert_eq!(
+        (
+            &given["agent"]["id"],
+            &given["engine_id"],
+            &given["model_id"]
+        ),
+        (&second["id"], &json!("eng_fake"), &Value::Null)
+    );
+
+    let (accepted, session) = accept(&env, &pending).await;
+    assert_eq!(accepted["agent"]["id"], second["id"]);
+    assert_eq!(session["lead_agent_id"], second["id"]);
+    env.call(Method::PATCH, &path, give(&first["id"]), 409)
+        .await;
+}
+
+#[tokio::test]
 async fn decline_changes_only_the_offer() {
     let env = server().await;
     let (space, fake) = setup(&env, "Handoff Decline").await;

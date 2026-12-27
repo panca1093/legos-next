@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
-import { activity, cronOf, graph, steps, taskOf, tasksOf, whenOf } from './tasks.ts';
+import type { Message } from './conversations.ts';
+import { cronOf, graph, steps, taskOf, tasksOf, threads, whenOf } from './tasks.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
 const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
@@ -50,22 +51,36 @@ it('draws a job right of all that it waits for, and later work after what came b
   assert.equal(graph(taskOf(goal({ issues: circle })).jobs).nodes.length, 2, 'a circle ends');
 });
 
-it('tells who gave what to whom, in the order it happened', () => {
+const message = (id: string, kind: 'agent' | 'user' | 'system', text: string, created_at: string): Message => ({
+  id, seq: 1, chat_id: 'c', author: kind === 'agent' ? { kind, agent_id: 'agt_iris' } : { kind }, parts: [{ type: 'text', text }], state: 'completed', created_at, completed_at: created_at,
+}) as Message;
+
+it('tells job by job who said what to whom', () => {
   const issues = [
+    issue('text', { status: 'done', report: { status: 'done', summary: 'Named' } }),
     issue('code', { status: 'done', report: { status: 'done', summary: 'Written' } }),
     issue('fix-1a2b', { status: 'blocked', reason: 'No access', brief: 'Check failed: test' }),
     issue('later'),
   ];
-  const run = (id: string, created_at: string, elapsed_ms: number) => ({ id, agent_id: 'a', created_at, elapsed_ms });
-  const runs = { iss_code: [run('r1', '2026-01-01T00:00:00Z', 60_000)], 'iss_fix-1a2b': [run('r2', '2026-01-01T00:05:00Z', 1000)] };
+  const said = {
+    iss_text: [message('m0', 'agent', 'Named', '2026-01-01T00:02:00Z')],
+    iss_code: [message('m1', 'agent', 'I look first', '2026-01-01T00:00:00Z'), message('m2', 'agent', 'I write it', '2026-01-01T00:01:00Z')],
+    'iss_fix-1a2b': [message('m3', 'agent', '', '2026-01-01T00:05:00Z')],
+  };
   const notes = { iss_code: [{ id: 'cmt_1', seq: 1, issue_id: 'iss_code', author: 'user' as const, body: 'Mind the cap', created_at: '2026-01-01T00:00:30Z' }] };
-  assert.deepEqual(activity(taskOf(goal({ issues })), runs, notes).map(({ from, to, kind, text }) => [from, to, kind, text]), [
-    ['agt_lead', 'agt_code', 'Job 1', 'Do code'],
-    ['you', 'agt_code', 'Note', 'Mind the cap'],
-    ['agt_code', 'agt_lead', 'Result', 'Written'],
-    ['agt_lead', 'agt_fix-1a2b', 'Feedback', 'Check failed: test'],
-    ['agt_fix-1a2b', 'agt_lead', 'Blocked', 'No access'],
+  const told = threads(taskOf(goal({ issues })), said, notes);
+  assert.deepEqual(told.map(({ job, n, entries }) => [n, job.key, entries.map(({ kind, text }) => `${kind}: ${text}`)]), [
+    [2, 'code', ['Task: Do code', 'Said: I look first', 'Note: Mind the cap', 'Said: I write it', 'Result: Written']],
+    [1, 'text', ['Task: Do text', 'Said: Named']],
+    [3, 'fix-1a2b', ['Feedback: Check failed: test', 'Said: ', 'Blocked: No access']],
   ]);
+  assert.deepEqual(told[0].entries.map(({ from, to }) => `${from} ${to}`).slice(0, 3), ['agt_lead agt_code', 'agt_iris agt_lead', 'you agt_code']);
+  assert.equal(threads(taskOf(goal({ issues, origin: { by: 'user' } })), said, notes)[0].entries[0].from, 'you');
+});
+
+it('reads a handed-off session as one job, without the brief twice', () => {
+  const session = [message('m1', 'user', 'Read it', '2026-01-01T00:00:00Z'), message('m2', 'agent', 'All fine', '2026-01-01T00:01:00Z'), message('m3', 'user', 'Sure?', '2026-01-01T00:02:00Z')];
+  assert.deepEqual(threads(taskOf(handoff()), { hof_1: session }, {})[0].entries.map(({ kind, text }) => [kind, text]), [['Task', 'Read it'], ['Said', 'All fine'], ['Note', 'Sure?']]);
 });
 
 it('says a schedule in words and writes the same one', () => {

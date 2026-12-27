@@ -67,7 +67,7 @@ function ToolStep({ part }: { part: Part }) {
 
 const isWork = (part?: Part) => part?.type === 'tool' || part?.type === 'thought';
 
-export function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
+function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
   const [open, setOpen] = useState(live);
   const [toggled, setToggled] = useState(false);
   const startedAt = useRef<number | null>(live ? Date.now() : null);
@@ -192,6 +192,27 @@ function AttachmentRow({ part }: { part: Part }) {
     <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
     {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
   </p>;
+}
+
+/** What a message says: work folded into groups, words and files. `card` draws a part itself, `null` leaves it out. */
+export function MessageParts({ message, card }: { message: Message; card?: (part: Part, index: number) => React.ReactNode | undefined }) {
+  return message.parts.map((part, index) => {
+    if (isWork(part)) {
+      if (isWork(message.parts[index - 1])) return null;
+      const run: Part[] = [];
+      for (let i = index; isWork(message.parts[i]); i++) run.push(message.parts[i]);
+      if (run.some((item) => item.type === 'tool')) {
+        return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index + run.length >= message.parts.length} />;
+      }
+      const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
+      return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
+    }
+    const drawn = card?.(part, index);
+    if (drawn !== undefined) return drawn;
+    if (part.type === 'text') return <Markdown key={index} text={part.text} />;
+    if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
+    return null;
+  });
 }
 
 type Props = {
@@ -497,20 +518,8 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 <strong>{who}</strong>
                 {sender?.role && <span>{sender.role}</span>}
               </header>
-              {message.parts.map((part, index) => {
-                if (isWork(part)) {
-                  if (isWork(message.parts[index - 1])) return null;
-                  const run: Part[] = [];
-                  for (let i = index; isWork(message.parts[i]); i++) run.push(message.parts[i]);
-                  if (run.some((item) => item.type === 'tool')) {
-                    return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index + run.length >= message.parts.length} />;
-                  }
-                  const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
-                  return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
-                }
+              <MessageParts message={message} card={(part, index) => {
                 if (!archived && part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
-                if (part.type === 'text') return <Markdown key={index} text={part.text} />;
-                if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
                 if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
@@ -545,8 +554,8 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 if (part.type === 'card' && part.card === 'handoff') {
                   return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} />;
                 }
-                return null;
-              })}
+                return undefined;
+              }} />
               {message.state === 'streaming' && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
               {message.memory && message.state !== 'streaming' && <MemoryReceipt memory={message.memory} onOpen={onOpenMemory} />}
               {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}

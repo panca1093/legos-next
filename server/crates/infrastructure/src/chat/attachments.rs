@@ -17,12 +17,8 @@ pub fn parts(text: &str, attachments: &[Attachment]) -> Value {
         parts.push(json!({"type":"text","text":text}));
     }
     for (index, attachment) in attachments.iter().enumerate() {
-        let size = attachment
-            .files
-            .iter()
-            .map(|(_, bytes)| bytes.len())
-            .sum::<usize>();
-        parts.push(json!({"type":"attachment","index":index,"name":attachment.name,"kind":attachment.kind,"size":size}));
+        let info = attachment.info();
+        parts.push(json!({"type":"attachment","index":index,"name":info.name,"kind":info.kind,"size":info.size}));
     }
     json!(parts)
 }

@@ -3,11 +3,13 @@
 use std::ops::DerefMut;
 
 use application::work::ports::{Event, PacketFilter, Records, Table};
+use domain::chat::Attachment;
 use domain::ops::Waiting;
 use domain::{Error, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::chat::attachments;
 use crate::db::{Session, all, internal, new_id, one};
 use crate::events::Stored;
 
@@ -142,6 +144,18 @@ where
             .await
             .map_err(internal)?;
         Ok(())
+    }
+
+    async fn keep_files(&mut self, goal: &str, files: Vec<Attachment>) -> Result<()> {
+        let message = json!({"id":goal,"chat_id":goal,"author":{"kind":"user"},"state":"completed",
+            "parts":attachments::parts("", &files)});
+        sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?1,?1,?2)")
+            .bind(goal)
+            .bind(message.to_string())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        attachments::save(self.conn(), goal, files).await
     }
 
     async fn has_messages(&mut self, chat: &str) -> Result<bool> {

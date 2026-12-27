@@ -1,4 +1,5 @@
 import type { Schema } from './client';
+import type { Message } from './conversations.ts';
 import { COLUMNS, COLUMN_LABEL, column, needsText, type Column, type Goal } from './goals.ts';
 
 export type RunState = 'working' | 'needs' | 'done' | 'failed' | 'queued';
@@ -43,7 +44,7 @@ function ofGoal(goal: Goal): Task {
         : at === 'needs' ? ['needs', goal.status === 'review' ? 'Ready for you' : 'Blocked']
           : goal.paused ? ['queued', 'Paused'] : ['working', goal.phase === 'checking' ? 'Checking' : COLUMN_LABEL.working];
   return {
-    id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id, sessionId: goal.session_id || undefined, leadId: goal.proposed_by,
+    id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id, sessionId: goal.session_id || undefined, leadId: goal.origin?.by === 'user' ? 'you' : goal.proposed_by,
     jobs: jobs(goal.issues || []), need: needsText(goal), paused: Boolean(goal.paused) && goal.status === 'running', goal,
   };
 }
@@ -95,35 +96,44 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: string; text: string; jobId: string };
-type Run = Pick<Schema['Run'], 'id' | 'agent_id' | 'created_at' | 'elapsed_ms'>;
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
+export type Thread = { job: Job; n: number; entries: Entry[] };
 
-/** The conversation between the agents of a task. `you` is the owner. */
-export function activity(task: Task, runs: Record<string, Run[]>, notes: Record<string, Schema['IssueComment'][]>): Entry[] {
+const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
+
+/** What was said in every job that started, oldest job first. `you` is the owner. */
+export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Schema['IssueComment'][]>): Thread[] {
   const lead = task.leadId || '';
-  const entries = task.jobs.flatMap((job, index) => {
+  return task.jobs.flatMap((job, index): Thread[] => {
+    if (job.state === 'queued') return [];
     const agent = job.agentId || '';
-    const own = runs[job.id] || [];
-    const first = own[0]?.created_at;
-    const said = (notes[job.id] || []).map((note): Entry => ({
-      id: note.id, at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, jobId: job.id,
-    }));
-    if (!first) return said;
-    const last = own[own.length - 1];
-    const end = new Date(Date.parse(last.created_at || first) + (last.elapsed_ms || 0)).toISOString();
-    const entry = (part: string, more: Pick<Entry, 'at' | 'from' | 'to' | 'kind' | 'text'>): Entry => ({ id: `${job.id}:${part}`, jobId: job.id, ...more });
-    const answer = job.state === 'needs' ? { kind: 'Blocked', text: job.reason || 'Blocked' } : job.summary && { kind: job.kind === 'review' ? 'Verdict' : 'Result', text: job.summary };
-    return [
-      entry('given', { at: first, from: lead, to: agent, kind: /^(fix|followup)-/.test(job.key) ? 'Feedback' : `Job ${index + 1}`, text: job.brief || job.title }),
-      ...said,
-      ...(answer ? [entry('said', { at: end, from: agent, to: lead, ...answer })] : []),
-    ];
-  });
-  return entries.map((entry, index) => ({ entry, index })).sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at) || a.index - b.index).map(({ entry }) => entry);
+    const own = messages[job.id] || [];
+    const start = own[0]?.created_at || task.goal?.started_at || task.handoff?.created_at || '';
+    const last = own.at(-1);
+    const end = last?.completed_at || last?.created_at || start;
+    const entry = (id: string, more: Omit<Entry, 'id'>): Entry => ({ id: `${job.id}:${id}`, ...more });
+    const said = [
+      ...own.flatMap((message): Entry[] => {
+        const by = message.author.kind;
+        const text = wordsOf(message);
+        // A handed-off session begins with the brief, which stands above already.
+        if (by === 'system' || text === job.brief.trim()) return [];
+        if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
+        return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to: lead, kind: 'Said', text, message })];
+      }),
+      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body })),
+    ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const summary = job.summary?.trim();
+    const answer = job.state === 'needs' ? [entry('end', { at: end, from: agent, to: lead, kind: 'Blocked', text: job.reason || task.need || 'Blocked' })]
+      : summary && !(last && wordsOf(last) === summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
+    return [{ job, n: index + 1, entries: [
+      entry('given', { at: start, from: lead, to: agent, kind: /^(fix|followup)-/.test(job.key) ? 'Feedback' : 'Task', text: job.brief || job.title }), ...said, ...answer] }];
+  }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export const REPEATS = [{ id: 'day', label: 'Every day' }, { id: 'weekday', label: 'Every weekday' }, ...[1, 2, 3, 4, 5, 6, 0].map((day) => ({ id: String(day), label: `Every ${DAYS[day]}` }))];
+/** From Monday, with the numbers that cron uses. */
+export const WEEK = [1, 2, 3, 4, 5, 6, 0].map((day) => ({ id: String(day), label: DAYS[day].slice(0, 3), title: DAYS[day] }));
 
 export function cronOf(repeat: string, time: string) {
   const [hour, minute] = time.split(':').map(Number);

@@ -214,11 +214,12 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   };
   const tasks = useMemo(() => tasksOf(goals, handoffs), [goals, handoffs]);
   const openTask = (task: Task, jobId?: string) => {
+    const from = view === 'tasks' || view === 'board' ? view : undefined;
     setView('sessions');
     const key = `task:${task.id}`;
     // A job asked for by name is shown also when the task is open already.
-    setTabs((items) => items.map((item) => item.key === key && item.kind === 'task' ? { ...item, jobId } : item));
-    open({ kind: 'task', id: task.id, key, label: task.title, spaceId: task.spaceId, jobId });
+    setTabs((items) => items.map((item) => item.key === key && item.kind === 'task' ? { ...item, jobId, from } : item));
+    open({ kind: 'task', id: task.id, key, label: task.title, spaceId: task.spaceId, jobId, from });
   };
   const showTask = (id: string) => { const task = tasks.find((item) => item.id === id); if (task) openTask(task); };
   const startTask = (task: Task) => task.handoff ? acceptHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'start');
@@ -410,6 +411,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const pendingWork = <PendingWork agents={agents} sessions={sessions} needs={needs} goalNeeds={goalNeeds} budgetCards={budgetCards}
     packetQuestions={packetQuestions} pendingHandoffs={pendingHandoffs} needsTotal={needsTotal} openGoal={openGoal} open={open}
     setFocusPacketId={setFocusPacketId} setView={setView} setBudgetEditor={setBudgetEditor} answer={answer} />;
+  const canBack = back.some((key) => tabs.some((item) => item.key === key));
   const shownTask = tab?.kind === 'task' ? tasks.find(({ id }) => id === tab.id) : undefined;
   const isStudioPage = view === 'home' || view === 'board' || view === 'tasks';
   const showPageLibrary = isStudioPage && view !== 'tasks' && !phone && left;
@@ -454,7 +456,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
           : view === 'tasks' ? <TasksView api={api} tasks={tasks} trees={trees} agents={agents} sessions={sessions} refresh={homeTick}
-            onOpen={openTask} onStart={startTask} onGoal={keepGoal} onError={setError} />
+            onOpen={openTask} onStart={startTask} onGoal={keepGoal} onHandoff={(handoff) => setHandoffs((items) => items.map((item) => item.id === handoff.id ? handoff : item))} onError={setError} />
           : <BoardView tasks={tasks} spaces={spaces} agents={agents} onOpen={openTask} onTasks={() => setView('tasks')} onAccept={(task) => goalAction(task.id, 'accept')} />}
           {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
         </div>}
@@ -517,7 +519,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
             onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
-            canBack={back.some((key) => tabs.some((item) => item.key === key))}
+            canBack={canBack}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
             inspectorTab={workspaceInspectorTab} agentInspector={showAgentInspector ? setAgentHeader : undefined} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
@@ -540,7 +542,8 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} task={shownTask} startJob={tab.jobId} agents={agents} permissions={permissions || []}
+              {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} task={shownTask} startJob={tab.jobId}
+                back={tab.from === 'board' ? 'Work Items' : tab.from || !canBack ? 'Tasks' : 'Back to chat'} onBack={() => { if (tab.from || !canBack) setView(tab.from || 'tasks'); else navigate('back'); }} agents={agents} permissions={permissions || []}
                 spaceName={spaces.find(({ id }) => id === shownTask.spaceId)?.name} from={sessions.find(({ id }) => id === shownTask.sessionId)?.title}
                 onAction={goalAction} onStart={startTask} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
                 onAnswer={answer} onSession={(id) => void openSession(id)} onDiff={openDiff} onGoal={keepGoal} onError={setError} />

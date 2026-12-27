@@ -1828,6 +1828,16 @@ paths:
       responses:
         "200": {description: Handoff offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
         "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [goals]
+      operationId: assignHandoff
+      description: "Gives a pending offer to another agent. The agent is checked as in a new offer; a model of another engine is dropped."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [agent_id], properties: {agent_id: {type: string}}}}}}
+      responses:
+        "200": {description: The changed offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /handoffs/{handoff_id}/accept:
     parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
     post:
@@ -2435,24 +2445,25 @@ components:
             properties:
               message_id: {type: string, maxLength: 128}
               text: {type: string, maxLength: 4000}
-        attachments:
-          type: array
-          maxItems: 6
-          items:
-            type: object
-            required: [name, kind, files]
-            properties:
-              name: {type: string}
-              kind: {type: string, enum: [file, folder]}
-              files:
-                type: array
-                minItems: 1
-                items:
-                  type: object
-                  required: [path, data]
-                  properties:
-                    path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
-                    data: {type: string, contentEncoding: base64}
+        attachments: {$ref: "#/components/schemas/Attachments"}
+    Attachments:
+      type: array
+      maxItems: 6
+      items:
+        type: object
+        required: [name, kind, files]
+        properties:
+          name: {type: string}
+          kind: {type: string, enum: [file, folder]}
+          files:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              required: [path, data]
+              properties:
+                path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
+                data: {type: string, contentEncoding: base64}
     SideQuestionInput:
       type: object
       required: [question]
@@ -2864,6 +2875,7 @@ components:
         checks: {type: array, items: {$ref: "#/components/schemas/CheckSpec"}}
         issues: {type: array, items: {$ref: "#/components/schemas/IssuePlan"}}
         limits: {$ref: "#/components/schemas/Limits"}
+        attachments: {allOf: [{$ref: "#/components/schemas/Attachments"}], description: "Only when the user writes the goal; every agent that works on it gets the files"}
     Check:
       allOf:
         - {$ref: "#/components/schemas/CheckSpec"}
@@ -2994,7 +3006,8 @@ components:
         paused: {type: boolean, description: "No new turn starts until the goal is resumed"}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
-        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}}}
+        files: {type: array, description: "What the user attached", items: {type: object, required: [name, kind, size], properties: {name: {type: string}, kind: {type: string, enum: [file, folder]}, size: {type: integer, description: Bytes}}}}
+        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, by: {type: string, enum: [user], description: The user wrote the goal}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}

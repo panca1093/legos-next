@@ -91,14 +91,16 @@ Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f
 | Head | Space and chat it came from, title, state, who is responsible, folder and branch |
 | Stages | The four of today's board: **Planned, Working, Needs you, Done** (owner, 2026-12-27). They fit any work. Brief and planning are no stages, because they often happen in the chat before; the task links to that chat and shows its brief when it has one |
 | Now | One sentence: who acts. The only place on the page with the decisions: *Start*, *Pause* and *Resume*, *Stop*, *Accept and open PR*, *Request changes*, *Decline*. A question of an agent is answered here too |
-| Tab Activity | Who said what to whom, each with its kind (Task 1, Result, Feedback, Verdict, Message). Filters: All, Tasks, Feedback, You, System. The brief unfolds at the top |
-| Tab Progress | The jobs as a graph, from left to right by what they wait for. It can be dragged, zoomed and fitted, with keys too (owner, 2026-12-27). A click opens the conversation of the job. Shown when there is more than one job |
+| Way back | At the top, to where the task was opened: Tasks, Work Items or the chat (owner, 2026-12-28) |
+| Tab Activity | The conversation of every job, drawn as in a chat, one job below the other and each to fold (owner, 2026-12-28). It begins with who gave the job and its brief, and ends with the result, verdict or reason. Filters: All, Results, Feedback, You |
+| Tab Progress | The jobs as a graph, from left to right by what they wait for. It can be dragged, zoomed and fitted, with keys too (owner, 2026-12-27). A click leads to the conversation of the job in Activity. Shown when there is more than one job |
 | Tab Review | The output of each check. Earlier runs stay, marked as made for older code. Notes of the reviewer: *Fix it* or *Not a problem* |
 | Composer | Writes to the agent of the task, or to one that works now |
 
 - It opens on the tab of its stage and stays there while the task goes on.
 - *Request changes* and *Fix it* go to one agent. Then checks and review run again.
-- A sub-task has only the head, what its agent does now, and its conversation.
+- A sub-task has no page of its own (owner, 2026-12-28).
+- The agent of a task, or of one of its jobs, can be changed until the task starts.
 - A working agent without a sign of life for a while says so (in v2: "may be stuck").
 
 **Pause** starts no new job and no new review; a turn that runs is finished, because an engine cannot stop halfway and go on. The same as *Pause* in v2.

@@ -58,8 +58,13 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await drawer.getByRole('button', { name: 'Add to list' }).click();
   await expect(drawer.getByRole('alert')).toHaveText('Write what the task is called.');
   await drawer.getByLabel('Title').fill('Read the shop');
-  await drawer.getByRole('button', { name: 'Works in' }).click();
-  await page.getByRole('menuitemradio', { name: /No repository/ }).click();
+  await drawer.getByRole('textbox', { name: 'What should be done' }).click();
+  await page.keyboard.type('- names');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('prices');
+  await expect(drawer.getByRole('textbox', { name: 'What should be done' })).toHaveAttribute('data-value', '- names\n- prices');
+  await drawer.locator('input[type=file]').first().setInputFiles({ name: 'prices.txt', mimeType: 'text/plain', buffer: Buffer.from('tea 12345') });
+  await drawer.getByRole('radio', { name: /Read and report/ }).check();
   await drawer.getByRole('button', { name: 'Start now' }).click();
   await expect(drawer).toBeHidden();
 
@@ -72,9 +77,10 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await page.getByRole('button', { name: 'Resume' }).click();
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'See the conversation' }).first().click();
   await expect(page.getByText('I read the shop.')).toBeVisible();
-  await page.getByRole('button', { name: 'Back to the task' }).click();
+  await expect(page.getByRole('list', { name: 'Attached files' })).toHaveText('prices.txt');
+  await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
   await page.getByRole('button', { name: 'Accept findings' }).click();
   await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
 });

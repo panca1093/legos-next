@@ -2285,7 +2285,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** @description Gives a pending offer to another agent. The agent is checked as in a new offer; a model of another engine is dropped. */
+        patch: operations["assignHandoff"];
         trace?: never;
     };
     "/handoffs/{handoff_id}/accept": {
@@ -2974,17 +2975,18 @@ export interface components {
                 message_id?: string;
                 text: string;
             }[];
-            attachments?: {
-                name: string;
-                /** @enum {string} */
-                kind: "file" | "folder";
-                files: {
-                    /** @description Relative path within the selected folder, or the file name for kind file */
-                    path: string;
-                    data: string;
-                }[];
-            }[];
+            attachments?: components["schemas"]["Attachments"];
         };
+        Attachments: {
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "folder";
+            files: {
+                /** @description Relative path within the selected folder, or the file name for kind file */
+                path: string;
+                data: string;
+            }[];
+        }[];
         SideQuestionInput: {
             question: string;
             quote?: string;
@@ -3459,6 +3461,8 @@ export interface components {
             checks: components["schemas"]["CheckSpec"][];
             issues: components["schemas"]["IssuePlan"][];
             limits?: components["schemas"]["Limits"];
+            /** @description Only when the user writes the goal; every agent that works on it gets the files */
+            attachments?: components["schemas"]["Attachments"];
         };
         Check: components["schemas"]["CheckSpec"] & {
             id?: string;
@@ -3631,9 +3635,22 @@ export interface components {
             paused?: boolean;
             delivery?: components["schemas"]["GoalDelivery"];
             proposed_by?: string;
+            /** @description What the user attached */
+            files?: {
+                name: string;
+                /** @enum {string} */
+                kind: "file" | "folder";
+                /** @description Bytes */
+                size: number;
+            }[];
             /** @description Links a goal to the message that prompted it */
             origin?: {
                 agent_chat_message_id?: string;
+                /**
+                 * @description The user wrote the goal
+                 * @enum {string}
+                 */
+                by?: "user";
             };
             checks?: components["schemas"]["Check"][];
             issues?: components["schemas"]["Issue"][];
@@ -8883,6 +8900,37 @@ export interface operations {
                 };
             };
             404: components["responses"]["Problem"];
+        };
+    };
+    assignHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    agent_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The changed offer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     acceptHandoff: {

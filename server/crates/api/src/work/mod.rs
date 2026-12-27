@@ -17,6 +17,7 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Request, Router};
 use serde_json::{Value, json};
 
+use crate::chat::decode_attachments;
 use crate::error::{ApiError, problem};
 use crate::http::{body, etag, if_match, json_response, put_header, query, required, snapshot};
 use crate::security;
@@ -57,7 +58,9 @@ async fn write_goal<A: Adapters>(
     Params(id): Params<String>,
     req: Request,
 ) -> Answer {
-    let goal = work.write(&id, &body(&req)?).await?;
+    let plan = body(&req)?;
+    let files = decode_attachments(&plan, true)?;
+    let goal = work.write(&id, &plan, files).await?;
     Ok(json_response(StatusCode::CREATED, goal))
 }
 
@@ -585,6 +588,18 @@ async fn create_handoff<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Ans
     Ok(json_response(StatusCode::CREATED, handoff))
 }
 
+async fn assign_handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let input = body(&req)?;
+    let handoff = work
+        .assign_handoff(&id, required(&input, "agent_id", 128)?)
+        .await?;
+    Ok(json_response(StatusCode::OK, handoff))
+}
+
 async fn decline_handoff<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -598,6 +613,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/handoffs", handoffs::<A>);
     route.post("/handoffs", create_handoff::<A>);
     route.get("/handoffs/{id}", handoff::<A>);
+    route.patch("/handoffs/{id}", assign_handoff::<A>);
     route.post("/handoffs/{id}/decline", decline_handoff::<A>);
     route.get("/drafts", drafts::<A>);
     route.get("/drafts/{id}", draft::<A>);

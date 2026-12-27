@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ChevronRight, ListTodo, Plus, Repeat } from 'lucide-react';
-import { Button, Segmented, Select, Status, Switch } from 'virtual:legos-design-system';
+import { AgentPicker, Button, Segmented, Select, Status, Switch } from 'virtual:legos-design-system';
 import { type Tree } from '../app/WorkspaceSidebar';
 import { AgentIcon } from '../agents/AgentIcon';
 import { EmptyState } from '../ui/SettingsControls';
 import { NewTask, agentsOf, reposOf, writeTask } from './NewTask';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { detail, type Goal } from '../../lib/goals';
-import { whenOf, type Task } from '../../lib/tasks';
+import { whenOf, type Job, type Task } from '../../lib/tasks';
 import './tasks.css';
 
 type Group = 'all' | 'todo' | 'scheduled' | 'running' | 'done';
@@ -16,9 +16,9 @@ const GROUPS = [{ id: 'todo', label: 'To do' }, { id: 'scheduled', label: 'Sched
 const groupOf = (task: Task): Group => task.column === 'planned' ? 'todo' : task.column === 'done' ? 'done' : 'running';
 
 /** Everything there is to do, started or not. Work Items shows only what was started. */
-export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen, onStart, onGoal, onError }: {
+export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen, onStart, onGoal, onHandoff, onError }: {
   api: Client; tasks: Task[]; trees: Tree[]; agents: Schema['Agent'][]; sessions: Schema['SessionSummary'][]; refresh: number;
-  onOpen: (task: Task, jobId?: string) => void; onStart: (task: Task) => Promise<void>; onGoal: (goal: Goal) => void; onError: (message: string) => void;
+  onOpen: (task: Task, jobId?: string) => void; onStart: (task: Task) => Promise<void>; onGoal: (goal: Goal) => void; onHandoff: (handoff: Schema['Handoff']) => void; onError: (message: string) => void;
 }) {
   const [group, setGroup] = useState<Group>('all');
   const [spaceId, setSpaceId] = useState('all');
@@ -58,9 +58,10 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
       setLine('');
     });
   }
-  const assign = (task: Task, agentId: string) => run(task.id, async () => {
+  const assign = (task: Task, jobId: string, agentId: string) => run(task.id, async () => {
+    if (task.handoff) { onHandoff((await api.request<Schema['Handoff']>(`/handoffs/${task.id}`, 'PATCH', { agent_id: agentId })).data); return; }
     const { data, etag } = await api.request<Goal>(`/goals/${task.id}`);
-    const plan = { title: data.title, checks: data.checks || [], limits: data.limits, issues: (data.issues || []).map((issue) => ({ ...issue, agent_id: agentId })) };
+    const plan = { title: data.title, checks: data.checks || [], limits: data.limits, issues: (data.issues || []).map((issue) => issue.id === jobId ? { ...issue, agent_id: agentId } : issue) };
     onGoal((await api.request<Goal>(`/goals/${task.id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined)).data);
   });
   const toggle = (routine: Routine, enabled: boolean) => run(routine.id!, async () => {
@@ -75,7 +76,11 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
     const unfolded = open.has(task.id);
     const from = sessions.find((session) => session.id === task.sessionId)?.title;
     const members = agentsOf(trees.find(({ space }) => space?.id === task.spaceId), agents);
-    const editable = !big && task.goal?.status === 'proposed' && members.length > 1;
+    // An agent does not hand work to itself, and an agent that is yet to be made is part of the offer.
+    const editable = task.column === 'planned' && task.handoff?.agent.placement !== 'new';
+    const choices = members.filter(({ id }) => id !== task.handoff?.from_agent_id);
+    const picker = (item: Job) => <span role="group" aria-label={`Agent of ${item.title}`}><AgentPicker value={item.agentId || ''} disabled={Boolean(busy)} onChange={(id) => void assign(task, item.id, id)}
+      agents={choices.map((agent) => ({ id: agent.id!, name: agent.name || 'Agent', avatar: <AgentIcon agent={agent} size="xs" showTooltip={false} /> }))} /></span>;
     const people = [...new Set(task.jobs.flatMap(({ agentId }) => agentId || []))].flatMap((id) => agentOf(id) || []);
     return <li key={task.id}>
       <div className="task-row">
@@ -83,9 +88,8 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
           onClick={() => setOpen((old) => { const next = new Set(old); if (!next.delete(task.id)) next.add(task.id); return next; })}><ChevronRight size={14} aria-hidden /></button> : <span />}
         <button type="button" className="task-name" onClick={() => onOpen(task)}><strong>{task.title}</strong>
           <small>{[from || (task.goal?.origin && 'by' in task.goal.origin ? 'Written by you' : task.handoff ? 'Handed off' : 'From a chat'), big && `${task.jobs.length} jobs`, task.goal && detail(task.goal)].filter(Boolean).join(' · ')}</small></button>
-        <span className="task-who">{editable
-          ? <Select label={`Agent of ${task.title}`} align="left" value={job.agentId || ''} disabled={Boolean(busy)} onChange={(id) => void assign(task, id)} options={members.map((agent) => ({ id: agent.id!, label: agent.name || 'Agent', note: agent.role }))} />
-          : people.length ? <>{people.slice(0, 4).map((agent) => <AgentIcon key={agent.id} agent={agent} size="xs" />)}{people.length === 1 && people[0].name}</> : job?.agentName}</span>
+        <span className="task-who">{editable && !big ? picker(job)
+          : <span title={task.column !== 'planned' && task.column !== 'done' ? 'The agent is fixed once the task started' : undefined}>{people.length ? <>{people.slice(0, 4).map((agent) => <AgentIcon key={agent.id} agent={agent} size="xs" />)}{people.length === 1 && people[0].name}</> : job?.agentName}</span>}</span>
         <span className="task-space">{spaceName(task.spaceId)}</span>
         <span className="task-end">{task.column === 'planned'
           ? <Button size="sm" icon="play" busy={busy === task.id} disabled={Boolean(busy)} onClick={() => void run(task.id, () => onStart(task))} aria-label={`Start ${task.title}`}>Start</Button>
@@ -94,7 +98,7 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
       {big && unfolded && <ul className="task-jobs">{task.jobs.map((item) => <li key={item.id} className="task-row">
         <span />
         <button type="button" className="task-name" onClick={() => onOpen(task, item.id)}>{item.title}</button>
-        <span className="task-who">{agentOf(item.agentId)?.name}</span><span className="task-space" />
+        <span className="task-who">{editable ? picker(item) : <span>{agentOf(item.agentId) && <AgentIcon agent={agentOf(item.agentId)!} size="xs" />}{agentOf(item.agentId)?.name}</span>}</span><span className="task-space" />
         <span className="task-end">{task.column === 'planned' ? null : <Status state={item.state}>{item.label}</Status>}</span>
       </li>)}</ul>}
     </li>;
@@ -125,7 +129,7 @@ export function TasksView({ api, tasks, trees, agents, sessions, refresh, onOpen
         <ul>{id === 'scheduled' ? planned.map((routine) => <li key={routine.id} className="task-row">
           <Repeat size={14} aria-hidden />
           <span className="task-name"><strong>{routine.title}</strong><small>{whenOf(routine.cron)}</small></span>
-          <span className="task-who">{agentOf(routine.agent_id) && <AgentIcon agent={agentOf(routine.agent_id)!} size="xs" />}{agentOf(routine.agent_id)?.name}</span>
+          <span className="task-who"><span>{agentOf(routine.agent_id) && <AgentIcon agent={agentOf(routine.agent_id)!} size="xs" />}{agentOf(routine.agent_id)?.name}</span></span>
           <span className="task-space">{spaceName(routine.space_id)}</span>
           <span className="task-end"><Switch checked={routine.enabled !== false} label={`Run ${routine.title}`} disabled={Boolean(busy)} onChange={(enabled) => void toggle(routine, enabled)} /></span>
         </li>) : list.map(row)}</ul>

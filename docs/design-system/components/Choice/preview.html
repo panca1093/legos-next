@@ -1,0 +1,19 @@
+<!-- @dsCard group="Inputs" height=300 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Choice — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(D));
+  function D() {
+    var a = React.useState('edit'), w = React.useState('kai'), d = React.useState('1');
+    return h('div', { className: 'lx-col' },
+      h(L.Choice, { label: 'Agent', look: 'tiles', value: w[0], onChange: w[1], options: [{ id: 'rhea', label: 'Rhea', note: 'Lead', icon: 'compass' }, { id: 'kai', label: 'Kai', note: 'Builder', icon: 'hammer' }, { id: 'iris', label: 'Iris', note: 'Reviewer', icon: 'eye' }] }),
+      h(L.Choice, { label: 'What it may do', value: a[0], onChange: a[1], options: [{ id: 'edit', label: 'Change files', note: 'Own branch, ends in a pull request', icon: 'hammer' }, { id: 'read', label: 'Read and report', note: 'Changes nothing', icon: 'book' }] }),
+      h(L.Choice, { label: 'Day', look: 'pills', value: d[0], onChange: d[1], options: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(function (n, i) { return { id: String(i + 1), label: n }; }) }));
+  }
+</script>
+</body>
+</html>

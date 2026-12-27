@@ -16,6 +16,24 @@ pub struct Attachment {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
+/// What a client is told of an attachment.
+#[derive(Serialize)]
+pub struct AttachmentInfo<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub size: usize,
+}
+
+impl Attachment {
+    pub fn info(&self) -> AttachmentInfo<'_> {
+        AttachmentInfo {
+            name: &self.name,
+            kind: &self.kind,
+            size: self.files.iter().map(|(_, bytes)| bytes.len()).sum(),
+        }
+    }
+}
+
 /// A session that an engine's own tool ran on this machine.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExternalSession {

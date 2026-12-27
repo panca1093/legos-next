@@ -706,6 +706,29 @@ impl<A: Adapters> Work<A> {
         Ok(view(handoff))
     }
 
+    /// The user gives an offer that still waits to another agent.
+    pub async fn assign_handoff(&self, id: &str, agent_id: &str) -> Result<Value> {
+        let mut tx = self.db.begin().await?;
+        let mut handoff = pending(&mut tx, id, "given to another agent").await?;
+        let (_, level) = origin(&mut tx, &handoff).await?;
+        let engines = self.node.engines();
+        let target = resolve_target(&mut tx, &engines, &json!({"agent": agent_id})).await?;
+        let (space, from) = (text(&handoff, "space_id"), text(&handoff, "from_agent_id"));
+        let checked = check_target(&mut tx, &engines, space, from, level, &target).await?;
+        if handoff["engine_id"] != json!(checked.engine.id) {
+            handoff["model_id"] = Value::Null;
+        }
+        handoff["agent"] = display(&checked, &target);
+        handoff["engine_id"] = json!(checked.engine.id);
+        handoff["engine_name"] = json!(checked.engine.name);
+        handoff["target"] = target;
+        Records::save(&mut tx, &handoff).await?;
+        tell(&mut tx, &handoff, "handoff.updated").await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok(view(handoff))
+    }
+
     /// The user takes an offer: a session starts for the agent with the brief.
     pub async fn accept_handoff(&self, id: &str) -> std::result::Result<Value, Refusal<Error>> {
         // Refuse what can be refused before doing any git work.

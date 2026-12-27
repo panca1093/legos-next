@@ -35,7 +35,7 @@ pub async fn goal(
     from: Proposal<'_>,
     plan: &Value,
 ) -> Result<Value> {
-    let goal = json!({
+    let mut goal = json!({
         "id": tx.new_id("gol"), "space_id": from.space_id, "session_id": from.session_id,
         "title": plan["title"], "type": plan["type"], "status": "proposed", "phase": null,
         "proposed_by": from.proposed_by, "origin": from.origin, "limits": plan["limits"],
@@ -43,6 +43,9 @@ pub async fn goal(
         "delivery": null, "fix_rounds": 0, "reason": null, "started_at": null,
         "closed_at": null, "created_at": tx.now(),
     });
+    if let Some(files) = plan.get("files") {
+        goal["files"] = files.clone();
+    }
     tx.add(Table::Goal, from.space_id, &goal).await?;
     contents(tx, &goal, plan).await?;
     let data = view(tx, goal.clone()).await?;

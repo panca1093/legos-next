@@ -1,21 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, ExternalLink, Paperclip } from 'lucide-react';
 import { Button, Composer, Segmented, Select, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
-import { PermissionCard, ToolGroup } from '../chat/ChatThread';
+import { MessageParts, PermissionCard } from '../chat/ChatThread';
 import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
 import { ACCEPT_LABEL, continueLimit, type Goal } from '../../lib/goals';
-import { activity, steps, type Entry, type Job, type Task } from '../../lib/tasks';
+import { steps, threads, type Entry, type Task } from '../../lib/tasks';
 import type { GoalAction } from './GoalCard';
 import './tasks.css';
 
 type Agent = Schema['Agent'];
 type Tab = 'activity' | 'progress' | 'review';
 type Props = {
-  api: Client; task: Task; agents: Agent[]; spaceName?: string; from?: string; startJob?: string; permissions: Schema['PermissionRequest'][];
+  api: Client; task: Task; agents: Agent[]; spaceName?: string; from?: string; startJob?: string; back: string; onBack: () => void; permissions: Schema['PermissionRequest'][];
   onAction: (id: string, action: GoalAction) => Promise<void>; onStart: (task: Task) => Promise<void>; onDecline: (task: Task) => Promise<void>;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onSession: (id: string) => void; onDiff: (goal: Goal) => void; onGoal: (goal: Goal) => void; onError: (message: string) => void;
@@ -40,36 +40,36 @@ const listed = (names: string[]) => names.length < 2 ? names[0] || 'An agent' : 
 export function TaskPage(props: Props) {
   const { api, task, agents, spaceName, from, permissions, onAnswer, onSession, onGoal, onError } = props;
   const [jobId, setJobId] = useState(props.startJob);
+  const readJob = (id: string) => { setJobId(id); setTab('activity'); };
   const big = task.jobs.length > 1;
   const reviewable = Boolean(task.goal && (task.goal.checks?.length || task.goal.issues?.some((issue) => issue.review_notes?.length)));
   // Chosen when the page opens, so that it does not change under the reader.
-  const [tab, setTab] = useState<Tab>(() => task.goal?.status === 'review' && reviewable ? 'review' : task.column === 'working' && big ? 'progress' : 'activity');
-  const job = task.goal && task.jobs.find(({ id }) => id === jobId);
+  const [tab, setTab] = useState<Tab>(() => props.startJob ? 'activity' : task.goal?.status === 'review' && reviewable ? 'review' : task.column === 'working' && big ? 'progress' : 'activity');
   const asked = permissions.filter((item) => item.state === 'pending' && task.jobs.some(({ id }) => id === item.issue_id));
   const spot = task.goal?.candidate?.branch || task.goal?.delivery?.branch;
 
   return <div className="task-page">
     <div className="task-scroll"><div className="task-column">
+      <button type="button" className="task-back" onClick={props.onBack}><ArrowLeft size={14} aria-hidden />{props.back}</button>
       <header className="task-head">
-        <p>{spaceName}{task.sessionId && <> / <button type="button" className="task-link" onClick={() => onSession(task.sessionId!)}>{from || 'the chat it came from'}</button></>}
-          {job && <> / <button type="button" className="task-link" onClick={() => setJobId(undefined)}>{task.title}</button></>}</p>
-        <div><h1>{job ? job.title : task.title}</h1><Status state={job ? job.state : task.state}>{job ? job.label : task.label}</Status></div>
-        <p>{listed([...new Set((job ? [job] : task.jobs).map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Agent'))])}{spot && <> · <code>{spot}</code></>}</p>
+        <p>{spaceName}{task.sessionId && <> / <button type="button" className="task-link" onClick={() => onSession(task.sessionId!)}>{from || 'the chat it came from'}</button></>}</p>
+        <div><h1>{task.title}</h1><Status state={task.state}>{task.label}</Status></div>
+        <p>{listed([...new Set(task.jobs.map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Agent'))])}{spot && <> · <code>{spot}</code></>}</p>
+        {task.goal?.files?.length ? <ul className="composer-files" aria-label="Attached files">{task.goal.files.map((file, index) =>
+          <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{file.name}</li>)}</ul> : null}
       </header>
       {asked.map((item) => <PermissionCard key={item.id} value={item} agents={agents} onAnswer={onAnswer} />)}
-      {job ? <JobView key={job.id} api={api} job={job} agents={agents} onBack={() => setJobId(undefined)} /> : <>
-        <Steps task={task} />
-        <Now {...props} onReview={reviewable ? () => setTab('review') : undefined} />
-        {(big || reviewable) && <div className="task-tabs" role="tablist" aria-label="Parts of the task">
-          {(['activity', ...(big ? ['progress'] : []), ...(reviewable ? ['review'] : [])] as Tab[]).map((name) =>
-            <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{{ activity: 'Activity', progress: 'Progress', review: 'Review' }[name]}</button>)}
-        </div>}
-        {tab === 'progress' && big ? <TaskGraph jobs={task.jobs} agents={agents} onOpen={(id) => task.goal && setJobId(id)} />
-          : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
-            : <Activity api={api} task={task} agents={agents} onJob={(id) => task.goal && setJobId(id)} />}
-      </>}
+      <Steps task={task} />
+      <Now {...props} onReview={reviewable ? () => setTab('review') : undefined} />
+      {(big || reviewable) && <div className="task-tabs" role="tablist" aria-label="Parts of the task">
+        {(['activity', ...(big ? ['progress'] : []), ...(reviewable ? ['review'] : [])] as Tab[]).map((name) =>
+          <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{{ activity: 'Activity', progress: 'Progress', review: 'Review' }[name]}</button>)}
+      </div>}
+      {tab === 'progress' && big ? <TaskGraph jobs={task.jobs} agents={agents} onOpen={readJob} />
+        : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
+          : <Activity api={api} task={task} agents={agents} startJob={jobId} />}
     </div></div>
-    {task.goal && <Write api={api} goal={task.goal} task={task} job={job} agents={agents} onGoal={onGoal} onError={onError} />}
+    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} agents={agents} onGoal={onGoal} onError={onError} />}
   </div>;
 }
 
@@ -139,37 +139,76 @@ const FILTERS: { value: string; label: string; has: (entry: Entry) => boolean }[
   { value: 'you', label: 'You', has: ({ from }) => from === 'you' },
 ];
 
-function Activity({ api, task, agents, onJob }: { api: Client; task: Task; agents: Agent[]; onJob: (id: string) => void }) {
-  const [filter, setFilter] = useState('all');
-  const started = task.goal ? task.jobs.filter(({ state }) => state !== 'queued') : [];
-  const key = `${task.id}:${task.jobs.map(({ id, state }) => id + state).join()}`;
-  const { runs, notes } = usePolled(async () => {
-    const all = await Promise.all(started.map(async ({ id }) => [id,
-      (await api.request<Page<Schema['Run']>>(`/issues/${id}/runs`)).data.items || [],
-      (await api.request<Page<Schema['IssueComment']>>(`/issues/${id}/comments`)).data.items || []] as const));
-    return { runs: Object.fromEntries(all.map(([id, value]) => [id, value])), notes: Object.fromEntries(all.map(([id, , value]) => [id, value])) };
-  }, { runs: {}, notes: {} } as { runs: Record<string, Schema['Run'][]>; notes: Record<string, Schema['IssueComment'][]> }, key, task.column === 'working');
-  const entries = useMemo(() => activity(task, runs, notes), [task, runs, notes]);
-  const [first] = task.jobs;
-  const shown = entries.filter(FILTERS.find(({ value }) => value === filter)!.has);
+type Talk = { messages: Message[]; notes: Schema['IssueComment'][] };
 
-  return <section className="task-activity" aria-label="Activity">
-    {entries.length > 2 && <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map(({ value, label, has }) => ({ value, label: `${label} ${entries.filter(has).length}` }))} />}
-    {filter === 'all' && first?.brief && <details className="task-brief-text" open={!entries.length}><summary>Brief</summary>
-      {task.jobs.length > 1 ? <ol>{task.jobs.map((job) => <li key={job.id}><strong>{job.title}</strong> · {job.agentId ? nameOf(agents, job.agentId) : job.agentName}<Markdown text={job.brief} /></li>)}</ol> : <Markdown text={first.brief} />}
-    </details>}
-    {shown.map((entry) => {
-      const face = agents.find(({ id }) => id === entry.from);
-      return <article key={entry.id} data-kind={entry.kind}>
-        {face ? <AgentIcon agent={face} size="md" /> : <span className="task-you" aria-hidden>You</span>}
-        <div><p><strong>{nameOf(agents, entry.from)}</strong><span>to {nameOf(agents, entry.to)}</span><Tag>{entry.kind}</Tag><time dateTime={entry.at}>{shortTime(entry.at)}</time></p>
-          <Markdown text={entry.text} />
-          {entry.kind !== 'Note' && <button type="button" className="task-link" onClick={() => onJob(entry.jobId)}>See the conversation</button>}</div>
-      </article>;
+/** The conversation of every job, one below the other. */
+function Activity({ api, task, agents, startJob }: { api: Client; task: Task; agents: Agent[]; startJob?: string }) {
+  const [filter, setFilter] = useState('all');
+  const ended = useRef(new Map<string, Talk>());
+  const list = useRef<HTMLElement>(null);
+  const started = task.jobs.filter(({ state }) => state !== 'queued');
+  const session = task.handoff?.session_id;
+  const talks = usePolled(async () => Object.fromEntries(await Promise.all(started.map(async (job): Promise<[string, Talk]> => {
+    const known = ended.current.get(job.id);
+    if (known) return [job.id, known];
+    const items = async <T,>(path: string) => (await api.request<Page<T>>(path)).data.items || [];
+    const talk = task.goal ? { messages: await items<Message>(`/issues/${job.id}/messages`), notes: await items<Schema['IssueComment']>(`/issues/${job.id}/comments`) }
+      : { messages: session ? await items<Message>(`/sessions/${session}/messages`) : [], notes: [] };
+    if (task.goal && job.state === 'done') ended.current.set(job.id, talk);
+    return [job.id, talk];
+  }))), {} as Record<string, Talk>, `${task.id}:${session}:${task.jobs.map(({ id, state }) => id + state).join()}`, task.column === 'working');
+  const all = useMemo(() => threads(task, Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.messages])), Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.notes]))), [task, talks]);
+  const entries = all.flatMap((thread) => thread.entries);
+  const has = FILTERS.find(({ value }) => value === filter)!.has;
+  const loaded = Object.keys(talks).length > 0;
+  useEffect(() => {
+    if (startJob && loaded) list.current?.querySelector(`[data-job="${startJob}"]`)?.scrollIntoView({ block: 'start' });
+  }, [startJob, loaded]);
+
+  return <section className="task-activity" aria-label="Activity" ref={list}>
+    {all.length > 1 && <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map(({ value, label, has }) => ({ value, label: `${label} ${entries.filter(has).length}` }))} />}
+    {!all.length && <Brief task={task} agents={agents} />}
+    {all.map(({ job, n, entries }) => {
+      const shown = entries.filter(has);
+      const face = agents.find(({ id }) => id === job.agentId);
+      return shown.length > 0 && <details key={job.id} className="task-thread" data-job={job.id} open>
+        <summary>{face ? <AgentIcon agent={face} size="md" working={job.state === 'working'} /> : <span className="task-you" aria-hidden>{n}</span>}
+          <span><strong>{job.title}</strong><small>{task.jobs.length > 1 && `Job ${n} · `}{face?.name || job.agentName}</small></span>
+          <Status state={job.state}>{job.label}</Status><ChevronRight size={14} aria-hidden /></summary>
+        <div>{shown.map((entry) => <Said key={entry.id} entry={entry} agents={agents} name={job.agentName} />)}</div>
+      </details>;
     })}
-    {task.handoff && first.summary && <article data-kind="Result"><div><p><strong>{first.agentName}</strong><Tag>Result</Tag></p><Markdown text={first.summary} /></div></article>}
-    {!shown.length && filter !== 'all' && <p className="text-body-sm text-[var(--muted)]">Nothing here.</p>}
+    {all.length > 0 && !entries.some(has) && <p className="text-body-sm text-[var(--muted)]">Nothing here.</p>}
   </section>;
+}
+
+function Brief({ task, agents }: { task: Task; agents: Agent[] }) {
+  const [first] = task.jobs;
+  return <section className="task-brief-text" aria-label="Brief">
+    {task.jobs.length > 1 ? <ol>{task.jobs.map((job) => <li key={job.id}><strong>{job.title}</strong> · {job.agentId ? nameOf(agents, job.agentId) : job.agentName}<Markdown text={job.brief} /></li>)}</ol>
+      : <Markdown text={first?.brief || task.title} />}
+  </section>;
+}
+
+const MARK = { Result: 'done', Verdict: 'done', Blocked: 'needs', Feedback: 'needs' } as const;
+
+/** One message, as in a chat: what an agent is asked stands in a bubble, what it says stands free. */
+function Said({ entry, agents, name }: { entry: Entry; agents: Agent[]; name?: string }) {
+  const { kind, message, from } = entry;
+  const face = agents.find(({ id }) => id === from);
+  const who = (id: string) => id ? nameOf(agents, id) : name || 'Agent';
+  const mark = kind in MARK ? MARK[kind as keyof typeof MARK] : undefined;
+  const live = message?.state === 'streaming';
+  if (message && !message.parts.length && !live) return null;
+  return <article className="message task-said" data-kind={kind} data-you={from === 'you' || undefined}>
+    {from !== 'you' && face && <AgentIcon agent={face} size="md" />}
+    <div className="message-body">
+      <header><strong>{who(from)}</strong>{kind !== 'Said' && <span>to {who(entry.to)}</span>}{mark && <Status state={mark}>{kind}</Status>}
+        <time dateTime={entry.at}>{shortTime(entry.at)}</time></header>
+      {message ? <MessageParts message={message} /> : <Markdown text={entry.text} />}
+      {live && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
+    </div>
+  </article>;
 }
 
 function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goal; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
@@ -211,40 +250,15 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
   </section>;
 }
 
-const isWork = (type?: string) => type === 'tool' || type === 'thought';
-
-function JobView({ api, job, agents, onBack }: { api: Client; job: Job; agents: Agent[]; onBack: () => void }) {
-  const messages = usePolled(async () => (await api.request<Page<Message>>(`/issues/${job.id}/messages`)).data.items || [], undefined as Message[] | undefined, job.id + job.state, job.state === 'working');
-  const agent = agents.find(({ id }) => id === job.agentId);
-  return <section className="task-activity" aria-label={`Conversation of ${job.title}`}>
-    <Button size="sm" variant="ghost" icon="arrowLeft" className="self-start" onClick={onBack}>Back to the task</Button>
-    {job.brief && <details className="task-brief-text" open={!messages?.length}><summary>Brief</summary><Markdown text={job.brief} /></details>}
-    {job.reason && <p className="goal-need">{job.reason}</p>}
-    {messages?.map((message) => <article key={message.id}>
-      {agent && <AgentIcon agent={agent} size="md" working={message.state === 'streaming'} />}
-      <div><p><strong>{agent?.name || 'Agent'}</strong><time dateTime={message.created_at}>{shortTime(message.created_at)}</time></p>
-        {message.parts.map((part, index) => {
-          if (!isWork(part.type)) return part.text ? <Markdown key={index} text={part.text} /> : null;
-          if (isWork(message.parts[index - 1]?.type)) return null;
-          const end = message.parts.findIndex((next, at) => at > index && !isWork(next.type));
-          return <ToolGroup key={index} parts={message.parts.slice(index, end < 0 ? undefined : end)} live={message.state === 'streaming' && end < 0} />;
-        })}
-        {message.error && <p className="goal-need">{message.error}</p>}</div>
-    </article>)}
-    {job.summary && <article data-kind="Result">{agent && <AgentIcon agent={agent} size="md" />}<div><p><strong>{agent?.name || 'Agent'}</strong><Tag>{job.kind === 'review' ? 'Verdict' : 'Result'}</Tag></p><Markdown text={job.summary} /></div></article>}
-    {messages && !messages.length && <p className="text-body-sm text-[var(--muted)]">{agent?.name || 'The agent'} has not started this job.</p>}
-  </section>;
-}
-
 /** What the owner can say depends on where the task is; it says what happens with it. */
-function Write({ api, goal, task, job, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; job?: Job; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
+function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [text, setText] = useState('');
   const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
   const blocked = task.column === 'needs' && !review ? task.jobs.filter(({ state }) => state === 'needs') : [];
   const open = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
-  const target = open.find(({ id }) => id === (job?.id || choice)) || (job ? undefined : open.find(({ state }) => state === 'working') || open[0]);
+  const target = open.find(({ id }) => id === (choice || startJob)) || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
   const name = target?.agentId ? nameOf(agents, target.agentId) : 'the agent';
 
@@ -252,7 +266,7 @@ function Write({ api, goal, task, job, agents, onGoal, onError }: { api: Client;
     if (busy) return;
     setBusy(true);
     try {
-      if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words, agent_id: job?.kind === 'edit' ? job.agentId : undefined })).data);
+      if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words })).data);
       else if (blocked.length) await api.request(`/issues/${target!.id}/retry`, 'POST', { answer: words });
       else await api.request(`/issues/${target!.id}/comments`, 'POST', { body: words });
       if (!review) onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
@@ -263,7 +277,7 @@ function Write({ api, goal, task, job, agents, onGoal, onError }: { api: Client;
     <Composer studio value={text} onChange={setText} onSend={(words: string) => void send(words)} disabled={busy} onAttach={null}
       ariaLabel={review ? 'Request changes' : blocked.length ? `Answer ${name}` : `Note for ${name}`}
       placeholder={review ? 'Request changes…' : blocked.length ? `Answer ${name}…` : `Leave a note for ${name}…`} />
-    <div>{!job && !review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={setChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: item.agentId && nameOf(agents, item.agentId) }))} />}
+    <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={setChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: item.agentId && nameOf(agents, item.agentId) }))} />}
       <p>{review ? 'The work goes on with this, and the checks run again.' : blocked.length ? 'The job runs again with your answer.' : `${name} reads it when the next turn of this job starts.`}</p></div>
   </div>;
 }
