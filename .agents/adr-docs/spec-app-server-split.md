@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 are being built · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 are built, S7 is next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -55,7 +55,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 
 ## Background service (S1 to S3)
 
-Decided by the owner on 2026-12-26: the server starts at login; an update warns about open terminals and then ends them. The rest of this section is proposed and waits for the review.
+Decided by the owner on 2026-12-26: the server starts at login; an update warns about open terminals and then ends them. The rest was approved with the design on 2026-12-27.
 
 | Topic | Rule |
 |---|---|

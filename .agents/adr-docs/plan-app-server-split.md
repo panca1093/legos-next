@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: step 3 is built, steps 1 and 2 are being proven · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: none yet
+Status: steps 1 to 3 are built, 2b is next · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -31,10 +31,12 @@ It touches mostly the app shell and web, so it can run next to the server archit
 - Way: owner review, because closing the app behaves differently, the API gets a route, and app updates change
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: one server per data folder, and stopping it without losing work"; approved by the owner on 2026-12-27, with update work that survives (2b, 2c) as the next two PRs
-- [ ] 3 Build
-- [ ] 4 Review
+- [x] 3 Build: [#121](https://github.com/panca1093/legos-next/pull/121)
+- [ ] 4 Review: results and merge are in the PR
 
 ## Results
+
+To try with the next release: *Quit and Stop Background Work* in the menu, one real update between two versions, login after a restart of the Mac, folder permissions of the server, and closing the app while an agent works.
 
 ### Experiment: folder access under launchd (2026-12-26)
 
