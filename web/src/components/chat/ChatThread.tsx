@@ -67,7 +67,7 @@ function ToolStep({ part }: { part: Part }) {
 
 const isWork = (part?: Part) => part?.type === 'tool' || part?.type === 'thought';
 
-function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
+export function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
   const [open, setOpen] = useState(live);
   const [toggled, setToggled] = useState(false);
   const startedAt = useRef<number | null>(live ? Date.now() : null);
@@ -221,6 +221,7 @@ type Props = {
   onOpenMemory?: (scopeKey: string, noteId: string) => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onDiff: (goal: Goal) => void;
+  onTask: (id: string) => void;
   onGoal: (id: string, action: GoalAction) => Promise<void>;
   onAcceptHandoff: (id: string) => Promise<void>;
   onDeclineHandoff: (id: string) => Promise<void>;
@@ -230,7 +231,7 @@ type Props = {
 // Outside the component, so switching tabs does not lose them before Edit.
 const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onTask, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -516,7 +517,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
-                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onRevise={(target) => {
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onOpen={onTask} onRevise={(target) => {
                     const prefix = `Revise "${target.title || target.id}": `;
                     setDraft((prev) => (!prev.trim() || /^Revise ".*":\s*$/.test(prev) ? prefix : prev));
                     requestAnimationFrame(() => {

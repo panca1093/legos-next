@@ -6311,7 +6311,7 @@ async fn goal_reply_pending_question_beats_ambiguous_go() {
         "neither goal should start while answering pending question: {goals}"
     );
 
-    // 2. Now that no question is pending, "go" with 2 proposals returns Start goal guidance.
+    // 2. Now that no question is pending, "go" with 2 proposals returns Start task guidance.
     let go_res = send_session_msg(&env, &session_id, "k-go-ambiguous", "go").await;
     assert_eq!(go_res["routed_to"].as_array().unwrap().len(), 0, "{go_res}");
     assert!(go_res["answered_card"].is_null(), "{go_res}");
@@ -6327,8 +6327,8 @@ async fn goal_reply_pending_question_beats_ambiguous_go() {
         .as_str()
         .unwrap();
     assert!(
-        last_text.contains("2 proposed goals") && last_text.contains("Start goal"),
-        "expected Start goal guidance reply, got: {last_text}"
+        last_text.contains("2 proposed tasks") && last_text.contains("Start task"),
+        "expected Start task guidance reply, got: {last_text}"
     );
 }
 

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Brain, FolderTree, History, MessageSquare, MessagesSquare, PanelLeft, PanelRight, Plus, SquareTerminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Brain, FolderTree, History, ListTodo, MessageSquare, MessagesSquare, PanelLeft, PanelRight, Plus, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import './shell.css';
 import { Icon } from 'virtual:legos-design-system';
@@ -103,6 +103,7 @@ export function WorkbenchBar({
                 {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'agentfile' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
                     : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
+                      : tab.kind === 'task' ? <ListTodo size={14} className="text-[var(--accent)]" aria-hidden />
                       : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}
                 <span className="truncate">{label(tab)}</span>
                 {tab.kind !== 'agentfile' && needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}

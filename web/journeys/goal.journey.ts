@@ -18,7 +18,7 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
   await expect(page.getByText('Ready.')).toBeVisible();
 
   await send(page, 'propose a hello file');
-  await page.getByRole('button', { name: 'Start goal' }).click();
+  await page.getByRole('button', { name: 'Start task' }).click();
   const accept = page.getByRole('button', { name: 'Accept and open PR' });
   await expect(accept).toBeVisible({ timeout: 20_000 });
   expect(studio.git('ls-remote', '--heads', 'origin').trim().split('\n')).toHaveLength(1);
@@ -42,4 +42,39 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
   const asked = readFileSync(join(studio.dir, 'gh.log'), 'utf8').split('\n').filter((line) => line.startsWith('pr create'));
   expect(asked).toHaveLength(1);
   expect(asked[0]).toContain(candidate.branch);
+});
+
+test('goal: written on the page Tasks, paused, resumed and read job by job', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  studio.script([[{ text: 'I read the shop.' }, { wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'The shop sells tea' } }]]);
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Add a task' }).fill('Look at the names');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: 'To do' }).getByText('Look at the names')).toBeVisible();
+
+  await page.getByRole('button', { name: 'New task' }).click();
+  const drawer = page.getByRole('dialog', { name: 'New task' });
+  await drawer.getByRole('button', { name: 'Add to list' }).click();
+  await expect(drawer.getByRole('alert')).toHaveText('Write what the task is called.');
+  await drawer.getByLabel('Title').fill('Read the shop');
+  await drawer.getByRole('button', { name: 'Works in' }).click();
+  await page.getByRole('menuitemradio', { name: /No repository/ }).click();
+  await drawer.getByRole('button', { name: 'Start now' }).click();
+  await expect(drawer).toBeHidden();
+
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Rhea is working' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByRole('heading', { name: 'Pausing. Rhea finishes first' })).toBeVisible();
+  writeFileSync(go, '');
+  await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'See the conversation' }).first().click();
+  await expect(page.getByText('I read the shop.')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to the task' }).click();
+  await page.getByRole('button', { name: 'Accept findings' }).click();
+  await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
 });

@@ -17,7 +17,8 @@ Users propose, revise, and run multi-step goals, enforce budget/token caps (incl
 ## How to get to it (user POV)
 
 - Ask a lead agent in a session to plan multi-step work, then accept or revise the goal card.
-- Click `Board · all goals` in the left navigation rail to inspect Planned, Working, Needs you, and Done columns.
+- Click *Tasks* in the rail for everything there is to do (To do, Scheduled, Running, Done), and *Work Items* in the sidebar for what was started (Working, Needs you, Done).
+- Open a task: its stages, *Now* with *Pause*, *Resume* and the decisions, and the tabs Activity, Progress (the graph of jobs) and Review. Journey `goal` drives both ways into it.
 
 ## Driving it with cargo test
 

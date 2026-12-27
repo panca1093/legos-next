@@ -5,11 +5,21 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const report = (more) => ({ mcp: 'issue_report', quiet: true, args: { status: 'done', summary: 'Added it and ran the check.', ...more } });
-const goal = (title, file) => [{ mcp: 'goal_propose', quiet: true, args: {
+const goal = (title, file, more = []) => [{ mcp: 'goal_propose', quiet: true, args: {
   title, type: 'code', limits: { minutes: 30, tokens: 200000 },
-  checks: [{ kind: 'command', spec: { run: `test -f ${file}` } }],
+  checks: [{ kind: 'command', spec: { run: `test -f ${file}` } }, ...more],
   issues: [{ key: 'build', agent: 'Kai', kind: 'edit', source: 'payments-api', title, brief: `Create ${file}.` }],
 } }, { text: 'Here is a goal for it. Nothing starts until you say so.' }];
+const job = (key, agent, title, brief, blocked_by = []) => ({ key, agent, kind: 'edit', source: 'payments-api', title, brief, blocked_by });
+const COUPONS = [{ mcp: 'goal_propose', quiet: true, args: {
+  title: 'Accept coupons at checkout', type: 'code', limits: { minutes: 60, tokens: 400000 },
+  checks: [{ kind: 'command', spec: { run: 'test -f coupon.go' } }, { kind: 'review', spec: { agent: 'Rhea' } }],
+  issues: [
+    job('rules', 'Kai', 'Coupon rules', 'Write coupon.go. A coupon takes off at most half of the price.'),
+    job('words', 'Mira', 'Error texts', 'Say clearly what is wrong with a coupon: unknown, or no longer valid.'),
+    job('tests', 'Iris', 'Coupon tests', 'Test the limit of one half, and both errors.', ['rules', 'words']),
+  ],
+} }, { text: 'This needs code, words and tests, so I made one task for three agents.' }];
 const REPLY = `Refunds go through three steps:
 
 1. **Check** the order and what was already paid back.
@@ -37,10 +47,15 @@ export const SCRIPT = {
   'Rhea/home if Clean the test database': [[{ text: 'I need to run one command.' }, { permission: { kind: 'execute', title: 'dropdb payments_test' } }, { text: 'Done.' }]],
   'Rhea/home if Who can audit the login?': [[{ mcp: 'handoff', quiet: true, args: { agent: 'Iris', title: 'Audit the login', summary: 'Look for gaps in the login checks.', reason: 'Iris reviews security.', brief: 'Read the login code and list the gaps.' } }, { text: 'Iris can. I made an offer.' }]],
   'Rhea/home if Plan the health check': [goal('Add a health check', 'health.go')],
-  'Rhea/home if Plan the retry': [goal('Retry failed refunds', 'retry.go')],
+  'Rhea/home if Plan the retry': [goal('Retry failed refunds', 'retry.go', [{ kind: 'review', spec: { agent: 'Iris' } }])],
+  'Rhea/home if Take coupons at checkout': [COUPONS],
+  'Kai/home if Coupon rules': [[{ text: 'I start with the calculation.\n\n' }, { write: { path: 'coupon.go', content: 'package main\n\nfunc discount(price, percent int) int { return price * min(percent, 50) / 100 }\n' } }, report({ summary: 'coupon.go takes off at most half of the price.' }), { cost: 0.21 }]],
+  Mira: [[{ write: { path: 'errors.json', content: '{"unknown": "This code does not exist. Check the spelling."}\n' } }, report({ summary: 'Both error texts are in errors.json.' }), { cost: 0.04 }]],
+  // Works until the sample server is cleaned up.
+  'Iris/home if Coupon tests': [[{ text: 'The rules and the texts are here. I write the tests now.' }, { sleep_ms: 86_400_000 }]],
   'Rhea/home if Plan the release notes': [goal('Write the release notes', 'NOTES.md')],
   Kai: [[{ write: { path: 'health.go', content: 'package main\n' } }, { write: { path: 'retry.go', content: 'package main\n\nconst retries = 3\n' } }, report(), { cost: 0.42 }]],
-  Iris: [[report({ verdict: 'approve' })]],
+  Iris: [[report({ verdict: 'approve', summary: 'It retries safely.', notes: [{ file: 'retry.go', line: 3, text: 'Three tries may be too many when the provider is down.' }] })]],
 };
 
 const skill = (name, description, body) => ({ files: { 'SKILL.md': `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n` } });
@@ -73,6 +88,7 @@ export async function fill({ api, call, state, dir }) {
   const agent = (name, role, character, more) => api('/agents', 'POST', { name, role, character, engine_id: 'eng_codex', can_lead: true, space_ids: [space], ...more });
   const kai = await agent('Kai', 'Builder', 'maker', { reports_to: state.agent_id });
   const iris = await agent('Iris', 'Reviewer', 'mechanic', { reports_to: state.agent_id });
+  await agent('Mira', 'Writer', 'flyer', { reports_to: state.agent_id });
   const research = await api('/spaces', 'POST', { name: 'Research', description: 'Reading and comparing', budget_monthly_usd: 20 });
   await agent('Nova', 'Researcher', 'flyer', { space_ids: [research.id] });
 
@@ -104,6 +120,10 @@ export async function fill({ api, call, state, dir }) {
   await api(`/goals/${await reviewed('Plan the health check', 'Add a health check')}/accept`, 'POST');
   await reviewed('Plan the retry', 'Retry failed refunds');
   await proposed('Plan the release notes', 'Write the release notes');
+  const coupons = await proposed('Take coupons at checkout', 'Accept coupons at checkout');
+  await api(`/goals/${coupons.id}/start`, 'POST');
+  await until('three agents on one task', async () => (await api(`/goals/${coupons.id}`)).issues[2].status === 'in_progress');
+  await api(`/spaces/${space}/goals`, 'POST', { title: 'Compare the fees of three providers', checks: [], issues: [{ key: 'job', agent_id: iris.id, kind: 'read', title: 'Compare the fees of three providers', brief: 'One table with the fees, and which one you would take.' }] });
 
   const note = (title, body, scope, scope_id, more) => api('/memory', 'POST', { title, body, scope, scope_id, ...more });
   await note('Refunds need a key', 'Every refund carries an idempotency key, so a retry never pays back twice.', 'space', space, { pinned: true });

@@ -35,7 +35,7 @@ Settings rows carry one icon, one name and at most one line of text. Rows are se
 
 - **Voice:** a capable teammate reporting in. Short, specific, first person for agents (“On it in `wt/idem-key`.”), second person for the app (“Nothing needs you right now.”).
 - **Sentence case** everywhere; uppercase only in `overline` group headers and the onboarding step kicker.
-- **Buttons are verbs:** “Start goal”, “Allow once”, “Merge to main”, “Copy install”. Never “OK”, “Submit”, “Proceed”.
+- **Buttons are verbs:** “Start task”, “Allow once”, “Merge to main”, “Copy install”. Never “OK”, “Submit”, “Proceed”.
 - **Checks are facts, not tasks:** “go test ./... passes”, “Duplicate POST returns the first response”.
 - **Machine text is mono:** paths, branches, commands, costs, durations, shortcuts (`mono`, `mono-sm`, tabular numerals).
 - **Errors say what to do:** “Code has 6 characters, shown by `legos pair` on the server.”

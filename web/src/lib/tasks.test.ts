@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import type { Schema } from './client.ts';
+import { activity, cronOf, graph, steps, taskOf, tasksOf, whenOf } from './tasks.ts';
+
+const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
+const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
+const handoff = (more: Partial<Schema['Handoff']> = {}): Schema['Handoff'] => ({
+  id: 'hof_1', chat_id: 'c', chat_kind: 'session', chat_external_id: 'ses_from', engine_id: 'eng', engine_name: 'Codex', title: 'Audit', brief: 'Read it', created_at: '2026-01-01T00:00:00Z',
+  agent: { id: 'agt_iris', name: 'Iris', role: 'Reviewer', engine_id: 'eng', engine_name: 'Codex', placement: 'in_space' }, state: 'accepted', status: 'working', ...more,
+});
+
+it('gives goals and handoffs the four stages of the board', () => {
+  const cases: [string, ReturnType<typeof taskOf>, string, string][] = [
+    ['proposed', taskOf(goal({ status: 'proposed', phase: null })), 'planned', 'Planned'],
+    ['running', taskOf(goal()), 'working', 'Working'],
+    ['checking', taskOf(goal({ phase: 'checking' })), 'working', 'Checking'],
+    ['paused', taskOf(goal({ paused: true })), 'working', 'Paused'],
+    ['blocked', taskOf(goal({ phase: 'blocked', reason: 'Why' })), 'needs', 'Blocked'],
+    ['blocked and paused', taskOf(goal({ phase: 'blocked', paused: true })), 'needs', 'Blocked'],
+    ['review', taskOf(goal({ status: 'review', phase: null })), 'needs', 'Ready for you'],
+    ['done', taskOf(goal({ status: 'done', phase: null })), 'done', 'Done'],
+    ['stopped', taskOf(goal({ status: 'discarded', outcome: 'cancelled', phase: null })), 'done', 'Stopped'],
+    ['offered', taskOf(handoff({ state: 'pending', status: null })), 'planned', 'Planned'],
+    ['handed off', taskOf(handoff()), 'working', 'Working'],
+    ['handoff failed', taskOf(handoff({ status: 'failed', error: 'Stopped' })), 'needs', 'Failed'],
+    ['handoff done', taskOf(handoff({ status: 'done' })), 'done', 'Done'],
+  ];
+  for (const [name, task, column, label] of cases) assert.deepEqual([task.column, task.label], [column, label], name);
+});
+
+it('lists what is or was wanted, not what was refused', () => {
+  const goals = [goal({ id: 'gol_a' }), goal({ id: 'gol_b', status: 'discarded', outcome: 'declined' })];
+  assert.deepEqual(tasksOf(goals, [handoff(), handoff({ id: 'hof_2', state: 'declined' })]).map(({ id }) => id), ['gol_a', 'hof_1']);
+});
+
+it('marks the stage a task is in, and what lies behind it', () => {
+  assert.deepEqual(steps(taskOf(goal())).map(({ state }) => state), ['done', 'working', 'later', 'later']);
+  assert.deepEqual(steps(taskOf(goal({ status: 'review' }))).map(({ state }) => state), ['done', 'done', 'needs', 'later']);
+  assert.deepEqual(steps(taskOf(goal({ status: 'done' }))).map(({ state }) => state), ['done', 'done', 'done', 'done']);
+  assert.deepEqual(steps(taskOf(goal({ status: 'discarded', outcome: 'cancelled' }))).map(({ state }) => state), ['done', 'done', 'done', 'failed']);
+});
+
+it('draws a job right of all that it waits for, and later work after what came before', () => {
+  const issues = [issue('code'), issue('text'), issue('test', { blocked_by: ['code', 'text'] }), issue('fix-1a2b'), issue('review-3c4d', { kind: 'review' })];
+  const { nodes, edges } = graph(taskOf(goal({ issues })).jobs);
+  assert.deepEqual(nodes.map(({ job, column, row }) => [job.key, column, row]), [['code', 0, 0], ['text', 0, 1], ['test', 1, 0], ['fix-1a2b', 2, 0], ['review-3c4d', 3, 0]]);
+  assert.deepEqual(edges, [['code', 'test'], ['text', 'test'], ['test', 'fix-1a2b'], ['fix-1a2b', 'review-3c4d']]);
+  const circle = [issue('a', { blocked_by: ['b'] }), issue('b', { blocked_by: ['a'] })];
+  assert.equal(graph(taskOf(goal({ issues: circle })).jobs).nodes.length, 2, 'a circle ends');
+});
+
+it('tells who gave what to whom, in the order it happened', () => {
+  const issues = [
+    issue('code', { status: 'done', report: { status: 'done', summary: 'Written' } }),
+    issue('fix-1a2b', { status: 'blocked', reason: 'No access', brief: 'Check failed: test' }),
+    issue('later'),
+  ];
+  const run = (id: string, created_at: string, elapsed_ms: number) => ({ id, agent_id: 'a', created_at, elapsed_ms });
+  const runs = { iss_code: [run('r1', '2026-01-01T00:00:00Z', 60_000)], 'iss_fix-1a2b': [run('r2', '2026-01-01T00:05:00Z', 1000)] };
+  const notes = { iss_code: [{ id: 'cmt_1', seq: 1, issue_id: 'iss_code', author: 'user' as const, body: 'Mind the cap', created_at: '2026-01-01T00:00:30Z' }] };
+  assert.deepEqual(activity(taskOf(goal({ issues })), runs, notes).map(({ from, to, kind, text }) => [from, to, kind, text]), [
+    ['agt_lead', 'agt_code', 'Job 1', 'Do code'],
+    ['you', 'agt_code', 'Note', 'Mind the cap'],
+    ['agt_code', 'agt_lead', 'Result', 'Written'],
+    ['agt_lead', 'agt_fix-1a2b', 'Feedback', 'Check failed: test'],
+    ['agt_fix-1a2b', 'agt_lead', 'Blocked', 'No access'],
+  ]);
+});
+
+it('says a schedule in words and writes the same one', () => {
+  for (const [repeat, words] of [['day', 'Every day at 08:30'], ['weekday', 'Every weekday at 08:30'], ['1', 'Every Monday at 08:30']] as const) assert.equal(whenOf(cronOf(repeat, '08:30')), words);
+  assert.equal(whenOf('*/5 * * * *'), '*/5 * * * *');
+});

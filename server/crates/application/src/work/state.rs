@@ -211,7 +211,7 @@ pub async fn answer_go(
             Ok(Some(GoalReply::Started(text(&goal, "id").to_owned())))
         }
         n => Ok(Some(GoalReply::Ambiguous(format!(
-            "There are {n} proposed goals — press Start goal on the card you want to start."
+            "There are {n} proposed tasks — press Start task on the card you want to start."
         )))),
     }
 }
