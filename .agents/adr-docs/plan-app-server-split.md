@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 4, 2b and the chats of 2c are built and released in v0.5.6; the rest of 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
+Status: steps 1 to 4, 2b and the chats of 2c are built and released in v0.5.6; the rest of 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4), [#125](https://github.com/panca1093/legos-next/pull/125) (2c, chats)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -162,4 +162,13 @@ A small host and a small server outside the product, with the fake engine of thi
 
 Read in the code, not tried: at its start the server cancels every unfinished message and question (`recover` in `schema.rs`) and blocks running goals (`repair_after_restart`); tool tokens live only in its memory (`leases.rs`); the skill copies lent to an engine are deleted with it (`peers.rs`).
 
-Not known yet: how long Claude Code and Codex wait for a tool call that is not answered (needs a turn with a real engine, so the owner's word). A connector that runs through `studio mcp-proxy` sends each call as its own request (`lease_cli`), so it should wait at the held port too; not tried.
+### Trial with real engines (2026-12-27)
+
+One short turn each, with the owner's word: an isolated server and host, killed as soon as the prompt was sent and started again after 20 seconds. The engine was asked to call `memory_search` once and to say what came back.
+
+| Engine | Turn over after the server was back | Result |
+|---|---|---|
+| Claude Code (`claude-agent-acp`) | 1.2 s | The call waited and returned; one message, one run |
+| Codex (`codex-acp`) | 2.2 s | The same |
+
+Not tried: longer than 20 seconds, a crash in the middle of a call, and a connector that runs through `studio mcp-proxy`; it sends each call as its own request (`lease_cli`), so it should wait too.
