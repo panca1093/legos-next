@@ -81,6 +81,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | Try the background server with the next release: *Quit and Stop Background Work* in the menu, an update between two real versions, login after a restart of the Mac, folder permissions of the server and of the terminal host, a terminal that runs through a real update, and quitting the app while an agent works ([plan](plan-app-server-split.md)) | yes |
 | The folder of a delivered goal stays when its shell was the only terminal and ended while no server ran: the host is gone then, so nobody tells the next server ([plan](plan-app-server-split.md)) | yes |
+| When the server is away while the app starts, the app connects later but does not open the first chat (the start effect in `useLiveData.ts` runs once; read in the code, not tried). The New session form also keeps its own "Failed to fetch" after the server is back | yes |
 | On the screen that sets up the first agent, a list of engines that fails to load once is not asked for again; the screen shows the error until it is opened again (`FirstAgent.tsx`; read in the code, not tried) | yes |
 | A command that its shell does not own, such as `(command &)`, and a loop in a shell other than zsh, bash and fish are not seen as running, so closing the pane ends them ([plan](plan-app-server-split.md)) | yes |
 | When the port is taken, launchd starts the server again every 10 seconds and `daemon.log` grows; the app shows the reason | yes |

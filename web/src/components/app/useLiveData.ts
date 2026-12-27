@@ -77,6 +77,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
     ...goals.filter((goal) => goal.status && ['proposed', 'running', 'review'].includes(goal.status)).map((goal) => `goal:${goal.id}`)].join(',');
   const workspaceTopics = useRef(spaceTopics);
   const streamRef = useRef<StreamClient | undefined>(undefined);
+  const loadFailed = useRef(false);
   const refreshGoalRef = useRef<(id: string) => void>(() => undefined);
 
   // Before the stream effect, so that its load is the later one and is the one kept.
@@ -252,16 +253,19 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
         setSettingsRevision((value) => value + 1);
       }
     }
-    let failed = false;
     const load = async () => {
       try {
         const seq = await reload();
-        if (alive && failed) setError('');
-        failed = false;
+        if (alive) {
+          if (loadFailed.current) setError('');
+          loadFailed.current = false;
+        }
         return seq;
       } catch (error) {
-        if (alive && !failed) setError(errorText(error));
-        failed = true;
+        if (alive) {
+          if (!loadFailed.current) setError(errorText(error));
+          loadFailed.current = true;
+        }
         throw error;
       }
     };
