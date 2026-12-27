@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 and the terminals of S7 are built, S6 and the agents of S7 are next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3, S6 and the terminals of S7 are built, S4 and the agents of S7 are next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -35,8 +35,11 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 
 ### Terminals
 
-- **Today** the app never asks the server which terminals are open. Closing the pane, reloading or closing the app also ends the shell.
+- **Before** the app never asked the server which terminals are open. Closing the pane, reloading or closing the app also ended the shell.
 - **Target:** a list of open terminals on this Mac with folder, running command, start time and which device opened it. Closing the view only detaches; **End** stops the shell. Reopening reconnects with recent output, which the server already supports.
+- **Closing a pane** (owner, 2026-12-27): while a command runs, also in the background, the terminal goes on and stays in the list. An idle shell ends. Changing the folder of a pane follows the same rule. **End** in the list always stops the shell, and asks first when a command runs.
+- **Coming back** (owner, 2026-12-27): a click in the list shows the terminal again. Opening the terminal screen goes on with the last terminal of that folder and starts one only when there is none. While the screen is closed, the status bar shows how many are open.
+- The running command is read when somebody asks for the list and is never stored, because its arguments may hold secrets.
 - Only terminals opened in Studio are listed. Reading other apps, such as Terminal or iTerm, is not included.
 
 ## Acceptance

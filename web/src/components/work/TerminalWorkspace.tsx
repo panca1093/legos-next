@@ -190,8 +190,8 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
   wantsFocus.current = focused;
   const opened = useRef(onOpened);
   opened.current = onOpened;
-  /** The terminal to go on with. A restart after its end starts a new one. */
-  const existing = useRef(pane.terminal);
+  /** The terminal of this pane. Only a restart of the shell makes it a new one. */
+  const existing = useRef(pane.terminal?.id);
   const [title, setTitle] = useState(pane.terminal?.title || 'Terminal');
   const [status, setStatus] = useState('Connecting…');
   const [retry, setRetry] = useState(0);
@@ -316,15 +316,14 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     }
 
     async function open() {
-      const before = existing.current;
-      existing.current = undefined;
-      if (before) { await attach(before.id); return; }
+      if (existing.current) { await attach(existing.current); return; }
       try {
         const { data } = await api.request<Schema['Terminal']>('/terminals', 'POST', {
           [pane.target.kind]: pane.target.id, cols: term.cols, rows: term.rows,
         });
         // Nobody saw this one, and nothing runs in it yet.
         if (!alive) { await remove(data.id); return; }
+        existing.current = data.id;
         setTitle(data.title);
         opened.current({ id: data.id, title: data.title });
         await attach(data.id);
@@ -375,7 +374,10 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     <div className="terminal-screen" ref={host} />
     {status && <div className="terminal-notice" role="status">
       {status}
-      {finished && <button className="secondary-button" type="button" onClick={() => setRetry(retry + 1)}>Restart shell</button>}
+      {finished && <button className="secondary-button" type="button" onClick={() => {
+        existing.current = undefined;
+        setRetry(retry + 1);
+      }}>Restart shell</button>}
     </div>}
   </section>;
 }

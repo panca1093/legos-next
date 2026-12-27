@@ -57,6 +57,9 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   await close.click();
   await expect(screen).toBeHidden();
   const list = page.getByRole('navigation', { name: 'Open terminals' });
+  await expect(list.getByRole('button', { name: /^sleep 61/ })).toBeVisible();
+  expect(await list.locator('li').evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth))).toBe(true);
+  expect(await list.evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true);
   await list.getByRole('button', { name: /^sleep 61/ }).click();
   await expect(screen).toContainText('sleep 61');
   expect(await open()).toEqual([[terminal.id, 'sleep 61']]);
