@@ -20,7 +20,7 @@ A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar
 | Output | Never stored: not in the event log, run rows or frames. Only open, close and the denied-open attempt (no content) are activity rows |
 | Auth | Terminal WebSocket uses a stream ticket bound to `terminal:<id>` (§3.12) |
 | Panes | Split row or column, resize, maximize, close; layout is client state |
-| Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [API and stream](../../docs/wiki/api.md) |
+| Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops. In the Mac app it lives in a [host of its own](spec-app-server-split.md#the-host-and-terminals-step-2b-2026-12-27) and goes on while the daemon restarts; reattach behaviour is defined in [API and stream](../../docs/wiki/api.md) |
 | Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
 | Colours | From the design tokens of the theme in use, also when it changes while a terminal is open. ANSI black is dark and white is light in both themes, so the coloured blocks of a prompt stay right. Bright white is the text colour, because programs use it for bold text, which would turn grey on a light ground; text keeps 4.5:1 contrast |
 | Toggle | ⌘J and the status bar toggle the Terminal tab |

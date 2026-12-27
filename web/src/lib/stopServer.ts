@@ -39,7 +39,7 @@ export const notStarted = (failure: unknown) => `The server does not start: ${re
 
 /** One stop at a time: a new purpose takes over from one that waits for work, but not from an open question. */
 export function serverStopper<Purpose>({ stop, ask, waiting, pause }: {
-  stop: Stop;
+  stop: (purpose: Purpose, ...agreed: Parameters<Stop>) => ReturnType<Stop>;
   ask: (purpose: Purpose, running: RunningWork, error?: string) => Promise<Answer>;
   /** Shows that the stop waits, with what the owner can still decide; undefined when it no longer waits. */
   waiting: (purpose: Purpose, decide?: (answer: 'stop' | 'cancel') => void) => void;
@@ -64,7 +64,7 @@ export function serverStopper<Purpose>({ stop, ask, waiting, pause }: {
       return answer;
     };
     try {
-      return await stopServer({ stop, ask: (running) => ask(purpose, running), next });
+      return await stopServer({ stop: (...agreed) => stop(purpose, ...agreed), ask: (running) => ask(purpose, running), next });
     } finally {
       decideNow = undefined;
       waiting(purpose);

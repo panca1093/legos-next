@@ -8354,6 +8354,8 @@ export interface operations {
                     may_end?: string[];
                     /** @description Any open terminal may be closed */
                     end_terminals?: boolean;
+                    /** @description For a server that comes back: terminals that live in a host of their own go on and are not counted. Without it they end too */
+                    keep_terminals?: boolean;
                 };
             };
         };

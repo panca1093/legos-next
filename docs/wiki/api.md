@@ -47,6 +47,7 @@ server -> welcome {seq, oldest_seq}, event {seq, topic, type, data}, resync_requ
 | `4003` | The device was removed |
 | `4008` | The app reads too slowly: more than 1,024 events behind. Take a new ticket and resume |
 | `4009`, `4010` | Terminal only: the device lost its permission, or terminals were switched off |
+| `1012` | Terminal only: the server stops and the terminal goes on in its host. Connect again |
 
 Limits: 128 topics, 16 KiB per frame from the app.
 
