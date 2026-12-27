@@ -42,7 +42,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 Every PR that changes the server or the app needs them. GitHub runs them on the PR too, on Ubuntu.
 
-A new journey uses `studio.ts`, never replaces an answer of the server, and has three planted bugs in `scripts/planted-faults.mjs`. After a change to a journey, see that it still catches them; this takes about two minutes for one journey and works on the last commit:
+A new journey uses `studio.ts`, never replaces an answer of the server, and has three planted bugs in `scripts/planted-faults.mjs`. A real bug that a journey missed is added there too. After a change to a journey, see that it still catches them; this takes about two minutes for one journey and works on the last commit:
 
 ```bash
 node scripts/planted-faults.mjs --only chat

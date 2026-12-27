@@ -21,7 +21,8 @@ export class StreamClient {
   constructor(
     private client: Client,
     private topics: string[],
-    private seq: number,
+    /** Without a number, `resync` runs before the first connection. */
+    private seq: number | undefined,
     private event: (event: StreamEvent) => void,
     private state: (state: ConnectionState) => void,
     private resync: () => Promise<number>,
@@ -29,8 +30,10 @@ export class StreamClient {
 
   async connect() {
     if (this.stopped) return;
-    this.state('connecting');
     try {
+      this.seq ??= await this.resync();
+      if (this.stopped) return;
+      this.state('connecting');
       const url = await streamUrl(this.client, { target: 'stream' });
       if (this.stopped) return;
       const socket = new WebSocket(url);
@@ -52,7 +55,7 @@ export class StreamClient {
             this.seq = seq;
             socket.send(JSON.stringify({ op: 'resume', after: seq }));
           }).catch(() => socket.close());
-        } else if (frame.op === 'event' && frame.seq > this.seq) {
+        } else if (frame.op === 'event' && frame.seq > this.seq!) {
           this.event(frame);
           this.seq = frame.seq;
         }

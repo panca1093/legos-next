@@ -247,10 +247,10 @@ test('the journeys never replace an answer of the server', () => {
   for (const file of journeys) assert.doesNotMatch(read(`web/journeys/${file}`), /\.route\w*\(|\.fulfill\(/, file);
 });
 
-test('every journey has three planted faults, and their places in the code still exist', () => {
+test('every journey has at least three planted faults, and their places in the code still exist', () => {
   for (const name of journeys.filter((file) => file.endsWith('.journey.ts')).map((file) => file.split('.')[0])) {
     const faults = FAULTS.filter((fault) => fault.journey === name);
-    assert.equal(faults.filter((fault) => fault.file).length, 3, name);
+    assert.ok(faults.filter((fault) => fault.file).length >= 3, name);
     for (const { what, file, find } of faults) assert.equal(read(file).split(find).length, 2, what);
   }
 });

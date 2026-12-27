@@ -81,7 +81,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 |---|---|
 | Try the background server with the next release: *Quit and Stop Background Work* in the menu, an update between two real versions, login after a restart of the Mac, folder permissions of the server and of the terminal host, a terminal that runs through a real update, and quitting the app while an agent works ([plan](plan-app-server-split.md)) | yes |
 | The folder of a delivered goal stays when its shell was the only terminal and ended while no server ran: the host is gone then, so nobody tells the next server ([plan](plan-app-server-split.md)) | yes |
-| When the server goes away while the app loads a chat, that load fails once and is not tried again: the app stays offline until it is reloaded (`reload()` in `useLiveData.ts`). Seen in 4 of 6 runs of a journey that ended the server right after changing the tab | yes |
 | A command that its shell does not own, such as `(command &)`, and a loop in a shell other than zsh, bash and fish are not seen as running, so closing the pane ends them ([plan](plan-app-server-split.md)) | yes |
 | When the port is taken, launchd starts the server again every 10 seconds and `daemon.log` grows; the app shows the reason | yes |
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |

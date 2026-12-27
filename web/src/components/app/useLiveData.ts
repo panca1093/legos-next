@@ -103,7 +103,6 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
   }, [spaceTopics, streamTopics]);
   useEffect(() => {
     let alive = true;
-    let stream: StreamClient | undefined;
     let permissionFloor = 0;
     let messageFloor = 0;
     let workspaceFloor = 0;
@@ -253,13 +252,23 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
         setSettingsRevision((value) => value + 1);
       }
     }
-    reload().then((seq) => {
-      if (!alive) return;
-      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload);
-      streamRef.current = stream;
-      void stream.connect();
-    }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
-    return () => { alive = false; stream?.close(); streamRef.current = undefined; };
+    let failed = false;
+    const load = async () => {
+      try {
+        const seq = await reload();
+        if (alive && failed) setError('');
+        failed = false;
+        return seq;
+      } catch (error) {
+        if (alive && !failed) setError(errorText(error));
+        failed = true;
+        throw error;
+      }
+    };
+    const stream = new StreamClient(api, streamTopics(), undefined, event, setConnection, load);
+    streamRef.current = stream;
+    void stream.connect();
+    return () => { alive = false; stream.close(); streamRef.current = undefined; };
   }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal, refreshHome]);
 
   async function answer(id: string, option: string, remember?: boolean) {
