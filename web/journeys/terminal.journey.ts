@@ -107,6 +107,7 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   await list.getByRole('button', { name: 'End', exact: true }).click();
   await expect.poll(async () => (await open()).length).toBe(1);
   await page.unroute(lists);
+  await expect(list).toBeHidden();
 
   // A server that dies takes its terminals along, and the status bar does not go on counting them.
   await toggle.click();
