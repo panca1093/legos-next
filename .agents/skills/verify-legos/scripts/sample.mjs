@@ -51,8 +51,8 @@ export const SCRIPT = {
   'Rhea/home if Take coupons at checkout': [COUPONS],
   'Kai/home if Coupon rules': [[{ text: 'I start with the calculation.\n\n' }, { write: { path: 'coupon.go', content: 'package main\n\nfunc discount(price, percent int) int { return price * min(percent, 50) / 100 }\n' } }, report({ summary: 'coupon.go takes off at most half of the price.' }), { cost: 0.21 }]],
   Mira: [[{ write: { path: 'errors.json', content: '{"unknown": "This code does not exist. Check the spelling."}\n' } }, report({ summary: 'Both error texts are in errors.json.' }), { cost: 0.04 }]],
-  // Works until the sample server is cleaned up.
-  'Iris/home if Coupon tests': [[{ text: 'The rules and the texts are here. I write the tests now.' }, { sleep_ms: 86_400_000 }]],
+  // Works until the sample server is cleaned up: an engine may be silent only while a tool runs.
+  'Iris/home if Coupon tests': [[{ text: 'The rules and the texts are here. I write the tests now.' }, { tool: { sessionUpdate: 'tool_call', toolCallId: 'tests', kind: 'execute', title: 'go test ./...', status: 'in_progress' } }, { sleep_ms: 86_400_000 }]],
   'Rhea/home if Plan the release notes': [goal('Write the release notes', 'NOTES.md')],
   Kai: [[{ write: { path: 'health.go', content: 'package main\n' } }, { write: { path: 'retry.go', content: 'package main\n\nconst retries = 3\n' } }, report(), { cost: 0.42 }]],
   Iris: [[report({ verdict: 'approve', summary: 'It retries safely.', notes: [{ file: 'retry.go', line: 3, text: 'Three tries may be too many when the provider is down.' }] })]],

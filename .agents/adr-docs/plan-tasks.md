@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is being built · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -63,11 +63,23 @@ It says so on the screen instead of pretending.
 
 ### Checks of step 1
 
-- [ ] Rules of `lib/tasks.ts` as a table test; server tests for the three routes, among them that a pause starts no job and loses nothing
-- [ ] Journey `goal`: written with *New task*, started, paused and resumed, opened, accepted
-- [ ] `scripts/check.sh`, `scripts/check.sh journeys`
-- [ ] Screenshots in light and dark, of all pages, for the owner
-- [ ] UI audit `node scripts/ui-inventory.mjs`
+| Check | Result on 2026-12-27 |
+|---|---|
+| `lib/tasks.ts` | 6 table tests pass |
+| The three routes | 2 server tests pass. With the rule of the pause taken out, its test fails |
+| `scripts/check.sh` | server, web and documents pass |
+| All journeys | 11 pass. `goal` was run six more times: a task written on the page, paused, resumed, read job by job and accepted |
+| By hand, sample data | Graph dragged, zoomed and fitted with mouse, keys and wheel; agent changed; *Fix it*; page at 375 px; light and dark |
+
+The new journey found a mistake: `role="status"` on the sentence of *Now* hid it as a heading.
+
+Not tried: a real engine, the built Mac app, a task with many jobs, a server without the new routes.
+
+### Known limits of step 1
+
+- A job has no topic on the stream yet, so an open page asks every 2.5 seconds while an agent works. Step 2 gives it one.
+- Only the newest result of a check is kept, so *Review* cannot show earlier ones, unlike the prototype.
+- The home chat, limits and messages of the server still say "goal" here and there. Step 6 makes it one word.
 
 ## Steps 2 to 8, what has to be known before
 
@@ -85,6 +97,6 @@ It says so on the screen instead of pretending.
 
 - Way: owner review, because screens and the contract change
 - [x] 1 Understand: four rounds with a prototype, 2026-12-27
-- [ ] 2 Prove
-- [ ] 3 Build
+- [x] 2 Prove: the tests above
+- [x] 3 Build: on the local branch `claude/tasks`; the owner looks at the screens before the PR
 - [ ] 4 Review
