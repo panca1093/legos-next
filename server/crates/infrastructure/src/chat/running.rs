@@ -102,12 +102,15 @@ pub async fn keep_only(messages: &[&str]) -> Result<()> {
 /// Removes the skill copies in `home` that no engine uses any more.
 pub async fn drop_copies(home: &Path) {
     let query = "SELECT json_extract(data,'$.skills') FROM running_turns";
-    let used: Vec<Option<String>> = match connection().await {
-        Ok(mut db) => sqlx::query_scalar(query)
-            .fetch_all(&mut *db)
-            .await
-            .unwrap_or_default(),
-        Err(_) => return,
+    let Ok(mut db) = connection().await else {
+        return;
+    };
+    // Not knowing is no reason to take a copy away from an engine.
+    let Ok(used) = sqlx::query_scalar::<_, Option<String>>(query)
+        .fetch_all(&mut *db)
+        .await
+    else {
+        return;
     };
     for copy in std::fs::read_dir(home).into_iter().flatten().flatten() {
         let path = copy.path();
@@ -115,4 +118,6 @@ pub async fn drop_copies(home: &Path) {
             let _ = std::fs::remove_dir_all(path);
         }
     }
+    // Goes only when it is empty.
+    let _ = std::fs::remove_dir(home);
 }

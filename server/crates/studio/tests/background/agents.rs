@@ -44,6 +44,7 @@ async fn serve(home: &Path, port: u16) -> Server {
         .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("LEGOS_FAKE_SCRIPT", home.join("turns.json"))
+        .env("LEGOS_FAKE_SKILL_DIRS", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
@@ -77,8 +78,13 @@ impl Desk {
             answer["id"].as_str().unwrap_or_default().to_owned()
         };
         let space = made("/spaces", json!({"name":"Payments"})).await;
+        let skill = home.path().join("notes");
+        std::fs::create_dir(&skill).expect("skill");
+        let words = "---\nname: notes\ndescription: How we take notes\n---\nWrite short notes.\n";
+        std::fs::write(skill.join("SKILL.md"), words).expect("skill");
+        made("/skills/import", json!({"path":skill})).await;
         let agent = json!({"name":"Rhea","role":"Lead","engine_id":"eng_codex","can_lead":true,
-            "character":"maker","space_ids":[space]});
+            "character":"maker","space_ids":[space],"skills":["notes"]});
         let agent = made("/agents", agent).await;
         let session = json!({"mode":"none","title":"Refunds","lead_agent_id":agent});
         let session = made(&format!("/spaces/{space}/sessions"), session).await;
@@ -300,4 +306,19 @@ async fn what_a_turn_cost_before_a_crash_still_counts() {
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0]["cost"], json!(0.75), "{runs:?}");
     assert_eq!(runs[0]["state"], "ended");
+}
+
+#[tokio::test]
+async fn an_engine_that_goes_on_still_has_its_skills() {
+    let mut steps = pieces(0, 40);
+    steps.push(json!({"skills":true}));
+    let mut desk = Desk::open(steps).await;
+    desk.until_said("10;").await;
+    desk.server.stop_and_keep_terminals(&desk.token).await;
+    desk.back().await;
+    let replies = desk.until_over().await;
+    assert!(replies[0].0.contains("Write short notes."), "{replies:?}");
+    let copies = desk.home.path().join("data/skill-copies");
+    let left = || std::fs::read_dir(&copies).map_or(0, Iterator::count);
+    until("the copies stay after the turn", async || left() == 0).await;
 }

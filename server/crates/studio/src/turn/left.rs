@@ -110,6 +110,12 @@ async fn prepare(daemon: &Arc<Daemon>, message: &str, far: acp::Far) -> Result<O
     let engine = daemon.engine(field(data, "engine_id"))?;
     let reservation = daemon.turns.reserve(&chat, agent, engine)?;
     daemon.turns.survives(chat.id(), &reservation.agent);
+    // Here and not later: a tool call may wait at the port already.
+    let memory = application::memory::Turn::new(message, field(data, "trigger"));
+    let memory = Some(Arc::new(memory));
+    daemon
+        .turns
+        .set_memory(chat.id(), &reservation.agent, memory);
     let scope = mcp::Scope {
         chat: chat.clone(),
         agent: reservation.agent.clone(),
@@ -144,15 +150,6 @@ pub async fn go_on(
         _skills,
         begun,
     } = left;
-    let trigger = field(&begun.data, "trigger");
-    daemon.turns.set_memory(
-        chat.id(),
-        &reservation.agent,
-        Some(Arc::new(application::memory::Turn::new(
-            field(writing.message, "id"),
-            trigger,
-        ))),
-    );
     // A client that was cut off gets what the last server saved but did not tell.
     {
         let mut db = store::connection().await?;
