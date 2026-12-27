@@ -67,7 +67,15 @@ impl Place {
         Host::connect(&self.socket()).await
     }
 
+    /// A host for new shells. One that this server lost is used again, without what it still holds:
+    /// those terminals were already shown as ended.
     pub async fn start(&self) -> io::Result<Arc<Host>> {
+        if let Ok((host, lost)) = self.running().await {
+            lost.running
+                .iter()
+                .for_each(|shell| host.hang_up(&shell.id));
+            return Ok(host);
+        }
         if self.source.is_dir() {
             self.start_bundle()?;
         } else {

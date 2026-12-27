@@ -111,7 +111,8 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Rights after a restart | The server closes every terminal whose device was removed or lost its permission, and all when terminals are switched off |
 | Stop | An update or restart leaves terminals alone, so they are no longer in the question. *Quit and Stop Background Work* ends them and the host |
 | Form | A small app bundle of its own, with the identifier and signature of Legos Studio, copied out of the app (see the experiment in the plan). It runs as its own launchd job |
-| Without a host | Outside the Mac app, when the server runs as the child of the app, or when the host does not start: the server holds the terminals itself, a restart ends them, and the question counts them |
+| Without a host | Outside the Mac app, or when the host does not start: the server holds the terminals itself, a restart ends them, and the question counts them |
+| Server as the child of the app | It uses the host and takes over what is there, but quitting the app ends all terminals, as Settings says |
 | Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds |
 
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.

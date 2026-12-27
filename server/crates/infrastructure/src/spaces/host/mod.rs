@@ -38,6 +38,7 @@ pub struct Host {
 
 /// A shell that ran before this server.
 pub struct Found {
+    pub id: String,
     pub note: String,
     pub pty: Pty,
     pub output: Vec<u8>,
@@ -83,8 +84,9 @@ impl Host {
                         output,
                     } => {
                         let (tell, exit) = oneshot::channel();
-                        exits.insert(id, tell);
+                        exits.insert(id.clone(), tell);
                         inventory.running.push(Found {
+                            id,
                             note,
                             pty: Pty::adopt(reader.terminal()?, pid)?,
                             output: STANDARD.decode(output).unwrap_or_default(),
@@ -100,6 +102,7 @@ impl Host {
         tokio::time::timeout(Duration::from_secs(5), hello).await??;
         let (say, mut said) = mpsc::unbounded_channel::<ToHost>();
         let (gone, closed) = watch::channel(false);
+        let mut over = closed.clone();
         let host = Arc::new(Self {
             say,
             waiting: Mutex::default(),
@@ -109,10 +112,17 @@ impl Host {
         let stream = Arc::new(stream);
         let writes = stream.clone();
         laravel::task::spawn(async move {
-            while let Some(message) = said.recv().await {
-                if send(&writes, &message, None).await.is_err() {
-                    break;
+            let write = async {
+                while let Some(message) = said.recv().await {
+                    if send(&writes, &message, None).await.is_err() {
+                        break;
+                    }
                 }
+            };
+            // Both ends let go of the socket, or the host would think that a server is still there.
+            tokio::select! {
+                () = write => (),
+                _ = over.wait_for(|over| *over) => (),
             }
         });
         let listener = Arc::downgrade(&host);
@@ -145,8 +155,9 @@ impl Host {
                 let (tell, exit) = oneshot::channel();
                 self.exits.lock().unwrap().insert(id.clone(), tell);
                 let pty = reader.terminal().and_then(|fd| Pty::adopt(fd, pid));
-                // Nobody waits for it any more, so nobody would ever see it.
-                if !answer(&id, pty.map(|pty| (pty, exit))) {
+                let usable = pty.is_ok();
+                // Without somebody who waits for it, or the terminal, nobody would ever see it.
+                if !answer(&id, pty.map(|pty| (pty, exit))) || !usable {
                     self.hang_up(&id);
                 }
             }
@@ -223,5 +234,76 @@ impl Host {
 
     fn tell(&self, message: ToHost) {
         let _ = self.say.send(message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::UnixListener;
+
+    /// A host that says `last` when a shell is asked for, and what it hears after that.
+    async fn told_after(last: &[u8]) -> Vec<String> {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("s");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let fake = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let hello = ToServer::Hello { version: VERSION };
+            send(&stream, &hello, None).await.unwrap();
+            send(&stream, &ToServer::Ready, None).await.unwrap();
+            let mut reader = Reader::default();
+            let asked = reader.next::<ToHost>(&stream).await.unwrap();
+            assert!(matches!(asked, Some(ToHost::Spawn(_))));
+            stream.writable().await.unwrap();
+            assert_eq!(stream.try_write(last).unwrap(), last.len());
+            let mut heard = vec![];
+            while let Ok(Some(message)) = reader.next::<ToHost>(&stream).await {
+                heard.push(format!("{message:?}"));
+                if heard.len() == 1 {
+                    break;
+                }
+            }
+            heard
+        };
+        let server = async {
+            let (host, _) = Host::connect(&socket).await.unwrap();
+            let order = Order {
+                id: "trm_1",
+                shell: "/bin/sh",
+                cwd: "/",
+                cols: 80,
+                rows: 24,
+                note: String::new(),
+            };
+            assert!(host.spawn(order).await.is_err());
+            std::future::pending::<()>().await;
+        };
+        let both = async {
+            tokio::select! {
+                heard = fake => heard,
+                () = server => vec![],
+            }
+        };
+        let app = laravel::prelude::Application::configure()
+            .try_create()
+            .expect("application");
+        let limit = Duration::from_secs(3);
+        app.scope(async || tokio::time::timeout(limit, both).await)
+            .await
+            .expect("the host still waits for the server")
+    }
+
+    #[tokio::test]
+    async fn a_shell_whose_terminal_did_not_arrive_is_hung_up() {
+        let body = br#"{"op":"spawned","id":"trm_1","pid":1}"#;
+        let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+        frame.extend(body);
+        assert_eq!(told_after(&frame).await, [r#"HangUp { id: "trm_1" }"#]);
+    }
+
+    #[tokio::test]
+    async fn a_host_that_cannot_be_understood_hears_that_the_server_is_gone() {
+        assert_eq!(told_after(&u32::MAX.to_be_bytes()).await, [""; 0]);
     }
 }

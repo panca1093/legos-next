@@ -437,6 +437,7 @@ impl Shells for Terminals {
             pty,
             output,
             exit,
+            ..
         } in found.running
         {
             let Some((owner, terminal)) = read_note(&note, "running", None) else {

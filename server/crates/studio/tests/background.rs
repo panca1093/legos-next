@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -18,11 +19,16 @@ impl Drop for Server {
     }
 }
 
+/// Each test gets another one. The system would hand out the same twice when tests run side by side.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .expect("free port")
-        .port()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + (std::process::id() % 250) as u16 * 100;
+    loop {
+        let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn studio(home: &Path, port: u16) -> Command {
@@ -246,9 +252,19 @@ async fn a_device_without_the_terminal_permission_cannot_stop_the_server() {
 
 /// A server whose terminals live in a host of their own, as in the Mac app.
 async fn start_with_host(home: &Path) -> Server {
+    start_with(home, &[]).await
+}
+
+/// As the app starts it when there is no login service.
+async fn start_as_child_of_the_app(home: &Path) -> Server {
+    start_with(home, &[("STUDIO_ENDS_WITH_APP", "1")]).await
+}
+
+async fn start_with(home: &Path, env: &[(&str, &str)]) -> Server {
     let port = free_port();
     let child = studio(home, port)
         .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
+        .envs(env.iter().copied())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
@@ -325,6 +341,19 @@ fn hosts_of(home: &Path) -> usize {
         .output()
         .expect("pgrep");
     String::from_utf8_lossy(&listed.stdout).lines().count()
+}
+
+fn shells_of(home: &Path) -> usize {
+    let socket = home.join("data/host.sock").display().to_string();
+    let listed = |args: &[&str]| {
+        let output = Command::new("pgrep").args(args).output().expect("pgrep");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let host = listed(&["-f", &socket]);
+    match host.lines().next() {
+        Some(host) => listed(&["-P", host]).lines().count(),
+        None => 0,
+    }
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -504,6 +533,16 @@ async fn the_folder_of_a_delivered_goal_stays_while_a_command_runs_in_it() {
     assert!(tree.is_dir(), "removed under a running shell");
     let mut server = start_with_host(home.path()).await;
     assert!(tree.is_dir(), "removed at the start");
+
+    // Another terminal keeps the host alive while the shell in the folder ends.
+    server.open_terminal(&token, home.path()).await;
+    let done = answer["id"].as_str().expect("terminal").to_owned();
+    let last = "echo l''ast; (sleep 1; kill -9 $$) &\n";
+    server.type_into(&token, &done, last, "last").await;
+    server.stop_and_keep_terminals(&token).await;
+    until("the shell runs on", || shells_of(home.path()) == 1).await;
+    let mut server = start_with_host(home.path()).await;
+    until("the folder is left behind", || !tree.exists()).await;
     let all = json!({"end_terminals":true});
     assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
     server.exit_code().await;
@@ -554,6 +593,7 @@ async fn a_shell_that_started_too_late_does_not_run_unseen() {
     let (status, _) = server.post(&token, "/terminals", body).await;
     signal("-CONT");
     assert_eq!(status, 500);
+    until("the late shell runs on", || shells_of(home.path()) == 1).await;
 
     let all = json!({"end_terminals":true});
     assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
@@ -611,6 +651,27 @@ async fn a_host_that_cannot_start_does_not_slow_every_terminal() {
     let second = Instant::now();
     server.open_terminal(&token, home.path()).await;
     assert!(second.elapsed() < Duration::from_secs(3), "tried again");
+}
+
+#[tokio::test]
+async fn a_server_that_ends_with_the_app_ends_its_terminals_and_those_it_found() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut service = start_with_host(home.path()).await;
+    let token = service.app(home.path()).await;
+    service.open_terminal(&token, home.path()).await;
+    let open = service.terminals(&token).await;
+    service.stop_and_keep_terminals(&token).await;
+
+    let mut child = start_as_child_of_the_app(home.path()).await;
+    assert_eq!(child.terminals(&token).await, open, "not taken over");
+    assert_eq!(child.post(&token, "/node/stop", json!({})).await.0, 409);
+    child.open_terminal(&token, home.path()).await;
+    assert_eq!(shells_of(home.path()), 2);
+    let pid = child.child.id().to_string();
+    let sent = Command::new("kill").args(["-TERM", &pid]).status();
+    assert!(sent.expect("kill").success());
+    assert_eq!(child.exit_code().await, Some(0));
+    until("terminals outlive the app", || hosts_of(home.path()) == 0).await;
 }
 
 #[tokio::test]

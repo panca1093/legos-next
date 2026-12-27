@@ -65,7 +65,7 @@ struct Daemon {
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
-    /// False once somebody asked to end everything.
+    /// False once somebody asked to end everything, or when the app ends this server.
     keep_terminals: AtomicBool,
     /// Told when a client asked the server to stop.
     stop: tokio::sync::Notify,
@@ -262,7 +262,7 @@ pub async fn run() -> anyhow::Result<()> {
                 apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
-                keep_terminals: AtomicBool::new(true),
+                keep_terminals: AtomicBool::new(std::env::var_os("STUDIO_ENDS_WITH_APP").is_none()),
                 stop: Default::default(),
                 config_rev: AtomicU64::new(0),
             });
@@ -355,9 +355,8 @@ pub async fn run() -> anyhow::Result<()> {
                 .join(infrastructure::connections::skill_files::LENT);
             let _ = std::fs::remove_dir_all(lent);
             app.scope(store::recover).await?;
-            // First, because goals look at which folders are in use.
-            app.scope(spaces::resume).await;
             app.scope(goal::recover).await?;
+            app.scope(spaces::resume).await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || {
                 ops::start(daemon.into());

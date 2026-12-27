@@ -161,6 +161,7 @@ impl<A: Adapters> Spaces<A> {
         let resumed = self.shells.resume().await;
         let mut shells = vec![];
         let mut failed = None;
+        let mut left = vec![];
         for (owner, shell) in resumed.running {
             self.shells.keep(&shell);
             // Not knowing is no reason to leave a shell open.
@@ -181,9 +182,14 @@ impl<A: Adapters> Spaces<A> {
         }
         for Ended { terminal, code, .. } in resumed.ended {
             let (space, id) = (terminal.space_id, terminal.id);
+            left.extend(terminal.worktree_id);
             let code = code.flatten();
             let told = self.publish_one(Event::TerminalExited { space, id, code });
             failed = failed.or(told.await.err());
+        }
+        drop(switch);
+        for worktree in left {
+            let _ = self.cleanup_delivered(&worktree, false).await;
         }
         // The shells have to be followed all the same.
         if let Some(error) = failed {
