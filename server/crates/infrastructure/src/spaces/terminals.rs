@@ -6,18 +6,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use application::spaces::ports::{Ended, Next, Shells, View};
+use application::spaces::ports::{Ended, Next, Resumed, Shells, View};
 use domain::spaces::Terminal;
 use domain::{Error, Kind, Result};
+use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 use tokio::sync::watch;
 
+use super::host::{Exit, Found, Host, KEPT, Order, Place};
 use crate::pty::{self, Size};
 
 const FRAME: usize = 64 * 1024;
-const REPLAY: usize = 256 * 1024;
+const REPLAY: usize = KEPT;
 const BACKLOG: usize = 1024 * 1024;
 const MAX_EXITED: usize = 16;
+/// The server goes away and the terminal does not: a client connects again.
+const RESTART: u16 = 1012;
 
 #[derive(Clone, Copy)]
 enum End {
@@ -39,6 +43,62 @@ struct Session {
     ended: watch::Sender<Option<End>>,
     devices: Mutex<HashMap<String, watch::Sender<Option<u16>>>>,
     stopping: Mutex<Option<pty::ProcessGroups>>,
+    /// Holds the shell, when this server does not.
+    host: Option<Arc<Host>>,
+}
+
+/// What the host keeps about a terminal for the next server.
+#[derive(Serialize)]
+struct Note<'a> {
+    owner: &'a str,
+    terminal: &'a Terminal,
+}
+
+#[derive(Deserialize)]
+struct Noted {
+    owner: String,
+    terminal: NotedTerminal,
+}
+
+#[derive(Deserialize)]
+struct NotedTerminal {
+    id: String,
+    space_id: String,
+    worktree_id: Option<String>,
+    source_id: Option<String>,
+    cwd: String,
+    shell: String,
+    title: String,
+    cols: u16,
+    rows: u16,
+    created_at: String,
+}
+
+fn note(owner: &str, terminal: &Terminal) -> String {
+    serde_json::to_string(&Note { owner, terminal }).unwrap_or_default()
+}
+
+fn read_note(
+    note: &str,
+    state: &'static str,
+    exit_code: Option<i32>,
+) -> Option<(String, Terminal)> {
+    let Noted { owner, terminal: t } = serde_json::from_str(note).ok()?;
+    let terminal = Terminal {
+        id: t.id,
+        space_id: t.space_id,
+        worktree_id: t.worktree_id,
+        source_id: t.source_id,
+        cwd: t.cwd,
+        shell: t.shell,
+        title: t.title,
+        cols: t.cols,
+        rows: t.rows,
+        state,
+        exit_code,
+        created_at: t.created_at,
+    };
+    Some((owner, terminal))
 }
 
 fn exited() -> Error {
@@ -47,7 +107,10 @@ fn exited() -> Error {
 
 impl Session {
     fn close(&self, code: u16) {
-        *self.stopping.lock().unwrap() = Some(self.pty.hang_up());
+        match &self.host {
+            Some(host) => host.hang_up(&self.terminal.lock().unwrap().id),
+            None => *self.stopping.lock().unwrap() = Some(self.pty.hang_up()),
+        }
         self.ended.send_replace(Some(End::Closed(code)));
     }
 
@@ -60,7 +123,14 @@ impl Session {
             .map_err(|_| Error::internal())?;
         let mut terminal = self.terminal.lock().unwrap();
         (terminal.cols, terminal.rows) = (cols, rows);
+        self.write_down(&terminal);
         Ok(())
+    }
+
+    fn write_down(&self, terminal: &Terminal) {
+        if let Some(host) = &self.host {
+            host.note(&terminal.id, note(&self.owner, terminal));
+        }
     }
 
     async fn read(&self) {
@@ -91,6 +161,14 @@ impl Registry {
             .retain(|(at, _)| at.elapsed() < Duration::from_secs(300));
     }
 
+    fn remember(&mut self, terminal: Terminal) {
+        self.prune();
+        if self.exited.len() == MAX_EXITED {
+            self.exited.pop_front();
+        }
+        self.exited.push_back((Instant::now(), terminal));
+    }
+
     fn live(&mut self, id: &str) -> Result<Arc<Session>> {
         self.prune();
         if self.exited.iter().any(|(_, term)| term.id == id) {
@@ -104,15 +182,141 @@ impl Registry {
 pub struct Shell {
     terminal: Terminal,
     session: Arc<Session>,
-    child: Child,
+    process: Process,
+}
+
+enum Process {
+    Own(Child),
+    Hosted(Exit),
+}
+
+impl Process {
+    async fn wait(&mut self) -> Option<i32> {
+        match self {
+            Self::Own(child) => child.wait().await.ok().and_then(|status| status.code()),
+            Self::Hosted(exit) => exit.await.ok().flatten(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    registry: Mutex<Registry>,
+    place: Option<Place>,
+    host: tokio::sync::Mutex<Connection>,
+}
+
+#[derive(Default)]
+struct Connection {
+    running: Option<Arc<Host>>,
+    /// It did not start once, so nobody waits for it again.
+    failed: bool,
+    /// One is there with terminals of an earlier server, and did not answer yet.
+    silent: bool,
 }
 
 #[derive(Default, Clone)]
-pub struct Terminals(Arc<Mutex<Registry>>);
+pub struct Terminals(Arc<Shared>);
 
 impl Terminals {
     fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
-        self.0.lock().unwrap()
+        self.0.registry.lock().unwrap()
+    }
+
+    /// Terminals that live in a host at `place`, if there is one.
+    pub fn at(place: Option<Place>) -> Self {
+        Self(Arc::new(Shared {
+            place,
+            ..Shared::default()
+        }))
+    }
+
+    /// The host, started if need be. `None` when this server holds its terminals itself.
+    async fn host(&self) -> Option<Arc<Host>> {
+        let place = self.0.place.as_ref()?;
+        let mut host = self.0.host.lock().await;
+        if !host.failed && !host.silent && host.running.as_ref().is_none_or(|host| host.is_gone()) {
+            host.running = match place.start().await {
+                Ok(started) => Some(started),
+                Err(error) => {
+                    eprintln!("terminal host: {error}; terminals end with the server");
+                    host.failed = true;
+                    None
+                }
+            };
+        }
+        host.running.clone()
+    }
+
+    fn session(
+        owner: String,
+        terminal: Terminal,
+        pty: pty::Pty,
+        host: Option<Arc<Host>>,
+    ) -> Arc<Session> {
+        Arc::new(Session {
+            owner,
+            terminal: Mutex::new(terminal),
+            pty,
+            output: Mutex::new(Output {
+                bytes: VecDeque::new(),
+                end: 0,
+            }),
+            updated: watch::channel(()).0,
+            ended: watch::channel(None).0,
+            devices: Mutex::default(),
+            stopping: Mutex::default(),
+            host,
+        })
+    }
+
+    /// Lets go of the terminals that live in a host, for a server that stops.
+    pub async fn leave(&self, keep: bool) {
+        {
+            let mut registry = self.registry();
+            let Registry {
+                running, closing, ..
+            } = &mut *registry;
+            running.retain(|id, session| {
+                if session.host.is_some() {
+                    session.ended.send_replace(Some(End::Closed(RESTART)));
+                    closing.insert(id.clone(), None);
+                }
+                session.host.is_none()
+            });
+        }
+        let handed_over = async {
+            while !self.registry().closing.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), handed_over).await;
+        let host = self.0.host.lock().await.running.take();
+        match (host, &self.0.place) {
+            // It was lost, with terminals that were shown as ended.
+            (Some(host), Some(place)) if host.is_gone() && !keep => {
+                if let Ok((host, _)) = place.running().await {
+                    host.leave(keep).await;
+                }
+            }
+            (Some(host), _) => host.leave(keep).await,
+            _ => (),
+        }
+    }
+
+    /// Whether a host with terminals of an earlier server did not answer yet.
+    pub async fn host_is_silent(&self) -> bool {
+        self.0.host.lock().await.silent
+    }
+
+    /// The terminals that a restart of this server would end.
+    pub fn ids_without_host(&self) -> Vec<String> {
+        let registry = self.registry();
+        let own = registry
+            .running
+            .iter()
+            .filter(|(_, session)| session.host.is_none());
+        own.map(|(id, _)| id.clone()).collect()
     }
 
     /// The terminals that a stop would end, with those that are closing.
@@ -183,36 +387,103 @@ impl Shells for Terminals {
             .into_owned()
     }
 
-    fn spawn(&self, terminal: Terminal, owner: &str) -> Result<Shell> {
-        let size = Size {
-            cols: terminal.cols,
-            rows: terminal.rows,
-        };
-        let (pty, child) = pty::Pty::spawn(
-            Path::new(&terminal.shell),
-            Path::new(&terminal.cwd),
-            &terminal.id,
-            size,
-        )
+    async fn spawn(&self, terminal: Terminal, owner: &str) -> Result<Shell> {
+        let host = self.host().await;
+        let (pty, process) = match &host {
+            Some(host) => {
+                let order = Order {
+                    id: &terminal.id,
+                    shell: &terminal.shell,
+                    cwd: &terminal.cwd,
+                    cols: terminal.cols,
+                    rows: terminal.rows,
+                    note: note(owner, &terminal),
+                };
+                let spawned = host.spawn(order).await;
+                spawned.map(|(pty, exit)| (pty, Process::Hosted(exit)))
+            }
+            None => pty::Pty::spawn(
+                Path::new(&terminal.shell),
+                Path::new(&terminal.cwd),
+                &terminal.id,
+                Size {
+                    cols: terminal.cols,
+                    rows: terminal.rows,
+                },
+                pty::own_env(),
+            )
+            .map(|(pty, child)| (pty, Process::Own(child))),
+        }
         .map_err(|_| Error::internal())?;
-        let session = Arc::new(Session {
-            owner: owner.to_owned(),
-            terminal: Mutex::new(terminal.clone()),
-            pty,
-            output: Mutex::new(Output {
-                bytes: VecDeque::new(),
-                end: 0,
-            }),
-            updated: watch::channel(()).0,
-            ended: watch::channel(None).0,
-            devices: Mutex::default(),
-            stopping: Mutex::default(),
-        });
         Ok(Shell {
+            session: Self::session(owner.to_owned(), terminal.clone(), pty, host),
             terminal,
-            session,
-            child,
+            process,
         })
+    }
+
+    async fn resume(&self) -> Resumed<Shell> {
+        let mut resumed = Resumed::default();
+        let Some(place) = &self.0.place else {
+            return resumed;
+        };
+        let mut connection = self.0.host.lock().await;
+        if connection.running.is_some() {
+            return resumed;
+        }
+        let answer = place.running().await;
+        use std::io::ErrorKind::{ConnectionRefused, NotFound, Unsupported};
+        connection.silent = answer.as_ref().is_err_and(|error| {
+            !matches!(error.kind(), NotFound | ConnectionRefused | Unsupported)
+        });
+        let Ok((host, found)) = answer else {
+            return resumed;
+        };
+        connection.running = Some(host.clone());
+        drop(connection);
+        for (note, code) in found.gone {
+            if let Some((_, terminal)) = read_note(&note, "exited", code) {
+                self.registry().remember(terminal.clone());
+                let code = Some(code);
+                resumed.ended.push(Ended {
+                    terminal,
+                    code,
+                    goes_on: false,
+                });
+            }
+        }
+        for Found {
+            note,
+            pty,
+            output,
+            exit,
+            ..
+        } in found.running
+        {
+            let Some((owner, terminal)) = read_note(&note, "running", None) else {
+                continue;
+            };
+            let host = Some(host.clone());
+            let session = Self::session(owner.clone(), terminal.clone(), pty, host);
+            *session.output.lock().unwrap() = Output {
+                end: output.len(),
+                bytes: output.into(),
+            };
+            let process = Process::Hosted(exit);
+            resumed.running.push((
+                owner,
+                Shell {
+                    terminal,
+                    session,
+                    process,
+                },
+            ));
+        }
+        resumed
+    }
+
+    fn id<'a>(&self, shell: &'a Shell) -> &'a str {
+        &shell.terminal.id
     }
 
     fn keep(&self, shell: &Shell) {
@@ -232,7 +503,7 @@ impl Shells for Terminals {
             let Shell {
                 terminal,
                 session,
-                mut child,
+                mut process,
             } = shell;
             let mut ended = session.ended.subscribe();
             let status = {
@@ -240,11 +511,11 @@ impl Shells for Terminals {
                 tokio::pin!(output);
                 let wait = async {
                     tokio::select! {
-                        status = child.wait() => {
+                        status = process.wait() => {
                             let _ = tokio::time::timeout(Duration::from_millis(250), output).await;
                             status
                         },
-                        _ = &mut output => child.wait().await,
+                        _ = &mut output => process.wait().await,
                     }
                 };
                 tokio::select! {
@@ -256,17 +527,11 @@ impl Shells for Terminals {
             let natural = {
                 let mut registry = terminals.registry();
                 if status.is_some() && registry.running.remove(&terminal.id).is_some() {
-                    let code = status
-                        .and_then(std::result::Result::ok)
-                        .and_then(|status| status.code());
+                    let code = status.flatten();
                     let mut shown = session.terminal.lock().unwrap().clone();
                     shown.state = "exited";
                     shown.exit_code = code;
-                    registry.prune();
-                    if registry.exited.len() == MAX_EXITED {
-                        registry.exited.pop_front();
-                    }
-                    registry.exited.push_back((Instant::now(), shown));
+                    registry.remember(shown);
                     session.ended.send_replace(Some(End::Exit(code)));
                     session.updated.send_replace(());
                     Some(code)
@@ -274,16 +539,38 @@ impl Shells for Terminals {
                     None
                 }
             };
+            let mut goes_on = false;
             if natural.is_none() {
                 let groups = session.stopping.lock().unwrap().take();
-                if let Some(groups) = groups {
-                    groups.wait_or_kill(&mut child, &session.pty).await;
+                let leaves = matches!(*session.ended.borrow(), Some(End::Closed(RESTART)));
+                match (&mut process, &session.host) {
+                    (_, Some(host)) if leaves => {
+                        goes_on = true;
+                        let output = session
+                            .output
+                            .lock()
+                            .unwrap()
+                            .bytes
+                            .make_contiguous()
+                            .to_vec();
+                        host.keep(&terminal.id, &output);
+                    }
+                    (Process::Own(child), _) => {
+                        if let Some(groups) = groups {
+                            groups.wait_or_kill(child, &session.pty).await;
+                        }
+                    }
+                    // The host kills after five seconds what does not end by itself.
+                    (hosted, _) => {
+                        let _ = tokio::time::timeout(Duration::from_secs(8), hosted.wait()).await;
+                    }
                 }
             }
             terminals.registry().closing.remove(&terminal.id);
             Ended {
                 terminal,
                 code: natural,
+                goes_on,
             }
         }
     }
@@ -311,7 +598,9 @@ impl Shells for Terminals {
             terminal.clone()
         };
         if let Some(session) = registry.running.get(id) {
-            return Ok(change(&mut session.terminal.lock().unwrap()));
+            let changed = change(&mut session.terminal.lock().unwrap());
+            session.write_down(&changed);
+            return Ok(changed);
         }
         registry
             .exited
@@ -465,5 +754,37 @@ impl View for SessionView {
 
     fn resize(&self, cols: u16, rows: u16) {
         let _ = self.session.resize(cols, rows);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host::fake::{Fake, in_app};
+    use super::*;
+
+    #[tokio::test]
+    async fn a_full_stop_reaches_a_host_whose_connection_was_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let fake = Fake::at(&folder.path().join("host.sock"));
+        let terminals = Terminals::at(Some(Place::of_test(folder.path())));
+        let stop = async {
+            terminals.resume().await;
+            fake.lose().await;
+            while !terminals
+                .0
+                .host
+                .lock()
+                .await
+                .running
+                .as_ref()
+                .unwrap()
+                .is_gone()
+            {
+                tokio::task::yield_now().await;
+            }
+            terminals.leave(false).await;
+        };
+        let heard = in_app(async { tokio::join!(fake.hear(), stop).0 }).await;
+        assert_eq!(heard, ["End", "Bye"]);
     }
 }

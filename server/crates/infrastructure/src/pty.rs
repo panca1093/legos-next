@@ -28,12 +28,19 @@ pub struct Pty {
 }
 
 impl Pty {
-    pub fn spawn(shell: &Path, cwd: &Path, id: &str, size: Size) -> io::Result<(Self, Child)> {
+    pub fn spawn(
+        shell: &Path,
+        cwd: &Path,
+        id: &str,
+        size: Size,
+        env: Vec<(OsString, OsString)>,
+    ) -> io::Result<(Self, Child)> {
         Self::spawn_exec(
             shell.as_os_str(),
             &["-l".into()],
             cwd,
             size,
+            env,
             &[("LEGOS_TERMINAL_ID", id.into())],
             false,
         )
@@ -44,6 +51,7 @@ impl Pty {
         args: &[OsString],
         cwd: &Path,
         size: Size,
+        env: Vec<(OsString, OsString)>,
         extra_env: &[(&str, OsString)],
         scrub: bool,
     ) -> io::Result<(Self, Child)> {
@@ -79,7 +87,7 @@ impl Pty {
             .args(args)
             .current_dir(cwd)
             .env_clear()
-            .envs(std::env::vars_os().filter(|(key, _)| shell_env(key)))
+            .envs(env)
             .env("TERM", "xterm-256color")
             .envs(extra_env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::from(slave.try_clone()?))
@@ -105,6 +113,25 @@ impl Pty {
             },
             child,
         ))
+    }
+
+    /// A terminal that another process opened, with the shell `pid` on it.
+    pub fn adopt(master: OwnedFd, pid: i32) -> io::Result<Self> {
+        // SAFETY: as above, the descriptor stays registered until its last handle drops.
+        let fd = unsafe { AsyncFd::register(master)? };
+        Ok(Self {
+            fd: Mutex::new(Some(Arc::new(fd))),
+            pid,
+        })
+    }
+
+    pub fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    /// The open terminal, to pass on while this is alive.
+    pub fn raw(&self) -> io::Result<i32> {
+        Ok(self.master()?.as_raw_fd())
     }
 
     fn master(&self) -> io::Result<Arc<AsyncFd<OwnedFd>>> {
@@ -219,6 +246,13 @@ impl Drop for ProcessGroups {
     fn drop(&mut self) {
         self.signal(libc::SIGKILL);
     }
+}
+
+/// The environment of this process, as far as a shell may see it.
+pub fn own_env() -> Vec<(OsString, OsString)> {
+    std::env::vars_os()
+        .filter(|(key, _)| shell_env(key))
+        .collect()
 }
 
 fn shell_env(key: &OsString) -> bool {

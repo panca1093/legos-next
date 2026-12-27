@@ -22,6 +22,17 @@ pub fn token_hash(plain: &str) -> String {
 pub struct SqliteDevices;
 
 impl Devices for SqliteDevices {
+    async fn may_use_terminals(&self, id: &str) -> Result<bool> {
+        let mut db = connection().await?;
+        let query = "SELECT terminal FROM devices WHERE id = ? AND revoked_at IS NULL";
+        let allowed: Option<bool> = sqlx::query_scalar(query)
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await
+            .map_err(internal)?;
+        Ok(allowed.unwrap_or(false))
+    }
+
     async fn with_token(&self, token: &str) -> Result<Option<Device>> {
         let mut db = connection().await?;
         let row: Option<(String, bool, Option<String>)> = sqlx::query_as(

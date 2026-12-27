@@ -14,11 +14,28 @@ BIN=${STUDIO_BIN:-$ROOT/server/target/release/studio}
 mkdir -p "$ROOT/src-tauri/binaries"
 cp "$BIN" "$ROOT/src-tauri/binaries/studio-$T"
 chmod 755 "$ROOT/src-tauri/binaries/studio-$T"
+HOST=$(dirname "$BIN")/legos-host
+[ -f "$HOST" ] || { echo "missing binary: $HOST" >&2; exit 1; }
 
 (cd "$ROOT/web" && npm run tauri -- build ${LEGOS_APP_DEBUG:+--debug} --bundles app)
 PROFILE=${LEGOS_APP_DEBUG:+debug}
 APP=${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}/${PROFILE:-release}/bundle/macos/$APP_NAME
 [ -d "$APP" ] || { echo "missing bundle: $APP" >&2; exit 1; }
+# The terminal host is a bundle of its own with the identifier of the app: a copy of it keeps the folder permissions.
+HELPER="$APP/Contents/Helpers/Legos Host.app/Contents"
+mkdir -p "$HELPER/MacOS"
+cp "$HOST" "$HELPER/MacOS/legos-host"
+chmod 755 "$HELPER/MacOS/legos-host"
+cat > "$HELPER/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")</string>
+  <key>CFBundleName</key><string>Legos Studio</string>
+  <key>CFBundleExecutable</key><string>legos-host</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
 # An ad-hoc signature changes with every build, so macOS asks for folder access again; a fixed identity keeps the grant.
 codesign --force --deep --sign "${LEGOS_CODESIGN_IDENTITY:--}" "$APP"
 codesign --verify --deep --strict "$APP"

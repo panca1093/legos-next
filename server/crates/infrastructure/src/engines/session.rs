@@ -121,6 +121,7 @@ impl SignIns {
                 cols: 1000,
                 rows: 40,
             },
+            crate::pty::own_env(),
             &env,
             true,
         )

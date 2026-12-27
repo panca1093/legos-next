@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 3 are built, 2b is next · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
+Status: steps 1 to 3 and 2b are built; next is 4, then 2c · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -47,6 +47,24 @@ A throw-away app with a helper, started by launchd under its own name, opened `~
 | Whose permission does macOS ask for? | The app around the helper, by its bundle identifier. So the permission of Legos Studio should carry over; not yet seen with a real build |
 | Which `PATH` does launchd give? | `/usr/bin:/bin:/usr/sbin:/sbin` |
 
+### Experiment: a signed copy outside the app (2026-12-27)
+
+A throw-away app with a self-signed identity, like ours, got the Documents permission once. Then launchd started a small helper bundle with the same identifier and signature.
+
+| Case | Documents |
+|---|---|
+| Copy outside the app | Readable, no question |
+| Copy, while the app is gone | Readable |
+| Copy, after the app was replaced | Readable |
+| Helper inside the app, first look after the app was replaced | **Refused**, without a question. This is the fault Orca describes |
+| Plain program with the same identifier, not a bundle | macOS asks again |
+
+So the host must be a bundle, copied out of the app. The refused case also holds for today's server when somebody replaces the app by hand while it runs; the app then restarts the server, because the versions differ.
+
+### Found while reading for 2b (2026-12-27)
+
+The terminal view ends its shells when the page goes away (`closeOnPageHide` in `TerminalWorkspace.tsx`), and a new view never asks which terminals are open. So a terminal opened on screen does not survive a reload, and one that does survive is not shown again. The trial of step 1 opened its terminal through the API and did not see this. Step 4 repairs it, and 2b is of no use to the owner without it.
+
 ### Red tests (2026-12-26)
 
 | Test | Why it is red |
@@ -77,3 +95,26 @@ A debug build of its own name, port, data folder and service, on the owner's Mac
 | The app is opened after that | Starts it again |
 
 The app was ended with a signal, not with *Quit* in the menu. Not tried yet: the menu item, a real update between two builds, login after a restart of the Mac, the folder permissions of a release build, and a running agent (only a terminal was open).
+
+## Progress (step 2b)
+
+- Way: owner review; the owner chose on 2026-12-27 to build the host before the list of terminals (step 4)
+- [x] 1 Understand
+- [x] 2 Prove: the experiment above, and red tests in `server/crates/studio/tests/background.rs`
+- [x] 3 Build
+- [ ] 4 Review: results and merge are in the PR
+
+### Trial of the built app with a host (2026-12-27)
+
+A debug build of its own name, port, data folder and service, with a command that counts in an open terminal.
+
+| Check | Result |
+|---|---|
+| Where the host runs | A copy in the data folder, its own launchd job |
+| Stop for an update with an open terminal | No question about it |
+| App deleted, no server | The command counts on |
+| New app and new server | Same host, same terminal, output from before and between is there |
+| Server killed | Started again by launchd, the terminal still runs |
+| Full quit | Asks, then ends command and host |
+
+The app was replaced by hand, not by the updater, and typed into through the API. The terminal screen still ends its shells when it goes away, until step 4. The host adds 14 MB to the app. If every shell ends while no server runs, the host ends too and nobody is told their exit codes.

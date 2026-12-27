@@ -65,6 +65,8 @@ struct Daemon {
     apikeys: std::sync::Arc<apikey::ApiKeys>,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
+    /// False once somebody asked to end everything, or when the app ends this server.
+    keep_terminals: AtomicBool,
     /// Told when a client asked the server to stop.
     stop: tokio::sync::Notify,
     config_rev: AtomicU64,
@@ -242,6 +244,8 @@ pub async fn run() -> anyhow::Result<()> {
                     daemon.config.port,
                 ))
             });
+            let place = infrastructure::spaces::host::Place::find(&app_config.data);
+            let terminals = infrastructure::spaces::Terminals::at(place);
             app.instance(Daemon {
                 config: app_config.clone(),
                 engines,
@@ -253,11 +257,12 @@ pub async fn run() -> anyhow::Result<()> {
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
                 node_subscribers: Default::default(),
-                terminals: Default::default(),
+                terminals,
                 logins: Default::default(),
                 apikeys: std::sync::Arc::new(apikey::ApiKeys::new(String::new())),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
+                keep_terminals: AtomicBool::new(std::env::var_os("STUDIO_ENDS_WITH_APP").is_none()),
                 stop: Default::default(),
                 config_rev: AtomicU64::new(0),
             });
@@ -352,6 +357,8 @@ pub async fn run() -> anyhow::Result<()> {
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || spaces::resume(&daemon.clone().into()).await)
+                .await;
             app.scope(async || {
                 ops::start(daemon.into());
                 external_history::start();
@@ -380,6 +387,10 @@ pub async fn run() -> anyhow::Result<()> {
             })
             .await;
             let cors = node::cors(cors_config, ip);
+            // Inside the application, because it may have to connect to the terminal host again.
+            let stop = app
+                .scope(async || laravel::task::spawn(shutdown(daemon)))
+                .await;
             let router = app.into_router();
             let router = match web::dir(&config) {
                 Some(root) => {
@@ -397,7 +408,7 @@ pub async fn run() -> anyhow::Result<()> {
                     .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .with_graceful_shutdown(async {
-                shutdown(daemon).await;
+                let _ = stop.await;
                 let _ = stopping.send(());
             });
             tokio::select! {
@@ -424,5 +435,10 @@ async fn shutdown(daemon: std::sync::Arc<Daemon>) {
     }
     let _settings = daemon.settings.lock().await;
     daemon.shutting_down.store(true, Ordering::Release);
+    let keep = daemon.keep_terminals.load(Ordering::Acquire);
+    if !keep {
+        daemon.terminals.revoke(None, 1000);
+    }
+    daemon.terminals.leave(keep).await;
     daemon.terminals.revoke(None, 1000);
 }

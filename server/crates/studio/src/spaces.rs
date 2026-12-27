@@ -3,6 +3,7 @@
 use infrastructure::across;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use application::spaces::Spaces;
 use application::spaces::ports::{Adapters, Candidate, Node};
@@ -54,6 +55,29 @@ pub fn public_routes(route: &mut Router) {
 
 pub fn routes(route: &mut Router) {
     api::spaces::routes::<Wired>(route);
+}
+
+/// Takes over the terminals that a host kept. What fails here must not keep the server from starting.
+pub async fn resume(daemon: &Arc<Daemon>) {
+    take_over().await;
+    if daemon.terminals.host_is_silent().await {
+        eprintln!("terminal host: it does not answer yet");
+        let daemon = daemon.clone();
+        laravel::task::spawn(async move {
+            while daemon.terminals.host_is_silent().await {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                take_over().await;
+            }
+        });
+    }
+}
+
+/// Does nothing when the host was taken over already, or none is there.
+pub async fn take_over() {
+    match current().await {
+        Ok(spaces) => api::spaces::resume::<Wired>(Arc::from(spaces)).await,
+        Err(_) => eprintln!("terminals: could not be taken over"),
+    }
 }
 
 /// The use cases of the running application, for old code that only has the daemon.

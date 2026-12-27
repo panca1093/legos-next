@@ -3,6 +3,7 @@ name = "studio"
 version.workspace = true
 edition.workspace = true
 build = "../../build.rs"
+default-run = "studio"
 
 [dependencies]
 api = { path = "../api" }

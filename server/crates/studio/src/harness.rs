@@ -179,6 +179,7 @@ mod tests {
                     apikeys: std::sync::Arc::new(apikeys),
                     terminal_paths: Default::default(),
                     shutting_down: AtomicBool::new(false),
+                    keep_terminals: AtomicBool::new(true),
                     stop: Default::default(),
                     config_rev: AtomicU64::new(0),
                 });

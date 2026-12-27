@@ -12,11 +12,12 @@ function studio(work: string, steps: Step[], failAt?: number) {
   let running = work.split(' ').filter(Boolean);
   let calls = 0;
   let decide: ((answer: 'stop' | 'cancel') => void) | undefined;
-  const log = { questions: [] as string[], shown: new Set<string>(), ended: undefined as string[] | undefined };
+  const log = { questions: [] as string[], shown: new Set<string>(), ended: undefined as string[] | undefined, purposes: new Set<string>() };
   const change = (step?: Step) => { if (step?.meanwhile !== undefined) running = step.meanwhile.split(' ').filter(Boolean); };
   const count = (kind: string) => running.filter((id) => id.startsWith(kind)).length;
   const run = serverStopper<string>({
-    stop: async (mayEnd, endTerminals) => {
+    stop: async (purpose, mayEnd, endTerminals) => {
+      log.purposes.add(purpose);
       calls += 1;
       if (calls === failAt) throw new Error('no answer');
       if (running.every((id) => mayEnd.includes(id) || (endTerminals && id.startsWith('x')))) { log.ended = running; return null; }
@@ -79,6 +80,7 @@ describe('serverStopper', () => {
     await waits();
     assert.deepEqual(await Promise.all([run('quit'), run('quit'), update]), [false, false, false]);
     assert.deepEqual(log.questions, ['update: t1', 'quit: t1']);
+    assert.deepEqual([...log.purposes], ['update', 'quit']);
   });
   it('asks one question at a time', async () => {
     const { run, log } = studio('t1', [{ ask: 'cancel' }]);

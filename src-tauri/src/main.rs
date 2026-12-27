@@ -171,6 +171,8 @@ fn start_node() -> Option<Child> {
         return None;
     }
     node("start")
+        // It ends with the app, and so do its terminals.
+        .env("STUDIO_ENDS_WITH_APP", "1")
         .stdout(log.try_clone().ok()?)
         .stderr(log)
         .spawn()
@@ -287,6 +289,7 @@ async fn stop_server(
     app: AppHandle,
     may_end: Vec<String>,
     end_terminals: bool,
+    keep_terminals: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let data = data_dir().ok_or("HOME is not set")?;
     if ended(&data) {
@@ -295,6 +298,7 @@ async fn stop_server(
     let token = read_local_token().await?;
     let body = serde_json::json!({
         "local_token": token, "may_end": may_end, "end_terminals": end_terminals,
+        "keep_terminals": keep_terminals,
     });
     let answer = ask_node(
         "POST /api/v1/node/stop",

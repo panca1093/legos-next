@@ -8,6 +8,7 @@ Users make spaces and agents, attach repositories and folders, read the files an
 - `SPC-2` A source is attached from a folder, a repository, a clone or a new repository; an address never shows its password.
 - `SPC-3` A worktree's files and diff are read only inside it; a worktree in use is not removed.
 - `SPC-4` A terminal opens only with the switch on and the device permitted, and shows nothing of it after it is closed or revoked.
+- `SPC-5` In the Mac app a terminal lives in a host of its own (`server/crates/infrastructure/src/spaces/host/`): its command goes on while the server restarts, is updated or crashes, and its output is there afterwards. A device that was removed meanwhile loses it. *Quit and Stop Background Work* ends terminals and host.
 - A repo whose `origin` names a user is delivered and checked by `studio doctor` as that user; a clone keeps the ssh user and no password: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure names_a_user`, `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure a_clone_keeps_the_ssh_user`, `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p studio doctor_checks_a_remote`.
 
 ## How to get to it (user POV)
@@ -23,6 +24,7 @@ Preconditions: `server/target/fakeengine` is built.
 - **Files and diff of a worktree (`SPC-3`)**: `npm --prefix web run journeys -- goal` opens the diff of a goal; the file tree and search by hand.
 - **Terminal screen (`SPC-4`)**: `npm --prefix web run journeys -- terminal` -> passes.
 
+- **Terminals across a restart (`SPC-5`)**: `cargo test --locked --manifest-path server/Cargo.toml -p studio --test background` -> all pass. It runs the real server and the real host (`STUDIO_HOST` names the program).
 - **Terminal colours, by hand**: run `printf '\e[47;30m on white \e[40;37m on black \e[0m\n'` in light and dark, and change the theme in the account menu while it is open -> white stays light, black stays dark. The palette has a unit test, `web/src/lib/theme.test.ts`.
 
 ## Gotchas

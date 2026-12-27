@@ -18,7 +18,8 @@ export function useServerStop(): { stop: (purpose: StopPurpose) => Promise<boole
   const [starting, setStarting] = useState(false);
 
   const stop = useMemo(() => serverStopper<StopPurpose>({
-    stop: (mayEnd, endTerminals) => invoke<RunningWork | null>('stop_server', { mayEnd, endTerminals }),
+    // After an update or a restart the terminals are there again, if a host holds them.
+    stop: (purpose, mayEnd, endTerminals) => invoke<RunningWork | null>('stop_server', { mayEnd, endTerminals, keepTerminals: purpose.kind !== 'quit' }),
     ask: (purpose, running, error) => new Promise((answer) => {
       setQuestion({ purpose, running, error, answer: (value) => { setQuestion(undefined); answer(value); } });
     }),

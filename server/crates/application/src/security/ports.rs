@@ -11,6 +11,8 @@ use crate::ports::{Changes, Database, Events, Moment, Random, Transaction};
 pub trait Devices: Send + Sync {
     /// The device that holds this token and is not revoked.
     fn with_token(&self, token: &str) -> impl Future<Output = Result<Option<Device>>> + Send;
+    /// False also for a device that is gone.
+    fn may_use_terminals(&self, id: &str) -> impl Future<Output = Result<bool>> + Send;
 }
 
 /// Devices, codes, tickets and requests inside one transaction. Secrets are stored only as hashes,

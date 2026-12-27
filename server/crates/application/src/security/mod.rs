@@ -424,6 +424,10 @@ mod tests {
     struct Known;
 
     impl Devices for Known {
+        async fn may_use_terminals(&self, id: &str) -> Result<bool> {
+            Ok(id == "dev_1")
+        }
+
         async fn with_token(&self, token: &str) -> Result<Option<Device>> {
             Ok((token == "good").then(|| Device {
                 id: "dev_1".into(),
