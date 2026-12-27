@@ -117,6 +117,10 @@ async fn stop(
     };
     // For a server that comes back: terminals that live in a host go on.
     let keep = input["keep_terminals"] == true;
+    // The owner has to be asked about these too.
+    if !keep && daemon.terminals.host_is_silent().await {
+        spaces::take_over().await;
+    }
     // Opening a terminal holds the settings too, so none opens between the look and the stop.
     let _settings = daemon.settings.lock().await;
     let mut running = Running::default();

@@ -211,6 +211,8 @@ struct Connection {
     running: Option<Arc<Host>>,
     /// It did not start once, so nobody waits for it again.
     failed: bool,
+    /// One is there with terminals of an earlier server, and did not answer yet.
+    silent: bool,
 }
 
 #[derive(Default, Clone)]
@@ -233,9 +235,8 @@ impl Terminals {
     async fn host(&self) -> Option<Arc<Host>> {
         let place = self.0.place.as_ref()?;
         let mut host = self.0.host.lock().await;
-        if !host.failed && host.running.as_ref().is_none_or(|host| host.is_gone()) {
-            let lost = host.running.is_some();
-            host.running = match place.start(lost).await {
+        if !host.failed && !host.silent && host.running.as_ref().is_none_or(|host| host.is_gone()) {
+            host.running = match place.start().await {
                 Ok(started) => Some(started),
                 Err(error) => {
                     eprintln!("terminal host: {error}; terminals end with the server");
@@ -291,14 +292,21 @@ impl Terminals {
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), handed_over).await;
         let host = self.0.host.lock().await.running.take();
-        let mut host = host.filter(|host| !host.is_gone());
-        // A full stop also ends what this server does not know of.
-        if let (None, false, Some(place)) = (&host, keep, &self.0.place) {
-            host = place.running().await.ok().map(|(host, _)| host);
+        match (host, &self.0.place) {
+            // It was lost, with terminals that were shown as ended.
+            (Some(host), Some(place)) if host.is_gone() && !keep => {
+                if let Ok((host, _)) = place.running().await {
+                    host.leave(keep).await;
+                }
+            }
+            (Some(host), _) => host.leave(keep).await,
+            _ => (),
         }
-        if let Some(host) = host {
-            host.leave(keep).await;
-        }
+    }
+
+    /// Whether a host with terminals of an earlier server did not answer yet.
+    pub async fn host_is_silent(&self) -> bool {
+        self.0.host.lock().await.silent
     }
 
     /// The terminals that a restart of this server would end.
@@ -419,10 +427,20 @@ impl Shells for Terminals {
         let Some(place) = &self.0.place else {
             return resumed;
         };
-        let Ok((host, found)) = place.running().await else {
+        let mut connection = self.0.host.lock().await;
+        if connection.running.is_some() {
+            return resumed;
+        }
+        let answer = place.running().await;
+        use std::io::ErrorKind::{ConnectionRefused, NotFound, Unsupported};
+        connection.silent = answer.as_ref().is_err_and(|error| {
+            !matches!(error.kind(), NotFound | ConnectionRefused | Unsupported)
+        });
+        let Ok((host, found)) = answer else {
             return resumed;
         };
-        self.0.host.lock().await.running = Some(host.clone());
+        connection.running = Some(host.clone());
+        drop(connection);
         for (note, code) in found.gone {
             if let Some((_, terminal)) = read_note(&note, "exited", code) {
                 self.registry().remember(terminal.clone());

@@ -356,8 +356,9 @@ pub async fn run() -> anyhow::Result<()> {
             let _ = std::fs::remove_dir_all(lent);
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
-            app.scope(spaces::resume).await;
             let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || spaces::resume(&daemon.clone().into()).await)
+                .await;
             app.scope(async || {
                 ops::start(daemon.into());
                 external_history::start();
@@ -386,6 +387,10 @@ pub async fn run() -> anyhow::Result<()> {
             })
             .await;
             let cors = node::cors(cors_config, ip);
+            // Inside the application, because it may have to connect to the terminal host again.
+            let stop = app
+                .scope(async || laravel::task::spawn(shutdown(daemon)))
+                .await;
             let router = app.into_router();
             let router = match web::dir(&config) {
                 Some(root) => {
@@ -403,7 +408,7 @@ pub async fn run() -> anyhow::Result<()> {
                     .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .with_graceful_shutdown(async {
-                shutdown(daemon).await;
+                let _ = stop.await;
                 let _ = stopping.send(());
             });
             tokio::select! {
