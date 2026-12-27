@@ -59,6 +59,15 @@ impl Place {
         })
     }
 
+    #[cfg(test)]
+    pub fn of_test(data: &Path) -> Self {
+        Self {
+            data: data.to_owned(),
+            source: "/usr/bin/false".into(),
+            label: String::new(),
+        }
+    }
+
     fn socket(&self) -> PathBuf {
         self.data.join("host.sock")
     }
@@ -67,13 +76,15 @@ impl Place {
         Host::connect(&self.socket()).await
     }
 
-    /// A host for new shells. One that this server lost is used again, without what it still holds:
-    /// those terminals were already shown as ended.
-    pub async fn start(&self) -> io::Result<Arc<Host>> {
-        if let Ok((host, lost)) = self.running().await {
-            lost.running
-                .iter()
-                .for_each(|shell| host.hang_up(&shell.id));
+    /// A host for new shells. One that still runs is used again. What it holds ends when this server
+    /// had `lost` it, because those terminals were shown as ended; otherwise the next server finds it.
+    pub async fn start(&self, lost: bool) -> io::Result<Arc<Host>> {
+        if let Ok((host, held)) = self.running().await {
+            if lost {
+                held.running
+                    .iter()
+                    .for_each(|shell| host.hang_up(&shell.id));
+            }
             return Ok(host);
         }
         if self.source.is_dir() {

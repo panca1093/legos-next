@@ -1,5 +1,7 @@
 //! The terminal host as the server sees it: it holds the shells while the server restarts.
 
+#[cfg(test)]
+pub(super) mod fake;
 mod launch;
 mod serve;
 mod wire;

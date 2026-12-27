@@ -234,7 +234,8 @@ impl Terminals {
         let place = self.0.place.as_ref()?;
         let mut host = self.0.host.lock().await;
         if !host.failed && host.running.as_ref().is_none_or(|host| host.is_gone()) {
-            host.running = match place.start().await {
+            let lost = host.running.is_some();
+            host.running = match place.start(lost).await {
                 Ok(started) => Some(started),
                 Err(error) => {
                     eprintln!("terminal host: {error}; terminals end with the server");
@@ -289,7 +290,8 @@ impl Terminals {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), handed_over).await;
-        let mut host = self.0.host.lock().await.running.take();
+        let host = self.0.host.lock().await.running.take();
+        let mut host = host.filter(|host| !host.is_gone());
         // A full stop also ends what this server does not know of.
         if let (None, false, Some(place)) = (&host, keep, &self.0.place) {
             host = place.running().await.ok().map(|(host, _)| host);
@@ -734,5 +736,37 @@ impl View for SessionView {
 
     fn resize(&self, cols: u16, rows: u16) {
         let _ = self.session.resize(cols, rows);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host::fake::{Fake, in_app};
+    use super::*;
+
+    #[tokio::test]
+    async fn a_full_stop_reaches_a_host_whose_connection_was_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let fake = Fake::at(&folder.path().join("host.sock"));
+        let terminals = Terminals::at(Some(Place::of_test(folder.path())));
+        let stop = async {
+            terminals.resume().await;
+            fake.lose().await;
+            while !terminals
+                .0
+                .host
+                .lock()
+                .await
+                .running
+                .as_ref()
+                .unwrap()
+                .is_gone()
+            {
+                tokio::task::yield_now().await;
+            }
+            terminals.leave(false).await;
+        };
+        let heard = in_app(async { tokio::join!(fake.hear(), stop).0 }).await;
+        assert_eq!(heard, ["End", "Bye"]);
     }
 }

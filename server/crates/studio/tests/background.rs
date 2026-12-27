@@ -675,6 +675,39 @@ async fn a_server_that_ends_with_the_app_ends_its_terminals_and_those_it_found()
 }
 
 #[tokio::test]
+async fn a_host_that_did_not_answer_at_the_start_keeps_its_shells() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    server.stop_and_keep_terminals(&token).await;
+    let socket = home.path().join("data/host.sock").display().to_string();
+    let signal = |name: &str| {
+        let sent = Command::new("pkill").args([name, "-f", &socket]).status();
+        assert!(sent.expect("pkill").success());
+    };
+    signal("-STOP");
+    let mut server = start_with_host(home.path()).await;
+    signal("-CONT");
+    assert_eq!(server.terminals(&token).await, []);
+
+    server.open_terminal(&token, home.path()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        shells_of(home.path()),
+        2,
+        "a new terminal ended the old one"
+    );
+    server.stop_and_keep_terminals(&token).await;
+    let mut server = start_with_host(home.path()).await;
+    assert_eq!(server.terminals(&token).await.len(), 2, "both are back");
+    let all = json!({"end_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+    server.exit_code().await;
+    until("the host is still there", || hosts_of(home.path()) == 0).await;
+}
+
+#[tokio::test]
 async fn without_a_host_a_restart_still_asks_about_terminals() {
     let home = tempfile::tempdir().expect("tempdir");
     let server = Server::start(home.path()).await;

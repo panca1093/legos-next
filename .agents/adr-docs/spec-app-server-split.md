@@ -113,7 +113,7 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Form | A small app bundle of its own, with the identifier and signature of Legos Studio, copied out of the app (see the experiment in the plan). It runs as its own launchd job |
 | Without a host | Outside the Mac app, or when the host does not start: the server holds the terminals itself, a restart ends them, and the question counts them |
 | Server as the child of the app | It uses the host and takes over what is there, but quitting the app ends all terminals, as Settings says |
-| Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds |
+| Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds. One exception: when the host does not answer for five seconds while the server starts, its terminals are shown again only after the next start |
 
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 
