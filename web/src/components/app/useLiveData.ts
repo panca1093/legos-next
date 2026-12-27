@@ -77,6 +77,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
     ...goals.filter((goal) => goal.status && ['proposed', 'running', 'review'].includes(goal.status)).map((goal) => `goal:${goal.id}`)].join(',');
   const workspaceTopics = useRef(spaceTopics);
   const streamRef = useRef<StreamClient | undefined>(undefined);
+  const loadFailed = useRef(false);
   const refreshGoalRef = useRef<(id: string) => void>(() => undefined);
 
   // Before the stream effect, so that its load is the later one and is the one kept.
@@ -103,7 +104,6 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
   }, [spaceTopics, streamTopics]);
   useEffect(() => {
     let alive = true;
-    let stream: StreamClient | undefined;
     let permissionFloor = 0;
     let messageFloor = 0;
     let workspaceFloor = 0;
@@ -253,13 +253,26 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
         setSettingsRevision((value) => value + 1);
       }
     }
-    reload().then((seq) => {
-      if (!alive) return;
-      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload);
-      streamRef.current = stream;
-      void stream.connect();
-    }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
-    return () => { alive = false; stream?.close(); streamRef.current = undefined; };
+    const load = async () => {
+      try {
+        const seq = await reload();
+        if (alive) {
+          if (loadFailed.current) setError('');
+          loadFailed.current = false;
+        }
+        return seq;
+      } catch (error) {
+        if (alive) {
+          if (!loadFailed.current) setError(errorText(error));
+          loadFailed.current = true;
+        }
+        throw error;
+      }
+    };
+    const stream = new StreamClient(api, streamTopics(), undefined, event, setConnection, load);
+    streamRef.current = stream;
+    void stream.connect();
+    return () => { alive = false; stream.close(); streamRef.current = undefined; };
   }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal, refreshHome]);
 
   async function answer(id: string, option: string, remember?: boolean) {

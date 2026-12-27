@@ -128,3 +128,11 @@ The app was replaced by hand, not by the updater, and typed into through the API
 - [ ] 4 Review: results and merge are in the PR
 
 A command counts as running when it has the terminal, when it is a job of the shell in the background, or when it took the place of the shell with `exec`. A loop of the shell itself counts too: zsh, bash and fish switch the line mode of the terminal off only while they wait at the prompt. Helpers that a prompt starts for itself do not count: `gitstatusd`, and a worker with a terminal of its own (`zpty`). A process that is started so that the shell does not own it, such as `(command &)`, is not seen, and its shell counts as idle.
+
+## Repair: a server that goes away while a chat loads
+
+- Way: direct, because it is a bug: the app belongs to a server that is restarted by updates and has to find it again, and a red test shows that it did not
+- [x] 1 Understand: the app made its stream, which knows how to try again, only after the first load had succeeded
+- [x] 2 Prove: the second test of the journey `chat`, red in 3 of 3 runs with "Local· offline"
+- [x] 3 Build: the stream now does the first load itself, so its growing delay also covers that; 12 of 12 runs pass
+- [ ] 4 Review: results and merge are in the PR

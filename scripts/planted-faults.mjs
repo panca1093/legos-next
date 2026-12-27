@@ -16,6 +16,8 @@ export const FAULTS = [
     file: 'server/crates/application/src/chat/run.rs', find: 'topic: under.info.topic(),\n            data: message.to_string(),', put: 'topic: "node".into(),\n            data: message.to_string(),' },
   { journey: 'chat', where: 'server', what: 'Stop answers OK but the agent works on',
     file: ASK, find: 'self.node.stop_turns(id);', put: '' },
+  { journey: 'chat', where: 'screen', what: 'a chat whose load failed is not loaded again',
+    file: 'web/src/lib/stream.ts', find: 'this.retry = setTimeout(', put: 'if (this.seq !== undefined) this.retry = setTimeout(' },
   { journey: 'permission', where: 'server', what: 'Plan lets an agent edit files',
     file: 'server/crates/domain/src/chat.rs', find: 'if level == Level::Plan {', put: 'if level == Level::Plan && ordinary {' },
   { journey: 'permission', where: 'server', what: 'the engine hears yes when the user pressed Reject',
