@@ -199,6 +199,15 @@ impl Pty {
             .map_or(-1, |fd| unsafe { libc::tcgetpgrp(fd.as_raw_fd()) })
     }
 
+    /// A shell that edits its own line switches the line mode off while it waits at the prompt.
+    pub fn line_mode(&self) -> bool {
+        self.master().is_ok_and(|fd| {
+            let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
+            let read = unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut mode) };
+            read == 0 && mode.c_lflag & libc::ICANON != 0
+        })
+    }
+
     pub fn hang_up(&self) -> ProcessGroups {
         let groups = ProcessGroups([self.pid, self.foreground()]);
         groups.signal(libc::SIGHUP);

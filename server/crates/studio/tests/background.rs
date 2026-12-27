@@ -726,7 +726,7 @@ async fn a_full_stop_asks_about_a_host_that_was_silent_and_then_ends_it() {
 #[tokio::test]
 async fn a_terminal_that_works_says_so_and_is_not_closed_as_an_idle_one() {
     let home = tempfile::tempdir().expect("tempdir");
-    let server = start_with_host(home.path()).await;
+    let server = start_with(home.path(), &[("SHELL", "/bin/bash")]).await;
     let token = server.app(home.path()).await;
     server.open_terminal(&token, home.path()).await;
     let list = async || {
@@ -770,6 +770,15 @@ async fn a_terminal_that_works_says_so_and_is_not_closed_as_an_idle_one() {
         assert_eq!(close(&id).await, 409, "{typed}");
         server.type_into(&token, &id, end, "over").await;
     }
+    // The shell itself is at work here, without another process.
+    server
+        .type_into(&token, &id, "echo lo''op; while :; do :; done\n", "loop")
+        .await;
+    assert!(list().await["command"].is_string());
+    assert_eq!(close(&id).await, 409, "a loop of the shell");
+    server
+        .type_into(&token, &id, "\u{3}echo o''ver\n", "over")
+        .await;
     assert_eq!(close(&id).await, 204);
 }
 

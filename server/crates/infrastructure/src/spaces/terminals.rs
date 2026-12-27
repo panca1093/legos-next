@@ -120,6 +120,7 @@ impl Session {
             shell: self.pty.pid(),
             program: &self.terminal.lock().unwrap().shell,
             foreground: self.pty.foreground(),
+            line_mode: self.pty.line_mode(),
         };
         commands::running(processes, &seat)
     }

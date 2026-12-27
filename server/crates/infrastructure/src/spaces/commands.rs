@@ -50,6 +50,7 @@ pub struct Seat<'a> {
     pub shell: i32,
     pub program: &'a str,
     pub foreground: i32,
+    pub line_mode: bool,
 }
 
 /// The command in the foreground, or else a job of the shell in the background. Helpers that a shell
@@ -72,6 +73,11 @@ pub fn running(processes: &[Process], seat: &Seat) -> Option<String> {
     // `exec` puts a command in the place of the shell.
     first(&|p| p.pid == seat.shell && name(&p.command) != name(seat.program))
         .or_else(|| first(&|p| p.parent == seat.shell && p.group != seat.shell))
+        .or_else(|| {
+            // A loop or function of the shell itself. Other shells never switch the line mode off.
+            let edits = ["zsh", "bash", "fish"].contains(&name(seat.program).as_str());
+            (edits && seat.foreground > 0 && seat.line_mode).then(|| UNKNOWN.into())
+        })
 }
 
 #[cfg(test)]
@@ -110,9 +116,20 @@ mod tests {
                 shell,
                 program: "/bin/zsh",
                 foreground,
+                line_mode: false,
             };
             let found = running(&processes, &seat);
             assert_eq!(found.as_deref(), want, "{name}");
+        }
+        for (program, want) in [("/bin/bash", Some(UNKNOWN)), ("/bin/dash", None)] {
+            let seat = Seat {
+                shell: 40,
+                program,
+                foreground: 40,
+                line_mode: true,
+            };
+            let table = [parse(&format!("40 1 40 {program}")).unwrap()];
+            assert_eq!(running(&table, &seat).as_deref(), want, "{program}");
         }
     }
 }

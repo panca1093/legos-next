@@ -127,4 +127,4 @@ The app was replaced by hand, not by the updater, and typed into through the API
 - [x] 3 Build
 - [ ] 4 Review: results and merge are in the PR
 
-A command counts as running when it has the terminal, when it is a job of the shell in the background, or when it took the place of the shell with `exec`. Helpers that a prompt starts for itself, such as `gitstatusd`, do not count. A process that is started so that the shell does not own it, such as `(command &)`, is not seen, and its shell counts as idle.
+A command counts as running when it has the terminal, when it is a job of the shell in the background, or when it took the place of the shell with `exec`. A loop of the shell itself counts too: zsh, bash and fish switch the line mode of the terminal off only while they wait at the prompt. Helpers that a prompt starts for itself, such as `gitstatusd`, do not count. A process that is started so that the shell does not own it, such as `(command &)`, is not seen, and its shell counts as idle.
