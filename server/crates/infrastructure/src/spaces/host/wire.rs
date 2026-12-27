@@ -29,6 +29,8 @@ pub enum ToHost {
     HangUp {
         id: String,
     },
+    /// Hangs up everything.
+    End,
     Bye,
 }
 

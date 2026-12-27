@@ -439,6 +439,180 @@ async fn terminals_that_were_switched_off_meanwhile_end() {
     until("the host is still there", || hosts_of(home.path()) == 0).await;
 }
 
+fn sql(home: &Path, statement: &str) {
+    let ran = Command::new("sqlite3")
+        .arg(home.join("data/legos-rs.db"))
+        .arg(statement)
+        .status()
+        .expect("sqlite3");
+    assert!(ran.success(), "{statement}");
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let ran = Command::new("git")
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.test"])
+        .args(args)
+        .current_dir(folder)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("git");
+    assert!(ran.success(), "git {args:?}");
+}
+
+#[tokio::test]
+async fn the_folder_of_a_delivered_goal_stays_while_a_command_runs_in_it() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    let repo = home.path().join("repo");
+    std::fs::create_dir(&repo).expect("repo");
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-m", "init"]);
+    let data = home.path().join("data").canonicalize().expect("data");
+    let tree = data.join("worktrees/wt_done");
+    let path = tree.display().to_string();
+    git(&repo, &["worktree", "add", "-b", "done", &path]);
+    let (_, space) = server
+        .post(&token, "/spaces", json!({"name":"Shell"}))
+        .await;
+    let sources = format!("/spaces/{}/sources", space["id"].as_str().expect("space"));
+    let body = json!({"kind":"repo","name":"repo","path":repo,"base_branch":"main"});
+    let (_, source) = server.post(&token, &sources, body).await;
+    let source = source["id"].as_str().expect("source");
+    let record = json!({"id":"wt_done","source_id":source,"goal_id":"gol_done","branch":"done",
+        "path":path,"state":"active"});
+    let goal = json!({"id":"gol_done","candidate":{"worktree_id":"wt_done"},"outcome":"pr_opened","status":"done"});
+    sql(
+        home.path(),
+        &format!(
+            "INSERT INTO entities(id,kind,parent,data) VALUES
+             ('wt_done','worktree','{source}','{record}'),('gol_done','goal','','{goal}')"
+        ),
+    );
+    let body = json!({"worktree_id":"wt_done","cols":80,"rows":24});
+    let (status, answer) = server.post(&token, "/terminals", body).await;
+    assert_eq!(status, 201, "{answer}");
+
+    // A request that never ends keeps the server alive after it let go of the terminals.
+    let host = server.base.trim_start_matches("http://").split('/').next();
+    let mut half = std::net::TcpStream::connect(host.expect("host")).expect("connect");
+    let part = b"POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{";
+    std::io::Write::write_all(&mut half, part).expect("half a request");
+    server.stop_and_keep_terminals(&token).await;
+
+    assert!(tree.is_dir(), "removed under a running shell");
+    let mut server = start_with_host(home.path()).await;
+    assert!(tree.is_dir(), "removed at the start");
+    let all = json!({"end_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+    server.exit_code().await;
+}
+
+#[tokio::test]
+async fn a_shell_in_the_host_makes_files_as_one_without_it() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut modes = vec![];
+    for hosted in [false, true] {
+        let mut server = if hosted {
+            start_with_host(home.path()).await
+        } else {
+            Server::start(home.path()).await
+        };
+        let token = server.app(home.path()).await;
+        server.open_terminal(&token, home.path()).await;
+        let id = &server.terminals(&token).await[0].0;
+        let seen = server
+            .type_into(&token, id, "echo mask-$(umask)-e''nd\n", "-end")
+            .await;
+        let at = seen.rfind("mask-").expect("mask");
+        modes.push(seen[at..at + 9].to_owned());
+        let all = json!({"end_terminals":true});
+        assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+        server.exit_code().await;
+    }
+    assert_eq!(modes[0], modes[1]);
+}
+
+#[tokio::test]
+async fn a_shell_that_started_too_late_does_not_run_unseen() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let socket = home.path().join("data/host.sock").display().to_string();
+    let signal = |name: &str| {
+        let sent = Command::new("pkill").args([name, "-f", &socket]).status();
+        assert!(sent.expect("pkill").success());
+    };
+    let (_, spaces) = server.post(&token, "/spaces", json!({"name":"Late"})).await;
+    let path = format!("/spaces/{}/sources", spaces["id"].as_str().expect("space"));
+    let body = json!({"kind":"folder","name":"Late","path":home.path()});
+    let (_, source) = server.post(&token, &path, body).await;
+    signal("-STOP");
+    let body = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let (status, _) = server.post(&token, "/terminals", body).await;
+    signal("-CONT");
+    assert_eq!(status, 500);
+
+    let all = json!({"end_terminals":true});
+    assert_eq!(server.post(&token, "/node/stop", all).await.0, 202);
+    server.exit_code().await;
+    until("a shell still runs in the host", || {
+        hosts_of(home.path()) == 0
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_was_closed_does_not_come_back_with_a_restart() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = start_with_host(home.path()).await;
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let id = server.terminals(&token).await[0].0.clone();
+    // It takes the five seconds of grace to end.
+    server
+        .type_into(&token, &id, "trap '' HUP; echo de''af\n", "deaf")
+        .await;
+    let closed = reqwest::Client::new()
+        .delete(format!("{}/terminals/{id}", server.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("closed");
+    assert_eq!(closed.status().as_u16(), 204);
+    server.stop_and_keep_terminals(&token).await;
+
+    let server = start_with_host(home.path()).await;
+    assert_eq!(server.terminals(&token).await, []);
+    until("the host is still there", || hosts_of(home.path()) <= 1).await;
+}
+
+#[tokio::test]
+async fn a_host_that_cannot_start_does_not_slow_every_terminal() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let port = free_port();
+    let child = studio(home.path(), port)
+        .env("STUDIO_HOST", "/usr/bin/true")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start studio");
+    let base = format!("http://127.0.0.1:{port}/api/v1");
+    let server = Server { child, base };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !server.healthy().await {
+        assert!(Instant::now() < deadline, "studio did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let token = server.app(home.path()).await;
+    server.open_terminal(&token, home.path()).await;
+    let second = Instant::now();
+    server.open_terminal(&token, home.path()).await;
+    assert!(second.elapsed() < Duration::from_secs(3), "tried again");
+}
+
 #[tokio::test]
 async fn without_a_host_a_restart_still_asks_about_terminals() {
     let home = tempfile::tempdir().expect("tempdir");

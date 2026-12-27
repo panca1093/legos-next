@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 are built, S7 is next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3 and the terminals of S7 are built, S6 and the agents of S7 are next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -16,7 +16,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 |---|---|
 | S1 | **Server as a background service.** The app installs it on first start. `studio init --service` already writes the service file; today nobody loads it |
 | S2 | **Closing or quitting the app leaves the server running.** A separate menu item, "Quit and stop background work", stops both and warns when something is running |
-| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts. Open terminals never hold it up: the dialog counts them and ends them (owner, 2026-12-26) |
+| S3 | **Safe update:** the server finishes running work, or the owner chooses to stop it, before the new version starts. Open terminals never hold it up: they go on in their [host](#the-host-and-terminals-step-2b-2026-12-27) (owner, 2026-12-27). Only without a host does the dialog count them and end them |
 | S4 | **One app, one local server.** Settings shows **This Mac** and **Other servers**, such as a VPS. The owner switches between them; each keeps its own data |
 | S5 | **Clean device list** (see below) |
 | S6 | **Terminals survive closing the app** (see below) |
@@ -55,7 +55,7 @@ Target:  macOS / Linux keeps the server running --> agents, goals, schedules, te
 
 ## Background service (S1 to S3)
 
-Decided by the owner on 2026-12-26: the server starts at login; an update warns about open terminals and then ends them. The rest was approved with the design on 2026-12-27.
+Decided by the owner on 2026-12-26: the server starts at login; an update warned about open terminals and then ended them, until the owner chose on 2026-12-27 that they go on. The rest was approved with the design on 2026-12-27.
 
 | Topic | Rule |
 |---|---|
@@ -111,7 +111,8 @@ server:  gets the open terminal from the host, then reads and writes it as today
 | Rights after a restart | The server closes every terminal whose device was removed or lost its permission, and all when terminals are switched off |
 | Stop | An update or restart leaves terminals alone, so they are no longer in the question. *Quit and Stop Background Work* ends them and the host |
 | Form | A small app bundle of its own, with the identifier and signature of Legos Studio, copied out of the app (see the experiment in the plan). It runs as its own launchd job |
-| Without the Mac app | The server holds the terminals itself, as today: a restart ends them, and the question still counts them |
+| Without a host | Outside the Mac app, when the server runs as the child of the app, or when the host does not start: the server holds the terminals itself, a restart ends them, and the question counts them |
+| Never unseen | A shell that nobody waits for any more is ended at once, and a full stop ends everything the host holds |
 
 Handing live work from one host to another, as Orca also does, is left out: with a small host that rarely changes it is seldom needed.
 

@@ -355,8 +355,9 @@ pub async fn run() -> anyhow::Result<()> {
                 .join(infrastructure::connections::skill_files::LENT);
             let _ = std::fs::remove_dir_all(lent);
             app.scope(store::recover).await?;
-            app.scope(goal::recover).await?;
+            // First, because goals look at which folders are in use.
             app.scope(spaces::resume).await;
+            app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || {
                 ops::start(daemon.into());
@@ -430,9 +431,10 @@ async fn shutdown(daemon: std::sync::Arc<Daemon>) {
     }
     let _settings = daemon.settings.lock().await;
     daemon.shutting_down.store(true, Ordering::Release);
-    if !daemon.keep_terminals.load(Ordering::Acquire) {
+    let keep = daemon.keep_terminals.load(Ordering::Acquire);
+    if !keep {
         daemon.terminals.revoke(None, 1000);
     }
-    daemon.terminals.leave().await;
+    daemon.terminals.leave(keep).await;
     daemon.terminals.revoke(None, 1000);
 }

@@ -155,11 +155,12 @@ impl<A: Adapters> Spaces<A> {
 
     /// Takes over the terminals that ran on without a server. All of them have to be followed;
     /// those whose device may not use terminals any more are ending.
-    pub async fn resume_terminals(&self) -> Result<Vec<Shell<A>>> {
+    pub async fn resume_terminals(&self) -> Vec<Shell<A>> {
         let switch = self.node.hold_switch().await;
         let enabled = A::Node::terminals_enabled(&switch);
         let resumed = self.shells.resume().await;
         let mut shells = vec![];
+        let mut failed = None;
         for (owner, shell) in resumed.running {
             self.shells.keep(&shell);
             // Not knowing is no reason to leave a shell open.
@@ -170,24 +171,37 @@ impl<A: Adapters> Spaces<A> {
                     .await
                     .unwrap_or(false)
             {
-                let (terminal, _) = self.shells.close(self.shells.id(&shell), 4009)?;
-                self.record_closed(vec![(terminal.space_id, terminal.id)])
-                    .await?;
+                let Ok((terminal, _)) = self.shells.close(self.shells.id(&shell), 4009) else {
+                    continue;
+                };
+                let told = self.record_closed(vec![(terminal.space_id, terminal.id)]);
+                failed = failed.or(told.await.err());
             }
             shells.push(shell);
         }
-        for Ended { terminal, code } in resumed.ended {
+        for Ended { terminal, code, .. } in resumed.ended {
             let (space, id) = (terminal.space_id, terminal.id);
             let code = code.flatten();
-            self.publish_one(Event::TerminalExited { space, id, code })
-                .await?;
+            let told = self.publish_one(Event::TerminalExited { space, id, code });
+            failed = failed.or(told.await.err());
         }
-        Ok(shells)
+        // The shells have to be followed all the same.
+        if let Some(error) = failed {
+            eprintln!("terminals: {}", error.detail);
+        }
+        shells
     }
 
     /// Runs as long as the shell does.
     pub async fn follow(&self, shell: Shell<A>) {
-        let Ended { terminal, code } = self.shells.follow(shell).await;
+        let Ended {
+            terminal,
+            code,
+            goes_on,
+        } = self.shells.follow(shell).await;
+        if goes_on {
+            return;
+        }
         if let Some(code) = code {
             let event = Event::<Raw<A>>::TerminalExited {
                 space: terminal.space_id,

@@ -203,7 +203,14 @@ impl Process {
 struct Shared {
     registry: Mutex<Registry>,
     place: Option<Place>,
-    host: tokio::sync::Mutex<Option<Arc<Host>>>,
+    host: tokio::sync::Mutex<Connection>,
+}
+
+#[derive(Default)]
+struct Connection {
+    running: Option<Arc<Host>>,
+    /// It did not start once, so nobody waits for it again.
+    failed: bool,
 }
 
 #[derive(Default, Clone)]
@@ -226,16 +233,17 @@ impl Terminals {
     async fn host(&self) -> Option<Arc<Host>> {
         let place = self.0.place.as_ref()?;
         let mut host = self.0.host.lock().await;
-        if host.as_ref().is_none_or(|host| host.is_gone()) {
-            *host = match place.start().await {
+        if !host.failed && host.running.as_ref().is_none_or(|host| host.is_gone()) {
+            host.running = match place.start().await {
                 Ok(started) => Some(started),
                 Err(error) => {
                     eprintln!("terminal host: {error}; terminals end with the server");
+                    host.failed = true;
                     None
                 }
             };
         }
-        host.clone()
+        host.running.clone()
     }
 
     fn session(
@@ -261,7 +269,7 @@ impl Terminals {
     }
 
     /// Lets go of the terminals that live in a host, for a server that stops.
-    pub async fn leave(&self) {
+    pub async fn leave(&self, keep: bool) {
         {
             let mut registry = self.registry();
             let Registry {
@@ -281,8 +289,13 @@ impl Terminals {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), handed_over).await;
-        if let Some(host) = self.0.host.lock().await.take() {
-            host.leave().await;
+        let mut host = self.0.host.lock().await.running.take();
+        // A full stop also ends what this server does not know of.
+        if let (None, false, Some(place)) = (&host, keep, &self.0.place) {
+            host = place.running().await.ok().map(|(host, _)| host);
+        }
+        if let Some(host) = host {
+            host.leave(keep).await;
         }
     }
 
@@ -407,12 +420,16 @@ impl Shells for Terminals {
         let Ok((host, found)) = place.running().await else {
             return resumed;
         };
-        *self.0.host.lock().await = Some(host.clone());
+        self.0.host.lock().await.running = Some(host.clone());
         for (note, code) in found.gone {
             if let Some((_, terminal)) = read_note(&note, "exited", code) {
                 self.registry().remember(terminal.clone());
                 let code = Some(code);
-                resumed.ended.push(Ended { terminal, code });
+                resumed.ended.push(Ended {
+                    terminal,
+                    code,
+                    goes_on: false,
+                });
             }
         }
         for Found {
@@ -501,11 +518,13 @@ impl Shells for Terminals {
                     None
                 }
             };
+            let mut goes_on = false;
             if natural.is_none() {
                 let groups = session.stopping.lock().unwrap().take();
                 let leaves = matches!(*session.ended.borrow(), Some(End::Closed(RESTART)));
                 match (&mut process, &session.host) {
                     (_, Some(host)) if leaves => {
+                        goes_on = true;
                         let output = session
                             .output
                             .lock()
@@ -530,6 +549,7 @@ impl Shells for Terminals {
             Ended {
                 terminal,
                 code: natural,
+                goes_on,
             }
         }
     }

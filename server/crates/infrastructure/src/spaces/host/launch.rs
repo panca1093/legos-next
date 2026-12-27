@@ -48,6 +48,10 @@ impl Place {
                 Some(exe.parent()?.parent()?.join("Helpers/Legos Host.app"))
             })
             .filter(|source| source.exists())?;
+        // The system takes about a hundred bytes for the path of a socket.
+        if data.as_os_str().len() > 90 {
+            return None;
+        }
         Some(Self {
             data: data.to_owned(),
             source,

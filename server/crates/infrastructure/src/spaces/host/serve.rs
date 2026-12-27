@@ -22,6 +22,15 @@ struct Held {
     note: String,
     output: Arc<Mutex<VecDeque<u8>>>,
     hang_up: Arc<Notify>,
+    /// Somebody closed it, so no later server hears of it.
+    ending: bool,
+}
+
+impl Held {
+    fn end(&mut self) {
+        self.ending = true;
+        self.hang_up.notify_one();
+    }
 }
 
 type Shells = JoinSet<(String, Option<i32>)>;
@@ -92,6 +101,7 @@ fn start(spawn: &Spawn, alone: &watch::Sender<bool>, shells: &mut Shells) -> io:
         note: spawn.note.clone(),
         output: Arc::default(),
         hang_up: Arc::default(),
+        ending: false,
     };
     let ended = watch_over(
         child,
@@ -115,7 +125,7 @@ async fn attend(
 ) -> io::Result<()> {
     send(stream, &ToServer::Hello { version: VERSION }, None).await?;
     let mut reader = Reader::default();
-    for (id, shell) in &*held {
+    for (id, shell) in held.iter().filter(|(_, shell)| !shell.ending) {
         let Ok(terminal) = shell.pty.raw() else {
             continue;
         };
@@ -165,10 +175,11 @@ async fn attend(
                     }
                 }
                 Some(ToHost::HangUp { id }) => {
-                    if let Some(shell) = held.get(&id) {
-                        shell.hang_up.notify_one();
+                    if let Some(shell) = held.get_mut(&id) {
+                        shell.end();
                     }
                 }
+                Some(ToHost::End) => held.values_mut().for_each(Held::end),
                 Some(ToHost::Bye) => return send(stream, &ToServer::Bye, None).await,
             },
         }
@@ -181,7 +192,12 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::AddrInUse.into());
     }
     let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)?;
+    // Only for the socket: the shells inherit what stands here.
+    // SAFETY: umask cannot fail, and no other thread makes files yet.
+    let usual = unsafe { libc::umask(0o077) };
+    let listener = UnixListener::bind(socket);
+    unsafe { libc::umask(usual) };
+    let listener = listener?;
     let (alone, _) = watch::channel(true);
     let (mut held, mut gone, mut shells) = (HashMap::new(), vec![], Shells::new());
     // SAFETY: getuid cannot fail.
@@ -192,7 +208,7 @@ pub async fn serve(socket: &Path) -> io::Result<()> {
             tokio::select! {
                 accepted = listener.accept() => accepted.ok().map(|(stream, _)| stream),
                 Some(Ok((id, code))) = shells.join_next(), if !shells.is_empty() => {
-                    if let Some(Held { note, .. }) = held.remove(&id) {
+                    if let Some(Held { note, ending: false, .. }) = held.remove(&id) {
                         gone.push((note, code));
                     }
                     None

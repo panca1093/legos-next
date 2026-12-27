@@ -6,11 +6,8 @@ async fn main() -> std::process::ExitCode {
         eprintln!("usage: legos-host <socket>");
         return std::process::ExitCode::FAILURE;
     };
-    // SAFETY: both only change this process: its files are private, and a closed terminal does not end it.
-    unsafe {
-        libc::umask(0o077);
-        libc::signal(libc::SIGHUP, libc::SIG_IGN);
-    }
+    // SAFETY: this only changes how this process takes the signal: a closed terminal does not end it.
+    unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     match infrastructure::spaces::host::serve(socket.as_ref()).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

@@ -137,18 +137,22 @@ impl Host {
     /// False when nothing more comes.
     fn hear(&self, message: ToServer, reader: &mut Reader) -> bool {
         let answer = |id: &str, answer| {
-            if let Some(waiting) = self.waiting.lock().unwrap().remove(id) {
-                let _ = waiting.send(answer);
-            }
+            let waiting = self.waiting.lock().unwrap().remove(id);
+            waiting.is_some_and(|waiting| waiting.send(answer).is_ok())
         };
         match message {
             ToServer::Spawned { id, pid } => {
                 let (tell, exit) = oneshot::channel();
                 self.exits.lock().unwrap().insert(id.clone(), tell);
                 let pty = reader.terminal().and_then(|fd| Pty::adopt(fd, pid));
-                answer(&id, pty.map(|pty| (pty, exit)));
+                // Nobody waits for it any more, so nobody would ever see it.
+                if !answer(&id, pty.map(|pty| (pty, exit))) {
+                    self.hang_up(&id);
+                }
             }
-            ToServer::Refused { id } => answer(&id, Err(io::ErrorKind::Other.into())),
+            ToServer::Refused { id } => {
+                answer(&id, Err(io::ErrorKind::Other.into()));
+            }
             ToServer::Exited { id, code } => {
                 if let Some(tell) = self.exits.lock().unwrap().remove(&id) {
                     let _ = tell.send(code);
@@ -207,8 +211,11 @@ impl Host {
         self.tell(ToHost::HangUp { id: id.to_owned() });
     }
 
-    /// Waits until the host has heard everything.
-    pub async fn leave(&self) {
+    /// Waits until the host has heard everything. Without `keep` it ends all its shells.
+    pub async fn leave(&self, keep: bool) {
+        if !keep {
+            self.tell(ToHost::End);
+        }
         self.tell(ToHost::Bye);
         let mut closed = self.closed.clone();
         let _ = tokio::time::timeout(Duration::from_secs(2), closed.wait_for(|gone| *gone)).await;

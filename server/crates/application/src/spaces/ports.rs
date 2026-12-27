@@ -274,9 +274,10 @@ pub struct Ended {
     pub terminal: Terminal,
     /// The exit code when it ended by itself.
     pub code: Option<Option<i32>>,
+    /// The shell goes on without this server.
+    pub goes_on: bool,
 }
 
-/// The running shells.
 /// What a host held while no server was there.
 pub struct Resumed<S> {
     /// Each with the device that opened it.
@@ -293,6 +294,7 @@ impl<S> Default for Resumed<S> {
     }
 }
 
+/// The running shells.
 pub trait Shells: Send + Sync {
     type Shell: Send + 'static;
     type View: View;

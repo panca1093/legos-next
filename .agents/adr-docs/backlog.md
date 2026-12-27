@@ -79,7 +79,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 
 | Point | Checked |
 |---|---|
-| Try the background server with the next release: *Quit and Stop Background Work* in the menu, an update between two real versions, login after a restart of the Mac, folder permissions of the server, and quitting the app while an agent works ([plan](plan-app-server-split.md)) | yes |
+| Try the background server with the next release: *Quit and Stop Background Work* in the menu, an update between two real versions, login after a restart of the Mac, folder permissions of the server and of the terminal host, a terminal that runs through a real update, and quitting the app while an agent works ([plan](plan-app-server-split.md)) | yes |
 | When the port is taken, launchd starts the server again every 10 seconds and `daemon.log` grows; the app shows the reason | yes |
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |

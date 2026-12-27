@@ -171,6 +171,8 @@ fn start_node() -> Option<Child> {
         return None;
     }
     node("start")
+        // It ends with the app, so its terminals do too: no host.
+        .env("STUDIO_HOST", "")
         .stdout(log.try_clone().ok()?)
         .stderr(log)
         .spawn()
