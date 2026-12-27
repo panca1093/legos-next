@@ -123,10 +123,18 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark, term
   const leave = ({ terminal }: Leaf) => terminal
     ? api.request(`/terminals/${terminal.id}?only_idle=true`, 'DELETE').catch(() => undefined).then(refresh) : undefined;
 
-  function end(id: string) {
-    const pane = panes.find(({ terminal }) => terminal?.id === id);
-    if (pane) hide(pane.id);
-    void api.request(`/terminals/${id}`, 'DELETE').catch(() => undefined).then(refresh);
+  /** False when a command runs and nobody agreed yet: the server knows better than the list, which is seconds old. */
+  async function end(id: string, agreed: boolean) {
+    try {
+      await api.request(`/terminals/${id}${agreed ? '' : '?only_idle=true'}`, 'DELETE');
+      const pane = panes.find(({ terminal }) => terminal?.id === id);
+      if (pane) hide(pane.id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) return false;
+    } finally {
+      void refresh();
+    }
+    return true;
   }
 
   const now = Date.now();

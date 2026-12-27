@@ -4,8 +4,8 @@ import type { OpenTerminal } from '../../lib/terminals';
 
 export type OpenTerminals = { items: OpenTerminal[]; loaded: boolean; refresh: () => Promise<void> };
 
-/** The running terminals of the node. `tick` tells that one came or went; while `watched`, commands are looked up too. */
-export function useOpenTerminals(api: Client, enabled: boolean, tick: number, watched: boolean): OpenTerminals {
+/** The running terminals of the node. A new `cause` reads them again; while `watched`, commands are looked up too. */
+export function useOpenTerminals(api: Client, enabled: boolean, cause: string, watched: boolean): OpenTerminals {
   const [items, setItems] = useState<OpenTerminal[]>([]);
   const [loaded, setLoaded] = useState(false);
   const request = useRef(0);
@@ -14,9 +14,9 @@ export function useOpenTerminals(api: Client, enabled: boolean, tick: number, wa
     const answer = enabled ? await api.request<{ items: OpenTerminal[] }>('/terminals').catch(() => undefined) : undefined;
     if (mine !== request.current) return;
     if (answer || !enabled) setItems((answer?.data.items ?? []).filter(({ state }) => state === 'running'));
-    setLoaded(enabled);
+    setLoaded((before) => enabled && (before || Boolean(answer)));
   }, [api, enabled]);
-  useEffect(() => { void refresh(); }, [refresh, tick]);
+  useEffect(() => { void refresh(); }, [refresh, cause]);
   useEffect(() => {
     if (!enabled || !watched) return;
     void refresh();

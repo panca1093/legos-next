@@ -128,7 +128,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
   const terminalShown = !settingsOpen && view === 'sessions' && fullTerminal;
-  const openTerminals = useOpenTerminals(api, terminalAvailable, terminalTick, terminalShown);
+  const openTerminals = useOpenTerminals(api, terminalAvailable, `${terminalTick} ${connection}`, terminalShown);
   useEffect(() => {
     if (terminalAccess && !terminalAvailable) {
       setTabs((items) => items.filter(({ key }) => key !== terminalTab.key));

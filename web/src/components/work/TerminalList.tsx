@@ -8,7 +8,7 @@ type Row = ReturnType<typeof describe> & { id: string };
 /** The open terminals of this node, beside the panes. Choosing one shows it; ending one stops its shell. */
 export function TerminalList({ items, focused, onOpen, onEnd, onNew }: {
   items: Row[]; focused?: string;
-  onOpen: (id: string) => void; onEnd: (id: string) => void; onNew?: () => void;
+  onOpen: (id: string) => void; onEnd: (id: string, agreed: boolean) => Promise<boolean>; onNew?: () => void;
 }) {
   const [ending, setEnding] = useState<string>();
   return <nav className="terminal-list" aria-label="Open terminals">
@@ -21,7 +21,7 @@ export function TerminalList({ items, focused, onOpen, onEnd, onNew }: {
         {ending === item.id ? <div className="terminal-list-ask">
           <p>End <strong>{item.name}</strong>? It is still running.</p>
           <div>
-            <Button variant="danger" size="sm" onClick={() => { setEnding(undefined); onEnd(item.id); }}>End</Button>
+            <Button variant="danger" size="sm" onClick={() => { setEnding(undefined); void onEnd(item.id, true); }}>End</Button>
             <Button variant="ghost" size="sm" onClick={() => setEnding(undefined)}>Keep</Button>
           </div>
         </div> : <>
@@ -34,7 +34,7 @@ export function TerminalList({ items, focused, onOpen, onEnd, onNew }: {
             <time>{item.since}</time>
           </button>
           <button type="button" className="icon-button terminal-list-end" title="End terminal" aria-label={`End ${item.name} in ${item.place}`}
-            onClick={() => { if (item.busy) setEnding(item.id); else onEnd(item.id); }}><Square size={12} aria-hidden /></button>
+            onClick={async () => { if (!await onEnd(item.id, false)) setEnding(item.id); }}><Square size={12} aria-hidden /></button>
         </>}
       </li>)}
     </ul>

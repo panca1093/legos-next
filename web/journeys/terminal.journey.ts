@@ -49,6 +49,20 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   const open = async () => (await studio.api('/terminals')).items.map((item: { id: string; command?: string }) => [item.id, item.command]);
   expect(await open()).toEqual([[terminal.id, undefined]]);
 
+  // The list cannot be read at first: that is no reason to start another one.
+  const lists = /\/api\/v1\/terminals$/;
+  const unreadable = () => page.route(lists, (route) => route.request().method() === 'GET' ? route.abort() : route.continue());
+  await unreadable();
+  const refused = page.waitForEvent('requestfailed', (request) => lists.test(request.url()));
+  await page.reload();
+  await refused;
+  await toggle.click();
+  await expect(page.getByLabel('Terminal workspace')).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.unroute(lists);
+  await expect(screen).toContainText('still-55');
+  expect(await open()).toEqual([[terminal.id, undefined]]);
+
   // Closing its pane while a command runs only hides it; the list brings it back.
   await run('sleep 61');
   await expect.poll(open).toEqual([[terminal.id, 'sleep 61']]);
@@ -72,4 +86,31 @@ test('terminal: it opens in the worktree of its session, works on while hidden, 
   await close.click();
   await expect.poll(open).toEqual([]);
   await expect(list).toBeHidden();
+
+  // The list still says that nothing runs. End asks nevertheless.
+  await page.getByRole('button', { name: 'New terminal' }).click();
+  await expect(screen).toContainText('$');
+  await page.locator('.terminal-pane').hover();
+  await page.getByRole('button', { name: 'Split right' }).click();
+  await expect(list.locator('li')).toHaveCount(2);
+  await expect(screen.last()).toContainText('$');
+  await unreadable();
+  await page.locator('.xterm').last().click();
+  await page.keyboard.type('sleep 77\n');
+  const commands = async () => (await open()).map(([, command]: string[]) => command).filter(Boolean);
+  await expect.poll(commands).toEqual(['sleep 77']);
+  const row = list.locator('li[data-current]');
+  await row.hover();
+  await row.getByRole('button', { name: /^End / }).click();
+  await expect(list.getByText('It is still running')).toBeVisible();
+  expect(await commands()).toEqual(['sleep 77']);
+  await list.getByRole('button', { name: 'End', exact: true }).click();
+  await expect.poll(async () => (await open()).length).toBe(1);
+  await page.unroute(lists);
+
+  // A server that dies takes its terminals along, and the status bar does not go on counting them.
+  await toggle.click();
+  await expect(page.getByLabel('1 open')).toBeVisible();
+  await studio.crash();
+  await expect(page.getByLabel('1 open')).toBeHidden({ timeout: 15_000 });
 });
