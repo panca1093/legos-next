@@ -178,6 +178,11 @@ export class Studio {
     await expect.poll(() => fetch(`${this.origin}/api/v1/health`).then((answer) => answer.ok, () => false)).toBe(true);
   }
 
+  /** The server takes requests but answers none, until it crashes. */
+  freeze() {
+    this.server?.kill('SIGSTOP');
+  }
+
   /** The server is gone; the page stays open. */
   quit() {
     this.server?.kill('SIGKILL');

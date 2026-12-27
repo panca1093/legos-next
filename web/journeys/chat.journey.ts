@@ -44,3 +44,26 @@ test('chat: a reply grows, one is stopped, and history is there once', async ({ 
   expect(saved.split('Second piece.')).toHaveLength(2);
   expect(saved).not.toContain('Should not be said.');
 });
+
+test('chat: a server that goes away while a chat loads is found again', async ({ page, studio }) => {
+  studio.script([[{ text: 'Ready.' }]]);
+  await studio.open(page);
+  const { id } = await studio.startSession(page, 'before the crash');
+  await expect(page.getByText('Ready.')).toBeVisible();
+  await page.getByRole('button', { name: 'New session', exact: true }).first().click();
+  await expect(page.getByLabel('First message')).toBeVisible();
+
+  studio.freeze();
+  const loading = page.waitForRequest((request) => request.url().includes(`/sessions/${id}/messages`));
+  await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: /before the crash/ }).first().click();
+  await loading;
+  // The engine went with the server; the next one starts its script again.
+  studio.script([[{ text: 'Back again.' }]]);
+  await studio.crash();
+
+  await expect(page.getByTitle(/^Daemon · /)).not.toContainText(/offline|connecting/, { timeout: 15_000 });
+  await expect(page.locator('.user-message').getByText('before the crash', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await send(page, 'after the crash');
+  await expect(page.locator('.agent-message').last()).toContainText('Back again.');
+});
