@@ -135,7 +135,7 @@ impl Lent {
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        if !self.hold.as_ref().is_some_and(|hold| hold.leaving())
+        if !self.hold.as_ref().is_some_and(|hold| hold.goes_on())
             && let Some(path) = &self.path
         {
             let _ = std::fs::remove_dir_all(path);

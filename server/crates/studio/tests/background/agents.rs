@@ -381,3 +381,29 @@ async fn a_silent_host_stays_when_another_program_has_the_port() {
     desk.back().await;
     assert_eq!(desk.until_over().await, completed(said(0, 60)));
 }
+
+#[tokio::test]
+async fn a_turn_that_the_owner_ends_with_the_server_is_cancelled_not_failed() {
+    let mut desk = Desk::open(pieces(0, 400)).await;
+    desk.until_said("5;").await;
+    // A request that never ends keeps the server a few seconds longer.
+    let address = desk
+        .server
+        .base
+        .trim_start_matches("http://")
+        .split('/')
+        .next();
+    let mut half = std::net::TcpStream::connect(address.expect("address")).expect("connect");
+    let request = b"POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{";
+    std::io::Write::write_all(&mut half, request).expect("half a request");
+    let (_, answer) = desk.server.post(&desk.token, "/node/stop", json!({})).await;
+    let agreed = json!({"may_end":answer["running"]["ids"]});
+    assert_eq!(
+        desk.server.post(&desk.token, "/node/stop", agreed).await.0,
+        202
+    );
+    desk.server.exit_code().await;
+    drop(half);
+    desk.back().await;
+    assert_eq!(desk.until_over().await[0].1, "cancelled");
+}

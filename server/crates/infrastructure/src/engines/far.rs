@@ -31,6 +31,8 @@ pub trait Hold: Send + Sync {
     fn let_go(&self);
     /// The host is gone, not only the engine.
     fn lost(&self) -> bool;
-    /// This server stops and the engine goes on.
+    /// This server stops, so nothing more is heard here.
     fn leaving(&self) -> bool;
+    /// It stops, and the engine goes on without it.
+    fn goes_on(&self) -> bool;
 }

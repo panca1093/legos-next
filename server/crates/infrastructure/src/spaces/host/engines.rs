@@ -202,12 +202,15 @@ impl Engines {
         Some(match event {
             Event::Line(line) => {
                 engine.said += 1;
-                engine.size += line.len();
-                engine.lines.push_back(Line {
-                    number: engine.said,
-                    text: line.clone(),
-                    answered: false,
-                });
+                // Before a turn no later server asks for it, and a long chat that is loaded says much.
+                if !engine.note.is_empty() {
+                    engine.size += line.len();
+                    engine.lines.push_back(Line {
+                        number: engine.said,
+                        text: line.clone(),
+                        answered: false,
+                    });
+                }
                 if engine.size > UNSAVED {
                     engine
                         .complaints
@@ -239,7 +242,9 @@ impl Engines {
         let Some(engine) = self.held.get_mut(id) else {
             return;
         };
-        if let Some(number) = answers {
+        if let Some(number) = answers
+            && !engine.note.is_empty()
+        {
             // Saved already, or answered by the server before.
             let asked = engine.lines.iter_mut().find(|line| line.number == number);
             match asked {
@@ -257,6 +262,8 @@ impl Engines {
     pub fn rest(&mut self, id: &str) {
         if let Some(engine) = self.held.get_mut(id) {
             engine.note.clear();
+            engine.lines.clear();
+            engine.size = 0;
         }
     }
 
@@ -336,8 +343,7 @@ impl Engines {
 mod tests {
     use super::*;
 
-    /// Whether the engine is stopped after this many of the longest lines.
-    async fn stopped(lines: u64, saved: bool) -> bool {
+    fn echo() -> Engines {
         let mut engines = Engines::default();
         engines.start(EngineOrder {
             id: "eng_1".into(),
@@ -346,6 +352,13 @@ mod tests {
             cwd: "/".into(),
             env: vec![],
         });
+        engines
+    }
+
+    /// Whether the engine is stopped after this many of the longest lines.
+    async fn stopped(lines: u64, saved: bool, turn: Option<&str>) -> bool {
+        let mut engines = echo();
+        engines.say("eng_1", String::new(), None, turn.map(str::to_owned));
         for number in 1..=lines {
             let line = Event::Line("x".repeat(LINE as usize));
             engines.take_in("eng_1".into(), line);
@@ -366,8 +379,24 @@ mod tests {
     #[tokio::test]
     async fn an_engine_ends_when_too_much_of_it_is_not_saved() {
         let limit = UNSAVED as u64 / LINE;
-        assert!(!stopped(limit, false).await);
-        assert!(stopped(limit + 1, false).await);
-        assert!(!stopped(limit + 1, true).await);
+        let turn = Some("msg_1");
+        assert!(!stopped(limit, false, turn).await);
+        assert!(stopped(limit + 1, false, turn).await);
+        assert!(!stopped(limit + 1, true, turn).await);
+    }
+
+    /// A long chat is told again when it is loaded, before its next turn begins.
+    #[tokio::test]
+    async fn a_chat_of_any_length_can_be_loaded() {
+        assert!(!stopped(2 * UNSAVED as u64 / LINE, false, None).await);
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_asks_before_its_turn_is_answered() {
+        let mut engines = echo();
+        engines.take_in("eng_1".into(), Event::Line("may I?".into()));
+        engines.say("eng_1", "yes".into(), Some(1), None);
+        let echoed = tokio::time::timeout(Duration::from_secs(2), engines.next()).await;
+        assert!(matches!(echoed, Ok(Some((_, Event::Line(line)))) if line == "yes"));
     }
 }

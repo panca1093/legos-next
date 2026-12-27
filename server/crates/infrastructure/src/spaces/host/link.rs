@@ -36,7 +36,7 @@ impl Hold for Link {
 
     fn let_go(&self) {
         // A server that leaves work behind drops its engines too.
-        if !self.leaving() {
+        if !self.goes_on() {
             self.host.engines.lock().unwrap().remove(&self.id);
             self.host.hang_up(&self.id);
         }
@@ -47,6 +47,10 @@ impl Hold for Link {
     }
 
     fn leaving(&self) -> bool {
-        self.host.leaving.load(std::sync::atomic::Ordering::Acquire)
+        self.host.leaving.get().is_some()
+    }
+
+    fn goes_on(&self) -> bool {
+        self.host.leaving.get() == Some(&true)
     }
 }

@@ -135,7 +135,8 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 | A question about a permission | Asked again when the answer had not reached the engine |
 | Tools of Studio | The host holds the open port of the server without reading from it, so a call that comes during a restart waits. For an update the server first finishes the calls that run, for up to five seconds. After a crash in the middle of a call the agent gets an error, as today |
 | Access of a running agent | The server gets back which chat and agent a tool token belongs to. The host keeps only its hash |
-| Limit | At 64 MB of one engine that nobody saved, the turn ends as failed. It never goes on with a gap |
+| Limit | At 64 MB that one engine said in a turn and nobody saved, the turn ends as failed. It never goes on with a gap |
+| No server comes back | A turn that ended meanwhile is kept for ten minutes, or as long as other work runs in the host. After that only the part that was saved is left, and the turn is shown as cancelled |
 | Which engines | Only one that works on a turn outlives its server. One that waits for its next turn ends, and the next turn loads the chat again, as before |
 | A message that waits behind a turn | Lives only in the server, so an update still asks about it, and a crash cancels it |
 | A host that hangs | It may hold the port, and then no server can run. The next server asks it twice, for about ten seconds, and then ends it with all it holds. The port of the host is written down (`host.port`), so a host is never ended because another program took the port |

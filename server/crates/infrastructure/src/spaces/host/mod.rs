@@ -12,8 +12,7 @@ use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -39,8 +38,8 @@ pub type Exit = oneshot::Receiver<Option<i32>>;
 pub struct Host {
     say: mpsc::UnboundedSender<(ToHost, Option<OwnedFd>)>,
     engines: Mutex<HashMap<String, mpsc::UnboundedSender<Heard>>>,
-    /// The server stops and leaves its work here.
-    leaving: AtomicBool,
+    /// Set when the server stops: whether it leaves its work here.
+    leaving: OnceLock<bool>,
     waiting: Waiting,
     /// Dropped with the connection, so everyone who waits for an end hears that the host is gone.
     exits: Mutex<HashMap<String, oneshot::Sender<Option<i32>>>>,
@@ -130,7 +129,7 @@ impl Host {
         let host = Arc::new(Self {
             say,
             engines: Mutex::new(engines),
-            leaving: AtomicBool::new(false),
+            leaving: OnceLock::new(),
             waiting: Mutex::default(),
             exits: Mutex::new(exits),
             closed,
@@ -299,7 +298,7 @@ impl Host {
 
     /// Waits until the host has heard everything. Without `keep` it ends all its shells.
     pub async fn leave(&self, keep: bool) {
-        self.leaving.store(keep, Ordering::Release);
+        let _ = self.leaving.set(keep);
         if !keep {
             self.tell(ToHost::End);
         }

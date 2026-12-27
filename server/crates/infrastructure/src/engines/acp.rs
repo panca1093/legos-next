@@ -334,7 +334,7 @@ impl Peer {
                     return Ok(Some(Said { line, answered }));
                 }
                 Some(Heard::Complaint(text)) => complain(&self.stderr, &text),
-                // The engine goes on, only this server does not hear it any more.
+                // The next server tells how it went.
                 None if far.hold.leaving() => std::future::pending().await,
                 None if far.hold.lost() => {
                     bail!("the background host ended, and the engine with it")
