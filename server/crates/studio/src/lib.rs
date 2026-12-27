@@ -244,8 +244,7 @@ pub async fn run() -> anyhow::Result<()> {
                     daemon.config.port,
                 ))
             });
-            let place =
-                infrastructure::spaces::host::Place::find(&app_config.data, &service::label());
+            let place = infrastructure::spaces::host::Place::find(&app_config.data);
             let terminals = infrastructure::spaces::Terminals::at(place);
             app.instance(Daemon {
                 config: app_config.clone(),

@@ -12,6 +12,22 @@ use sha2::{Digest, Sha256};
 use super::{Host, Inventory};
 use crate::process::std_without_tokens;
 
+/// One job per data folder, so that two servers never share a host.
+fn label(data: &Path) -> String {
+    format!(
+        "dev.legos.studio.terminals.{}",
+        short_hash(data.as_os_str().as_encoded_bytes())
+    )
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 const PROGRAM: &str = "Contents/MacOS/legos-host";
 
 /// Where the host runs, and what starts it.
@@ -24,7 +40,7 @@ pub struct Place {
 
 impl Place {
     /// `None` when there is no host program, as outside the Mac app. The server then holds its terminals itself.
-    pub fn find(data: &Path, service: &str) -> Option<Self> {
+    pub fn find(data: &Path) -> Option<Self> {
         let source = std::env::var_os("STUDIO_HOST")
             .map(PathBuf::from)
             .or_else(|| {
@@ -35,7 +51,7 @@ impl Place {
         Some(Self {
             data: data.to_owned(),
             source,
-            label: format!("{service}.terminals"),
+            label: label(data),
         })
     }
 
@@ -89,11 +105,7 @@ impl Place {
             }
             run("/bin/launchctl", &["bootout".as_ref(), service.as_ref()])?;
         }
-        let digest = Sha256::digest(std::fs::read(self.source.join(PROGRAM))?);
-        let name: String = digest[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let name = short_hash(&std::fs::read(self.source.join(PROGRAM))?);
         let folder = self.data.join("host");
         let copy = folder.join(&name).join("Legos Host.app");
         if !copy.exists() {
@@ -137,5 +149,17 @@ impl Place {
             return Err(io::Error::other(why));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::label;
+
+    #[test]
+    fn each_data_folder_has_a_job_of_its_own() {
+        let label = |data: &str| label(data.as_ref());
+        assert_eq!(label("/a/.legos"), label("/a/.legos"));
+        assert_ne!(label("/a/.legos"), label("/a/.legos-try"));
     }
 }

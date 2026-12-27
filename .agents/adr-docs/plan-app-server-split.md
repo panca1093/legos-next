@@ -95,3 +95,26 @@ A debug build of its own name, port, data folder and service, on the owner's Mac
 | The app is opened after that | Starts it again |
 
 The app was ended with a signal, not with *Quit* in the menu. Not tried yet: the menu item, a real update between two builds, login after a restart of the Mac, the folder permissions of a release build, and a running agent (only a terminal was open).
+
+## Progress (step 2b)
+
+- Way: owner review; the owner chose on 2026-12-27 to build the host before the list of terminals (step 4)
+- [x] 1 Understand
+- [x] 2 Prove: the experiment above, and red tests in `server/crates/studio/tests/background.rs`
+- [x] 3 Build
+- [ ] 4 Review: results and merge are in the PR
+
+### Trial of the built app with a host (2026-12-27)
+
+A debug build of its own name, port, data folder and service, with a command that counts in an open terminal.
+
+| Check | Result |
+|---|---|
+| Where the host runs | A copy in the data folder, its own launchd job |
+| Stop for an update with an open terminal | No question about it |
+| App deleted, no server | The command counts on |
+| New app and new server | Same host, same terminal, output from before and between is there |
+| Server killed | Started again by launchd, the terminal still runs |
+| Full quit | Asks, then ends command and host |
+
+The app was replaced by hand, not by the updater, and typed into through the API. The terminal screen still ends its shells when it goes away, until step 4. The host adds 14 MB to the app. If every shell ends while no server runs, the host ends too and nobody is told their exit codes.
