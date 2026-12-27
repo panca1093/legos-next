@@ -210,9 +210,8 @@ impl<A: Adapters> Security<A> {
         Ok(welcome)
     }
 
-    /// For a client on this machine, which can read the token file.
-    pub async fn pair_local(&self, new: Newcomer<'_>, token: &str) -> Result<Welcome> {
-        check_platform(new.platform)?;
+    /// Whether the caller can read the token file, so runs as the user of this machine.
+    pub fn is_on_this_machine(&self, token: &str) -> Result<()> {
         self.limits
             .local
             .count((), "Try pairing again in one minute")?;
@@ -224,6 +223,13 @@ impl<A: Adapters> Security<A> {
         if expected.is_empty() || !same_secret(token, expected) {
             return Err(Error::new(Kind::Forbidden, "local.token does not match"));
         }
+        Ok(())
+    }
+
+    /// For a client on this machine, which can read the token file.
+    pub async fn pair_local(&self, new: Newcomer<'_>, token: &str) -> Result<Welcome> {
+        check_platform(new.platform)?;
+        self.is_on_this_machine(token)?;
         let _held = self.node.hold_terminals().await;
         let mut tx = self.db.begin().await?;
         // Who can read the token file already has a shell, and one machine has one app.

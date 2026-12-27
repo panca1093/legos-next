@@ -1649,8 +1649,10 @@ paths:
     post:
       tags: [system]
       operationId: stopNode
+      security: [{}, {deviceToken: []}]
       description: |
-        Stops the server. Needs the `terminal` permission. Without the matching consent it answers
+        Stops the server. For a device with the `terminal` permission, or for the app on the same
+        machine, which sends the content of `local.token` instead of a login. Without the matching consent it answers
         `409 confirmation_required` with what still runs, and nothing changes.
       requestBody:
         required: true
@@ -1659,6 +1661,7 @@ paths:
             schema:
               type: object
               properties:
+                local_token: {type: string, description: Proof of the app on this machine}
                 end_work: {type: boolean, description: Running turns and goals may be ended}
                 end_terminals: {type: boolean, description: Open terminals may be closed}
       responses:

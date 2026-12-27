@@ -2062,6 +2062,7 @@ name = "legos-studio"
 version = "0.5.5"
 dependencies = [
  "keyring",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

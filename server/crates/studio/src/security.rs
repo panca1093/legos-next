@@ -71,6 +71,8 @@ impl Node for Running {
     }
 }
 
+pub type Cases = Security<Wired>;
+
 pub fn cases(daemon: Arc<Daemon>) -> Security<Wired> {
     Security {
         db: database(),

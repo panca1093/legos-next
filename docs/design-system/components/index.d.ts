@@ -26,7 +26,7 @@ export interface ComposerMenuProps { label: React.ReactNode; title: string; opti
 export interface AgentPickerProps { agents: { id: string; name: string; avatar?: React.ReactNode; outside?: boolean }[]; value: string; onChange: (id: string) => void; spaceName?: string; disabled?: boolean }
 export interface EffortPickerProps { options?: { id: string; name?: string }[]; value?: string; onChange: (id: string) => void; onOpen?: () => void; note?: string; disabled?: boolean }
 export interface WorkContextProps { icon?: IconName; title?: string; children: React.ReactNode }
-export interface UpdateCardProps { latest: string; phase?: "available"|"installing"|"restarting"|"failed"; progress?: number; floating?: boolean; onUpdate?: () => void; onSkip?: (() => void) | null }
+export interface UpdateCardProps { latest: string; phase?: "available"|"installing"|"waiting"|"restarting"|"failed"; progress?: number; floating?: boolean; onUpdate?: () => void; onSkip?: (() => void) | null }
 export interface QuickRepliesProps { options: { label: string; onClick?: () => void }[] }
 export interface TourHintProps { title: string; body: string; step: number; total: number; onNext?: () => void; onSkip?: () => void }
 export interface ComposerProps { studio?: boolean; autoGrow?: boolean; value?: string; defaultValue?: string; onChange?: (v: string) => void; onSend?: (text: string) => void; placeholder?: string; context?: { label: string; icon?: IconName; menu?: boolean }[] | React.ReactNode; onAttach?: (() => void) | null; model?: { label: string; detail?: string; menu?: boolean } | React.ReactNode; access?: string | React.ReactNode; rows?: number; maxLength?: number; autoFocus?: boolean; disabled?: boolean; ariaLabel?: string; sendLabel?: string; onStop?: () => void }

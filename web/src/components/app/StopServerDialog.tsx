@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { SquareTerminal, Target, Users } from 'lucide-react';
 import { Button, Icon } from 'virtual:legos-design-system';
+import type { RunningWork } from '../../lib/stopServer';
 import '../ui/library.css';
 
-export type RunningWork = { turns: number; goals: number; terminals: number };
-type Purpose = { kind: 'update'; version: string } | { kind: 'restart' } | { kind: 'quit' };
+export type StopPurpose = { kind: 'update' | 'restart'; version: string } | { kind: 'quit' };
 
 const words = {
   update: { title: 'Update Legos Studio?', stop: 'Stop and update', wait: 'Update when finished' },
@@ -14,7 +14,7 @@ const words = {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function StopServerDialog({ purpose, running, error, onStop, onWait, onClose }: {
-  purpose: Purpose;
+  purpose: StopPurpose;
   running: RunningWork;
   error?: string;
   onStop: () => void;
@@ -43,7 +43,7 @@ export function StopServerDialog({ purpose, running, error, onStop, onWait, onCl
       <p className="text-body text-[var(--ink-2)]">
         {purpose.kind === 'update' ? `Version ${purpose.version} restarts the server on this Mac.`
           : purpose.kind === 'restart' ? 'The server on this Mac runs another version than the app.'
-            : 'Nothing runs until you open Studio again.'}
+            : 'Nothing runs until you open Studio or log in again.'}
       </p>
       <ul className="space-y-2">
         {rows.map(({ icon: RowIcon, label }) => <li key={label} className="flex items-center gap-2 text-body text-[var(--ink)]">

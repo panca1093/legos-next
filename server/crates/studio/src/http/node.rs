@@ -16,6 +16,7 @@ use crate::{Daemon, hub, security, spaces, store};
 
 pub fn public_routes(route: &mut Router) {
     route.get("/health", health);
+    route.post("/node/stop", stop);
 }
 
 pub fn routes(route: &mut Router) {
@@ -23,7 +24,6 @@ pub fn routes(route: &mut Router) {
     route.get("/node/doctor", doctor);
     route.get("/node/settings", settings);
     route.patch("/node/settings", update_settings);
-    route.post("/node/stop", stop);
 }
 
 async fn health() -> Json<Value> {
@@ -98,9 +98,19 @@ async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Respons
     Ok(json_response(StatusCode::OK, data))
 }
 
-async fn stop(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    security::auth(req.headers()).await?.may_change_devices()?;
+/// For the app on this machine, which proves itself with `local.token`, and for devices that may use terminals.
+async fn stop(
+    daemon: Inject<Daemon>,
+    cases: Inject<security::Cases>,
+    req: Request,
+) -> Result<Response> {
     let input = body(&req)?;
+    if let Some(token) = input["local_token"].as_str() {
+        api::security::check_same_machine(&req)?;
+        cases.is_on_this_machine(token)?;
+    } else {
+        security::auth(req.headers()).await?.may_change_devices()?;
+    }
     let agreed = Agreed {
         work: input["end_work"] == true,
         terminals: input["end_terminals"] == true,

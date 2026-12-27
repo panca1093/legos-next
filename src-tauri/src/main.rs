@@ -11,9 +11,21 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_updater::UpdaterExt;
 
 const SERVICE: &str = "com.legos.studio";
-const NODE: &str = "127.0.0.1:7420";
+const QUIT_ALL: &str = "quit-and-stop";
 
+/// The server, when it runs as a child of the app because there is no login service.
 struct Node(Mutex<Option<Child>>);
+
+/// An update that was downloaded and waits for the server to stop.
+#[derive(Default)]
+struct Downloaded(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
+
+fn node_port() -> u16 {
+    std::env::var("STUDIO_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .unwrap_or(7420)
+}
 
 fn data_dir() -> Option<PathBuf> {
     std::env::var_os("STUDIO_DATA")
@@ -29,20 +41,40 @@ fn create_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
         .create(dir)
 }
 
-fn healthy() -> bool {
-    let Ok(addr) = NODE.parse::<SocketAddr>() else {
-        return false;
-    };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let request =
-        format!("GET /api/v1/health HTTP/1.1\r\nHost: {NODE}\r\nConnection: close\r\n\r\n");
+/// Status and JSON body of a request to the server on this Mac.
+fn ask_node(request: &str, body: &str, patience: Duration) -> Option<(u16, serde_json::Value)> {
+    let port = node_port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    stream.set_read_timeout(Some(patience)).ok()?;
+    write!(
+        stream,
+        "{request} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .ok()?;
     let mut reply = String::new();
-    stream.write_all(request.as_bytes()).is_ok()
-        && stream.read_to_string(&mut reply).is_ok()
-        && reply.starts_with("HTTP/1.1 200")
+    stream.read_to_string(&mut reply).ok()?;
+    parse_reply(&reply)
+}
+
+fn parse_reply(reply: &str) -> Option<(u16, serde_json::Value)> {
+    let status = reply.split(' ').nth(1)?.parse().ok()?;
+    let json = reply
+        .find('{')
+        .zip(reply.rfind('}'))
+        .and_then(|(from, to)| serde_json::from_str(reply.get(from..=to)?).ok());
+    Some((status, json.unwrap_or_default()))
+}
+
+fn health() -> Option<serde_json::Value> {
+    ask_node("GET /api/v1/health", "", Duration::from_millis(500))
+        .filter(|(status, _)| *status == 200)
+        .map(|(_, body)| body)
+}
+
+fn healthy() -> bool {
+    health().is_some()
 }
 
 fn wait_with_timeout(mut command: Command, limit: Duration) -> Option<String> {
@@ -81,6 +113,7 @@ fn node_path() -> String {
         })
 }
 
+/// Starts the server so that it outlives the app, or else as its child.
 fn start_node() -> Option<Child> {
     if healthy() {
         return None;
@@ -88,18 +121,31 @@ fn start_node() -> Option<Child> {
     let exe = std::env::current_exe().ok()?.parent()?.join("studio");
     let data = data_dir()?;
     create_data_dir(&data).ok()?;
+    let path = node_path();
+    let node = |command: &str| {
+        let mut node = Command::new(&exe);
+        node.arg(command).env("PATH", &path).stdin(Stdio::null());
+        if std::env::var_os("STUDIO_DATA").is_some() {
+            node.arg("--data").arg(&data);
+        }
+        if std::env::var_os("STUDIO_PORT").is_some() {
+            node.args(["--port", &node_port().to_string()]);
+        }
+        node
+    };
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(data.join("app.log"))
         .ok()?;
-    let mut command = Command::new(exe);
-    if std::env::var_os("STUDIO_DATA").is_some() {
-        command.arg("--data").arg(&data);
+    let service = node("service")
+        .stdout(log.try_clone().ok()?)
+        .stderr(log.try_clone().ok()?)
+        .status();
+    if service.is_ok_and(|status| status.success()) {
+        return None;
     }
-    command
-        .env("PATH", node_path())
-        .stdin(Stdio::null())
+    node("start")
         .stdout(log.try_clone().ok()?)
         .stderr(log)
         .spawn()
@@ -206,6 +252,88 @@ fn reveal_agent_folder(id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Asks the server to stop. Answers what still runs when the owner has to agree first, or null when it stops.
+#[tauri::command]
+async fn stop_server(
+    app: AppHandle,
+    end_work: bool,
+    end_terminals: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    let token = read_local_token().await?;
+    let body = serde_json::json!({
+        "local_token": token, "end_work": end_work, "end_terminals": end_terminals,
+    });
+    let answer = ask_node(
+        "POST /api/v1/node/stop",
+        &body.to_string(),
+        Duration::from_secs(10),
+    );
+    match answer {
+        None if !healthy() => return Ok(None),
+        Some((202, _)) => (),
+        Some((409, body)) => return Ok(Some(body["running"].clone())),
+        // Servers before 0.5.6 cannot be asked. The app stops the one it started itself.
+        Some((404, _)) => match app.state::<Node>().0.lock().unwrap().take() {
+            Some(child) => stop_node(child),
+            None => return Err("An older server runs outside the app. Stop it there first.".into()),
+        },
+        Some((_, body)) => {
+            return Err(body["detail"]
+                .as_str()
+                .unwrap_or("The server did not stop")
+                .into());
+        }
+        None => return Err("The server did not answer".into()),
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while healthy() {
+        if Instant::now() > deadline {
+            return Err("The server did not stop in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    app.state::<Node>().0.lock().unwrap().take();
+    Ok(None)
+}
+
+#[derive(serde::Serialize)]
+struct ServerState {
+    version: Option<String>,
+    /// Goes on when the app quits.
+    in_background: bool,
+}
+
+#[tauri::command]
+async fn server_state(app: AppHandle) -> ServerState {
+    let version = health().and_then(|body| body["version"].as_str().map(str::to_owned));
+    ServerState {
+        in_background: version.is_some() && app.state::<Node>().0.lock().unwrap().is_none(),
+        version,
+    }
+}
+
+/// Starts the server again after `stop_server`.
+#[tauri::command]
+async fn start_server(app: AppHandle) -> Result<(), String> {
+    let child = start_node();
+    if child.is_some() {
+        *app.state::<Node>().0.lock().unwrap() = child;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !healthy() {
+        if Instant::now() > deadline {
+            return Err("The server did not start".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn current_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
@@ -236,7 +364,7 @@ fn reopen_command(exe: &std::path::Path) -> Option<Command> {
 }
 
 #[tauri::command]
-async fn install_update(app: AppHandle) -> Result<(), String> {
+async fn download_update(app: AppHandle) -> Result<(), String> {
     let Some(update) = app
         .updater()
         .map_err(|e| e.to_string())?
@@ -249,8 +377,8 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     let mut downloaded: u64 = 0;
     let mut last_pct: Option<u8> = None;
     let progress_app = app.clone();
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             move |chunk_len, content_len| {
                 downloaded = downloaded.saturating_add(chunk_len as u64);
                 if let Some(total) = content_len.filter(|&n| n > 0) {
@@ -265,11 +393,26 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| e.to_string())?;
-    let _ = app.emit("update-restarting", ());
-    // The node runs from the old bundle; stop it so the restarted app starts the new one.
-    if let Some(child) = app.state::<Node>().0.lock().unwrap().take() {
-        stop_node(child);
+    *app.state::<Downloaded>().0.lock().unwrap() = Some((update, bytes));
+    Ok(())
+}
+
+/// Replaces the app and opens the new one. The server must have stopped: macOS takes the folder
+/// permissions from a program whose app is replaced while it runs.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    if healthy() {
+        return Err("The server still runs".into());
     }
+    let (update, bytes) = app
+        .state::<Downloaded>()
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("No update was downloaded")?;
+    update.install(bytes).map_err(|e| e.to_string())?;
+    let _ = app.emit("update-restarting", ());
     let reopened = tauri::process::current_binary(&app.env())
         .ok()
         .and_then(|exe| reopen_command(&exe))
@@ -281,19 +424,46 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The standard menu, with a second way to quit above *Quit*.
+fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let menu = tauri::menu::Menu::default(app)?;
+    if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        let quit_all = tauri::menu::MenuItem::with_id(
+            app,
+            QUIT_ALL,
+            "Quit and Stop Background Work…",
+            true,
+            None::<&str>,
+        )?;
+        first.insert(&quit_all, first.items()?.len().saturating_sub(1))?;
+    }
+    Ok(menu)
+}
+
 fn main() {
     tauri::Builder::default()
+        .menu(menu)
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_ALL {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                let _ = app.emit(QUIT_ALL, ());
+            }
+        })
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Node(Mutex::new(None)))
+        .manage(Downloaded::default())
         .setup(|app| {
             let window = app.get_webview_window("main").ok_or("no main window")?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                let started = !healthy();
                 let child = start_node();
-                let started = child.is_some();
                 *handle.state::<Node>().0.lock().unwrap() = child;
                 let deadline = Instant::now() + Duration::from_secs(30);
                 while !healthy() && Instant::now() < deadline {
@@ -315,6 +485,11 @@ fn main() {
             reveal_agent_folder,
             current_version,
             check_update,
+            download_update,
+            stop_server,
+            start_server,
+            server_state,
+            quit_app,
             install_update
         ])
         .build(tauri::generate_context!())
@@ -346,6 +521,19 @@ mod tests {
             ["-n", "/a/Legos Studio.app"]
         );
         assert!(reopen_command(std::path::Path::new("/a/target/debug/legos-studio")).is_none());
+    }
+
+    #[test]
+    fn a_reply_of_the_server_is_read_with_its_status() {
+        let refused =
+            "HTTP/1.1 409 Conflict\r\ncontent-length: 27\r\n\r\n{\"running\":{\"turns\":2}}";
+        let (status, body) = parse_reply(refused).unwrap();
+        assert_eq!((status, &body["running"]["turns"]), (409, &2.into()));
+        assert_eq!(
+            parse_reply("HTTP/1.1 404 Not Found\r\n\r\n").unwrap(),
+            (404, serde_json::Value::Null)
+        );
+        assert!(parse_reply("").is_none());
     }
 
     #[test]

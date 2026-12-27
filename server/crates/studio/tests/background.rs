@@ -198,6 +198,21 @@ async fn a_client_that_stays_connected_does_not_hold_up_the_stop() {
 }
 
 #[tokio::test]
+async fn the_app_on_this_machine_stops_the_server_without_a_login() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut server = Server::start(home.path()).await;
+
+    let wrong = json!({"local_token":"wrong"});
+    assert_eq!(server.post("", "/node/stop", wrong).await.0, 403);
+    assert!(server.healthy().await);
+
+    let local = std::fs::read_to_string(home.path().join("data/local.token")).expect("token");
+    let proof = json!({"local_token":local.trim()});
+    assert_eq!(server.post("", "/node/stop", proof).await.0, 202);
+    assert_eq!(server.exit_code().await, Some(0));
+}
+
+#[tokio::test]
 async fn a_device_without_the_terminal_permission_cannot_stop_the_server() {
     let home = tempfile::tempdir().expect("tempdir");
     let server = Server::start(home.path()).await;

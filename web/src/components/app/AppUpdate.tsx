@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AlertCircle, ArrowDownToLine, Blocks, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Blocks, CheckCircle2, Loader2, Server } from 'lucide-react';
 import { Button, UpdateCard } from 'virtual:legos-design-system';
 import { checkDue } from '../../lib/updateSchedule';
+import type { StopPurpose } from './StopServerDialog';
+import { useInBackground } from './useServerStop';
 import { SettingsRow } from '../ui/SettingsControls';
 
-export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'restarting' | 'failed';
+export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'stopping' | 'restarting' | 'failed';
 export type UpdateFailureKind = 'check' | 'install';
 
 export interface AppUpdate {
@@ -34,13 +36,15 @@ function readSkipped(): string | null {
   }
 }
 
+const isBusy = (phase: UpdatePhase) => phase === 'installing' || phase === 'stopping' || phase === 'restarting';
+
 function errorText(cause: unknown): string {
   if (cause instanceof Error && cause.message) return cause.message;
   if (typeof cause === 'string' && cause.trim()) return cause.trim();
   return 'Unknown updater error';
 }
 
-export function useAppUpdate(): AppUpdate {
+export function useAppUpdate(stopServer: (purpose: StopPurpose) => Promise<boolean>): AppUpdate {
   const supported = isTauri();
   const [installed, setInstalled] = useState('');
   const [latest, setLatest] = useState<string | null>(null);
@@ -60,7 +64,7 @@ export function useAppUpdate(): AppUpdate {
 
   // `asked` is the button; the other checks run by themselves and stay quiet unless there is news.
   const runCheck = useCallback((asked: boolean) => {
-    const busy = () => phaseRef.current === 'installing' || phaseRef.current === 'restarting';
+    const busy = () => isBusy(phaseRef.current);
     lastCheck.current = Date.now();
     if (asked) {
       setFailedKind(null);
@@ -113,14 +117,14 @@ export function useAppUpdate(): AppUpdate {
 
   const check = useCallback(() => {
     if (!supported) return;
-    if (phaseRef.current === 'checking' || phaseRef.current === 'installing' || phaseRef.current === 'restarting') return;
+    if (phaseRef.current === 'checking' || isBusy(phaseRef.current)) return;
     runCheck(true);
   }, [supported, runCheck]);
 
   const install = useCallback(() => {
     if (!supported) return;
     const target = latestRef.current;
-    if (!target || phaseRef.current === 'installing' || phaseRef.current === 'restarting') return;
+    if (!target || isBusy(phaseRef.current)) return;
     setProgress(0);
     setFailedKind(null);
     setError(null);
@@ -142,11 +146,17 @@ export function useAppUpdate(): AppUpdate {
         setPhase('restarting');
       }).catch(() => undefined);
       try {
-        await invoke('install_update');
-        setLatest(null);
-        setFailedKind(null);
-        setError(null);
-        setPhase('current');
+        await invoke('download_update');
+        setPhase('stopping');
+        if (!await stopServer({ kind: 'update', version: target })) {
+          setPhase('available');
+          return;
+        }
+        // Ends with the new app in front and this one gone.
+        await invoke('install_update').catch(async (cause) => {
+          await invoke('start_server').catch(() => undefined);
+          throw cause;
+        });
       } catch (cause) {
         setFailedKind('install');
         setError(errorText(cause));
@@ -156,7 +166,7 @@ export function useAppUpdate(): AppUpdate {
         unlistenRestart?.();
       }
     })();
-  }, [supported, skipped]);
+  }, [supported, skipped, stopServer]);
 
   const skip = useCallback(() => {
     const target = latestRef.current;
@@ -239,6 +249,7 @@ function UpdateDetail({ u }: { u: AppUpdate }) {
       </div>
     );
   }
+  if (u.phase === 'stopping') return <p className="text-body-sm text-[var(--ink-2)]">Ready. Waiting for the server to stop.</p>;
   if (u.phase === 'restarting') {
     return (
       <p className="flex items-center gap-2 text-body-sm text-[var(--ink-2)]">
@@ -268,6 +279,7 @@ function UpdateDetail({ u }: { u: AppUpdate }) {
 
 /** The same update in Settings: always shows the installed version, so closing the card never hides an update. */
 export function UpdateRow({ u }: { u: AppUpdate }) {
+  const inBackground = useInBackground();
   if (!u.supported) {
     return (
       <section aria-label="Legos Studio version">
@@ -276,7 +288,7 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
     );
   }
 
-  const busy = u.phase === 'installing' || u.phase === 'restarting';
+  const busy = isBusy(u.phase);
   const installFailed = u.phase === 'failed' && u.failedKind === 'install' && Boolean(u.latest);
   const checkFailed = u.phase === 'failed' && !installFailed;
   const failedTitle = installFailed ? `Couldn't update to ${u.latest}` : "Couldn't check for updates";
@@ -310,6 +322,8 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
         )}
       </SettingsRow>
       {busy || u.phase === 'failed' ? <div className="px-1 pb-3"><UpdateDetail u={u} /></div> : null}
+      {inBackground === undefined ? null : <SettingsRow icon={Server} label="Background work"
+        detail={inBackground ? 'Goes on after you quit Studio' : 'Stops when you quit Studio'} />}
     </section>
   );
 }

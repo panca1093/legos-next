@@ -208,11 +208,17 @@ async fn pair<A: Adapters>(security: Inject<Security<A>>, req: Request) -> Answe
     Ok(welcomed(&welcome))
 }
 
-async fn pair_local<A: Adapters>(security: Inject<Security<A>>, req: Request) -> Answer {
+/// A request that did not come over the network, nor from a page of another site.
+pub fn check_same_machine(req: &Request) -> domain::Result<()> {
     if !same_machine(req.headers()) || !is_local_peer(req.ip()) {
         let detail = "Local pairing needs a local Host and Origin";
-        return Err(Error::new(Kind::Forbidden, detail).into());
+        return Err(Error::new(Kind::Forbidden, detail));
     }
+    Ok(())
+}
+
+async fn pair_local<A: Adapters>(security: Inject<Security<A>>, req: Request) -> Answer {
+    check_same_machine(&req)?;
     let data = body(&req)?;
     let welcome = security
         .pair_local(newcomer(&data)?, field(&data, "token"))

@@ -9,6 +9,7 @@
   ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'lx-col',style:{gap:12}},
     h(L.UpdateCard,{latest:'0.2.6',phase:'available',onUpdate:function(){},onSkip:function(){}}),
     h(L.UpdateCard,{latest:'0.2.6',phase:'installing',progress:42}),
+    h(L.UpdateCard,{latest:'0.2.6',phase:'waiting',onUpdate:function(){},onSkip:function(){}}),
     h(L.UpdateCard,{latest:'0.2.6',phase:'failed',onUpdate:function(){},onSkip:function(){}})));
 </script>
 </body>
