@@ -465,3 +465,26 @@ test('goal: a task that cannot go on says so and offers nothing that does not he
   await expect(page.getByRole('button', { name: /^Continue/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });
+
+test('goal: a review that nobody could do goes on when an agent joins, without a reload', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  const small = (await studio.api('/spaces', { name: 'Small' })).id;
+  const reader = (name: string) => studio.api('/agents', { name, role: 'Reader', engine_id: 'eng_codex', character: 'maker', space_ids: [small] });
+  const kai = await reader('Kai');
+  studio.script([[{ wait_for: go }, report]], 'Kai');
+  studio.script([[report]], 'Nova');
+  const { id } = await studio.api('/goals', { title: 'Read the shop', space_id: small, checks: [{ kind: 'review', spec: {} }], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.api(`/goals/${id}/start`, {});
+  const etag = (await studio.request(`/agents/${kai.id}`)).headers.get('etag')!;
+  await studio.request(`/agents/${kai.id}`, { method: 'PATCH', match: etag, body: { space_ids: [studio.space] } });
+  writeFileSync(go, '');
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).first().click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It cannot go on' })).toBeVisible();
+  await expect(page.getByText('Nobody in this space can review')).toBeVisible();
+  await reader('Nova');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+});

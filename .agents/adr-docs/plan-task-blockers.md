@@ -47,3 +47,18 @@ All seven are green. While building, one state was added to the table, because d
 `wayOn` and `looseQuestions` are gone. The app decides in no place what to offer: `ways` and `answers` in `web/src/lib/goals.ts` read the list.
 
 **Left, not part of this:** some reasons are written for programmers (`no issue_report`), and when a lead cannot answer, *Now* shows the words of the lead and the question itself stands only in Activity.
+
+## Review 1 and the second design, 2026-12-29
+
+The first review (`6ed30faa`) found that a listed button could still do nothing, that a question could vanish, and that a restart overwrote the cause. It was the kind of problem this work is about, so the design was changed instead of the cases (owner's yes on 2026-12-29).
+
+| Cause | Change |
+|---|---|
+| `POST /issues/{id}/retry` guessed from the history of a job whether it was an answer, a retry or more tokens | One door that is told which |
+| A job had one cause, and a question hid behind it or was lost with it | Two blockers; the question comes from its own record |
+| The repair after a restart wrote over a known cause | Only running work is marked |
+| The 17 states were all jobs without a past | 42 histories of a job, each before and after a restart, each action pressed |
+
+**Red first:** the new tests failed on the old code for each finding, and for four causes more than the review named after a restart. Two mistakes were in the tests and not in the server: the list of open questions leaves out tasks that are ready, so the test now reads the question itself; and the fake engine starts its script again after a crash, so a broken turn is one that ends in an error.
+
+**Old tests changed:** those that used the two replaced routes go through the door. The checks of the range of `limits` went with the route: the amounts come from the server now.

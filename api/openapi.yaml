@@ -1203,14 +1203,19 @@ paths:
       responses:
         "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
-  /goals/{goal_id}/limits:
+  /goals/{goal_id}/unblock:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
       tags: [goals]
-      operationId: extendLimits
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Limits"}}}}
+      operationId: unblockGoal
+      description: "The one door for a goal that stands still. Takes a blocker of the goal and one of its actions, as listed now, with the amounts of the list. Anything else is 409"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [blocker, action], properties: {blocker: {type: string, description: "The id of the blocker"}, action: {$ref: "#/components/schemas/BlockerActionKind"}, answer: {type: string, description: "For the action answer"}}}}}
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/review-notes/{note_id}/resolve:
     parameters: [{$ref: "#/components/parameters/GoalId"}, {name: note_id, in: path, required: true, schema: {type: string}}]
     post:
@@ -1299,18 +1304,6 @@ paths:
   /issues/{issue_id}/cancel:
     parameters: [{$ref: "#/components/parameters/IssueId"}]
     post: {tags: [goals], operationId: cancelIssue, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
-  /issues/{issue_id}/retry:
-    parameters: [{$ref: "#/components/parameters/IssueId"}]
-    post:
-      tags: [goals]
-      operationId: retryIssue
-      requestBody:
-        required: false
-        content: {application/json: {schema: {type: object, properties: {answer: {type: string, description: "For blocked issues: appended to the brief"}, token_budget: {type: integer, minimum: 1, description: "New total for a job whose tokens are used up; without it such a job is refused"}}}}}
-      responses:
-        "202": {description: Queued}
-        "409": {$ref: "#/components/responses/Problem"}
-
   /permissions:
     get:
       tags: [permissions]
@@ -2998,8 +2991,9 @@ components:
     Blocker:
       type: object
       description: "One reason why a goal stands still. Several can hold at once"
-      required: [cause, text, actions]
+      required: [id, cause, text, actions]
       properties:
+        id: {type: string, description: "Names this blocker to POST /goals/{goal_id}/unblock"}
         cause: {type: string, enum: [question, failed, job_tokens, limits, checks, no_fixer, no_reviewer, cancelled, waits, interrupted, unexpected]}
         text: {type: string, description: "The question or the reason, to read"}
         issue_id: {type: string, description: "The job it is about"}
@@ -3007,15 +3001,16 @@ components:
         packet_id: {type: string, description: "The entry of /questions that this blocker answers"}
         actions:
           type: array
-          description: "What moves the work on, and exactly what the routes accept. Empty when nothing can be done here but stop the goal"
+          description: "What moves the work on, and exactly what the server accepts. Empty when nothing can be done here but stop the goal"
           items: {$ref: "#/components/schemas/BlockerAction"}
+    BlockerActionKind: {type: string, enum: [answer, retry, raise_job_tokens, raise_limits, continue]}
     BlockerAction:
       type: object
       required: [kind]
       properties:
-        kind: {type: string, enum: [answer, retry, raise_job_tokens, raise_limits, continue], description: "answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; answer without an issue_id: POST /packets/{packet_id}/complete; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume"}
-        tokens: {type: integer, description: "The new total to send"}
-        minutes: {type: integer, description: "The new total to send"}
+        kind: {$ref: "#/components/schemas/BlockerActionKind"}
+        tokens: {type: integer, description: "The new total"}
+        minutes: {type: integer, description: "The new total"}
     Goal:
       type: object
       properties:

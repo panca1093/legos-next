@@ -93,12 +93,8 @@ export function chatActions({ api, conversation, tabRef, forking, loadWorkspace,
 
   async function goalAction(id: string, action: GoalAction) {
     try {
-      if (typeof action === 'object') {
-        const [path, body] = unblock(id, action);
-        await api.request(path, 'POST', body);
-      }
-      const { data } = typeof action === 'object' ? await api.request<Goal>(`/goals/${id}`) : await api.request<Goal>(`/goals/${id}/${action}`, 'POST', undefined,
-        action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined);
+      const data = typeof action === 'object' ? await unblock(api, id, action) : (await api.request<Goal>(`/goals/${id}/${action}`, 'POST', undefined,
+        action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined)).data;
       setGoals((items) => upsert(items, data));
       setError('');
     } catch (error) { setError(errorText(error)); }

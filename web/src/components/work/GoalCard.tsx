@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import { morphed, type Schema } from '../../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayLabel, ways, type Goal, type Unblock } from '../../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayLabel, ways, whose, type Goal, type Unblock } from '../../lib/goals';
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'pause' | 'resume' | Unblock;
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
@@ -22,7 +22,7 @@ export function StageBar({ goal }: { goal: Goal }) {
 export function Ways({ goal, agents, busy, onAction }: { goal: Goal; agents: Schema['Agent'][]; busy: boolean; onAction: (action: Unblock) => void }) {
   const all = ways(goal);
   return all.map((way, index) => {
-    const name = all.length > 1 && agents.find(({ id }) => id === way.blocker.agent_id)?.name;
+    const name = all.length > 1 && whose(goal, way.blocker, agents);
     return <Button key={index} variant="accent" size="sm" icon={way.action.kind === 'retry' ? 'refresh' : 'play'} disabled={busy} onClick={() => onAction(way)}>{wayLabel(goal, way)}{name && ` · ${name}`}</Button>;
   });
 }

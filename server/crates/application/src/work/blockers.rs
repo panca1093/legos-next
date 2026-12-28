@@ -67,9 +67,9 @@ fn said(action: &Action) -> Value {
     }
 }
 
-fn blocker(cause: Cause, words: &str, facts: &Facts) -> Value {
+fn blocker(id: &str, cause: Cause, words: &str, facts: &Facts) -> Value {
     let actions: Vec<Value> = blocker::actions(cause, facts).iter().map(said).collect();
-    json!({"cause":cause.name(),"text":words,"actions":actions})
+    json!({"id":id,"cause":cause.name(),"text":words,"actions":actions})
 }
 
 /// A question goes up a chain of issues, and the user answers the last one. The one that asked
@@ -106,10 +106,24 @@ pub async fn of(tx: &mut impl Records, goal: &Value) -> Result<Vec<Value>> {
     };
     let mut found = vec![];
     if let Some(words) = limit_reached(goal) {
-        found.push(blocker(Cause::Limits, &words, &facts));
+        found.push(blocker("limits", Cause::Limits, &words, &facts));
     }
+    let of_job = |issue: &Value, cause: Cause, words: &str, facts: &Facts| {
+        let id = format!("{}:{}", text(issue, "id"), cause.name());
+        let mut job = blocker(&id, cause, words, facts);
+        job["issue_id"] = issue["id"].clone();
+        job["agent_id"] = issue["agent_id"].clone();
+        job
+    };
+    let mut packets = tx.escalations(text(goal, "id")).await?;
+    packets.retain(|packet| packet["to"]["kind"] == "human" && packet["status"] == "awaiting");
+    // What stopped a job and what it asked are two facts, and neither hides the other.
     for issue in rows(goal).filter(|issue| issue["status"] == "blocked") {
-        if asked_higher(issue, goal) {
+        let cause = cause_of(issue);
+        let has_packet = packets
+            .iter()
+            .any(|packet| packet["id"] == issue["human_packet_id"]);
+        if cause == Cause::Question && (has_packet || asked_higher(issue, goal)) {
             continue;
         }
         facts.job_tokens = issue["used_tokens"].as_i64().unwrap_or(0);
@@ -117,53 +131,49 @@ pub async fn of(tx: &mut impl Records, goal: &Value) -> Result<Vec<Value>> {
             "" => format!("Issue {} is blocked", text(issue, "key")),
             words => words.to_owned(),
         };
-        let mut job = blocker(cause_of(issue), &words, &facts);
-        job["issue_id"] = issue["id"].clone();
-        job["agent_id"] = issue["agent_id"].clone();
-        if issue["human_packet_id"].is_string() {
-            job["packet_id"] = issue["human_packet_id"].clone();
-        }
-        found.push(job);
+        found.push(of_job(issue, cause, &words, &facts));
     }
-    for packet in tx.escalations(text(goal, "id")).await? {
-        let open = packet["to"]["kind"] == "human" && packet["status"] == "awaiting";
-        if open && !found.iter().any(|known| known["packet_id"] == packet["id"]) {
-            let mut question = blocker(Cause::Question, text(&packet, "summary"), &facts);
-            question["agent_id"] = packet["from"]["agent_id"].clone();
-            question["packet_id"] = packet["id"].clone();
-            found.push(question);
-        }
+    for packet in &packets {
+        let words = text(packet, "summary");
+        let mut question = blocker(text(packet, "id"), Cause::Question, words, &facts);
+        question["agent_id"] = packet["from"]["agent_id"].clone();
+        question["packet_id"] = packet["id"].clone();
+        found.push(question);
     }
     for issue in rows(goal) {
         if issue["status"] == "cancelled" && issue["escalates"].is_null() {
             let words = format!("\"{}\" was cancelled", text(issue, "title"));
-            let mut job = blocker(Cause::Cancelled, &words, &facts);
-            job["issue_id"] = issue["id"].clone();
-            job["agent_id"] = issue["agent_id"].clone();
-            found.push(job);
+            found.push(of_job(issue, Cause::Cancelled, &words, &facts));
         }
     }
-    let cause = Cause::named(text(goal, "cause")).unwrap_or(Cause::Unexpected);
-    let own = match cause {
-        Cause::Checks | Cause::NoFixer | Cause::NoReviewer | Cause::Waits => true,
+    let own = match Cause::named(text(goal, "cause")) {
+        Some(cause @ (Cause::Checks | Cause::NoFixer | Cause::NoReviewer | Cause::Waits)) => {
+            Some(cause)
+        }
         // A job, a limit or a question says it better.
-        _ => found.is_empty(),
+        _ if !found.is_empty() => None,
+        Some(Cause::Interrupted) => Some(Cause::Interrupted),
+        _ => Some(Cause::Unexpected),
     };
-    if own {
+    if let Some(cause) = own {
         if cause == Cause::NoReviewer {
             facts.reviewer = reviewer_of(tx, goal).await.ok().flatten().is_some();
         }
-        found.push(blocker(cause, text(goal, "reason"), &facts));
+        found.push(blocker(cause.name(), cause, text(goal, "reason"), &facts));
     }
     Ok(found)
 }
 
+/// The blocker with this id and its action of this kind, when the list has them now.
+pub fn listed<'a>(goal: &'a Value, id: &str, kind: &str) -> Option<(&'a Value, &'a Value)> {
+    let blockers = goal["blockers"].as_array()?;
+    let blocker = blockers.iter().find(|blocker| blocker["id"] == id)?;
+    let mut actions = blocker["actions"].as_array()?.iter();
+    Some((blocker, actions.find(|action| action["kind"] == kind)?))
+}
+
 /// Whether the user can let the goal go on as it is.
 pub fn can_continue(goal: &Value) -> bool {
-    goal["blockers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|blocker| blocker["actions"].as_array().into_iter().flatten())
-        .any(|action| action["kind"] == "continue")
+    let mut blockers = goal["blockers"].as_array().into_iter().flatten();
+    blockers.any(|blocker| listed(goal, text(blocker, "id"), "continue").is_some())
 }

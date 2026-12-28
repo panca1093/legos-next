@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Clock, Loader2 } from 'lucide-react';
-import type { Schema } from './client';
+import type { Client, Schema } from './client';
 
 export type Goal = Schema['Goal'];
 export type GoalType = Schema['GoalType'];
@@ -53,17 +53,16 @@ export function wayLabel(goal: Goal, { blocker, action }: Unblock) {
   return added.length ? `Continue (${added.join(', ')})` : 'Continue';
 }
 
-/** Where an action goes, and with what. */
-export function unblock(goalId: string, { blocker, action }: Unblock, answer?: string): [path: string, body?: object] {
-  const job = `/issues/${blocker.issue_id}/retry`;
-  switch (action.kind) {
-    case 'answer': return [blocker.issue_id ? job : `/packets/${blocker.packet_id}/complete`, { answer }];
-    case 'retry': return [job];
-    case 'raise_job_tokens': return [job, { token_budget: action.tokens }];
-    case 'raise_limits': return [`/goals/${goalId}/limits`, { tokens: action.tokens, minutes: action.minutes }];
-    case 'continue': return [`/goals/${goalId}/resume`];
-  }
+/** Whose reason it is: the agent, or the job when the agent has several. */
+export function whose(goal: Goal, blocker: Schema['Blocker'], agents: Schema['Agent'][]) {
+  const same = goal.blockers?.filter(({ agent_id }) => agent_id && agent_id === blocker.agent_id) || [];
+  const job = same.length > 1 && goal.issues?.find(({ id }) => id === blocker.issue_id)?.title;
+  return job || agents.find(({ id }) => id === blocker.agent_id)?.name;
 }
+
+/** Every action goes through one door, which knows the amounts. */
+export const unblock = async (api: Client, goalId: string, { blocker, action }: Unblock, answer?: string) =>
+  (await api.request<Goal>(`/goals/${goalId}/unblock`, 'POST', { blocker: blocker.id, action: action.kind, answer })).data;
 
 export function upsert(goals: Goal[], goal: Goal) {
   return goals.some((item) => item.id === goal.id) ? goals.map((item) => item.id === goal.id ? goal : item) : [...goals, goal];

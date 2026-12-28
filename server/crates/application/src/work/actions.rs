@@ -1,13 +1,10 @@
 //! What the user does with a goal, its issues and its checks.
 
-use std::collections::BTreeMap;
-
-use domain::work::blocker::Cause;
-use domain::work::goal::{self as rules, MAX_FIX_ROUNDS};
+use domain::work::goal::MAX_FIX_ROUNDS;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
-use super::escalate::complete_from_retry;
+use super::escalate::answer_chain;
 use super::ports::{Adapters, Node, Records, Table};
 use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
 use super::{Work, blockers, create, issues_of, public, state, text, view};
@@ -103,8 +100,7 @@ impl<A: Adapters> Work<A> {
     /// While a goal is paused no new turn of it starts. Turns that run are finished.
     pub async fn pause(&self, id: &str, paused: bool) -> Result<Value> {
         let goal = self.current(id).await?;
-        let stuck = !paused && blockers::can_continue(&goal);
-        if goal["status"] != "running" || ((goal["paused"] == true) == paused && !stuck) {
+        if goal["status"] != "running" || (goal["paused"] == true) == paused {
             return Err(refused(if paused {
                 "Only a running goal can be paused"
             } else {
@@ -116,19 +112,90 @@ impl<A: Adapters> Work<A> {
                 // It may have reached its review since the look above.
                 if goal["status"] == "running" {
                     goal["paused"] = json!(paused);
-                    // The user asks again, so a failing check has its repairs again.
-                    if stuck && goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
-                        goal["fix_rounds"] = json!(0);
-                    }
                 }
             })
             .await?;
-        if stuck {
-            self.resume(id).await?;
-        } else if !paused && goal["phase"] != "blocked" {
+        if !paused && goal["phase"] != "blocked" {
             self.node.drive(id);
         }
         self.current(id).await
+    }
+
+    /// The one door for a goal that stands still: does what the list offers for a blocker, with the
+    /// amounts of the list, and refuses the rest.
+    pub async fn unblock(
+        &self,
+        id: &str,
+        blocker: &str,
+        kind: &str,
+        answer: Option<&str>,
+    ) -> Result<Value> {
+        let goal = self.current(id).await?;
+        let Some((blocker, action)) = blockers::listed(&goal, blocker, kind) else {
+            return Err(refused("This does not help the goal to go on any more"));
+        };
+        let job = text(blocker, "issue_id");
+        match kind {
+            "answer" => {
+                let answer = answer.ok_or_else(|| {
+                    Error::new(Kind::Validation, "answer is required for a question")
+                })?;
+                match text(blocker, "packet_id") {
+                    "" => self.answer_job(job, answer).await?,
+                    packet => {
+                        self.complete_packet(packet, Some(answer)).await?;
+                    }
+                }
+            }
+            "retry" | "raise_job_tokens" => {
+                self.change_issue(job, "todo", |issue| {
+                    if let Some(tokens) = action["tokens"].as_i64() {
+                        issue["token_budget"] = json!(tokens);
+                    }
+                    issue["reason"] = Value::Null;
+                    issue["wake_reason"] = json!("retried");
+                })
+                .await?;
+                self.resume(id).await?;
+            }
+            _ => {
+                self.change_goal(id, None, |goal| {
+                    for key in ["tokens", "minutes"] {
+                        if let Some(total) = action[key].as_i64() {
+                            goal["limits"][key] = json!(total);
+                        }
+                    }
+                    if kind == "continue" {
+                        goal["paused"] = json!(false);
+                        // The user asks again, so a failing check has its repairs again.
+                        if goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
+                            goal["fix_rounds"] = json!(0);
+                        }
+                    }
+                })
+                .await?;
+                self.resume(id).await?;
+            }
+        }
+        self.current(id).await
+    }
+
+    /// Answers a job whose question has no packet, from before every question had one.
+    async fn answer_job(&self, id: &str, answer: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let (issue, _) = tx.get(Table::Issue, id).await?;
+        if !answer_chain(&mut tx, &issue, answer).await? {
+            state::change_issue(&mut tx, id, "todo", |issue| {
+                let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
+                issue["brief"] = json!(brief);
+                issue["reason"] = Value::Null;
+                issue["wake_reason"] = json!("answered");
+            })
+            .await?;
+        }
+        tx.commit().await?;
+        self.node.notify();
+        self.resume(text(&issue, "goal_id")).await
     }
 
     pub async fn start(&self, id: &str) -> Result<Value> {
@@ -175,84 +242,9 @@ impl<A: Adapters> Work<A> {
         self.discard(id, "cancelled").await
     }
 
-    /// New limits, by name. A goal that stopped at one goes on.
-    pub async fn limits(&self, id: &str, wanted: &BTreeMap<&str, i64>) -> Result<Value> {
-        let goal = self.current(id).await?;
-        let mut limits = goal["limits"].clone();
-        for (&key, &value) in wanted {
-            if !rules::limit_in_range(key, value) {
-                return Err(Error::new(
-                    Kind::Validation,
-                    format!("{key} is out of range"),
-                ));
-            }
-            limits[key] = json!(value);
-        }
-        let resume = goal["status"] == "running" && goal["phase"] == "blocked";
-        self.change_goal(id, None, |goal| {
-            goal["limits"] = limits;
-            if resume {
-                drive_state(goal, Some("working"));
-            }
-        })
-        .await?;
-        if resume {
-            self.node.drive(id);
-        }
-        self.current(id).await
-    }
-
     pub async fn cancel_issue(&self, id: &str) -> Result<Value> {
         let issue = self.change_issue(id, "cancelled", |_| {}).await?;
         self.node.stop_turn(id);
-        Ok(public(issue))
-    }
-
-    /// Runs a stopped issue again, with the user's answer when there is one. An escalation issue
-    /// answers its chain instead.
-    pub async fn retry_issue(
-        &self,
-        id: &str,
-        answer: Option<&str>,
-        token_budget: Option<i64>,
-    ) -> Result<Value> {
-        let existing = self.db.read().await?.get(Table::Issue, id).await?.0;
-        if matches!(text(&existing, "status"), "in_progress" | "in_review") {
-            return Err(refused("The job is still running"));
-        }
-        let out_of_tokens =
-            existing["status"] == "blocked" && blockers::cause_of(&existing) == Cause::JobTokens;
-        let enough = token_budget > existing["used_tokens"].as_i64().or(Some(0));
-        if out_of_tokens != token_budget.is_some() || out_of_tokens && !enough {
-            return Err(refused(if out_of_tokens {
-                "The job has used up its tokens; give it a higher token_budget"
-            } else {
-                "Only a job that has used up its tokens can get more"
-            }));
-        }
-        let mut tx = self.db.begin().await?;
-        if complete_from_retry(&mut tx, &existing, answer).await? {
-            let updated = tx.get(Table::Issue, id).await?.0;
-            tx.commit().await?;
-            self.node.notify();
-            self.resume(text(&existing, "goal_id")).await?;
-            return Ok(public(updated));
-        }
-        drop(tx);
-        let issue = self
-            .change_issue(id, "todo", |issue| {
-                if let Some(answer) = answer {
-                    let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
-                    issue["brief"] = json!(brief);
-                }
-                if token_budget.is_some() {
-                    issue["token_budget"] = json!(token_budget);
-                }
-                issue["reason"] = Value::Null;
-                issue["wake_reason"] = json!("answered");
-            })
-            .await?;
-        self.resume(text(&issue, "goal_id")).await?;
         Ok(public(issue))
     }
 

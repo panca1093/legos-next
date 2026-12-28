@@ -439,6 +439,7 @@ impl<A: Adapters> Work<A> {
                 question,
                 token_budget,
                 block_goal_on_human: true,
+                only_human: false,
             };
             let outcome = escalate::one_hop(&mut tx, asked).await?;
             tx.commit().await?;

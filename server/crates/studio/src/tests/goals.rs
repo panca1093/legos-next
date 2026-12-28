@@ -118,6 +118,27 @@ pub(super) async fn at_rest(env: &Env, id: &str) -> Value {
     get(env, &path).await
 }
 
+/// Does what the list offers, for the first blocker that has this action.
+async fn unblock(env: &Env, id: &str, action: &str, answer: &str) -> Value {
+    let goal = get(env, &format!("/goals/{id}")).await;
+    let mut blockers = goal["blockers"].as_array().unwrap().iter();
+    let has = |blocker: &&Value| {
+        let mut actions = blocker["actions"].as_array().unwrap().iter();
+        actions.any(|listed| listed["kind"] == action)
+    };
+    let blocker = blockers
+        .find(has)
+        .unwrap_or_else(|| panic!("{action}: {goal}"));
+    let body = json!({"blocker":blocker["id"],"action":action,"answer":answer});
+    env.call(
+        Method::POST,
+        &format!("/goals/{id}/unblock"),
+        Some(body),
+        200,
+    )
+    .await
+}
+
 pub(super) fn read_issue(key: &str, agent: &str, needs: Value) -> Value {
     json!({"key":key,"agent":agent,"kind":"read","title":key,"brief":format!("Read {key}"),"blocked_by":needs})
 }
@@ -1199,7 +1220,6 @@ async fn nothing_changes_a_goal_while_it_is_being_delivered() {
     for (path, body) in [
         (format!("/goals/{id}/cancel"), None),
         (format!("/goals/{id}/reopen"), Some(json!({"text":"More"}))),
-        (format!("/goals/{id}/limits"), Some(json!({"minutes":5}))),
         (format!("/goals/{id}/publish"), None),
         (
             format!("/goals/{id}/review-notes/note_1/resolve"),
@@ -1386,52 +1406,14 @@ async fn a_goal_stops_at_its_limits_and_goes_on_when_they_are_raised() {
         )
     );
     assert_eq!(column(&goal, "issues", "status"), ["done", "todo"]);
-    let path = format!("/goals/{id}/limits");
-    for (body, detail) in [
-        (json!({"minutes":0}), "minutes is out of range"),
-        (json!({"minutes":1441}), "minutes is out of range"),
-        (json!({"tokens":10_000_001}), "tokens is out of range"),
-    ] {
-        refused(
-            send(&env, Method::POST, &path, Some(body)).await,
-            400,
-            "validation_failed",
-            detail,
-            detail,
-        );
-    }
-    let raised = env
-        .call(Method::POST, &path, Some(json!({"tokens":2000})), 200)
-        .await;
-    assert_eq!(raised["limits"], json!({"minutes":5,"tokens":2000}));
+    let raised = unblock(&env, &id, "raise_limits", "").await;
+    assert_eq!(raised["limits"], json!({"minutes":5,"tokens":90000}));
     let goal = at_rest(&env, &id).await;
     assert_eq!(
         (&goal["status"], &goal["used"]["tokens"]),
         (&json!("review"), &json!(1100))
     );
     assert_eq!(goal["reason"], Value::Null);
-
-    let id = seeded(
-        &env,
-        &team,
-        json!({"status":"running","phase":"blocked","used":{"minutes":30.0,"tokens":0}}),
-        &[json!({"status":"todo"})],
-        &[],
-    )
-    .await;
-    env.call(
-        Method::POST,
-        &format!("/goals/{id}/limits"),
-        Some(json!({"tokens":9})),
-        200,
-    )
-    .await;
-    let goal = at_rest(&env, &id).await;
-    let reason = store::field(&goal, "reason");
-    assert!(
-        reason.starts_with("Time limit reached (30") && reason.ends_with(" of 30 minutes)"),
-        "{reason}"
-    );
 }
 
 #[tokio::test]
@@ -1613,21 +1595,13 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         ]
     );
 
-    let again = env
-        .call(
-            Method::POST,
-            &format!("{path}/retry"),
-            Some(json!({"answer":" Blue "})),
-            202,
-        )
-        .await;
+    let again = unblock(&env, &id, "answer", " Blue ").await;
     assert_eq!(
-        (&again["status"], &again["brief"]),
-        (&json!("todo"), &json!("Read first\n\nAnswer: Blue"))
+        of(&again, "issues", "key", "first")["brief"],
+        json!("Read first\n\nAnswer: Blue")
     );
     assert_eq!(at_rest(&env, &id).await["reason"], "Which shade?");
-    env.call(Method::POST, &format!("{path}/retry"), None, 202)
-        .await;
+    unblock(&env, &id, "answer", "Dark").await;
     // `second` starts its own engine, which is blocked at its first turn too.
     let goal = at_rest(&env, &id).await;
     assert_eq!(column(&goal, "issues", "status"), ["blocked", "done"]);
@@ -1673,14 +1647,6 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         .call(Method::POST, &format!("/issues/{second}/cancel"), None, 202)
         .await;
     assert_eq!(gone["status"], "cancelled");
-    let late = send(&env, Method::POST, &format!("/issues/{second}/retry"), None).await;
-    refused(
-        late,
-        409,
-        "invalid_transition",
-        "A cancelled issue cannot become todo",
-        "retry",
-    );
     let id = seeded(
         &env,
         &team,
@@ -1977,26 +1943,14 @@ async fn resolving_a_review_note_leaves_the_order_of_the_issues() {
 }
 
 #[tokio::test]
-async fn a_cancelled_or_retried_issue_answers_without_internal_fields() {
+async fn a_cancelled_issue_answers_without_internal_fields() {
     let env = server().await;
     let team = team(&env).await;
-    let id = seeded(
-        &env,
-        &team,
-        json!({}),
-        &[json!({"status":"todo"}), json!({"status":"blocked"})],
-        &[],
-    )
-    .await;
+    let id = seeded(&env, &team, json!({}), &[json!({"status":"todo"})], &[]).await;
     let goal = get(&env, &format!("/goals/{id}")).await;
-    for (n, action) in [(0, "cancel"), (1, "retry")] {
-        let path = format!(
-            "/issues/{}/{action}",
-            store::field(&goal["issues"][n], "id")
-        );
-        let answer = env.call(Method::POST, &path, None, 202).await;
-        assert!(answer.get("n").is_none(), "{action}: {answer}");
-    }
+    let path = format!("/issues/{}/cancel", store::field(&goal["issues"][0], "id"));
+    let answer = env.call(Method::POST, &path, None, 202).await;
+    assert!(answer.get("n").is_none(), "{answer}");
 }
 
 /// A goal in review with a remote to push to, and the folders that must live as long.
@@ -2204,15 +2158,7 @@ async fn a_blocked_job_asks_the_lead_before_the_user() {
     let brief = store::field(&goal["issues"][0], "brief");
     assert!(brief.ends_with("Lead: Use rupiah"), "{brief}");
 
-    let job = store::field(&goal["issues"][0], "id");
-    let answer = json!({"answer":"The blue one"});
-    env.call(
-        Method::POST,
-        &format!("/issues/{job}/retry"),
-        Some(answer),
-        202,
-    )
-    .await;
+    unblock(&env, &id, "answer", "The blue one").await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["status"], "review");
     assert_eq!(standing(&goal), [own("done", ""), lead]);
@@ -2259,14 +2205,7 @@ async fn an_answer_to_a_blocked_reviewer_starts_no_second_review() {
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["reason"], "Which norm?");
-    let review = format!("/issues/{}/retry", store::field(&goal["issues"][1], "id"));
-    env.call(
-        Method::POST,
-        &review,
-        Some(json!({"answer":"The new one"})),
-        202,
-    )
-    .await;
+    unblock(&env, &id, "answer", "The new one").await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["status"], "review", "{goal}");
     assert_eq!(column(&goal, "issues", "kind"), ["read", "review"]);
@@ -2355,15 +2294,7 @@ async fn the_user_answers_the_job_when_the_lead_cannot() {
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["reason"], "Only the owner has it");
 
-    let job = store::field(&goal["issues"][0], "id");
-    let answer = json!({"answer":"The blue one"});
-    env.call(
-        Method::POST,
-        &format!("/issues/{job}/retry"),
-        Some(answer),
-        202,
-    )
-    .await;
+    unblock(&env, &id, "answer", "The blue one").await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["status"], "review", "{}", goal["reason"]);
     let questions = get(&env, "/questions").await;
@@ -2693,14 +2624,13 @@ async fn a_goal_that_is_blocked_with_no_blocked_job_goes_on_when_resumed() {
     assert_eq!(goal["reason"], "auto-fix rounds used up", "{goal}");
     let jobs = column(&goal, "issues", "key").len();
 
-    let resume = format!("/goals/{id}/resume");
-    env.call(Method::POST, &resume, None, 200).await;
+    unblock(&env, &id, "continue", "").await;
     let goal = at_rest(&env, &id).await;
     // The check still fails: it has its repairs again before it is the user's turn.
     assert_eq!(column(&goal, "issues", "key").len(), jobs + 2, "{goal}");
     assert_eq!(goal["reason"], "auto-fix rounds used up");
     std::fs::write(&flag, "").unwrap();
-    env.call(Method::POST, &resume, None, 200).await;
+    unblock(&env, &id, "continue", "").await;
     assert_eq!(at_rest(&env, &id).await["status"], "review");
 
     // Between two jobs, as a restart leaves it.
@@ -2714,8 +2644,7 @@ async fn a_goal_that_is_blocked_with_no_blocked_job_goes_on_when_resumed() {
     paused["paused"] = json!(true);
     for goal in [blocked.clone(), paused] {
         let id = seeded(&env, &team, goal, jobs, &[]).await;
-        env.call(Method::POST, &format!("/goals/{id}/resume"), None, 200)
-            .await;
+        unblock(&env, &id, "continue", "").await;
         assert_eq!(at_rest(&env, &id).await["status"], "review");
     }
 

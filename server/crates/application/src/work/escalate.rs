@@ -63,6 +63,8 @@ pub(super) struct Question<'a> {
     pub question: &'a str,
     pub token_budget: Option<i64>,
     pub block_goal_on_human: bool,
+    /// The job had its one question to an agent.
+    pub only_human: bool,
 }
 
 /// One hop up, guarded against a second one for the same issue and against circles.
@@ -78,6 +80,7 @@ pub(super) async fn one_hop(
         question,
         token_budget,
         block_goal_on_human,
+        only_human,
     } = asked;
     let goal_id = text(goal, "id").to_owned();
     let space_id = text(goal, "space_id").to_owned();
@@ -152,7 +155,7 @@ pub(super) async fn one_hop(
     }
     let mut manager = None;
     for id in asked {
-        if matches!(id, "" | "human") || visited.contains(id) {
+        if only_human || matches!(id, "" | "human") || visited.contains(id) {
             continue;
         }
         let found = tx.get(Table::Agent, id).await.ok().map(|(agent, _)| agent);
@@ -327,12 +330,12 @@ pub(super) async fn complete_chain(
     Ok(())
 }
 
-/// A retry answers the chain of an escalation issue, or of the blocked issue that asked.
-/// Says whether there was one.
-pub async fn complete_from_retry(
+/// Answers the chain of an escalation issue, or of the blocked issue that asked. Says whether
+/// there was one.
+pub async fn answer_chain(
     tx: &mut (impl Records + Events<Event> + Moment),
     issue: &Value,
-    answer: Option<&str>,
+    answer: &str,
 ) -> Result<bool> {
     let root = match text(issue, "escalates") {
         "" if issue["status"] == "blocked" && issue["chain_id"].is_string() => text(issue, "id"),
@@ -345,7 +348,7 @@ pub async fn complete_from_retry(
         goal_id: text(issue, "goal_id"),
         chain_id: text(issue, "chain_id"),
         root_issue_id: root,
-        answer,
+        answer: Some(answer),
         by: "you",
         completed_packet: None,
     };
@@ -430,14 +433,21 @@ impl<A: Adapters> Work<A> {
         if !escalation && issue["report"]["status"] != "blocked" && !requested {
             return Ok(false);
         }
-        if issue["escalated"] == true {
-            return Ok(false);
-        }
-        let reason = [text(issue, "reason"), text(issue, "escalation_requested")]
-            .into_iter()
-            .find(|text| !text.is_empty())
-            .unwrap_or("Blocked and requires escalation")
-            .to_owned();
+        let said = match text(&issue["report"], "status") {
+            "blocked" => text(&issue["report"], "reason"),
+            _ => "",
+        };
+        // The reason can be another stop, such as used-up tokens, and is no question then.
+        let reason = [
+            said,
+            text(issue, "escalation_requested"),
+            text(issue, "question"),
+            text(issue, "reason"),
+        ]
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or("Blocked and requires escalation")
+        .to_owned();
 
         let mut tx = self.db.begin().await?;
         let space = open_space(&mut tx, text(goal, "space_id")).await?;
@@ -451,6 +461,7 @@ impl<A: Adapters> Work<A> {
             question: &reason,
             token_budget: None,
             block_goal_on_human: false,
+            only_human: issue["escalated"] == true,
         };
         let outcome = one_hop(&mut tx, asked).await?;
         tx.commit().await?;

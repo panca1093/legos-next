@@ -581,8 +581,9 @@ impl Story {
             _ => None,
         };
         let open = asked || self.end == End::Blocked;
-        // Nothing stands still: the job is done and nobody waits for the answer.
-        if own.is_none() && self.end == End::Done && self.asks == Asks::Owner {
+        // Nothing stands still: the job is done and nobody waits for the answer. A lead is asked only once.
+        let to_owner = self.asks == Asks::Owner || self.answered;
+        if own.is_none() && self.end == End::Done && to_owner {
             return vec![];
         }
         let question = open.then_some((Cause::Question, "answer"));
@@ -603,12 +604,13 @@ impl Story {
             End::Done => last.push(says("done", "Read")),
             End::Blocked => last.push(says("blocked", "Which key?")),
             End::Silent => last.push(json!({"text":"Hm."})),
-            End::Broken => last.push(json!({"crash":"boom"})),
+            End::Broken => last.push(json!({"stop":"boom"})),
         }
         if self.out_of_tokens {
             last.push(json!({"usage":{"totalTokens":101}}));
         }
-        let mut turns = vec![json!(last)];
+        // The engine goes on with the same script after the action.
+        let mut turns = vec![json!(last), json!([says("done", "Read")])];
         if self.answered {
             turns.insert(0, json!([says("blocked", "Which door?")]));
         }
@@ -710,11 +712,16 @@ async fn whatever_happened_to_a_job_every_action_helps_and_only_an_answer_closes
             if status != 200 || !moved {
                 wrong.push(format!("{story:?}: {kind} got {status} and nothing moved"));
             }
-            let still = open_in(&env, id).await;
-            if (kind == "answer" && !still.is_empty()) || (kind != "answer" && still != open) {
-                wrong.push(format!(
-                    "{story:?}: after {kind} open are {still:?}, before {open:?}"
-                ));
+            for packet in &open {
+                let packet = get(&env, &format!("/packets/{}", packet.as_str().unwrap())).await;
+                let want = if kind == "answer" {
+                    "completed"
+                } else {
+                    "awaiting"
+                };
+                if packet["status"] != want {
+                    wrong.push(format!("{story:?}: after {kind} the question is {packet}"));
+                }
             }
         }
     }

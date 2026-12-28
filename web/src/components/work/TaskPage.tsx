@@ -7,7 +7,7 @@ import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
-import { ACCEPT_LABEL, answers, unblock, ways, type Goal, type Unblock } from '../../lib/goals';
+import { ACCEPT_LABEL, answers, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
 import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
 import { Ways, type GoalAction } from './GoalCard';
 import './tasks.css';
@@ -116,7 +116,7 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
   } else if (task.column === 'needs') {
     const blockers = goal?.blockers || [];
     title = blockers.length && blockers.every(({ actions }) => !actions.length) ? 'Blocked. It cannot go on' : 'Blocked. It needs you';
-    body = blockers.length > 1 ? <>{blockers.map(({ text, agent_id }, index) => <span key={index} className="block">{agent_id && `${nameOf(agents, agent_id)}: `}{text}</span>)}</> : task.need;
+    body = blockers.length > 1 ? <>{blockers.map((blocker) => <span key={blocker.id} className="block">{blocker.agent_id && `${whose(goal!, blocker, agents)}: `}{blocker.text}</span>)}</> : task.need;
     actions = <>{goal && <Ways goal={goal} agents={agents} busy={Boolean(busy)} onAction={(way) => run('unblock', () => onAction(task.id, way))} />}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
   } else if (task.column === 'working') {
     title = task.paused ? working.length ? `Pausing. ${listed(names)} ${names.length > 1 ? 'finish' : 'finishes'} first` : 'Paused'
@@ -257,7 +257,7 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
   const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
-  const blocked = answers(goal).map((blocker) => ({ id: blocker.issue_id || blocker.packet_id || '', agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
+  const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
   const open: { id: string; agentId?: string; title: string; state: string }[] = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
   const target = open.find(({ id }) => id === (choice || startJob)) || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
@@ -268,12 +268,9 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
     setBusy(true);
     try {
       if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words })).data);
-      else if (blocked.length) {
-        const [path, body] = unblock(goal.id!, { blocker: blocked.find(({ id }) => id === target!.id)!.blocker, action: { kind: 'answer' } }, words);
-        await api.request(path, 'POST', body);
-      }
+      else if (blocked.length) onGoal(await unblock(api, goal.id!, { blocker: blocked.find(({ id }) => id === target!.id)!.blocker, action: { kind: 'answer' } }, words));
       else await api.request(`/issues/${target!.id}/comments`, 'POST', { body: words });
-      if (!review) onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
+      if (!review && !blocked.length) onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
       setText('');
     } catch (error) { onError(errorText(error)); } finally { setBusy(false); }
   }
