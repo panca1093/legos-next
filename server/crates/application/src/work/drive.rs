@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::actions::last_editor;
 use super::deliver::check_name;
-use super::escalate::{on_issue_done, on_issue_started};
+use super::escalate::{allowed, on_issue_done, on_issue_started};
 use super::plan::{agent_for, strings};
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
@@ -24,6 +24,7 @@ use crate::ops::ports::Limits;
 use crate::ops::reconcile;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use domain::ops::{Waiting, Whose};
+use domain::work::plan::can_review;
 
 enum Next {
     Retry,
@@ -685,7 +686,7 @@ impl<A: Adapters> Work<A> {
         {
             let check_id = text(check, "id");
             let reviewer = match text(&check["spec"], "agent") {
-                "" => text(&goal, "proposed_by").to_owned(),
+                "" => self.reviewer_of(id).await?,
                 name => {
                     let mut tx = self.db.read().await?;
                     let space = open_space(&mut tx, text(&goal, "space_id")).await?;
@@ -788,6 +789,37 @@ impl<A: Adapters> Work<A> {
             }
         }
         Ok(Next::Review)
+    }
+
+    /// Who reviews when the check names nobody: the lead that planned the goal. On one that the user
+    /// wrote, the lead of the space or somebody else there, and the worker only when alone.
+    async fn reviewer_of(&self, goal: &str) -> Result<String> {
+        let goal = self.current(goal).await?;
+        let planner = text(&goal, "proposed_by").to_owned();
+        if goal["origin"]["by"] != "user" {
+            return Ok(planner);
+        }
+        let mut tx = self.db.read().await?;
+        let space = open_space(&mut tx, text(&goal, "space_id")).await?;
+        let worked: Vec<&Value> = goal["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|issue| issue["kind"] != "review" && issue["escalates"].is_null())
+            .map(|issue| &issue["agent_id"])
+            .collect();
+        let mut others = Records::list(&mut tx, Table::Agent, None).await?;
+        others.retain(|agent| {
+            allowed(&space, agent)
+                && can_review(text(agent, "engine_id"))
+                && !worked.contains(&&agent["id"])
+        });
+        let lead = others
+            .iter()
+            .find(|agent| agent["id"] == space["lead_agent_id"]);
+        Ok(lead
+            .or(others.first())
+            .map_or(planner, |agent| text(agent, "id").to_owned()))
     }
 
     async fn autofix(&self, goal: &Value, name: &str, evidence: &str) -> Result<Next> {

@@ -156,9 +156,7 @@ test('goal: every check stays when a task is edited or moved', async ({ page, st
   await studio.agent('Iris', 'Reviewer');
   const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
   const other = (await studio.api('/spaces', { name: 'Research' })).id;
-  // The lead there runs on Pi, which cannot review.
-  await studio.api('/agents', { name: 'Pia', role: 'Lead', engine_id: 'eng_pi', can_lead: true, character: 'maker', space_ids: [other] });
-  const nova = await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
   const command = (run: string, more = {}) => ({ kind: 'command', spec: { run, ...more } });
   const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Write tea.txt', brief: 'Add it.' }];
   // A plan may name its reviewer by name.
@@ -188,9 +186,9 @@ test('goal: every check stays when a task is edited or moved', async ({ page, st
   const move = async (to: string) => { await where.click(); await where.fill(to); await page.keyboard.press('Enter'); };
   await move('No repository');
   await expect.poll(specs).toEqual([{ agent: 'iris' }]);
-  // Nobody of that name works there, so the first who can review there does.
+  // Nobody of that name works there, so whoever reviews there is chosen when it runs.
   await move('Research');
-  await expect.poll(specs).toEqual([{ agent: nova.id }]);
+  await expect.poll(specs).toEqual([{}]);
 });
 
 test('goal: a form that is older than the task saves nothing, and a review stays a review', async ({ page, studio }) => {
@@ -283,7 +281,7 @@ test('goal: a task of a chat that moves to another space keeps its limits and le
   await studio.agent('Kai', 'Builder');
   const other = (await studio.api('/spaces', { name: 'Research' })).id;
   await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
-  studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [],
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
     issues: [{ key: 'one', agent: 'Kai', kind: 'read', title: 'Name the teas', brief: 'All of them.' }] } }]]);
   await studio.open(page);
   await studio.startSession(page, 'name them');
@@ -303,4 +301,26 @@ test('goal: a task of a chat that moves to another space keeps its limits and le
   const [moved] = (await studio.api(`/spaces/${other}/goals`)).items;
   expect([moved.title, moved.type, moved.limits]).toEqual(['Name the teas', 'doc', { minutes: 7, tokens: 90000 }]);
   expect((await studio.api(`/goals/${old.id}`)).status).toBe('discarded');
+  expect(moved.checks.map((check: { kind: string }) => check.kind)).toEqual(['review']);
+});
+
+test('goal: the card in the chat and home say that a task is paused', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  await studio.agent('Kai', 'Builder');
+  const job = (key: string, blocked_by: string[]) => ({ key, agent: 'Kai', kind: 'read', title: `Part ${key}`, brief: 'Read it.', blocked_by });
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Read the shop', type: 'research', checks: [], issues: [job('one', []), job('two', ['one'])] } }]]);
+  studio.script([[{ wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'Read' } }]], 'Kai');
+  await studio.open(page);
+  await studio.startSession(page, 'read it');
+  await page.getByRole('button', { name: 'Start task' }).click();
+  const card = page.getByRole('region', { name: 'Read the shop' });
+  await expect(card).toContainText('Working');
+  const [{ id }] = (await studio.api('/goals')).items;
+  await studio.request(`/goals/${id}/pause`, { method: 'POST' });
+  await expect(card).toContainText('Paused');
+  writeFileSync(go, '');
+  await expect.poll(async () => (await studio.api(`/goals/${id}`)).issues[0].status).toBe('done');
+  await expect(card).toContainText('Paused');
+  await card.getByRole('button', { name: 'Open task' }).click();
+  await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
 });

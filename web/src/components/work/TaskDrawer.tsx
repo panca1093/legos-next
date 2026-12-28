@@ -70,14 +70,12 @@ export async function changeGoal(api: Client, task: Task, edit: (issue: Issue) =
   return (await api.request<Goal>(`/goals/${id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined)).data;
 }
 
-/** The checks that a task keeps in a space: a command needs files to run on, and the lead stands in for a reviewer who is not there. */
+/** The checks that a task keeps in a space: a command needs files to run on. Without the reviewer that was named, the server chooses one there. */
 function checksFor(checks: NonNullable<Goal['checks']>, edits: boolean, tree: Tree | undefined, agents: Agent[]) {
   const here = new Set(agentsOf(tree, agents).flatMap(({ id, name }) => [id, name?.toLowerCase()]));
-  // Pi cannot report a review.
-  const standIn = firstAgent(tree, agents.filter(({ engine_id }) => engine_id !== 'eng_pi'))?.id;
-  const known = (who: unknown) => !who || here.has(String(who)) || here.has(String(who).toLowerCase());
+  const known = (who: unknown) => here.has(String(who)) || here.has(String(who).toLowerCase());
   return checks.filter(({ kind }) => kind === 'review' || edits)
-    .map((check) => check.kind !== 'review' || known(check.spec?.agent) ? check : { ...check, spec: { ...check.spec, agent: standIn } });
+    .map((check) => check.kind !== 'review' || !check.spec?.agent || known(check.spec.agent) ? check : { ...check, spec: { ...check.spec, agent: undefined } });
 }
 
 /** Puts a whole task into another space or repository. Agents that are not there make room for the lead. */

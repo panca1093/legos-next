@@ -143,7 +143,11 @@ pub(super) async fn one_hop(
     // A stuck worker asks its manager, or else who planned the work, or the lead of the space.
     let mut asked = vec![text(caller, "reports_to")];
     if current.as_ref().is_none_or(|i| !i["escalates"].is_string()) {
-        asked.extend([text(goal, "proposed_by"), text(space, "lead_agent_id")]);
+        // What the user wrote was planned by no agent.
+        if goal["origin"]["by"] != "user" {
+            asked.push(text(goal, "proposed_by"));
+        }
+        asked.push(text(space, "lead_agent_id"));
     }
     let mut manager = None;
     for id in asked {

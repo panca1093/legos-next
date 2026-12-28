@@ -407,6 +407,8 @@ pub fn logged<'a>(topic: &str, action: &'a str) -> Option<&'a str> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Facts<'a> {
     pub proposed_by: Option<&'a str>,
+    /// The user wrote the goal, and no agent proposed it.
+    pub written: bool,
     pub agent_id: Option<&'a str>,
     pub by: &'a str,
     pub sender_kind: &'a str,
@@ -420,6 +422,7 @@ pub struct Facts<'a> {
 /// Who did it.
 pub fn actor(action: &str, facts: &Facts<'_>) -> String {
     match action {
+        "goal.proposed" if facts.written => "you".into(),
         "goal.proposed" | "issue.created" | "permission.requested" => facts
             .proposed_by
             .or(facts.agent_id)

@@ -2591,3 +2591,72 @@ async fn a_paused_goal_stays_paused_over_a_restart_and_goes_on_when_resumed() {
     assert_eq!(goal["issues"][0]["status"], "blocked");
     assert_eq!(goal["reason"], "interrupted by a daemon restart");
 }
+
+#[tokio::test]
+async fn nobody_reviews_their_own_work_on_a_goal_that_the_user_wrote() {
+    let env = server().await;
+    let team = team(&env).await;
+    let done = |verdict: &str| report("done", json!({"summary":"Done","verdict":verdict}));
+    let _script = set_fake_script(json!({
+        "Kai":[[done("approve")]],"Rhea":[[done("approve")]],"Iris":[[done("approve")]],
+    }));
+    let written = async |space: &str, worker: &str| {
+        let plan = json!({"title":"Read","type":"research","space_id":space,
+            "checks":[{"kind":"review","spec":{}}],
+            "issues":[{"key":"job","agent_id":worker,"kind":"read","title":"Read","brief":"Read it"}]});
+        let made = post(&env, "/goals", plan).await;
+        let id = store::field(&made, "id").to_owned();
+        env.call(Method::POST, &format!("/goals/{id}/start"), None, 202)
+            .await;
+        let goal = at_rest(&env, &id).await;
+        assert_eq!(goal["status"], "review", "{goal}");
+        column(&goal, "issues", "agent_id")
+    };
+    // The lead reviews, somebody else when the lead did the work, and the worker only when alone.
+    assert_eq!(
+        written(&team.space, &team.kai).await,
+        [json!(team.kai), json!(team.rhea)]
+    );
+    let by_lead = written(&team.space, &team.rhea).await;
+    assert!(by_lead[1] != json!(team.rhea), "{by_lead:?}");
+    let alone = super::spaces::space(&env, "Alone", json!([team.kai])).await;
+    assert_eq!(
+        written(&alone, &team.kai).await,
+        [json!(team.kai), json!(team.kai)]
+    );
+
+    let log = get(&env, &format!("/activity?space_id={}", team.space)).await;
+    let who: Vec<_> = log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["action"] == "goal.proposed")
+        .map(|entry| entry["actor"].clone())
+        .collect();
+    assert!(
+        !who.is_empty() && who.iter().all(|actor| actor == "you"),
+        "{who:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_worker_of_a_goal_that_the_user_wrote_asks_the_lead_and_no_colleague() {
+    let env = server().await;
+    let team = team(&env).await;
+    let done = |what: &str| report("done", json!({"summary":what}));
+    let _script = set_fake_script(json!({
+        "Iris":[[done("Read")]],
+        "Kai":[[report("blocked", json!({"reason":"Which key?"}))],[done("Read")]],
+        "Rhea":[[done("The blue one")]],
+    }));
+    let job = |key: &str, agent: &str| json!({"key":key,"agent_id":agent,"kind":"read","title":key,"brief":key});
+    let plan = json!({"title":"Keys","type":"research","space_id":team.space,"checks":[],
+        "issues":[job("one", &team.iris), job("two", &team.kai)]});
+    let made = post(&env, "/goals", plan).await;
+    let id = store::field(&made, "id");
+    env.call(Method::POST, &format!("/goals/{id}/start"), None, 202)
+        .await;
+    let goal = at_rest(&env, id).await;
+    assert_eq!(goal["status"], "review", "{}", goal["reason"]);
+    assert_eq!(goal["issues"][2]["agent_id"], json!(team.rhea));
+}

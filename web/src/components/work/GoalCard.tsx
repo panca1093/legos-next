@@ -43,6 +43,7 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onO
     if (goal.status === 'proposed') return { state: 'needs', label: 'Proposed task' };
     if (goal.status === 'running') {
       if (goal.phase === 'blocked') return { state: 'needs', label: 'Blocked' };
+      if (goal.paused) return { state: 'queued', label: 'Paused' };
       return { state: 'working', label: goal.phase === 'checking' ? 'Checking' : 'Working' };
     }
     if (goal.status === 'review') return { state: 'needs', label: result ? 'Result · Needs you' : 'Waiting on you' };
