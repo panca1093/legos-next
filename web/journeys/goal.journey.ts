@@ -489,7 +489,7 @@ test('goal: a review that nobody could do goes on when an agent joins, without a
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
 });
 
-test('goal: opening the second asking job sends the answer only to that job', async ({ page, studio }) => {
+for (const via of ['Tasks', 'Progress']) test(`goal: opening the second asking job from ${via} sends the answer only to that job`, async ({ page, studio }) => {
   const [lead] = (await studio.api('/agents')).items;
   const path = `/agents/${lead.id}`;
   const match = (await studio.request(path)).headers.get('etag')!;
@@ -507,8 +507,17 @@ test('goal: opening the second asking job sends the answer only to that job', as
   await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
   await page.getByRole('button', { name: 'Jobs of Get inside' }).click();
   await page.getByRole('button', { name: 'Choose a door' }).click();
-  await page.getByRole('textbox', { name: /^Answer/ }).fill('The red door');
-  await page.keyboard.press('Enter');
+  const iris = page.getByRole('textbox', { name: 'Answer Iris' });
+  await iris.fill('The red door');
+  if (via === 'Progress') {
+    await page.getByRole('button', { name: /^For ·/ }).click();
+    await page.getByRole('menuitemradio', { name: /Which key/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Answer Kai' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Progress' }).click();
+    await page.getByRole('button', { name: /Choose a door/ }).click();
+    await expect(iris).toHaveValue('The red door');
+  }
+  await iris.press('Enter');
   const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
   await expect.poll(async () => (await jobs())[1].brief).toContain('The red door');
   expect((await jobs())[0].brief).not.toContain('The red door');

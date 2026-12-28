@@ -74,3 +74,7 @@ The driver now clears the outgoing question links on admission. A lead keeps the
 Question blockers carry the existing optional issue ID. Tasks selects by that ID when a row opens, and by packet ID when the owner uses For. Moving from blocked to working ends the pause for all listed actions.
 
 Proof with fakeengine. All 10 blocker tests passed, including eight rerun histories across retry or more tokens, direct or lead, paused or running. All 32 browser journeys passed. The isolated browser check showed “Answer Iris” and only Iris's brief gained “The red door”. No changes to the spec, contract, refs or wiki were needed for these repairs.
+
+## Review 3 on 0ef23f0b
+
+The owner requested the follow-up repair. Opening a job in Progress selects that job even after a manual For selection. The draft stays in the composer. Red in the goal journey on 0ef23f0b. After opening Iris, choosing Kai and reopening Iris through Progress, Answer Iris was missing. The isolated browser submitted the draft and only Kai's brief gained “The red door”.
