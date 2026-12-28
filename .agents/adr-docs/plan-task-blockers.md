@@ -1,0 +1,41 @@
+# Plan: Why a task stands still, and what helps
+
+Status: red tests written, not built · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-blockers.md) · Base: the branch of [PR 127](https://github.com/panca1093/legos-next/pull/127)
+
+## Progress
+
+- Way: owner review, because the API and a stored format change
+- [x] 1 Understand
+- [ ] 2 Prove: red tests written, waits for the owner
+- [ ] 3 Build
+- [ ] 4 Review: one full review of this pull request, then only what changed
+
+## Found
+
+- **Riskiest assumption:** the actions can be worked out wherever the app gets a goal. They can: the app reads a goal again after every change of it, always through `view` in `application/src/work/mod.rs`.
+- One reader is missing: when an agent is added to a space, the app does not read the goals again, so *Continue* for `no_reviewer` would appear late. Step 3 adds that.
+- `POST /goals/{id}/resume` and `POST /issues/{id}/retry` accept what cannot help; they are to ask the same function as the list.
+
+## Steps
+
+| # | Work | Files | Check |
+|---|---|---|---|
+| 1 | `actions(cause, spent)`, one table | `domain/src/work/blocker.rs` | A table test in the same file |
+| 2 | Store the cause: `block(id, cause, text)`, `Next::Blocked` with a cause, `End::Blocked` with a cause, and the repair after a restart | `application/src/work/{drive,escalate}.rs`, `domain/src/work/goal.rs`, `infrastructure/src/work/sqlite.rs`, `studio/src/goal/mod.rs` | Compiles; tests of today stay green |
+| 3 | `blockers` in `view`; resume and retry refuse what is not listed; retry takes `token_budget` | `application/src/work/{mod,actions}.rs`, `api/src/work/mod.rs` | The five server tests |
+| 4 | The page, the card, home and *Needs you* show `blockers`; `wayOn`, `looseQuestions` and `needsText` for a blocked goal go | `web/src/lib/{goals,tasks}.ts`, `TaskPage`, `GoalCard`, `HomeCards`, `Workbench`, `chatActions` | The two journeys; all others stay green |
+| 5 | Documents: wiki `api.md`, `verify-legos` entry, backlog row and the table in `plan-tasks.md` go | | `check-docs.mjs` |
+
+## Red tests, 2026-12-29
+
+`cargo test -p studio --lib tests::blockers`: 0 passed, 5 failed.
+
+| Test | Why it is red |
+|---|---|
+| 1 | All 16 states stand still for the expected reason, and `blockers` is missing |
+| 2 | None of the 13 actions is listed |
+| 3 | A retry of a job without tokens gets 202; *Continue* gets 200 for no reviewer, a cancelled job and an impossible wait |
+| 4 | The question is open, and no blocker carries it |
+| 5 | `blockers` is missing |
+
+Test 2 was tried with the actions of today in place of the list: 12 move the work on, and `raise_job_tokens` is caught, because it got 202 and started nothing.

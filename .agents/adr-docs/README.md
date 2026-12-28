@@ -27,6 +27,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Consistent workflow across rounds and engines | - | [plan](plan-consistent-workflow.md) | Built, trial left |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks, instead of goals and handoffs | [spec](spec-tasks.md) | [plan](plan-tasks.md) | Building |
+| Why a task stands still | [spec](spec-task-blockers.md) | [plan](plan-task-blockers.md) | Proposed |
 | Agents for any work | [spec](../../docs/architecture/agents-for-any-work.md) | - | Brainstorm |
 
 The order is in [plan-refactor.md](plan-refactor.md).

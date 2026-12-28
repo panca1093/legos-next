@@ -3624,6 +3624,32 @@ export interface components {
                 state?: "open" | "fix" | "accepted";
             }[];
         };
+        /** @description One reason why a goal stands still. Several can hold at once */
+        Blocker: {
+            /** @enum {string} */
+            cause: "question" | "failed" | "job_tokens" | "limits" | "checks" | "no_fixer" | "no_reviewer" | "cancelled" | "waits" | "interrupted" | "unexpected";
+            /** @description The question or the reason, to read */
+            text: string;
+            /** @description The job it is about */
+            issue_id?: string;
+            /** @description The agent of that job */
+            agent_id?: string;
+            /** @description The entry of /questions that this blocker answers */
+            packet_id?: string;
+            /** @description What moves the work on, and exactly what the routes accept. Empty when nothing can be done here but stop the goal */
+            actions: components["schemas"]["BlockerAction"][];
+        };
+        BlockerAction: {
+            /**
+             * @description answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume
+             * @enum {string}
+             */
+            kind: "answer" | "retry" | "raise_job_tokens" | "raise_limits" | "continue";
+            /** @description The new total to send */
+            tokens?: number;
+            /** @description The new total to send */
+            minutes?: number;
+        };
         Goal: {
             id?: string;
             space_id?: string;
@@ -3680,6 +3706,8 @@ export interface components {
             fix_rounds?: number;
             /** @description Why phase is blocked: the failed issue, limit or check */
             reason?: string | null;
+            /** @description Why phase is blocked and what can be done; empty in every other phase */
+            blockers?: components["schemas"]["Blocker"][];
             /** Format: date-time */
             started_at?: string | null;
             /** Format: date-time */
@@ -7614,6 +7642,8 @@ export interface operations {
                 "application/json": {
                     /** @description For blocked issues: appended to the brief */
                     answer?: string;
+                    /** @description New total for a job whose tokens are used up; without it such a job is refused */
+                    token_budget?: number;
                 };
             };
         };

@@ -438,3 +438,30 @@ test('goal: the card in the chat goes on with a task that its check blocked', as
   await card.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Accept and open PR' })).toBeVisible({ timeout: 20_000 });
 });
+
+test('goal: a turn that broke offers to try again, and asks for no answer', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([[{ text: 'Hm.' }], [report]], 'Kai');
+  await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /^Answer/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+});
+
+test('goal: a task that cannot go on says so and offers nothing that does not help', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const { issues: [job] } = await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.api(`/issues/${job.id}/cancel`, {});
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It cannot go on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Continue/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+});
