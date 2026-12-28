@@ -99,6 +99,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Before the messages between server and host get another `VERSION`: a busy host of the old version holds the port, so the new server could not start and the owner could not choose to wait or stop, as the [spec](spec-app-server-split.md) says | from reading |
 | After a silent host was taken over late, the status bar shows no count of terminals until the terminal screen is opened: the takeover sends no event ([plan](plan-app-server-split.md)) | from reading |
 | A command that its shell does not own, such as `(command &)`, and a loop in a shell other than zsh, bash and fish are not seen as running, so closing the pane ends them ([plan](plan-app-server-split.md)) | yes |
+| A job on an engine without Studio's tools (Pi) that ends without a report is blocked instead of done: `lacks_mcp` in `work/sqlite.rs` looks for the test result under the engine's id, but it is stored under another key. Older than Tasks | from reading |
 | When the port is taken, launchd starts the server again every 10 seconds and `daemon.log` grows; the app shows the reason | yes |
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |

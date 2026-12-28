@@ -2549,3 +2549,45 @@ async fn a_paused_goal_finishes_its_turn_and_starts_nothing_until_it_is_resumed(
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_paused_goal_stays_paused_over_a_restart_and_goes_on_when_resumed() {
+    let env = server().await;
+    let team = team(&env).await;
+    let done = report("done", json!({"summary":"Read"}));
+    let _script = set_fake_script(json!({"Kai":[[done]]}));
+    let paused = json!({"status":"running","phase":"working","paused":true});
+    let between = [
+        json!({"status":"done"}),
+        json!({"status":"todo","agent_id":team.kai}),
+    ];
+    let cut_off = [
+        json!({"status":"in_progress"}),
+        json!({"status":"todo","agent_id":team.kai}),
+    ];
+    let rests = seeded(&env, &team, paused.clone(), &between, &[]).await;
+    let broken = seeded(&env, &team, paused, &cut_off, &[]).await;
+    env.app
+        .scope(async || crate::goal::recover().await.unwrap())
+        .await;
+    for id in [&rests, &broken] {
+        let goal = get(&env, &format!("/goals/{id}")).await;
+        assert_eq!(
+            (&goal["phase"], &goal["paused"], &goal["reason"]),
+            (&json!("working"), &json!(true), &Value::Null)
+        );
+    }
+
+    let resume = async |id: &str| {
+        env.call(Method::POST, &format!("/goals/{id}/resume"), None, 200)
+            .await;
+        at_rest(&env, id).await
+    };
+    let goal = resume(&rests).await;
+    assert_eq!(column(&goal, "issues", "status"), ["done", "done"]);
+    assert_eq!(goal["status"], "review");
+    // What was cut off while it was paused still waits for the user, and says why.
+    let goal = resume(&broken).await;
+    assert_eq!(goal["issues"][0]["status"], "blocked");
+    assert_eq!(goal["reason"], "interrupted by a daemon restart");
+}

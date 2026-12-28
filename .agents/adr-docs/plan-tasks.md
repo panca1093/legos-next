@@ -78,7 +78,7 @@ After the changes of 2026-12-28: server (465 tests), web, documents and all 12 j
 
 Found by repeating the journey `goal`: a task written just while the list loads disappeared until a reload, because one without a space was told to nobody. It is told to every client now, and so is every edit; the server test was red before. The journey passes 6 of 6, before it failed in about a third.
 
-The review of PR 127 found four mistakes that no test showed, all repaired with a test that was red before: a new title turned a job that only reads into one that edits; a pause during the last review held back the work after it; a schedule that was off came back on in another space; a stuck reviewer asked the owner at once, and a second review forgot the answer. The second round found that the form forgot checks: all commands but the first, and a reviewer given by name when the place changed. What the form sends again was then compared field by field with what the server keeps. The third found that a form opened before the plan was made anew wrote the old plan over it; it is refused now, and in the same way for a schedule and an offer. Every way to save in the form was then gone through once more: a second try after a failure makes no second task, a task that leaves its chat keeps its limits, an agent from outside the space stays on an offer, and the form says which checks do not come along. Two smaller ones of round 1: a manager outside the space is skipped for the lead, and an offer from before this change keeps the repository of its chat when it is edited.
+The review of PR 127 found four mistakes that no test showed, all repaired with a test that was red before: a new title turned a job that only reads into one that edits; a pause during the last review held back the work after it; a schedule that was off came back on in another space; a stuck reviewer asked the owner at once, and a second review forgot the answer. The second round found that the form forgot checks: all commands but the first, and a reviewer given by name when the place changed. What the form sends again was then compared field by field with what the server keeps. The fourth found that a restart blocked a paused task for good; it stays paused now, and what was cut off meanwhile says so after *Resume*. The third found that a form opened before the plan was made anew wrote the old plan over it; it is refused now, and in the same way for a schedule and an offer. Every way to save in the form was then gone through once more: a second try after a failure makes no second task, a task that leaves its chat keeps its limits, an agent from outside the space stays on an offer, and the form says which checks do not come along. Two smaller ones of round 1: a manager outside the space is skipped for the lead, and an offer from before this change keeps the repository of its chat when it is edited.
 
 Not tried: a real engine, the built Mac app, a task with many jobs, a server without the new routes.
 
@@ -140,6 +140,25 @@ Technical failures (time, budget, a broken engine) still go to the owner at once
 - A job has no topic on the stream yet, so an open page asks every 2.5 seconds while an agent works. Step 2 gives it one.
 - Only the newest result of a check is kept, so *Review* cannot show earlier ones, unlike the prototype.
 - The home chat, limits and messages of the server still say "goal" here and there. Step 6 makes it one word.
+
+Everything else in the [spec](spec-tasks.md) that step 1 does not have, gone through line by line on 2026-12-28:
+
+| In the spec | Now | Comes with |
+|---|---|---|
+| A working agent without a sign of life for a while says so | It looks the same as one that works | Step 2, with the stream of a job |
+| The owner or the agent adds a sub-task to a task that runs | Only an agent, with its tool | Step 2 |
+| The turn goes on over an update; the end is saved with the turn | An update ends it, and the job waits for the owner. A pause does survive | Step 2 |
+| A task keeps an access level of its own when it has no chat | The default of the workspace, not shown | Step 2 |
+| A report to the chat, also when a task has nothing to accept | The result card | Step 3 |
+| Side by side, folders of sub-tasks, putting together, clean-up | One editor at a time in one folder | Step 4 |
+| Agents start a task that only reads without a card, put findings and times on the list, and a card can ask for a space | Every task of an agent is a card, or on the list from there | Step 5 |
+| A failed check wakes the agent of the main task | The last agent that edited, as before | Step 6 |
+| Without changes a task is done when the agent has answered | The owner accepts it | Step 6 |
+| A task from a handoff ends in a pull request | It opens a session, as before | Step 6 |
+| A task is listed under its chat in the sidebar | On the pages and on the card in the chat | Step 6 |
+| The Scheduler icon opens what is scheduled (proposed) | Still "coming soon"; schedules are on *Tasks* | Step 7 |
+| Earlier runs of a check, the folder of a task in its head | The newest result; the branch only | Step 6 |
+| Tasks from a tracker | Not there | Step 8 |
 
 ## Step 2: a job is a conversation that survives (for the next session)
 
