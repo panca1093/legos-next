@@ -78,3 +78,5 @@ Proof with fakeengine. All 10 blocker tests passed, including eight rerun histor
 ## Review 3 on 0ef23f0b
 
 The owner requested the follow-up repair. Opening a job in Progress selects that job even after a manual For selection. The draft stays in the composer. Red in the goal journey on 0ef23f0b. After opening Iris, choosing Kai and reopening Iris through Progress, Answer Iris was missing. The isolated browser submitted the draft and only Kai's brief gained “The red door”.
+
+TaskPage clears the manual selection every time a graph node opens, including reopening the same job. Write retains the draft. The Tasks and Progress journeys check both job briefs. Chrome with fakeengine also verified the reverse direction from the task title. Only Kai received “The brass key”. The isolated checks preserved desktop light, dark and phone screenshots and cleaned up all instances. GOL-13 now covers this navigation. No change to the spec, API, refs or wiki.

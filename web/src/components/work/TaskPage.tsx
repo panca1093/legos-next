@@ -42,7 +42,8 @@ const listed = (names: string[]) => names.length < 2 ? names[0] || 'An agent' : 
 export function TaskPage(props: Props) {
   const { api, task, agents, spaceName, from, permissions, onAnswer, onSession, onGoal, onError } = props;
   const [jobId, setJobId] = useState(props.startJob);
-  const readJob = (id: string) => { setJobId(id); setTab('activity'); };
+  const [choice, setChoice] = useState('');
+  const readJob = (id: string) => { setJobId(id); setChoice(''); setTab('activity'); };
   const big = task.jobs.length > 1;
   const reviewable = Boolean(task.goal && (task.goal.checks?.length || task.goal.issues?.some((issue) => issue.review_notes?.length)));
   // Chosen when the page opens, so that it does not change under the reader.
@@ -71,7 +72,7 @@ export function TaskPage(props: Props) {
         : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
           : <Activity api={api} task={task} agents={agents} startJob={jobId} />}
     </div></div>
-    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} agents={agents} onGoal={onGoal} onError={onError} />}
+    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} choice={choice} onChoice={setChoice} agents={agents} onGoal={onGoal} onError={onError} />}
   </div>;
 }
 
@@ -252,9 +253,8 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
 }
 
 /** What the owner can say depends on where the task is; it says what happens with it. */
-function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
+function Write({ api, goal, task, startJob, choice, onChoice, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; choice: string; onChoice: (id: string) => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [text, setText] = useState('');
-  const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
   const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
@@ -279,7 +279,7 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
     <Composer studio value={text} onChange={setText} onSend={(words: string) => void send(words)} disabled={busy} onAttach={null}
       ariaLabel={review ? 'Request changes' : blocked.length ? `Answer ${name}` : `Note for ${name}`}
       placeholder={review ? 'Request changes…' : blocked.length ? `Answer ${name}…` : `Leave a note for ${name}…`} />
-    <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={setChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: item.agentId && nameOf(agents, item.agentId) }))} />}
+    <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={onChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: item.agentId && nameOf(agents, item.agentId) }))} />}
       <p>{review ? 'The work goes on with this, and the checks run again.' : blocked.length ? 'The job runs again with your answer.' : `${name} reads it when the next turn of this job starts.`}</p></div>
   </div>;
 }
