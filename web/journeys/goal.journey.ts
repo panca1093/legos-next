@@ -488,3 +488,28 @@ test('goal: a review that nobody could do goes on when an agent joins, without a
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
 });
+
+test('goal: opening the second asking job sends the answer only to that job', async ({ page, studio }) => {
+  const [lead] = (await studio.api('/agents')).items;
+  const path = `/agents/${lead.id}`;
+  const match = (await studio.request(path)).headers.get('etag')!;
+  expect((await studio.request(path, { method: 'PATCH', match, body: { can_receive: false } })).ok).toBe(true);
+  const issues = [];
+  for (const [name, item] of [['Kai', 'key'], ['Iris', 'door']]) {
+    const agent = await studio.agent(name, 'Builder');
+    studio.script([[{ mcp: 'issue_report', args: { status: 'blocked', reason: `Which ${item}?` } }], [report]], name);
+    issues.push({ key: item, agent_id: agent.id, kind: 'read', title: `Choose a ${item}`, brief: 'Choose one.' });
+  }
+  const { id } = await studio.api('/goals', { title: 'Get inside', space_id: studio.space, checks: [], issues });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Jobs of Get inside' }).click();
+  await page.getByRole('button', { name: 'Choose a door' }).click();
+  await page.getByRole('textbox', { name: /^Answer/ }).fill('The red door');
+  await page.keyboard.press('Enter');
+  const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
+  await expect.poll(async () => (await jobs())[1].brief).toContain('The red door');
+  expect((await jobs())[0].brief).not.toContain('The red door');
+});

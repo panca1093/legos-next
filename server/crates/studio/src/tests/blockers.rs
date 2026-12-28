@@ -330,34 +330,41 @@ async fn every_listed_action_moves_the_work_on() {
     for case in cases(&lonely, &pia) {
         for (n, (cause, actions)) in case.want.iter().enumerate() {
             for (m, kind) in actions.iter().enumerate() {
-                let goal = stopped(&env, &team, &case).await;
-                let id = store::field(&goal, "id");
-                let blocker = &goal["blockers"][n];
-                if blocker["actions"][m]["kind"] != *kind {
-                    wrong.push(format!(
-                        "{}: {kind} for {} is not listed",
-                        case.name,
-                        cause.name()
-                    ));
-                    continue;
-                }
-                if let Some(repair) = case.repair {
-                    sql(&env, repair, id).await;
-                }
-                let _script = set_fake_script(
-                    json!({"Kai":[[says("done", "Read")]],"Iris":[[says("done", "Good")]]}),
-                );
-                let before = begun(&env, id).await;
-                let status = press(&env, id, blocker, kind).await;
-                let after = at_rest(&env, id).await;
-                // With several blockers an action takes away its own, and the last one starts the work.
-                let left = after["blockers"].as_array().map_or(0, Vec::len);
-                let moved = begun(&env, id).await > before || (left > 0 && left < case.want.len());
-                if status >= 300 || !moved {
-                    wrong.push(format!(
-                        "{}: {kind} got {status} and started nothing",
-                        case.name
-                    ));
+                for paused in [false, true] {
+                    let goal = stopped(&env, &team, &case).await;
+                    let id = store::field(&goal, "id");
+                    let blocker = &goal["blockers"][n];
+                    if blocker["actions"][m]["kind"] != *kind {
+                        wrong.push(format!(
+                            "{}: {kind} for {} is not listed",
+                            case.name,
+                            cause.name()
+                        ));
+                        continue;
+                    }
+                    if let Some(repair) = case.repair {
+                        sql(&env, repair, id).await;
+                    }
+                    let _script = set_fake_script(
+                        json!({"Kai":[[says("done", "Read")]],"Iris":[[says("done", "Good")]]}),
+                    );
+                    if paused {
+                        env.call(Method::POST, &format!("/goals/{id}/pause"), None, 200)
+                            .await;
+                    }
+                    let before = begun(&env, id).await;
+                    let status = press(&env, id, blocker, kind).await;
+                    let after = at_rest(&env, id).await;
+                    // With several blockers an action takes away its own, and the last one starts the work.
+                    let left = after["blockers"].as_array().map_or(0, Vec::len);
+                    let moved =
+                        begun(&env, id).await > before || (left > 0 && left < case.want.len());
+                    if status >= 300 || !moved {
+                        wrong.push(format!(
+                            "{}: paused={paused}, {kind} got {status} and started nothing",
+                            case.name
+                        ));
+                    }
                 }
             }
         }
@@ -755,4 +762,69 @@ async fn a_lead_that_was_cut_off_is_asked_again() {
     assert_eq!(goal["status"], "review", "{}", goal["reason"]);
     let brief = store::field(&goal["issues"][0], "brief");
     assert!(brief.ends_with("Lead: Blue"), "{brief}");
+}
+
+#[tokio::test]
+async fn a_rerun_keeps_each_open_question() {
+    let env = server().await;
+    let teams = teams(&env).await;
+    for team in &teams {
+        for (kind, stop) in [
+            ("retry", json!({"stop":"boom"})),
+            ("raise_job_tokens", json!({"usage":{"totalTokens":101}})),
+        ] {
+            for paused in [false, true] {
+                let ask = json!({"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","to":"user","summary":"Which key?"}});
+                let _script = set_fake_script(json!({
+                    "Kai":[[ask,stop],[says("blocked","Which door?")],[says("done","Read")]],
+                    "Rhea":[[says("blocked","I do not know")]]
+                }));
+                let goal = json!({"status":"running","phase":"working","origin":{"by":"user"},"paused":true});
+                let id = seeded(
+                    &env,
+                    team,
+                    goal,
+                    &[json!({"status":"todo","token_budget":100})],
+                    &[],
+                )
+                .await;
+                env.call(Method::POST, &format!("/goals/{id}/resume"), None, 200)
+                    .await;
+                let goal = at_rest(&env, &id).await;
+                let old = &goal["blockers"][1];
+                assert_eq!(old["cause"], "question", "{}", goal["blockers"]);
+                if paused {
+                    env.call(Method::POST, &format!("/goals/{id}/pause"), None, 200)
+                        .await;
+                }
+                let before = begun(&env, &id).await;
+                assert_eq!(press(&env, &id, &goal["blockers"][0], kind).await, 200);
+                let after = at_rest(&env, &id).await;
+                assert!(begun(&env, &id).await > before);
+                let questions = after["blockers"].as_array().unwrap();
+                assert_eq!(questions.len(), 2, "{kind}: {questions:?}");
+                assert!(questions.contains(old));
+                let new = questions
+                    .iter()
+                    .find(|q| q["text"] == "Which door?")
+                    .unwrap();
+                assert_eq!(new["issue_id"], goal["issues"][0]["id"]);
+                let list = get(&env, "/questions").await;
+                for q in questions {
+                    assert!(
+                        list["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|item| item["packet_id"] == q["packet_id"]
+                                && item["question"] == q["text"])
+                    );
+                }
+                assert_eq!(press(&env, &id, old, "answer").await, 200);
+                let _ = at_rest(&env, &id).await;
+                let path = format!("/packets/{}", store::field(new, "packet_id"));
+                assert_eq!(get(&env, &path).await["status"], "awaiting");
+            }
+        }
+    }
 }

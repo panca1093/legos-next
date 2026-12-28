@@ -62,3 +62,9 @@ The first review (`6ed30faa`) found that a listed button could still do nothing,
 **Red first:** the new tests failed on the old code for each finding, and for four causes more than the review named after a restart. Two mistakes were in the tests and not in the server: the list of open questions leaves out tasks that are ready, so the test now reads the question itself; and the fake engine starts its script again after a crash, so a broken turn is one that ends in an error.
 
 **Old tests changed:** those that used the two replaced routes go through the door. The checks of the range of `limits` went with the route: the amounts come from the server now.
+
+## Review 2 on f3bb4493
+
+The question belongs to its packet. The job may run again while earlier packets still await answers. Opening a job must target one of its own questions, and a listed action must let the driver run even after a pause.
+
+Red on the reviewed version with fakeengine. Retry exposed only “Which key?” where two questions were expected. Answering a paused job timed out waiting for a start. The browser submitted “The red door” from Iris's row and the server put it in Kai's brief.
