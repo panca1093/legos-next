@@ -93,6 +93,25 @@ The design system is the one standard; every new look goes into it, not only int
 4. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.
 5. **Keep third-party images out of the repo.** Reference photos of other brands' products stay local; the repo is public.
 
+## Kinds of problems
+
+`pr-review` gives every finding above NIT one kind, and the PR body names the kinds that were real: `Kinds: restart, stale-doc`, or `Kinds: none`. `node scripts/repeats.mjs` counts them. A kind in a second PR gets a check before the next feature (`.agents/refs/development-workflow.md`, "Learn"). Only the owner adds a kind.
+
+| Kind | What went wrong | Held by, since |
+|---|---|---|
+| `rule-gap` | A state, history or way in that the spec or the rule did not name | - |
+| `caller` | A change or repair that reached only some of its callers or copies | - |
+| `restart` | State wrong after a restart, reload or reconnect | - |
+| `race` | Two things at once: order, double run, late answer | - |
+| `lost-data` | Something the user made is dropped, cut or overwritten | - |
+| `security` | Login, tokens, paths, input, or what an agent may do | - |
+| `weak-test` | No test, or one that passes with the bug in it | - |
+| `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | - |
+| `pr-proof` | Output, screenshots or a list missing from the PR body | - |
+| `logic` | A wrong result for another reason | - |
+
+"Held by" names the check and its date, such as `scripts/x.mjs`, 2027-01-31. Problems from before that day no longer count.
+
 ## Never
 
 - Commit secrets, `.env` files or tokens.

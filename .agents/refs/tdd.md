@@ -37,7 +37,7 @@ Choose the fastest row that can prove it. **Today** most server tests use one sh
 
 When behaviour depends on several states, examples leave gaps: PR 127 needed eight reviews because each test proved one case. So in step 2, before the code:
 
-1. Write the rule in one sentence, with every state it covers. Take the states from the code, not from memory.
+1. Write the rule in one sentence, and a table of what it covers: each **state**, its **history** (new, run again, restarted) and each **way in** (screen, API, agent). Take them from the code, not from memory. PR 130 had all 17 states, and its bugs were in the histories.
 2. Make it a red test over all of them, on the real server where it can be.
 3. Test the effect, not the sign of it. "A blocked task has a button" passes with a button that does nothing. "Pressing it moves the work on" does not.
 4. A state that breaks the rule is a finding. An exception stands in the test with its reason, and in the backlog. Never narrow the rule to get green.

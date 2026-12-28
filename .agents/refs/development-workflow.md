@@ -9,6 +9,7 @@ architecture (big ideas only, discussed outside this workflow)
 2. Prove        spec, plan, code outline, red tests        -> owner review, or go
 3. Build        green step by step, full checks, app tried -> pull request
 4. Review       pr-review by a fresh agent, fix, repeat    -> merge
+5. Learn        name the kinds of problems in the PR       -> a check for what came back
 ```
 
 - A small fix starts at step 2 with a short plan and one red test.
@@ -42,10 +43,24 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review.** Later rounds look at what changed since the last reviewed commit, what that reaches, and the old findings.
+- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner.
 - **The same kind of problem twice: stop.** The design is wrong, not the case. Write the rule that both break, go back to step 2, and ask the owner.
 - **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
+
+## Learn
+
+A lesson in a document can be forgotten; a check cannot.
+
+1. **First time:** the repair and its test are enough.
+2. **Before the merge** the PR body gets the line `Kinds: ...` with every kind of finding that was real, from all rounds (`AGENTS.md`, "Kinds of problems").
+3. **Before a new feature:** `node scripts/repeats.mjs`. Green costs nothing more. Red names a kind that came back: its check comes first, in a small PR of its own.
+4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
+5. **No check can see it:** write a standard, and ask the owner whether that is enough. Never build a check only to get green.
+
+## One session per part
+
+Every call of a long session reads the whole session again. So work with a spec changes session after step 2, and again when the first review has findings. The plan is what the next session gets: its **Next** line, the spec, the diff. If it needs the old chat, the plan is not complete. A small fix stays in one session.
 
 ## Who merges?
 
@@ -62,7 +77,7 @@ architecture (big ideas only, discussed outside this workflow)
 - It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
 - It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
 - The result looks different from the approved design.
-- Something could not be tested, or is still not green after three review rounds.
+- Something could not be tested, or is still not green after two reviews.
 
 Releases and tags are always the owner's.
 

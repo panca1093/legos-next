@@ -1,20 +1,20 @@
 ---
 name: zone-dev
-description: "Take one feature, fix or refactor phase of Legos Studio from request to merged PR in four steps: understand, prove with red tests, build, review. Use for \"build\", \"implement\", \"fix\", \"continue <feature>\" in this repo. Not for brainstorming a big architecture."
+description: "Take one feature, fix or refactor phase of Legos Studio from request to merged PR in five steps: understand, prove with red tests, build, review, learn. Use for \"build\", \"implement\", \"fix\", \"continue <feature>\" in this repo. Not for brainstorming a big architecture."
 ---
 
 # zone-dev
 
-Read `.agents/refs/development-workflow.md` first. It holds the order and the conditions for "owner review" and "merge". This skill says how to carry them out.
+Read `.agents/refs/development-workflow.md` first. It holds the order and the conditions; this skill says how.
 
 | Step | Do | Leave when |
 |---|---|---|
 | 1 | [Understand](steps/1-understand.md) | No open question is left |
 | 2 | [Prove](steps/2-prove.md) | Tests are red for the right reason, and the owner approved or the work may go on directly |
 | 3 | [Build](steps/3-build.md) | Everything is green and the PR is open |
-| 4 | [Review](steps/4-review.md) | Merged, or the owner has the review page |
+| 4 | [Review](steps/4-review.md) | The kinds of problems are in the PR, and it is merged or the owner has the review page |
 
-Read the file of a step when you reach it, not before.
+Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
 
 ## Start or continue
 
@@ -32,6 +32,7 @@ The plan carries this block. Update it at the end of every step:
 - [x] 2 Prove: red in "<commit title>", approved by the owner on <date>
 - [ ] 3 Build: PR <link>
 - [ ] 4 Review: results and merge are in the PR
+- Next: <the one thing to do now, and what the next session must know>
 ```
 
 Write "approved" only after the owner said so in the chat.
@@ -42,6 +43,6 @@ Write "approved" only after the owner said so in the chat.
 - **Permission:** the owner starting this skill allows pushing the feature branch and opening its PR. It does not allow a push to `main`, a force-push to someone else's branch, a release or a tag.
 - **Real engines** spend tokens. Use the fake engine unless the owner approved it for this work.
 - **Never** weaken, skip or delete a test or a check to get green.
-- **Subagents:** one for the review in step 4. More only when parts touch different files and their interfaces are fixed. Not for a small edit.
-- **Other tools:** if your tool has no subagents, ask the owner to start the review in a new session.
-- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or the same problem returns a third time.
+- **Tokens:** change session as the workflow says ("One session per part"): update **Next**, commit, and give the owner the line to start it. Send check output to a file; read the last line, or the failed part.
+- **Subagents:** one for the review in step 4. More only for parts in different files with fixed interfaces. No subagents in your tool: ask the owner to start the review in a new session.
+- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or the same kind of problem returns a second time.

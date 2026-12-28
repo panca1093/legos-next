@@ -36,6 +36,10 @@ Web links are not opened. Links inside code are ignored. Headings must start wit
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
 
+## Problems that came back
+
+`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table "Kinds of problems" in `AGENTS.md`. It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
+
 ## Browser journeys
 
 `scripts/check.sh journeys` builds the server and the app, and runs the nine journeys in `web/journeys/` with Playwright Test, three at a time, in Chrome ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Each one starts its own server with its own data folder and port, so nothing of yours is touched. One by name: `scripts/check.sh journeys chat`. A journey that fails leaves a trace in the temporary folder and prints its path; GitHub keeps it.
