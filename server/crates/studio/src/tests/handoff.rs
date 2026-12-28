@@ -523,19 +523,16 @@ async fn changing_a_pending_offer_during_accept_discards_the_old_worktree() {
 
     // Hold the commit until Git has started the checkout and the owner has changed the offer.
     let held = env.daemon.terminal_paths.lock().await;
-    let (reply, ()) = tokio::join!(
-        env.call_raw(Method::POST, &take, None, &[]),
-        async {
-            wait_for(
-                || async { repo.path().join(".git/worktrees").exists() },
-                "checkout of the first repository",
-            )
+    let (reply, ()) = tokio::join!(env.call_raw(Method::POST, &take, None, &[]), async {
+        wait_for(
+            || async { repo.path().join(".git/worktrees").exists() },
+            "checkout of the first repository",
+        )
+        .await;
+        env.call(Method::PATCH, &path, Some(json!({"source_id":second})), 200)
             .await;
-            env.call(Method::PATCH, &path, Some(json!({"source_id":second})), 200)
-                .await;
-            drop(held);
-        }
-    );
+        drop(held);
+    });
     assert_eq!(reply.0, 409, "{}", reply.1);
     assert_eq!(refs_and_trees(repo.path()), before);
     let changed = handoff(&env, &pending).await;
