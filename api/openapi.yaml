@@ -2982,6 +2982,7 @@ components:
         brief: {type: string}
         blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
         parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
+        token_budget: {type: [integer, "null"], description: "What a lead lets this job use"}
         escalates: {type: [string, "null"], description: "The blocked issue this issue asks a lead to resolve"}
         question: {type: string, description: "What the agent of `escalates` asked"}
         source_id: {type: [string, "null"]}
@@ -3012,7 +3013,7 @@ components:
       type: object
       required: [kind]
       properties:
-        kind: {type: string, enum: [answer, retry, raise_job_tokens, raise_limits, continue], description: "answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume"}
+        kind: {type: string, enum: [answer, retry, raise_job_tokens, raise_limits, continue], description: "answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; answer without an issue_id: POST /packets/{packet_id}/complete; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume"}
         tokens: {type: integer, description: "The new total to send"}
         minutes: {type: integer, description: "The new total to send"}
     Goal:

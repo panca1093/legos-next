@@ -7,9 +7,9 @@ import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
-import { ACCEPT_LABEL, column, wayOn, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, answers, unblock, ways, type Goal, type Unblock } from '../../lib/goals';
 import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
-import type { GoalAction } from './GoalCard';
+import { Ways, type GoalAction } from './GoalCard';
 import './tasks.css';
 
 type Agent = Schema['Agent'];
@@ -92,9 +92,8 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
   const finished = task.jobs.filter(({ state }) => state === 'done').length;
   const open = (goal?.issues || []).flatMap((issue) => issue.review_notes || []).filter(({ state }) => state === 'open').length;
   const delivery = goal?.delivery;
-  const on = goal && wayOn(goal);
   const run = (name: string, work: () => Promise<unknown>) => { setBusy(name); void work().finally(() => setBusy('')); };
-  const act = (action: GoalAction, label: string, icon?: 'play' | 'pause' | 'check' | 'x' | 'refresh', variant?: 'accent' | 'quiet' | 'ghost', className?: string) =>
+  const act = (action: Exclude<GoalAction, Unblock>, label: string, icon?: 'play' | 'pause' | 'check' | 'x' | 'refresh', variant?: 'accent' | 'quiet' | 'ghost', className?: string) =>
     <Button key={action} size="sm" variant={variant} icon={icon} className={className} busy={busy === action} disabled={Boolean(busy)} onClick={() => run(action, () => onAction(task.id, action))}>{label}</Button>;
 
   let title = '', body: React.ReactNode, actions: React.ReactNode;
@@ -115,9 +114,10 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
       {goal.candidate?.worktree_id && goal.candidate.sha && <Button size="sm" variant="quiet" icon="eye" onClick={() => onDiff(goal)}>See the changes</Button>}
       {act('cancel', 'Discard', undefined, 'ghost', 'ml-auto')}</>;
   } else if (task.column === 'needs') {
-    title = 'Blocked. It needs you';
-    body = task.need;
-    actions = <>{on && act(on.action, on.label, 'play', 'accent')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
+    const blockers = goal?.blockers || [];
+    title = blockers.length && blockers.every(({ actions }) => !actions.length) ? 'Blocked. It cannot go on' : 'Blocked. It needs you';
+    body = blockers.length > 1 ? <>{blockers.map(({ text, agent_id }, index) => <span key={index} className="block">{agent_id && `${nameOf(agents, agent_id)}: `}{text}</span>)}</> : task.need;
+    actions = <>{goal && <Ways goal={goal} agents={agents} busy={Boolean(busy)} onAction={(way) => run('unblock', () => onAction(task.id, way))} />}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
   } else if (task.column === 'working') {
     title = task.paused ? working.length ? `Pausing. ${listed(names)} ${names.length > 1 ? 'finish' : 'finishes'} first` : 'Paused'
       : goal?.phase === 'checking' && !working.length ? 'The checks are running' : working.length ? `${listed(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'Waiting for a free agent';
@@ -214,8 +214,7 @@ function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; n
 function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goal; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState('');
   const editable = goal.status === 'review' && goal.delivery?.state !== 'pending';
-  // The server runs a check again also while the goal is blocked.
-  const rerunnable = column(goal) === 'needs' && goal.delivery?.state !== 'pending';
+  const rerunnable = editable || ways(goal).some(({ action }) => action.kind === 'continue');
   const editor = goal.issues?.slice().reverse().find(({ kind, status }) => kind === 'edit' && status === 'done')?.agent_id;
   const notes = (goal.issues || []).flatMap((issue) => (issue.review_notes || []).map((note) => ({ ...note, by: issue.agent_id || '' })));
   const run = async (key: string, path: string, body?: unknown) => {
@@ -258,9 +257,8 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
   const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
-  // A job that asked can be done while its lead still waits for the owner.
-  const blocked = task.column === 'needs' && !review ? task.jobs.flatMap((job) => job.state === 'needs' ? [job] : job.asked.filter(({ state }) => state === 'needs')) : [];
-  const open = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
+  const blocked = answers(goal).map((blocker) => ({ id: blocker.issue_id || blocker.packet_id || '', agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
+  const open: { id: string; agentId?: string; title: string; state: string }[] = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
   const target = open.find(({ id }) => id === (choice || startJob)) || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
   const name = target?.agentId ? nameOf(agents, target.agentId) : 'the agent';
@@ -270,7 +268,10 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
     setBusy(true);
     try {
       if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words })).data);
-      else if (blocked.length) await api.request(`/issues/${target!.id}/retry`, 'POST', { answer: words });
+      else if (blocked.length) {
+        const [path, body] = unblock(goal.id!, { blocker: blocked.find(({ id }) => id === target!.id)!.blocker, action: { kind: 'answer' } }, words);
+        await api.request(path, 'POST', body);
+      }
       else await api.request(`/issues/${target!.id}/comments`, 'POST', { body: words });
       if (!review) onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
       setText('');

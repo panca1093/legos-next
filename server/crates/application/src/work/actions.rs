@@ -2,16 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use domain::work::blocker::Cause;
 use domain::work::goal::{self as rules, MAX_FIX_ROUNDS};
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::escalate::complete_from_retry;
 use super::ports::{Adapters, Node, Records, Table};
-use super::state::{
-    begin, change_check, change_goal, change_issue, drive_state, editable, limit_reached,
-};
-use super::{Work, create, issues_of, public, state, text, view};
+use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
+use super::{Work, blockers, create, issues_of, public, state, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 fn refused(detail: &str) -> Error {
@@ -91,7 +90,7 @@ impl<A: Adapters> Work<A> {
         let running = self
             .change_goal(goal, None, |goal| {
                 if goal["status"] == "running" {
-                    drive_state(goal, Some("working"), None);
+                    drive_state(goal, Some("working"));
                 }
             })
             .await?;
@@ -104,15 +103,7 @@ impl<A: Adapters> Work<A> {
     /// While a goal is paused no new turn of it starts. Turns that run are finished.
     pub async fn pause(&self, id: &str, paused: bool) -> Result<Value> {
         let goal = self.current(id).await?;
-        // The goal itself is blocked: no job and no limit offers a way out.
-        let stuck = !paused
-            && goal["phase"] == "blocked"
-            && limit_reached(&goal).is_none()
-            && !goal["issues"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|issue| issue["status"] == "blocked");
+        let stuck = !paused && blockers::can_continue(&goal);
         if goal["status"] != "running" || ((goal["paused"] == true) == paused && !stuck) {
             return Err(refused(if paused {
                 "Only a running goal can be paused"
@@ -156,7 +147,7 @@ impl<A: Adapters> Work<A> {
             .change_goal(id, Some("discarded"), |goal| {
                 goal["outcome"] = json!(outcome);
                 goal["closed_at"] = json!(closed_at);
-                drive_state(goal, None, None);
+                drive_state(goal, None);
             })
             .await?;
         let mut tx = self.db.begin().await?;
@@ -201,7 +192,7 @@ impl<A: Adapters> Work<A> {
         self.change_goal(id, None, |goal| {
             goal["limits"] = limits;
             if resume {
-                drive_state(goal, Some("working"), None);
+                drive_state(goal, Some("working"));
             }
         })
         .await?;
@@ -219,8 +210,26 @@ impl<A: Adapters> Work<A> {
 
     /// Runs a stopped issue again, with the user's answer when there is one. An escalation issue
     /// answers its chain instead.
-    pub async fn retry_issue(&self, id: &str, answer: Option<&str>) -> Result<Value> {
+    pub async fn retry_issue(
+        &self,
+        id: &str,
+        answer: Option<&str>,
+        token_budget: Option<i64>,
+    ) -> Result<Value> {
         let existing = self.db.read().await?.get(Table::Issue, id).await?.0;
+        if matches!(text(&existing, "status"), "in_progress" | "in_review") {
+            return Err(refused("The job is still running"));
+        }
+        let out_of_tokens =
+            existing["status"] == "blocked" && blockers::cause_of(&existing) == Cause::JobTokens;
+        let enough = token_budget > existing["used_tokens"].as_i64().or(Some(0));
+        if out_of_tokens != token_budget.is_some() || out_of_tokens && !enough {
+            return Err(refused(if out_of_tokens {
+                "The job has used up its tokens; give it a higher token_budget"
+            } else {
+                "Only a job that has used up its tokens can get more"
+            }));
+        }
         let mut tx = self.db.begin().await?;
         if complete_from_retry(&mut tx, &existing, answer).await? {
             let updated = tx.get(Table::Issue, id).await?.0;
@@ -235,6 +244,9 @@ impl<A: Adapters> Work<A> {
                 if let Some(answer) = answer {
                     let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
                     issue["brief"] = json!(brief);
+                }
+                if token_budget.is_some() {
+                    issue["token_budget"] = json!(token_budget);
                 }
                 issue["reason"] = Value::Null;
                 issue["wake_reason"] = json!("answered");
@@ -251,7 +263,11 @@ impl<A: Adapters> Work<A> {
             let (check, _) = tx.get(Table::Check, check).await?;
             text(&check, "goal_id").to_owned()
         };
-        editable(&self.current(&goal).await?)?;
+        let current = self.current(&goal).await?;
+        editable(&current)?;
+        if current["phase"] == "blocked" && !blockers::can_continue(&current) {
+            return Err(refused("Something else keeps the goal from going on"));
+        }
         self.change_check(check, |check| {
             check["state"] = json!("pending");
             check["candidate_sha"] = Value::Null;
@@ -259,7 +275,7 @@ impl<A: Adapters> Work<A> {
         .await?;
         if self.current(&goal).await?["status"] == "review" {
             self.change_goal(&goal, Some("running"), |goal| {
-                drive_state(goal, Some("working"), None);
+                drive_state(goal, Some("working"));
             })
             .await?;
         }
@@ -278,7 +294,7 @@ impl<A: Adapters> Work<A> {
             .unwrap_or_else(|| text(&goal, "proposed_by").to_owned());
         let candidate = goal["candidate"].is_object();
         self.change_goal(id, Some("running"), |goal| {
-            drive_state(goal, Some("working"), None);
+            drive_state(goal, Some("working"));
             goal["delivery"] = Value::Null;
         })
         .await?;
@@ -359,7 +375,7 @@ impl<A: Adapters> Work<A> {
             .await?;
         if goal["status"] == "review" {
             self.change_goal(id, Some("running"), |goal| {
-                drive_state(goal, Some("working"), None);
+                drive_state(goal, Some("working"));
             })
             .await?;
         }

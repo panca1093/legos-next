@@ -277,7 +277,7 @@ impl<A: Adapters> Work<A> {
             if goal["status"] == "review" {
                 let mut reopened = goal.clone();
                 reopened["status"] = json!("running");
-                drive_state(&mut reopened, Some("working"), None);
+                drive_state(&mut reopened, Some("working"));
                 tx.save(&reopened).await?;
                 tell_changes(&mut tx, &goal, &reopened).await?;
             }
@@ -342,7 +342,7 @@ impl<A: Adapters> Work<A> {
             {
                 if before["phase"] == "blocked" {
                     let mut after = before.clone();
-                    drive_state(&mut after, Some("working"), None);
+                    drive_state(&mut after, Some("working"));
                     tx.save(&after).await?;
                     tell_changes(&mut tx, &before, &after).await?;
                 }

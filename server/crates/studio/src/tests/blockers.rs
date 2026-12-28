@@ -106,6 +106,17 @@ fn cases(lonely: &str, pia: &str) -> Vec<Case> {
             )
         },
         Case {
+            goal: json!({"used":{"minutes":30,"tokens":0}}),
+            jobs: vec![
+                json!({"status":"blocked","reason":"Which key?","report":{"status":"blocked"}}),
+            ],
+            want: vec![
+                (Cause::Limits, vec!["raise_limits"]),
+                (Cause::Question, vec!["answer"]),
+            ],
+            ..case("a job asks and the time is used up", Cause::Limits, &[])
+        },
+        Case {
             goal: json!({"used":{"minutes":1440,"tokens":0},"limits":{"minutes":1440,"tokens":80000}}),
             ..case("no more time can be given", Cause::Limits, &[])
         },
@@ -328,8 +339,11 @@ async fn every_listed_action_moves_the_work_on() {
                 );
                 let before = begun(&env, id).await;
                 let status = press(&env, id, blocker, &blocker["actions"][m]).await;
-                at_rest(&env, id).await;
-                if status >= 300 || begun(&env, id).await == before {
+                let after = at_rest(&env, id).await;
+                // With several blockers an action takes away its own, and the last one starts the work.
+                let left = after["blockers"].as_array().map_or(0, Vec::len);
+                let moved = begun(&env, id).await > before || (left > 0 && left < case.want.len());
+                if status >= 300 || !moved {
                     wrong.push(format!(
                         "{}: {kind} got {status} and started nothing",
                         case.name
@@ -459,4 +473,32 @@ async fn a_goal_from_before_the_causes_says_what_can_be_done() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn a_review_goes_on_as_soon_as_somebody_can_do_it() {
+    let World {
+        env,
+        team,
+        lonely,
+        pia,
+    } = world().await;
+    let case = cases(&lonely, &pia)
+        .into_iter()
+        .find(|case| case.name == "nobody can review")
+        .unwrap();
+    let goal = stopped(&env, &team, &case).await;
+    let id = store::field(&goal, "id");
+    let check = format!("/checks/{}/rerun", store::field(&goal["checks"][0], "id"));
+    assert_eq!(env.call_raw(Method::POST, &check, None, &[]).await.0, 409);
+    agent(&env, "Nova", json!({"space_ids":[lonely]})).await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    assert_eq!(
+        listed(&goal),
+        [("no_reviewer".to_owned(), vec!["continue".to_owned()])]
+    );
+    let _script = set_fake_script(json!({"Nova":[[says("done", "Good")]]}));
+    let blocker = &goal["blockers"][0];
+    assert_eq!(press(&env, id, blocker, &blocker["actions"][0]).await, 200);
+    assert_eq!(at_rest(&env, id).await["status"], "review");
 }

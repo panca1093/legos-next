@@ -3600,6 +3600,8 @@ export interface components {
             blocked_by?: string[];
             /** @description The delegating issue, for sub-issues created with issue_create */
             parent_id?: string | null;
+            /** @description What a lead lets this job use */
+            token_budget?: number | null;
             /** @description The blocked issue this issue asks a lead to resolve */
             escalates?: string | null;
             /** @description What the agent of `escalates` asked */
@@ -3641,7 +3643,7 @@ export interface components {
         };
         BlockerAction: {
             /**
-             * @description answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume
+             * @description answer, retry and raise_job_tokens: POST /issues/{issue_id}/retry with answer, nothing or token_budget; answer without an issue_id: POST /packets/{packet_id}/complete; raise_limits: POST /goals/{goal_id}/limits; continue: POST /goals/{goal_id}/resume
              * @enum {string}
              */
             kind: "answer" | "retry" | "raise_job_tokens" | "raise_limits" | "continue";

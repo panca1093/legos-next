@@ -103,7 +103,7 @@ Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f
 - Until the start everything about a task can be changed. A task that the owner writes may miss its agent and its space until then.
 - A working agent without a sign of life for a while says so (in v2: "may be stuck").
 
-**Blocked** (owner, 2026-12-28): a job that says it is stuck asks its manager first (`reports_to`), or else the agent that planned the task, or the lead of the space: the first of them who is in the space and takes work. A reviewer that is stuck does the same. The answer goes back to the job, which goes on. Each job asks once. The owner is asked when nobody can answer, when it is stuck again, or when only the owner can know: a secret, money, a choice. A technical failure goes to the owner at once.
+**Blocked** (owner, 2026-12-28): a job that says it is stuck asks its manager first (`reports_to`), or else the agent that planned the task, or the lead of the space: the first of them who is in the space and takes work. A reviewer that is stuck does the same. The answer goes back to the job, which goes on. Each job asks once. The owner is asked when nobody can answer, when it is stuck again, or when only the owner can know: a secret, money, a choice. A technical failure goes to the owner at once. Why a task stands still and what helps: [its own spec](spec-task-blockers.md).
 
 **Pause** starts no new job and no new review; a turn that runs is finished, because an engine cannot stop halfway and go on. The same as *Pause* in v2.
 

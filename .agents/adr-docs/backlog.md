@@ -24,7 +24,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Point | Checked |
 |---|---|
 | Accepting a goal opens its pull request with `gh` only, so a Bitbucket or GitLab remote gets the branch but no pull request | yes |
-| A blocked task offers an action that does not help when a job's token budget is used up, a job was cancelled or cannot finish, the engine failed, or nobody can review; the table is in [plan-tasks](plan-tasks.md), planned right after PR 127 | yes |
+| Some reasons of a blocked task are written for programmers (`no issue_report`), and when a lead cannot answer, *Now* shows its words instead of the question | yes |
 | The committed file that proves a space memory is read from the stored base branch; when that branch is deleted, the proof is never found | yes |
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
 | Idea from the old prototype: a view for the result of a goal that does not end in code (`git show 83e1237b:prototype/src/components/Deliverable.tsx`) | yes |

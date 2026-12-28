@@ -207,7 +207,7 @@ where
     }
 
     async fn repair_after_restart(&mut self) -> Result<()> {
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','blocked','$.reason','interrupted by a daemon restart') WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review')")
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','blocked','$.cause','failed','$.reason','interrupted by a daemon restart') WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review')")
         .execute(self.conn())
         .await
         .map_err(internal)?;
@@ -223,7 +223,7 @@ where
         .execute(self.conn())
         .await
         .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
         .execute(self.conn())
         .await
         .map_err(internal)?;

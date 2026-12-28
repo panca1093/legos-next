@@ -489,9 +489,13 @@ async fn retry_issue<A: Adapters>(
     let input = body(&req).unwrap_or_default();
     let answer = Some(input["answer"].as_str().unwrap_or_default().trim())
         .filter(|answer| !answer.is_empty());
+    let budget = match &input["token_budget"] {
+        Value::Null => None,
+        budget => Some(packet::token_budget(budget.as_i64())?),
+    };
     Ok(json_response(
         StatusCode::ACCEPTED,
-        work.retry_issue(&id, answer).await?,
+        work.retry_issue(&id, answer, budget).await?,
     ))
 }
 

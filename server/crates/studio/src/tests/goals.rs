@@ -348,7 +348,7 @@ async fn a_goal_is_proposed_revised_and_edited() {
         json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Ship it: now!","type":"code",
             "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
             "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
-            "delivery":null,"fix_rounds":0,"reason":null,"started_at":null,"closed_at":null,
+            "delivery":null,"fix_rounds":0,"blockers":[],"reason":null,"started_at":null,"closed_at":null,
             "created_at":goal["created_at"],"progress":0.0,"issues":[issue],"checks":[check]})
     );
     assert_eq!(told(&env, &team.session).await, ["[goal_proposal]"]);

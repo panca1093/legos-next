@@ -3,7 +3,7 @@ import type { Draft, DraftAction } from './HomeCards';
 import { sessionTab } from '../app/WorkspaceSidebar';
 import { ApiError, Client, errorText, type Page, type Schema } from '../../lib/client';
 import { endpoint, mergeMessage, type Message, type Tab } from '../../lib/conversations';
-import { upsert, wayOn, type Goal } from '../../lib/goals';
+import { unblock, upsert, type Goal } from '../../lib/goals';
 import { useWorkspace } from '../app/useWorkspace';
 import { useLiveData } from '../app/useLiveData';
 import { type StudioTab } from '../app/tabs';
@@ -93,10 +93,11 @@ export function chatActions({ api, conversation, tabRef, forking, loadWorkspace,
 
   async function goalAction(id: string, action: GoalAction) {
     try {
-      const goal = goals.find((item) => item.id === id);
-      const more = action === 'limits' && goal ? wayOn(goal) : undefined;
-      if (action === 'limits' && !more?.body) return;
-      const { data } = await api.request<Goal>(`/goals/${id}/${action}`, 'POST', more?.body,
+      if (typeof action === 'object') {
+        const [path, body] = unblock(id, action);
+        await api.request(path, 'POST', body);
+      }
+      const { data } = typeof action === 'object' ? await api.request<Goal>(`/goals/${id}`) : await api.request<Goal>(`/goals/${id}/${action}`, 'POST', undefined,
         action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined);
       setGoals((items) => upsert(items, data));
       setError('');

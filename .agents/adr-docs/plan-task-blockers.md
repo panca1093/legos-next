@@ -1,20 +1,20 @@
 # Plan: Why a task stands still, and what helps
 
-Status: red tests written, not built · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-blockers.md) · Base: the branch of [PR 127](https://github.com/panca1093/legos-next/pull/127)
+Status: built, in review · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-blockers.md) · Base: the branch of [PR 127](https://github.com/panca1093/legos-next/pull/127)
 
 ## Progress
 
 - Way: owner review, because the API and a stored format change
 - [x] 1 Understand
-- [ ] 2 Prove: red tests written, waits for the owner
-- [ ] 3 Build
+- [x] 2 Prove: red in "test: a task that stands still says why", approved by the owner on 2026-12-29
+- [x] 3 Build
 - [ ] 4 Review: one full review of this pull request, then only what changed
 
 ## Found
 
 - **Riskiest assumption:** the actions can be worked out wherever the app gets a goal. They can: the app reads a goal again after every change of it, always through `view` in `application/src/work/mod.rs`.
-- One reader is missing: when an agent is added to a space, the app does not read the goals again, so *Continue* for `no_reviewer` would appear late. Step 3 adds that.
-- `POST /goals/{id}/resume` and `POST /issues/{id}/retry` accept what cannot help; they are to ask the same function as the list.
+- One reader is missing: when an agent is added to a space, the app does not read the goals again, so *Continue* for `no_reviewer` would appear late. Step 4 added that.
+- `POST /goals/{id}/resume` and `POST /issues/{id}/retry` accept what cannot help; they ask the same function as the list now, and so does `POST /checks/{id}/rerun`.
 
 ## Steps
 
@@ -39,3 +39,11 @@ Status: red tests written, not built · Started 2026-12-29 · Spec: [spec-task-b
 | 5 | `blockers` is missing |
 
 Test 2 was tried with the actions of today in place of the list: 12 move the work on, and `raise_job_tokens` is caught, because it got 202 and started nothing.
+
+## Results
+
+All seven are green. While building, one state was added to the table, because decision 6 had no case: a job asks and the time is used up. For several blockers test 2 accepts that an action takes away its own; the last one has to start the work.
+
+`wayOn` and `looseQuestions` are gone. The app decides in no place what to offer: `ways` and `answers` in `web/src/lib/goals.ts` read the list.
+
+**Left, not part of this:** some reasons are written for programmers (`no issue_report`), and when a lead cannot answer, *Now* shows the words of the lead and the question itself stands only in Activity.

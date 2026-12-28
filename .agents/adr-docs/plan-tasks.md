@@ -307,7 +307,7 @@ The seventh review found two more, both red in a journey or a browser run first.
 
 The eighth review found that this repair had made a dead end: a job that asked, reported done, and whose lead could not answer had its question under *Needs you* but no answer box on the page. The box now takes that question too, red in the journey first.
 
-**Why a task is blocked comes next, before step 2 and before a release.** The server knows why a task stopped, stores only a sentence, and the app guesses the way on. Read from the code, not run yet:
+**Why a task stands still** is repaired in [plan-task-blockers.md](plan-task-blockers.md), a pull request of its own into the branch of PR 127. Before it, the server stored only a sentence and the app guessed the way on:
 
 | The task is blocked because | The app offers | What happens |
 |---|---|---|
@@ -315,6 +315,4 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 | A job was cancelled, or a job waits for one that cannot finish | *Continue* | It blocks again with the same reason |
 | The engine failed, or the server restarted | *Answer Kai* | Nobody asked; it only has to be tried again |
 | Nobody in the space can review | *Continue* | It blocks again until an agent is added |
-
-The design (owner, 2026-12-29): the server stores the cause as data and lists the actions it accepts, from the rules it accepts them by; every screen only shows them; a cause without an action says so, an unknown one is shown as an error. The test runs over every cause on the real server, presses each action and expects the work to move on. It is a pull request of its own whose base is the branch of PR 127.
 
