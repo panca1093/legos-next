@@ -376,3 +376,45 @@ for (const way of ['Continue', 'Run again']) test(`goal: blocked by its check wi
   await page.getByRole('button', { name: way, exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible({ timeout: 20_000 });
 });
+
+for (const who of ['the lead that works alone', 'a worker whose lead cannot answer']) test(`goal: the question of ${who} stands under Needs you as its task`, async ({ page, studio }) => {
+  const says = (status: string, words: string) => ({ mcp: 'issue_report', args: { status, ...(status === 'done' ? { summary: words } : { reason: words }) } });
+  const alone = who.includes('alone');
+  const worker = alone ? (await studio.api('/agents')).items.find(({ name }: { name: string }) => name === 'Rhea') : await studio.agent('Kai', 'Builder');
+  studio.script([[says('blocked', 'Which currency?')], [says('done', 'The prices are in')]], alone ? 'Rhea' : 'Kai');
+  if (!alone) studio.script([[says('blocked', 'I do not know')]], 'Rhea/home if Escalated approval request');
+  const issues = [{ key: 'job', agent_id: worker.id, kind: 'read', title: 'Compare the prices', brief: 'Read them.' }];
+  await studio.api('/goals', { title: 'Compare the prices', space_id: studio.space, checks: [], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  const entry = page.getByRole('button', { name: alone ? /Compare the prices.*Which currency\?/ : /Compare the prices.*I do not know/ });
+  await expect(entry).toBeVisible();
+  await expect(page.getByText('ESCALATE_APPROVAL')).toHaveCount(0);
+  await entry.click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  await page.getByRole('textbox', { name: /^Answer/ }).fill('Rupiah');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+  const { items } = await studio.api('/questions');
+  expect(items.filter(({ kind }: { kind?: string }) => kind === 'packet')).toEqual([]);
+});
+
+test('goal: the card in the chat goes on with a task that its check blocked', async ({ page, studio }) => {
+  const cause = join(studio.dir, 'fixed');
+  await studio.agent('Kai', 'Builder');
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Add a hello file', type: 'code', checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }],
+    issues: [{ key: 'job', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }] } }]]);
+  studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
+  await studio.open(page);
+  await studio.startSession(page, 'add a file');
+  await page.getByRole('button', { name: 'Start task' }).click();
+  const card = page.getByRole('region', { name: 'Add a hello file' }).first();
+  await expect(card).toContainText('Blocked', { timeout: 30_000 });
+  writeFileSync(cause, '');
+  await card.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Accept and open PR' })).toBeVisible({ timeout: 20_000 });
+});

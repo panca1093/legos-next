@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import { morphed, type Schema } from '../../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, continueLimit, stage, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayOn, type Goal } from '../../lib/goals';
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits' | 'pause' | 'resume';
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
@@ -98,9 +98,9 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onO
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'decline'} disabled={Boolean(pending) && pending !== 'decline'} onClick={() => act('decline')}>Discard</Button>
     </>;
   } else if (goal.status === 'running') {
-    const more = continueLimit(goal);
+    const on = wayOn(goal);
     actions = <>
-      {more && <Button variant="accent" size="sm" icon="play" busy={pending === 'limits'} disabled={Boolean(pending) && pending !== 'limits'} onClick={() => act('limits')}>Continue ({more.label})</Button>}
+      {on && <Button variant="accent" size="sm" icon="play" busy={pending === on.action} disabled={Boolean(pending) && pending !== on.action} onClick={() => act(on.action)}>{on.label}</Button>}
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
     </>;
   } else if (goal.status === 'review' && result) {

@@ -7,7 +7,7 @@ import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
-import { ACCEPT_LABEL, column, continueLimit, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, column, wayOn, type Goal } from '../../lib/goals';
 import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
 import type { GoalAction } from './GoalCard';
 import './tasks.css';
@@ -92,7 +92,7 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
   const finished = task.jobs.filter(({ state }) => state === 'done').length;
   const open = (goal?.issues || []).flatMap((issue) => issue.review_notes || []).filter(({ state }) => state === 'open').length;
   const delivery = goal?.delivery;
-  const more = goal && continueLimit(goal);
+  const on = goal && wayOn(goal);
   const run = (name: string, work: () => Promise<unknown>) => { setBusy(name); void work().finally(() => setBusy('')); };
   const act = (action: GoalAction, label: string, icon?: 'play' | 'pause' | 'check' | 'x' | 'refresh', variant?: 'accent' | 'quiet' | 'ghost', className?: string) =>
     <Button key={action} size="sm" variant={variant} icon={icon} className={className} busy={busy === action} disabled={Boolean(busy)} onClick={() => run(action, () => onAction(task.id, action))}>{label}</Button>;
@@ -117,8 +117,7 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
   } else if (task.column === 'needs') {
     title = 'Blocked. It needs you';
     body = task.need;
-    const stuck = !more && !goal?.issues?.some(({ status }) => status === 'blocked');
-    actions = <>{more && act('limits', `Continue (${more.label})`, 'play', 'accent')}{stuck && act('resume', 'Continue', 'play', 'accent')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
+    actions = <>{on && act(on.action, on.label, 'play', 'accent')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
   } else if (task.column === 'working') {
     title = task.paused ? working.length ? `Pausing. ${listed(names)} ${names.length > 1 ? 'finish' : 'finishes'} first` : 'Paused'
       : goal?.phase === 'checking' && !working.length ? 'The checks are running' : working.length ? `${listed(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'Waiting for a free agent';

@@ -285,3 +285,6 @@ Assigning a first repository also changed a review to a code task in the drawer 
 The first full run caught startup returning to Home Chat after Tasks was selected. The intro now opens only from Home. The three schedule cases passed nine runs after this fix.
 
 Follow-up review found a planned job with a generated-looking key and an explicit prerequisite. The regression showed an extra edge from build. Explicit dependencies now take precedence in Progress and mark the job as a task in Activity.
+
+The seventh review found two more, both red in a journey or a browser run first. A question that reached the owner stood under *Needs you* as `ESCALATE_APPROVAL` and led to the Agents page: a blocked task now shows it, and only a question that no blocked task answers stands alone (`looseQuestions`). *Continue* was refused with 409 when the time ran out during the last check: the page and the card in the chat now decide by the numbers and states that the server uses, in one place (`wayOn`). A task that blocks before its first job has *Continue* on its card too.
+

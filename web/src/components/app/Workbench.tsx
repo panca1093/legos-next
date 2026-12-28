@@ -37,7 +37,7 @@ import { chooseFolder, Client, errorText, type PairedNode, type Schema } from '.
 import { endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, topic, type Tab } from '../../lib/conversations';
 import { folderTarget } from '../../lib/repoTree';
 import { FileOpener } from '../ui/Markdown';
-import { column, needsText, upsert, type Goal } from '../../lib/goals';
+import { column, looseQuestions, needsText, upsert, type Goal } from '../../lib/goals';
 import { taskOf, tasksOf, unready, type Task } from '../../lib/tasks';
 import { isPhone, usePhone } from '../../lib/pwa';
 import { useWorkspace } from './useWorkspace';
@@ -197,9 +197,9 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
 
   const needs = (permissions || []).filter((item) => item.state === 'pending');
   const pendingHandoffs = handoffs.filter((item) => item.state === 'pending');
-  const packetGoalIds = new Set(packetQuestions.map((pkt) => pkt.goal_id));
-  const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
-  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
+  const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
+  const questions = looseQuestions(packetQuestions, goals);
+  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + questions.length + pendingHandoffs.length;
   const openNeeds = () => {
     settingsTrigger.current = null;
     setOrganizationCaller(undefined);
@@ -415,7 +415,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   ] : [];
 
   const pendingWork = <PendingWork agents={agents} sessions={sessions} needs={needs} goalNeeds={goalNeeds} budgetCards={budgetCards}
-    packetQuestions={packetQuestions} pendingHandoffs={pendingHandoffs} needsTotal={needsTotal} openGoal={openGoal} open={open}
+    packetQuestions={questions} pendingHandoffs={pendingHandoffs} needsTotal={needsTotal} openGoal={openGoal} open={open}
     setFocusPacketId={setFocusPacketId} setView={setView} setBudgetEditor={setBudgetEditor} answer={answer} />;
   const canBack = back.some((key) => tabs.some((item) => item.key === key));
   const shownTask = tab?.kind === 'task' ? tasks.find(({ id }) => id === tab.id) : undefined;
