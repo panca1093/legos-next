@@ -283,3 +283,5 @@ Direct bug fixes to preserve the accepted offer, job kind, schedule state and de
 Assigning a first repository also changed a review to a code task in the drawer and the inline picker. The journey checks both paths. A repository alone no longer changes review permissions. The handoff race test verifies HTTP 409, cleanup, and a successful retry in the selected repository. No contract or design change.
 
 The first full run caught startup returning to Home Chat after Tasks was selected. The intro now opens only from Home. The three schedule cases passed nine runs after this fix.
+
+Follow-up review found a planned job with a generated-looking key and an explicit prerequisite. The regression showed an extra edge from build. Explicit dependencies now take precedence in Progress and mark the job as a task in Activity.

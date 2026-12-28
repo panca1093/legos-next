@@ -8,7 +8,7 @@ export type Job = {
   id: string; key: string; title: string; brief: string; agentId?: string; agentName?: string; kind: 'edit' | 'review' | 'read';
   state: RunState; label: string; after: string[]; reason?: string; summary?: string;
   /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
-  asked: Job[]; question?: string;
+  asked: Job[]; question?: string; feedback?: boolean;
 };
 /** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
 export type Task = {
@@ -29,11 +29,13 @@ function jobs(issues: Issue[]): Job[] {
   for (const issue of issues) {
     const key = issue.key || issue.id || '';
     const [state, label] = JOB[issue.status || 'todo'];
-    const waited = new Set(all.flatMap(({ after }) => after));
+    const generated = !issue.blocked_by?.length && added(key);
+    const waited = generated && new Set(all.flatMap(({ after }) => after));
     const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
     const job: Job = {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
-      after: added(key) ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
+      feedback: generated && !key.startsWith('review-'),
+      after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
       reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
     };
     if (!asker) { all.push(job); continue; }
@@ -155,7 +157,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
       : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
     return { job, n: task.jobs.indexOf(job) + 1, entries: [
-      entry('given', { at: start, from: lead, to: agent, kind: added(job.key) && !job.key.startsWith('review-') ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
+      entry('given', { at: start, from: lead, to: agent, kind: job.feedback ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 
