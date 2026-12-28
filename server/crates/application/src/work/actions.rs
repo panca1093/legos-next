@@ -165,12 +165,9 @@ impl<A: Adapters> Work<A> {
                             goal["limits"][key] = json!(total);
                         }
                     }
-                    if kind == "continue" {
-                        goal["paused"] = json!(false);
-                        // The user asks again, so a failing check has its repairs again.
-                        if goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
-                            goal["fix_rounds"] = json!(0);
-                        }
+                    // The user asks again, so a failing check has its repairs again.
+                    if kind == "continue" && goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
+                        goal["fix_rounds"] = json!(0);
                     }
                 })
                 .await?;

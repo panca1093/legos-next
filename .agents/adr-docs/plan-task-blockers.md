@@ -68,3 +68,9 @@ The first review (`6ed30faa`) found that a listed button could still do nothing,
 The question belongs to its packet. The job may run again while earlier packets still await answers. Opening a job must target one of its own questions, and a listed action must let the driver run even after a pause.
 
 Red on the reviewed version with fakeengine. Retry exposed only “Which key?” where two questions were expected. Answering a paused job timed out waiting for a start. The browser submitted “The red door” from Iris's row and the server put it in Kai's brief.
+
+The driver now clears the outgoing question links on admission. A lead keeps the incoming chain so its answer reaches the original job. The owner can answer an older packet through its root issue ID. Matching words across turns produce separate packets, as verified by retrying “Which key?” on the isolated server. These labels can look identical.
+
+Question blockers carry the existing optional issue ID. Tasks selects by that ID when a row opens, and by packet ID when the owner uses For. Moving from blocked to working ends the pause for all listed actions.
+
+Proof with fakeengine. All 10 blocker tests passed, including eight rerun histories across retry or more tokens, direct or lead, paused or running. All 32 browser journeys passed. The isolated browser check showed “Answer Iris” and only Iris's brief gained “The red door”. No changes to the spec, contract, refs or wiki were needed for these repairs.

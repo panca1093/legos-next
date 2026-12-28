@@ -51,6 +51,9 @@ pub async fn tell_changes(
 }
 
 pub fn drive_state(goal: &mut Value, phase: Option<&str>) {
+    if goal["phase"] == "blocked" && phase == Some("working") {
+        goal["paused"] = json!(false);
+    }
     goal["phase"] = json!(phase);
     goal["reason"] = Value::Null;
     goal["cause"] = Value::Null;

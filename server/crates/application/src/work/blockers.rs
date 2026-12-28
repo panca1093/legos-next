@@ -137,6 +137,9 @@ pub async fn of(tx: &mut impl Records, goal: &Value) -> Result<Vec<Value>> {
         let words = text(packet, "summary");
         let mut question = blocker(text(packet, "id"), Cause::Question, words, &facts);
         question["agent_id"] = packet["from"]["agent_id"].clone();
+        if let Some(job) = packet["escalates_issue_id"].as_str() {
+            question["issue_id"] = json!(job);
+        }
         question["packet_id"] = packet["id"].clone();
         found.push(question);
     }

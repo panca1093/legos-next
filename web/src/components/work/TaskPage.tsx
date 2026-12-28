@@ -259,7 +259,8 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
   const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
   const open: { id: string; agentId?: string; title: string; state: string }[] = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
-  const target = open.find(({ id }) => id === (choice || startJob)) || open.find(({ state }) => state === 'working') || open[0];
+  const initial = blocked.length ? blocked.find(({ blocker }) => blocker.issue_id === startJob) : open.find(({ id }) => id === startJob);
+  const target = open.find(({ id }) => id === choice) || initial || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
   const name = target?.agentId ? nameOf(agents, target.agentId) : 'the agent';
 

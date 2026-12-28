@@ -414,6 +414,13 @@ impl<A: Adapters> Work<A> {
             match self.node.admit_issue(&mut tx, &chat, &agent).await {
                 Ok(turn) => {
                     let started_issue = change_issue(&mut tx, &id, active, |issue| {
+                        // A lead still needs the incoming chain to deliver its answer.
+                        if issue["escalates"].is_null() {
+                            issue["chain_id"] = Value::Null;
+                        }
+                        issue["escalation"] = Value::Null;
+                        issue["human_packet_id"] = Value::Null;
+                        issue["escalation_requested"] = Value::Null;
                         issue["run_id"] = json!(run);
                         issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
                         issue["reason"] = Value::Null;
