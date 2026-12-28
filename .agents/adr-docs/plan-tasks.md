@@ -288,3 +288,16 @@ Follow-up review found a planned job with a generated-looking key and an explici
 
 The seventh review found two more, both red in a journey or a browser run first. A question that reached the owner stood under *Needs you* as `ESCALATE_APPROVAL` and led to the Agents page: a blocked task now shows it, and only a question that no blocked task answers stands alone (`looseQuestions`). *Continue* was refused with 409 when the time ran out during the last check: the page and the card in the chat now decide by the numbers and states that the server uses, in one place (`wayOn`). A task that blocks before its first job has *Continue* on its card too.
 
+The eighth review found that this repair had made a dead end: a job that asked, reported done, and whose lead could not answer had its question under *Needs you* but no answer box on the page. The box now takes that question too, red in the journey first.
+
+**Why a task is blocked comes next, before step 2 and before a release.** The server knows why a task stopped, stores only a sentence, and the app guesses the way on. Read from the code, not run yet:
+
+| The task is blocked because | The app offers | What happens |
+|---|---|---|
+| The token budget of one job is used up | An answer box | It blocks again: the budget does not grow |
+| A job was cancelled, or a job waits for one that cannot finish | *Continue* | It blocks again with the same reason |
+| The engine failed, or the server restarted | *Answer Kai* | Nobody asked; it only has to be tried again |
+| Nobody in the space can review | *Continue* | It blocks again until an agent is added |
+
+The design (owner, 2026-12-29): the server stores the cause as data and lists the actions it accepts, from the rules it accepts them by; every screen only shows them; a cause without an action says so, an unknown one is shown as an error. The test runs over every cause on the real server, presses each action and expects the work to move on. It is a pull request of its own whose base is the branch of PR 127.
+

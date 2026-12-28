@@ -377,11 +377,12 @@ for (const way of ['Continue', 'Run again']) test(`goal: blocked by its check wi
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible({ timeout: 20_000 });
 });
 
-for (const who of ['the lead that works alone', 'a worker whose lead cannot answer']) test(`goal: the question of ${who} stands under Needs you as its task`, async ({ page, studio }) => {
+for (const who of ['the lead that works alone', 'a worker whose lead cannot answer', 'a worker who finished while its lead cannot answer']) test(`goal: the question of ${who} stands under Needs you as its task`, async ({ page, studio }) => {
   const says = (status: string, words: string) => ({ mcp: 'issue_report', args: { status, ...(status === 'done' ? { summary: words } : { reason: words }) } });
   const alone = who.includes('alone');
   const worker = alone ? (await studio.api('/agents')).items.find(({ name }: { name: string }) => name === 'Rhea') : await studio.agent('Kai', 'Builder');
-  studio.script([[says('blocked', 'Which currency?')], [says('done', 'The prices are in')]], alone ? 'Rhea' : 'Kai');
+  const asks = who.includes('finished') ? [{ mcp: 'a2a_send', args: { type: 'ESCALATE_APPROVAL', to: 'user', summary: 'Which currency?' } }, says('done', 'Read them')] : [says('blocked', 'Which currency?')];
+  studio.script([asks, [says('done', 'The prices are in')]], alone ? 'Rhea' : 'Kai');
   if (!alone) studio.script([[says('blocked', 'I do not know')]], 'Rhea/home if Escalated approval request');
   const issues = [{ key: 'job', agent_id: worker.id, kind: 'read', title: 'Compare the prices', brief: 'Read them.' }];
   await studio.api('/goals', { title: 'Compare the prices', space_id: studio.space, checks: [], issues });

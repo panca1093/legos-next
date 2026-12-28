@@ -258,7 +258,8 @@ function Write({ api, goal, task, startJob, agents, onGoal, onError }: { api: Cl
   const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
-  const blocked = task.column === 'needs' && !review ? task.jobs.filter(({ state }) => state === 'needs') : [];
+  // A job that asked can be done while its lead still waits for the owner.
+  const blocked = task.column === 'needs' && !review ? task.jobs.flatMap((job) => job.state === 'needs' ? [job] : job.asked.filter(({ state }) => state === 'needs')) : [];
   const open = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
   const target = open.find(({ id }) => id === (choice || startJob)) || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
