@@ -37,10 +37,10 @@ Left: the native dialog was compiled by CI on macOS but not clicked by hand (own
 
 ### A deleted base branch no longer blocks work
 
-**Status:** built on 2026-12-28
+**Status:** built on 2026-12-28 ([#126](https://github.com/panca1093/legos-next/pull/126))
 
-A space stores the branch that is checked out when the repo is added. When that branch was deleted later, every code goal stopped with `fatal: Needed a single revision` before an agent started, and so did a session worktree that names no start branch. `live_base_branch` now takes the stored branch while it exists, else the default branch of `origin`, else the checked out one. The stored value is not changed, and a branch that the user names is never replaced.
+A space stores the branch that is checked out when the repo is added. When that branch was deleted later, every code goal stopped with `fatal: Needed a single revision` before an agent started, and so did a session worktree that names no start branch. `live_base` now takes the stored branch while it exists, else the default branch of `origin` (its remote copy when there is no local one), else the checked out one. The stored value is not changed, and a branch that the user names is never replaced.
 
 - Way: direct, because it is a bug: the goal has to start, and a red test showed the block
 - Red: `work_starts_from_the_default_branch_when_the_stored_one_is_deleted` ended `running` / `blocked` with that message
-- **Verify:** the same test is green (`GOL-9`)
+- **Verify:** the same test is green (`GOL-9`); `a_goal_branches_commits_and_pushes` covers a repo without `origin` and a default branch without a local copy

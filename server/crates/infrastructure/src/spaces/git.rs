@@ -359,23 +359,25 @@ pub async fn detect_base_branch(repo: &Path) -> String {
     "main".to_owned()
 }
 
-/// The stored base branch while it exists, else the default branch of `origin`, else the checked out one.
-pub async fn live_base_branch(repo: &Path, stored: &str) -> String {
-    if stored.is_empty() {
-        return String::new();
-    }
-    let origin = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
-    let default = git(repo, &origin).await.unwrap_or_default();
-    for name in [stored, default.trim_start_matches("origin/")] {
-        let reference = format!("refs/heads/{name}");
-        if git(repo, &["show-ref", "--verify", &reference])
-            .await
-            .is_ok()
-        {
-            return name.to_owned();
+/// Name and reference of the stored base branch, else of the default branch of `origin`, else of what is checked out.
+pub async fn live_base(repo: &Path, stored: &str) -> Result<(String, String)> {
+    if !stored.is_empty() {
+        let origin = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
+        let default = git(repo, &origin).await.unwrap_or_default();
+        let default = default.trim_start_matches("origin/");
+        for (name, reference) in [
+            (stored, format!("refs/heads/{stored}")),
+            (default, format!("refs/heads/{default}")),
+            (default, format!("refs/remotes/origin/{default}")),
+        ] {
+            let found = git(repo, &["show-ref", "--verify", &reference]).await;
+            if found.is_ok() {
+                return Ok((name.to_owned(), reference));
+            }
         }
     }
-    detect_base_branch(repo).await
+    let current = git(repo, &["branch", "--show-current"]).await?;
+    Ok((current, "HEAD".to_owned()))
 }
 
 /// Path, base branch and redacted origin of the git repo that contains `path`.

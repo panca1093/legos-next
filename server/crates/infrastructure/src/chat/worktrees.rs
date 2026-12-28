@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::field;
 use crate::db::{connection, get, internal, new_id};
 use crate::spaces::git::{
-    git, live_base_branch, parse_live_worktree_branches, prunable_worktree_paths,
+    git, live_base, parse_live_worktree_branches, prunable_worktree_paths,
     remove_stale_studio_worktree_entry,
 };
 
@@ -159,17 +159,15 @@ pub async fn prepare_worktree(
             repo.to_owned(),
         )
     } else {
-        let base = if existing {
-            branch.clone()
-        } else if let Some(from) = &input.from_branch {
-            from.clone()
+        let named = if existing {
+            Some(branch.as_str())
         } else {
-            live_base_branch(repo_path, &source.base_branch).await
+            input.from_branch.as_deref()
         };
-        let reference = if base.is_empty() {
-            "HEAD".to_owned()
-        } else {
-            format!("refs/heads/{base}")
+        let reference = match named {
+            Some("") => "HEAD".to_owned(),
+            Some(name) => format!("refs/heads/{name}"),
+            None => live_base(repo_path, &source.base_branch).await?.1,
         };
         let sha = git(
             repo_path,

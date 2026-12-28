@@ -6647,7 +6647,7 @@ export interface operations {
                     source_id?: string;
                     /** @description Required checked-out branch in checkout mode and existing local branch in existing mode. Optional new branch name in branch mode. */
                     branch?: string;
-                    /** @description Local base branch in branch mode. Defaults to the source base branch. */
+                    /** @description Local base branch in branch mode. Defaults to the source base branch. When that was deleted it is the default branch of origin or else the checked-out one. */
                     from_branch?: string;
                     /** @description Existing worktree in the selected repository. Required in reuse mode. */
                     worktree_id?: string;
