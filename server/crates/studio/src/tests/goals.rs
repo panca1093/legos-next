@@ -2219,6 +2219,124 @@ async fn a_blocked_job_asks_the_lead_before_the_user() {
 }
 
 #[tokio::test]
+async fn a_blocked_reviewer_asks_the_lead_and_its_review_counts() {
+    let env = server().await;
+    let team = team(&env).await;
+    let approve = json!({"summary":"Good","verdict":"approve"});
+    let _script = set_fake_script(json!({
+        "Kai":[[report("done", json!({"summary":"Read"}))]],
+        "Iris":[[report("blocked", json!({"reason":"Which norm?"}))],[report("done", approve)]],
+        "Rhea":[[report("done", json!({"summary":"The new one"}))]],
+    }));
+    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+        "issues":[read_issue("one", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(
+        (&goal["status"], &goal["checks"][0]["state"]),
+        (&json!("review"), &json!("passed")),
+        "{goal}"
+    );
+    assert_eq!(
+        column(&goal, "issues", "kind"),
+        ["read", "review", "read"],
+        "one review, and the question to the lead"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_to_a_blocked_reviewer_starts_no_second_review() {
+    let env = server().await;
+    let team = team(&env).await;
+    lead_takes_no_questions(&env, &team).await;
+    let approve = json!({"summary":"Good","verdict":"approve"});
+    let _script = set_fake_script(json!({
+        "Kai":[[report("done", json!({"summary":"Read"}))]],
+        "Iris":[[report("blocked", json!({"reason":"Which norm?"}))],[report("done", approve)]],
+    }));
+    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+        "issues":[read_issue("one", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["reason"], "Which norm?");
+    let review = format!("/issues/{}/retry", store::field(&goal["issues"][1], "id"));
+    env.call(
+        Method::POST,
+        &review,
+        Some(json!({"answer":"The new one"})),
+        202,
+    )
+    .await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{goal}");
+    assert_eq!(column(&goal, "issues", "kind"), ["read", "review"]);
+}
+
+#[tokio::test]
+async fn a_manager_outside_the_space_is_skipped_for_the_lead() {
+    let env = server().await;
+    let team = team(&env).await;
+    let boss = agent(&env, "Boss", json!({"can_lead":true})).await;
+    let path = format!("/agents/{}", team.kai);
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let headers = [("If-Match", etag.as_deref().unwrap())];
+    let under = Some(json!({"reports_to":boss}));
+    assert_eq!(
+        env.call_raw(Method::PATCH, &path, under, &headers).await.0,
+        200
+    );
+    let _script = set_fake_script(json!({
+        "Kai":[[report("blocked", json!({"reason":"Which key?"}))],[report("done", json!({"summary":"Read"}))]],
+        "Rhea":[[report("done", json!({"summary":"The blue one"}))]],
+    }));
+    let plan =
+        json!({"title":"Keys","type":"research","issues":[read_issue("one", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{}", goal["reason"]);
+    assert_eq!(goal["issues"][1]["agent_id"], json!(team.rhea));
+}
+
+#[tokio::test]
+async fn a_pause_during_the_last_review_does_not_hold_the_work_after_it() {
+    let env = server().await;
+    let team = team(&env).await;
+    let gate = tempfile::tempdir().unwrap();
+    let go = gate.path().join("go");
+    let approve = report("done", json!({"summary":"Good","verdict":"approve"}));
+    let _script = set_fake_script(json!({
+        "Kai":[[report("done", json!({"summary":"Read"}))]],
+        "Iris":[[{"wait_for":go}, approve]],
+        "Rhea":[[report("done", json!({"summary":"Looked"}))]],
+    }));
+    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+        "issues":[read_issue("one", "Kai", json!([]))]});
+    let id = started(&env, &team, plan).await;
+    let path = format!("/goals/{id}");
+    wait_for(
+        async || {
+            let goal = get(&env, &path).await;
+            goal["issues"][1]["status"] == "in_review"
+        },
+        "the review to run",
+    )
+    .await;
+    env.call(Method::POST, &format!("{path}/pause"), None, 200)
+        .await;
+    std::fs::write(&go, "").unwrap();
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(
+        (&goal["status"], &goal["paused"]),
+        (&json!("review"), &json!(false))
+    );
+    let more = Some(json!({"text":"Look once more"}));
+    env.call(Method::POST, &format!("{path}/reopen"), more, 200)
+        .await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{goal}");
+}
+
+#[tokio::test]
 async fn the_user_answers_the_job_when_the_lead_cannot() {
     let env = server().await;
     let team = team(&env).await;

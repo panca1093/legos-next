@@ -222,6 +222,10 @@ impl<A: Adapters> Work<A> {
                             let mut after = before.clone();
                             rules::goal_step(text(&after, "status"), "review")?;
                             after["status"] = json!("review");
+                            // Nothing is left to hold back, and what comes after must start.
+                            if after["paused"] == true {
+                                after["paused"] = json!(false);
+                            }
                             drive_state(&mut after, None, None);
                             tx.save(&after).await?;
                             tell_changes(&mut tx, &before, &after).await?;
@@ -736,12 +740,20 @@ impl<A: Adapters> Work<A> {
                     "" => "The review did not finish".to_owned(),
                     reason => reason.to_owned(),
                 };
+                // It is run again with an answer, and then its verdict counts: no second review.
+                let stuck = ended["report"]["status"] == "blocked";
                 self.change_check(check_id, |check| {
-                    check["state"] = json!("failed");
+                    check["state"] = json!(if stuck { "pending" } else { "failed" });
                     check["evidence"] = json!(reason);
+                    check["budget_issue_id"] = ended["id"].clone();
                 })
                 .await?;
-                return Ok(Next::Blocked(reason));
+                // The loop asks a lead first, as for every job that is stuck.
+                return Ok(if stuck {
+                    Next::Retry
+                } else {
+                    Next::Blocked(reason)
+                });
             }
             let notes: Vec<String> = ended["review_notes"]
                 .as_array()

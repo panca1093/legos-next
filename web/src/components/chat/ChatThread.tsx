@@ -552,7 +552,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   return null;
                 }
                 if (part.type === 'card' && part.card === 'handoff') {
-                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} />;
+                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} onTask={onTask} />;
                 }
                 return undefined;
               }} />

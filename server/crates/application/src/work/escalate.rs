@@ -140,25 +140,22 @@ pub(super) async fn one_hop(
         }
     }
 
-    // Without a manager, a stuck worker asks who planned the work, or else the lead of the space.
-    let asks_first = current.as_ref().is_none_or(|i| !i["escalates"].is_string());
-    let leads = [text(goal, "proposed_by"), text(space, "lead_agent_id")];
-    let reports_to = match text(caller, "reports_to") {
-        "" | "human" if asks_first => leads
-            .into_iter()
-            .find(|id| !id.is_empty() && *id != caller_id)
-            .unwrap_or_default(),
-        id => id,
-    };
-    let manager = if !matches!(reports_to, "" | "human") && !visited.contains(reports_to) {
-        tx.get(Table::Agent, reports_to)
-            .await
-            .ok()
-            .map(|(agent, _)| agent)
-            .filter(|agent| allowed(space, agent) && can_receive(agent))
-    } else {
-        None
-    };
+    // A stuck worker asks its manager, or else who planned the work, or the lead of the space.
+    let mut asked = vec![text(caller, "reports_to")];
+    if current.as_ref().is_none_or(|i| !i["escalates"].is_string()) {
+        asked.extend([text(goal, "proposed_by"), text(space, "lead_agent_id")]);
+    }
+    let mut manager = None;
+    for id in asked {
+        if matches!(id, "" | "human") || visited.contains(id) {
+            continue;
+        }
+        let found = tx.get(Table::Agent, id).await.ok().map(|(agent, _)| agent);
+        manager = found.filter(|agent| allowed(space, agent) && can_receive(agent));
+        if manager.is_some() {
+            break;
+        }
+    }
 
     let manager_id = manager.as_ref().map(|agent| text(agent, "id").to_owned());
     let to = match &manager_id {

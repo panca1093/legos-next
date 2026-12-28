@@ -9,11 +9,12 @@ type Props = {
   onAccept: (id: string) => Promise<void>;
   onDecline: (id: string) => Promise<void>;
   onOpen: (sessionId: string) => void;
+  onTask: (id: string) => void;
 };
 
 const START = { in_space: ['play', 'Start'], join: ['userPlus', 'Add to space and start'], new: ['plus', 'Create and start'] } as const;
 
-export function HandoffCard({ handoff, onAccept, onDecline, onOpen }: Props) {
+export function HandoffCard({ handoff, onAccept, onDecline, onOpen, onTask }: Props) {
   const [busy, setBusy] = useState<'accept' | 'decline'>();
   const [error, setError] = useState('');
 
@@ -53,6 +54,7 @@ export function HandoffCard({ handoff, onAccept, onDecline, onOpen }: Props) {
           <p className="line-clamp-3 text-[var(--muted)]">{note}</p>
         </div>
         {(status === 'done' || status === 'failed') && <Status state={status} />}
+        {state === 'accepted' && <Button size="sm" variant="quiet" onClick={() => onTask(id)}>Open task</Button>}
         {sessionId && <button data-ds-raw="text link" type="button" onClick={() => onOpen(sessionId)}
           className="inline-flex shrink-0 items-center gap-1 rounded-ds-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
           Open session <ArrowRight size={14} aria-hidden />

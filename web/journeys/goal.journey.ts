@@ -119,3 +119,34 @@ test('goal: a stuck agent asks the lead first, and the user only when it is stuc
   await page.keyboard.press('Enter');
   await expect(said).toContainText('The prices are in');
 });
+
+test('goal: a new title or another space does not change what a task may do', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'read', source_id: source.id, title: 'Read the shop', brief: 'Read it.' }];
+  const { id } = await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues });
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *', enabled: false });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  const save = async () => { await editor.getByRole('button', { name: 'Save', exact: true }).click(); await expect(editor).toBeHidden(); };
+  await page.getByRole('button', { name: 'Read the shop', exact: true }).hover();
+  await page.getByRole('button', { name: 'Edit Read the shop' }).click();
+  await editor.getByLabel('Title').fill('Read the whole shop');
+  await save();
+  const kept = await studio.api(`/goals/${id}`);
+  expect([kept.title, kept.type, kept.issues[0].kind, kept.issues[0].source_id]).toEqual(['Read the whole shop', 'research', 'read', source.id]);
+
+  // A schedule that is off stays off, also when it is made again elsewhere.
+  await page.getByRole('button', { name: /Nightly look/ }).first().click();
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await editor.getByRole('radio', { name: /Nova/ }).check();
+  await save();
+  const [moved] = (await studio.api(`/spaces/${other}/routines`)).items;
+  expect([moved.title, moved.enabled]).toEqual(['Nightly look', false]);
+  expect((await studio.api(`/spaces/${studio.space}/routines`)).items).toEqual([]);
+});

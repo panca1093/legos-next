@@ -43,11 +43,11 @@ export const placeOptions = (trees: Tree[]) => trees.flatMap((tree) => {
 });
 export const placeOf = (task: Task) => placeId(task.spaceId, (task.handoff ? task.handoff.source_id : task.goal?.issues?.find(({ source_id }) => source_id)?.source_id) || undefined);
 
-/** A task with one job, which waits on the list. Who does it and where may be left open. */
-export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks'> & { brief?: string; agentId?: string; repo?: string; checks?: Plan['checks'] }) {
-  const { brief, agentId = '', repo, checks = [], ...rest } = plan;
+/** A task with one job, which waits on the list. Who does it and where may be left open. A repository is changed, unless it `reads`. */
+export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks'> & { brief?: string; agentId?: string; repo?: string; reads?: boolean; checks?: Plan['checks'] }) {
+  const { brief, agentId = '', repo, reads, checks = [], ...rest } = plan;
   return (await api.request<Goal>('/goals', 'POST', { ...rest, checks,
-    issues: [{ key: 'job', agent_id: agentId, kind: repo ? 'edit' : 'read', source_id: repo, title: plan.title, brief: brief || plan.title }] })).data;
+    issues: [{ key: 'job', agent_id: agentId, kind: repo && !reads ? 'edit' : 'read', source_id: repo, title: plan.title, brief: brief || plan.title }] })).data;
 }
 
 /** Changes a task that waits: every job by `edit`, and what `more` names. */
@@ -64,14 +64,17 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
   const here = new Set(agentsOf(tree, agents).map(({ id }) => id));
   const lead = firstAgent(tree, agents)?.id || '';
   const edited = task.jobs.some(({ kind }) => kind === 'edit');
+  // Another repository changes where a job works, not what it may do. Only a task that had none starts to change files.
+  const had = placeOf(task).split('/')[1];
+  const edits = Boolean(repo) && (edited || !had);
   return changeGoal(api, task.id, (issue) => ({
-    agent_id: !issue.agent_id || here.has(issue.agent_id) ? issue.agent_id : lead, source_id: repo || undefined,
-    kind: issue.kind === 'review' ? 'review' : repo && (issue.kind === 'edit' || !edited) ? 'edit' : 'read',
+    agent_id: !issue.agent_id || here.has(issue.agent_id) ? issue.agent_id : lead, source_id: repo && (issue.source_id || !had) ? repo : undefined,
+    kind: issue.kind === 'review' ? 'review' : !repo ? 'read' : had ? issue.kind : 'edit',
   }), {
     space_id: spaceId,
-    ...(Boolean(repo) !== edited ? { type: repo ? 'code' : 'research' } : {}),
+    ...(edits !== edited ? { type: edits ? 'code' : 'research' } : {}),
     // A command needs files to run on, and a reviewer has to be there.
-    checks: (task.goal?.checks || []).filter(({ kind, spec }) => kind === 'review' ? !spec?.agent || here.has(String(spec.agent)) : Boolean(repo)),
+    checks: (task.goal?.checks || []).filter(({ kind, spec }) => kind === 'review' ? !spec?.agent || here.has(String(spec.agent)) : edits),
   });
 }
 
@@ -105,8 +108,9 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   const [spaceId, setSpaceId] = useState(edit ? oldSpace : defaultSpaceId || trees[0]?.space?.id || '');
   const [agentChoice, setAgent] = useState(old.agent);
   const [finding, setFinding] = useState(false);
-  const [reads, setReads] = useState(Boolean(edit) && !oldRepo);
-  const [repoChoice, setRepo] = useState(oldRepo);
+  // An offer has no such choice of its own: without a repository it has nothing to change.
+  const [reads, setReads] = useState(Boolean(edit) && (handoff ? !oldRepo : job?.kind !== 'edit'));
+  const [repoChoice, setRepo] = useState(edit ? oldRepo : reposOf(trees.find(({ space }) => space?.id === (defaultSpaceId || trees[0]?.space?.id)))[0]?.id || '');
   const [when, setWhen] = useState(old.repeat?.when || 'once');
   const [day, setDay] = useState(old.repeat?.day || '1');
   const [time, setTime] = useState(old.repeat?.time || '08:00');
@@ -124,7 +128,9 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   const suggested = titleOf(brief);
   const name = title.trim() || suggested;
   const scheduled = when !== 'once';
-  const repo = scheduled || reads ? undefined : repos.find(({ id }) => id === repoChoice) || repos[0];
+  /** Where it works, also when it only reads. */
+  const source = scheduled ? undefined : repos.find(({ id }) => id === repoChoice);
+  const edits = Boolean(source) && !reads;
   const kept = (goal?.files || []).filter(({ index }) => !removed.includes(index));
   // The records of an offer, a schedule and a task hold different things, so some changes make a new one in place of the old.
   const replaces = Boolean(edit) && !several && (scheduled !== Boolean(routine) || (spaceId !== oldSpace && goal?.origin?.by !== 'user') || Boolean(handoff && (files.length || check.trim())));
@@ -143,10 +149,17 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
 
   function setPlace(to: string) {
     const [space, source] = to.split('/');
+    // A first repository is there to be changed; another one leaves what the task may do.
+    if (!source || !repoChoice) setReads(!source);
     setSpaceId(space);
     setRepo(source);
-    setReads(!source);
     setFinding(false);
+  }
+
+  function allow(id: string) {
+    setReads(id === 'reads');
+    if (id === 'edits' && !source) setRepo(repos[0]?.id || '');
+    if (id === 'reads' && handoff) setRepo('');
   }
 
   /** Takes away what a new record replaced. */
@@ -159,7 +172,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   async function keep(): Promise<string | undefined> {
     const words = brief.trim() || name;
     if (whole && task) {
-      const to = placeId(spaceId, repo?.id);
+      const to = placeId(spaceId, source?.id);
       if (to !== old.place) onGoal(await moveGoal(api, task, to, trees, agents));
       onGoal(await changeGoal(api, task.id, () => ({}), { title: name }));
       return task.id;
@@ -174,28 +187,28 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
         const { etag } = await api.request<Routine>(`/routines/${routine.id}`);
         await api.request(`/routines/${routine.id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined);
       } else {
-        await api.request(`/spaces/${spaceId}/routines`, 'POST', plan);
+        await api.request(`/spaces/${spaceId}/routines`, 'POST', { ...plan, enabled: routine ? routine.enabled !== false : true });
         if (edit) await drop();
       }
       onSchedule();
       return undefined;
     }
     if (handoff && !replaces) {
-      const { data } = await api.request<Handoff>(`/handoffs/${handoff.id}`, 'PATCH', { title: name, brief: words, source_id: repo?.id || null, ...(agent && agent.id !== old.agent ? { agent_id: agent.id } : {}) });
+      const { data } = await api.request<Handoff>(`/handoffs/${handoff.id}`, 'PATCH', { title: name, brief: words, ...((source?.id || '') !== oldRepo ? { source_id: source?.id || null } : {}), ...(agent && agent.id !== old.agent ? { agent_id: agent.id } : {}) });
       onHandoff(data);
       return data.id;
     }
-    const command = repo && check.trim() ? [{ ...old.check, kind: 'command' as const, spec: { run: check.trim() } }] : [];
-    const checks = [...(goal?.checks || []).filter(({ kind }) => kind === 'review' || (kind === 'http' && repo)), ...command];
+    const command = edits && check.trim() ? [{ ...old.check, kind: 'command' as const, spec: { run: check.trim() } }] : [];
+    const checks = [...(goal?.checks || []).filter(({ kind }) => kind === 'review' || (kind === 'http' && edits)), ...command];
     const attachments = files.length ? { attachments: await encodeAttachments(files) } : {};
     if (goal && !replaces) {
-      const changed = await changeGoal(api, goal.id!, () => ({ title: name, brief: words, agent_id: agent?.id || '', kind: repo ? 'edit' : 'read', source_id: repo?.id }), {
-        title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(Boolean(repo) !== Boolean(oldRepo) ? { type: repo ? 'code' : 'research' } : {}),
+      const changed = await changeGoal(api, goal.id!, () => ({ title: name, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : 'read', source_id: source?.id }), {
+        title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(edits !== (job?.kind === 'edit') ? { type: edits ? 'code' : 'research' } : {}),
       });
       onGoal(changed);
       return changed.id;
     }
-    const made = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: repo?.id, checks, ...attachments });
+    const made = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, reads, checks, ...attachments });
     onGoal(made);
     if (edit) {
       await drop();
@@ -243,7 +256,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
             </div>
           </div></div>}
 
-        {!part && <Part icon="spaces" label="Where"><Combobox label="Space and repository" value={placeId(spaceId, repo?.id)} placeholder="Choose a space" onChange={setPlace} options={places} /></Part>}
+        {!part && <Part icon="spaces" label="Where"><Combobox label="Space and repository" value={placeId(spaceId, source?.id)} placeholder="Choose a space" onChange={setPlace} options={places} /></Part>}
 
         {!whole && <Part icon="user" label="Who does it">
           {members.length > 0 && <Choice label="Agent" look="tiles" value={agent?.id || ''} onChange={(id) => { setAgent(id); setFinding(false); }}
@@ -264,11 +277,11 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
         </Part>}
 
         {!several && <Part icon="shield" label="What it may do">
-          <Choice label="What it may do" value={repo ? 'edits' : 'reads'} onChange={(id) => setReads(id === 'reads')} options={[
+          <Choice label="What it may do" value={edits ? 'edits' : 'reads'} onChange={allow} options={[
             { id: 'edits', label: 'Change files', icon: 'hammer', disabled: scheduled || !repos.length,
-              note: scheduled ? 'Not on a schedule yet' : repos.length ? `Own branch of ${(repo || repos[0]).name}${handoff && !replaces ? '' : ', ends in a pull request'}` : tree ? 'This space has no repository' : 'Choose a space first' },
+              note: scheduled ? 'Not on a schedule yet' : repos.length ? `Own branch of ${(source || repos[0]).name}${handoff && !replaces ? '' : ', ends in a pull request'}` : tree ? 'This space has no repository' : 'Choose a space first' },
             { id: 'reads', label: 'Read and report', icon: 'book', note: 'Changes nothing' }]} />
-          {repo && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint="Studio runs it before the task is ready for you." /></div>}
+          {edits && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint="Studio runs it before the task is ready for you." /></div>}
         </Part>}
         {replaces && Boolean(task?.sessionId || handoff) && <p role="note" className="task-note">With this change it becomes a task of its own. The chat it came from does not hear the result.</p>}
       </div>
