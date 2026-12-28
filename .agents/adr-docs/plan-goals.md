@@ -34,3 +34,13 @@ What the merged code does, and where it differs from the spec. The ADR and spec 
 | Revise | A revised proposal is a new draft, so the chosen folder is not carried over | — |
 
 Left: the native dialog was compiled by CI on macOS but not clicked by hand (owner check); the verify-legos launch, doctor, drive and cleanup run was not done for G6 (`GOL-7` entry added, covered by `e2e/g5-ui.mjs --only drafts`); no side-by-side screenshots against the prototype; a *Browse* button over the daemon's folders (`GET /fs/dirs`, `FolderPicker`) for remote daemons is a follow-up; the local path goes into the `/node/doctor` query string, so it appears in the daemon access log.
+
+### A deleted base branch no longer blocks work
+
+**Status:** built on 2026-12-28 ([#126](https://github.com/panca1093/legos-next/pull/126))
+
+A space stores the branch that is checked out when the repo is added. When that branch was deleted later, every code goal stopped with `fatal: Needed a single revision` before an agent started, and so did a session worktree that names no start branch. `live_base` now takes the stored branch while it exists, else the default branch of `origin` (its remote copy when there is no local one), else the checked out one. The stored value is not changed, and a branch that the user names is never replaced.
+
+- Way: direct, because it is a bug: the goal has to start, and a red test showed the block
+- Red: `work_starts_from_the_default_branch_when_the_stored_one_is_deleted` ended `running` / `blocked` with that message
+- **Verify:** the same test is green (`GOL-9`); `a_goal_branches_commits_and_pushes` covers a repo without `origin` and a default branch without a local copy

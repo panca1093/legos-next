@@ -552,6 +552,55 @@ async fn goals_are_listed_started_declined_and_cancelled() {
 }
 
 #[tokio::test]
+async fn work_starts_from_the_default_branch_when_the_stored_one_is_deleted() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = repo();
+    let main = git(dir.path(), &["rev-parse", "HEAD"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", &main],
+    );
+    git(
+        dir.path(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git(dir.path(), &["checkout", "-b", "old"]);
+    let source = attach(&env, &team.space, "app", dir.path()).await;
+    git(dir.path(), &["checkout", "-b", "other"]);
+    git(dir.path(), &["commit", "--allow-empty", "-m", "elsewhere"]);
+    git(dir.path(), &["branch", "-D", "old"]);
+    let _script = set_fake_script(json!({"Kai":[wrote("milk\n")]}));
+
+    let checks = json!([{"kind":"command","spec":{"run":"cat shop.txt"}}]);
+    let id = started(&env, &team, edit_plan(checks)).await;
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{goal}");
+    assert_eq!(goal["candidate"]["base"], "main");
+    let tree = store::field(&goal["candidate"], "worktree_id");
+    assert_eq!(stored(&env, "worktree", tree).await["base_sha"], main);
+
+    let path = format!("/spaces/{}/sessions", team.space);
+    let ask = |more: Value| {
+        let mut body = json!({"mode":"branch","source_id":source,"lead_agent_id":team.rhea});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        body
+    };
+    let session = post(&env, &path, ask(json!({}))).await;
+    let tree = store::field(&session, "worktree_id");
+    assert_eq!(stored(&env, "worktree", tree).await["base_sha"], main);
+    let named = ask(json!({"from_branch":"old"}));
+    let (status, _) = send(&env, Method::POST, &path, Some(named)).await;
+    assert_ne!(status, 201, "a branch the user names is never replaced");
+}
+
+#[tokio::test]
 async fn an_edit_is_committed_checked_repaired_and_delivered_as_a_branch() {
     let env = server().await;
     let team = team(&env).await;

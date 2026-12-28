@@ -9,7 +9,8 @@ use serde_json::Value;
 use super::field;
 use crate::db::{connection, get, internal, new_id};
 use crate::spaces::git::{
-    git, parse_live_worktree_branches, prunable_worktree_paths, remove_stale_studio_worktree_entry,
+    git, live_base, parse_live_worktree_branches, prunable_worktree_paths,
+    remove_stale_studio_worktree_entry,
 };
 
 /// Where a turn of a chat runs: an issue its checkout, a session its worktree, else a scratch folder.
@@ -158,15 +159,15 @@ pub async fn prepare_worktree(
             repo.to_owned(),
         )
     } else {
-        let base = if existing {
-            branch.as_str()
+        let named = if existing {
+            Some(branch.as_str())
         } else {
-            input.from_branch.as_deref().unwrap_or(&source.base_branch)
+            input.from_branch.as_deref()
         };
-        let reference = if base.is_empty() {
-            "HEAD".to_owned()
-        } else {
-            format!("refs/heads/{base}")
+        let reference = match named {
+            Some("") => "HEAD".to_owned(),
+            Some(name) => format!("refs/heads/{name}"),
+            None => live_base(repo_path, &source.base_branch).await?.1,
         };
         let sha = git(
             repo_path,

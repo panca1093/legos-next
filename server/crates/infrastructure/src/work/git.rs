@@ -7,18 +7,12 @@ use serde_json::Value;
 
 use crate::db::internal;
 use crate::exec;
-use crate::spaces::git::{git, ssh_without_password};
+use crate::spaces::git::{git, live_base, ssh_without_password};
 use crate::spaces::git::{redact_credentials, redact_url};
 
 /// The name and the commit of the branch a goal starts from; an empty name means the checked out one.
 pub async fn base(repo: &Path, branch: &str) -> Result<(String, String)> {
-    let (name, from) = match branch {
-        "" => (
-            git(repo, &["branch", "--show-current"]).await?,
-            "HEAD".to_owned(),
-        ),
-        name => (name.to_owned(), format!("refs/heads/{name}")),
-    };
+    let (name, from) = live_base(repo, branch).await?;
     let sha = git(
         repo,
         &["rev-parse", "--verify", &format!("{from}^{{commit}}")],
@@ -196,8 +190,28 @@ mod tests {
 
         let (name, sha) = base(&repo, "").await.unwrap();
         assert_eq!(name, "main");
-        assert_eq!(base(&repo, "main").await.unwrap(), (name, sha.clone()));
-        assert!(base(&repo, "gone").await.is_err());
+        let main = (name, sha.clone());
+        assert_eq!(base(&repo, "main").await.unwrap(), main);
+        assert_eq!(
+            base(&repo, "gone").await.unwrap(),
+            main,
+            "no origin: the checked out one"
+        );
+        for args in [
+            &["update-ref", "refs/remotes/origin/trunk", &sha][..],
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/trunk",
+            ],
+        ] {
+            git(&repo, args).await.unwrap();
+        }
+        assert_eq!(
+            base(&repo, "gone").await.unwrap(),
+            ("trunk".to_owned(), sha.clone()),
+            "the default branch counts without a local copy"
+        );
 
         add_worktree(&repo, "goal/x", tree.to_str().unwrap(), &sha)
             .await

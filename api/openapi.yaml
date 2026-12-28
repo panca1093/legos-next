@@ -994,7 +994,7 @@ paths:
                 mode: {type: string, enum: [branch, existing, reuse, checkout, none], description: "existing creates a worktree on an existing local branch that has none and is not checked out (the branch is kept when the worktree goes); checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo"}
                 source_id: {type: string}
                 branch: {type: string, description: Required checked-out branch in checkout mode and existing local branch in existing mode. Optional new branch name in branch mode.}
-                from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch.}
+                from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch. When that was deleted it is the default branch of origin or else the checked-out one.}
                 worktree_id: {type: string, description: Existing worktree in the selected repository. Required in reuse mode.}
                 title: {type: string, description: Optional title. Studio derives a title from the first message when omitted.}
                 lead_agent_id: {type: string, description: "Any agent that can lead; one outside the space is added to it. Defaults to the space lead."}
