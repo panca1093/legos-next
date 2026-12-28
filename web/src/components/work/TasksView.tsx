@@ -86,7 +86,8 @@ export function TasksView({ api, tasks, trees, agents, refresh, onOpen, onStart,
     const unfolded = open.has(task.id);
     // An agent that is yet to be made is part of the offer; an agent does not hand work to itself.
     const editable = task.column === 'planned' && task.handoff?.agent.placement !== 'new';
-    const choices = (task.spaceId ? agentsOf(treeOf(task.spaceId), agents) : everybody).filter(({ id }) => id !== task.handoff?.from_agent_id);
+    const named = task.jobs.flatMap(({ agentId }) => agentOf(agentId) || []);
+    const choices = [...new Set([...(task.spaceId ? agentsOf(treeOf(task.spaceId), agents) : everybody).filter(({ id }) => id !== task.handoff?.from_agent_id), ...named])];
     const picker = (item: Job) => <Combobox quiet label={`Agent of ${item.title}`} value={item.agentId || ''} placeholder="Assign" disabled={Boolean(busy)} onChange={(id) => void assign(task, item.id, id)} options={agentOptions(choices)} />;
     const at = placeOf(task);
     // A task from a chat stays in the space of that chat.

@@ -431,7 +431,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
 
   return <main className="studio-frame">
     {taskDrawer && <TaskDrawer api={api} trees={trees} agents={agents} edit={taskDrawer.edit} defaultSpaceId={taskDrawer.spaceId} onClose={() => setTaskDrawer(undefined)}
-      onGoal={keepGoal} onHandoff={keepHandoff} onSchedule={() => setHomeTick((value) => value + 1)} onStart={(id, handoff) => handoff ? acceptHandoff(id) : goalAction(id, 'start')} />}
+      onGoal={keepGoal} onHandoff={keepHandoff} onSchedule={() => setHomeTick((value) => value + 1)} onStart={(id, handoff) => handoff ? acceptHandoff(id).catch((error) => setError(errorText(error))) : goalAction(id, 'start')} />}
     <div className="workbench">
       <div className="workbench-body">
         {!phone && <NavRail view={settingsOpen ? 'settings' : view}

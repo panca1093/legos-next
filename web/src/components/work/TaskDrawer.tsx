@@ -50,11 +50,15 @@ export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks
     issues: [{ key: 'job', agent_id: agentId, kind: repo && !reads ? 'edit' : 'read', source_id: repo, title: plan.title, brief: brief || plan.title }] })).data;
 }
 
-/** The task as it is now. A plan that was made anew has new jobs, and what was shown before must not be written over it. */
+/** What was shown before must not be written over something newer. */
+function sameAs(then: unknown[], now: unknown[]) {
+  if (JSON.stringify(then) !== JSON.stringify(now)) throw new Error('This task changed in the meantime. Close it and open it again.');
+}
+
+/** The task as it is now. Every change of its plan makes new jobs. */
 async function readGoal(api: Client, task: Task) {
   const read = await api.request<Goal>(`/goals/${task.id}`);
-  const ids = (read.data.issues || []).map(({ id }) => id).join();
-  if (ids !== task.jobs.map(({ id }) => id).join()) throw new Error('This task changed in the meantime. Close it and open it again.');
+  sameAs([task.goal?.status, ...task.jobs.map(({ id }) => id)], [read.data.status, ...(read.data.issues || []).map(({ id }) => id)]);
   return read;
 }
 
@@ -135,10 +139,15 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   const [check, setCheck] = useState(String(old.check?.spec?.run || ''));
   const [error, setError] = useState(edit?.reason || '');
   const [busy, setBusy] = useState<'start' | 'keep'>();
+  /** What was made in place of the old record, so that a second try does not make another. */
+  const made = useRef<{ id?: string }>(undefined);
   const tree = trees.find(({ space }) => space?.id === spaceId);
   const lead = tree?.space?.lead_agent_id;
   // An agent does not hand work to itself.
-  const members = agentsOf(tree, agents).filter(({ id }) => id !== handoff?.from_agent_id).sort((a, b) => Number(b.id === lead) - Number(a.id === lead));
+  const own = spaceId === oldSpace ? agents.find(({ id }) => id && id === old.agent) : undefined;
+  const listed = agentsOf(tree, agents).filter(({ id }) => id !== handoff?.from_agent_id);
+  // An offer may name an agent that joins the space with the start.
+  const members = (own && !listed.includes(own) ? [...listed, own] : listed).sort((a, b) => Number(b.id === lead) - Number(a.id === lead));
   const agent = members.find(({ id }) => id === agentChoice) || (edit ? undefined : firstAgent(tree, agents));
   const near = members.length > TILES ? members.slice(0, TILES - 1) : members;
   const found = agent && !near.includes(agent) ? agent : undefined;
@@ -151,6 +160,8 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   const edits = Boolean(source) && !reads;
   const kept = (goal?.files || []).filter(({ index }) => !removed.includes(index));
   const others = (goal?.checks || []).filter((item) => item !== old.check).length;
+  /** Checks that the task cannot hold any more after this change. */
+  const lost = several ? 0 : (goal?.checks || []).filter(({ kind }) => scheduled || (kind !== 'review' && !edits)).length;
   // The records of an offer, a schedule and a task hold different things, so some changes make a new one in place of the old.
   const replaces = Boolean(edit) && !several && (scheduled !== Boolean(routine) || (spaceId !== oldSpace && goal?.origin?.by !== 'user') || Boolean(handoff && (files.length || check.trim())));
   const places = placeOptions(trees).filter(({ id }) => !whole || goal?.origin?.by === 'user' || id.startsWith(`${oldSpace}/`));
@@ -181,6 +192,18 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     if (id === 'reads' && handoff) setRepo('');
   }
 
+  async function unchanged() {
+    if (goal && task) await readGoal(api, task);
+    if (handoff) {
+      const { data } = await api.request<Handoff>(`/handoffs/${handoff.id}`);
+      sameAs([handoff.state, handoff.title, handoff.brief, handoff.agent.id, handoff.source_id], [data.state, data.title, data.brief, data.agent.id, data.source_id]);
+    }
+    if (routine) {
+      const { data } = await api.request<Routine>(`/routines/${routine.id}`);
+      sameAs([routine.title, routine.brief, routine.cron, routine.agent_id], [data.title, data.brief, data.cron, data.agent_id]);
+    }
+  }
+
   /** Takes away what a new record replaced. */
   async function drop() {
     if (routine) await api.request(`/routines/${routine.id}`, 'DELETE');
@@ -200,14 +223,15 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       onGoal(await changeGoal(api, task, (issue) => issue.id === job?.id ? { title: name, brief: words, agent_id: agent?.id || '' } : {}));
       return task.id;
     }
-    if (task && goal && replaces) await readGoal(api, task);
+    if (!made.current) await unchanged();
     if (scheduled) {
       const plan = { agent_id: agent!.id, title: name, brief: words, cron: when === 'custom' ? routine!.cron : cronOf(when === 'week' ? day : when, time) };
       if (routine && spaceId === oldSpace) {
         const { etag } = await api.request<Routine>(`/routines/${routine.id}`);
         await api.request(`/routines/${routine.id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined);
       } else {
-        await api.request(`/spaces/${spaceId}/routines`, 'POST', { ...plan, enabled: routine ? routine.enabled !== false : true });
+        if (!made.current) await api.request(`/spaces/${spaceId}/routines`, 'POST', { ...plan, enabled: routine ? routine.enabled !== false : true });
+        made.current = {};
         if (edit) await drop();
       }
       onSchedule();
@@ -226,20 +250,24 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     if (task && goal && !replaces) {
       const changed = await changeGoal(api, task, (issue) => ({
         // An agent may have named the job otherwise than the task.
-        title: name === old.title ? issue.title : name, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : issue.kind === 'review' ? 'review' : 'read', source_id: source?.id,
+        title: issue.title === old.title ? name : issue.title, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : issue.kind === 'review' ? 'review' : 'read', source_id: source?.id,
       }), {
         title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(edits !== (job?.kind === 'edit') ? { type: edits ? 'code' : 'research' } : {}),
       });
       onGoal(changed);
       return changed.id;
     }
-    const made = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, reads, checks, ...attachments });
-    onGoal(made);
+    if (!made.current) {
+      const task = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, reads, checks, ...attachments,
+        ...(goal ? { limits: goal.limits, ...(edits === (job?.kind === 'edit') ? { type: goal.type } : {}) } : {}) });
+      made.current = task;
+      onGoal(task);
+    }
     if (edit) {
       await drop();
       if (routine) onSchedule();
     }
-    return made.id;
+    return made.current.id;
   }
 
   async function save(start: boolean) {
@@ -308,6 +336,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
             { id: 'reads', label: 'Read and report', icon: 'book', note: 'Changes nothing' }]} />
           {edits && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint={others ? `Studio runs it before the task is ready for you. ${others === 1 ? 'One other check stays' : `${others} other checks stay`}.` : 'Studio runs it before the task is ready for you.'} /></div>}
         </Part>}
+        {lost > 0 && <p role="note" className="task-note">{lost === 1 ? '1 check does' : `${lost} checks do`} not come along: {scheduled ? 'a repeating task has none.' : 'a command needs files that the task may change.'}</p>}
         {replaces && Boolean(task?.sessionId || handoff) && <p role="note" className="task-note">With this change it becomes a task of its own. The chat it came from does not hear the result.</p>}
       </div>
       <footer>
