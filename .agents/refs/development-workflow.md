@@ -40,6 +40,13 @@ architecture (big ideas only, discussed outside this workflow)
 
 "Yes" wins, unless the owner already approved exactly that in the plan. In doubt, it is yes. The plan says which way was taken and why.
 
+## When findings keep coming
+
+- **One full review.** Later rounds look at what changed since the last reviewed commit, what that reaches, and the old findings.
+- **The same kind of problem twice: stop.** The design is wrong, not the case. Write the rule that both break, go back to step 2, and ask the owner.
+- **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
+- **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
+
 ## Who merges?
 
 **An agent may merge when all of these are true:**
