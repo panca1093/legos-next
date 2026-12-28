@@ -1,6 +1,6 @@
 # Plan: Lessons become checks, with fewer tokens
 
-Status: in review · Started 2026-12-29 · PRs: PR_LINK
+Status: in review · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131)
 
 ## Why
 
