@@ -48,4 +48,6 @@ The lead is told to do small work itself, to offer a handoff when another agent'
 | Decision cards | One quiet block, at most 480px wide; no border, header band or footer band; small title and buttons. The refusal (*Decline*, *Reject*) sits at the far right. Applies to every decision card | Design system |
 | Card buttons | Each has an icon. On press the label folds away and the pill becomes a round spinner until the action lands (`Button` `busy`) | Design system |
 
+Since 2026-12-28 a waiting offer can be changed on the page Tasks: its agent, repository, title and brief ([plan](plan-tasks.md)).
+
 Not included: automatic handoffs, choosing another agent on the card, `goal_propose` inviting agents, an editable new-agent form, waking the lead when a result arrives.

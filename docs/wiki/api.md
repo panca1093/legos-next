@@ -66,7 +66,7 @@ An agent reaches Studio through an MCP server that comes with each session. The 
 | Tool | For |
 |---|---|
 | `goal_propose`, `draft_propose` | Propose work. Nothing starts before you say so |
-| `issue_report` | Finish an issue, with a verdict and notes for a review. Without it the issue ends as blocked, except on an engine without these tools |
+| `issue_report` | Finish an issue, with a verdict and notes for a review. One that is `blocked` asks its manager or lead once before it asks you. Without it the issue ends as blocked, except on an engine without these tools |
 | `issue_create`, `a2a_send` | Hand on work or ask another agent ([coordination](../../.agents/adr-docs/spec-agent-coordination.md)) |
 | `handoff` | Offer a session led by another agent ([handoff](../../.agents/adr-docs/spec-agent-handoff.md)) |
 | `memory_search`, `memory_save` | Memory ([agent manager](../../.agents/adr-docs/spec-agent-manager.md)) |

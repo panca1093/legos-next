@@ -38,6 +38,7 @@ The words of the screens are in the [design system](../design-system/README.md#p
 | Word | Meaning |
 |---|---|
 | **Node** | One running server, with its own data. Also called daemon |
+| **Task** | The word of the screens for work given to one agent or to several. It is stored as a goal, a handoff or a routine ([spec](../../.agents/adr-docs/spec-tasks.md)) |
 | **Source** | Something a space knows: a repo, folder, document or link |
 | **Workspace folder** | Where a chat works: the folder of the repository, or a git worktree. Its branch is what git has there now |
 | **Candidate** | A goal's worktree, with the exact commit that was checked |
