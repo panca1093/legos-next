@@ -41,7 +41,7 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
 
 **Walkthrough**, never in file order: *Core logic* (why each change, how files connect; pseudocode only for dense control flow; a before/after trace of one small input only when the behaviour change is hard to predict; tag at most a few hunks **Subtle / Breaking / Race / Perf**), then *Wiring* one line per file, then *Mechanical* as a path list with `+/-`.
 
-**Findings**, one fenced `json` array ordered by level, `[]` when none. Each string is one or two plain sentences:
+**Findings**, one fenced `json` array ordered by level, `[]` when none. Each string is one or two plain sentences; `fix` may take more:
 
 ```json
 {
@@ -49,9 +49,11 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
   "level & conf": "<LEVEL> - <1-10>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",
-  "fix": "<smallest change, prefer deleting>"
+  "fix": "<the cause, how to repair it, and every place it reaches>"
 }
 ```
+`fix` repairs the cause, not only the case in `detail`. Before you write it, ask why the case is possible, and search for every other place with the same cause. Name the cause, where the change belongs, and the other places by path, or "only here". One cause is one finding, however many cases it has. Keep the behaviour and make it right; taking the code or the feature away is the last resort, and then say why it cannot be repaired. No wider than the cause: no clean-up beside it.
+
 `level & conf` is `<LEVEL> - <confidence 1-10>`. Levels:
 - **BLOCKER** users hit a wrong result, security hole, data loss, or a broken repo rule.
 - **FIX** a real bug or risk with small impact: rare input, easy workaround, no data lost.
