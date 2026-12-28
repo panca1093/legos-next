@@ -78,7 +78,7 @@ After the changes of 2026-12-28: server (465 tests), web, documents and all 12 j
 
 Found by repeating the journey `goal`: a task written just while the list loads disappeared until a reload, because one without a space was told to nobody. It is told to every client now, and so is every edit; the server test was red before. The journey passes 6 of 6, before it failed in about a third.
 
-The review of PR 127 found four mistakes that no test showed, all repaired with a test that was red before: a new title turned a job that only reads into one that edits; a pause during the last review held back the work after it; a schedule that was off came back on in another space; a stuck reviewer asked the owner at once, and a second review forgot the answer. Two smaller ones: a manager outside the space is skipped for the lead, and an offer from before this change keeps the repository of its chat when it is edited.
+The review of PR 127 found four mistakes that no test showed, all repaired with a test that was red before: a new title turned a job that only reads into one that edits; a pause during the last review held back the work after it; a schedule that was off came back on in another space; a stuck reviewer asked the owner at once, and a second review forgot the answer. The second round found that the form forgot checks: all commands but the first, and a reviewer given by name when the place changed. What the form sends again was then compared field by field with what the server keeps. Two smaller ones of round 1: a manager outside the space is skipped for the lead, and an offer from before this change keeps the repository of its chat when it is edited.
 
 Not tried: a real engine, the built Mac app, a task with many jobs, a server without the new routes.
 

@@ -150,3 +150,42 @@ test('goal: a new title or another space does not change what a task may do', as
   expect([moved.title, moved.enabled]).toEqual(['Nightly look', false]);
   expect((await studio.api(`/spaces/${studio.space}/routines`)).items).toEqual([]);
 });
+
+test('goal: every check stays when a task is edited or moved', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  await studio.agent('Iris', 'Reviewer');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  const nova = await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  const command = (run: string, more = {}) => ({ kind: 'command', spec: { run, ...more } });
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Write tea.txt', brief: 'Add it.' }];
+  // A plan may name its reviewer by name.
+  const checks = [command('npm test', { timeout_s: 9 }), command('npm run lint'), { kind: 'review', spec: { agent: 'iris' } }];
+  const { id } = await studio.api('/goals', { title: 'Add tea', space_id: studio.space, checks, issues });
+  const specs = async () => (await studio.api(`/goals/${id}`)).checks.map((check: { spec: unknown }) => check.spec);
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await page.getByRole('button', { name: 'Add tea', exact: true }).hover();
+  await page.getByRole('button', { name: 'Edit Add tea' }).click();
+  await editor.getByLabel('Check, optional').fill('npm run test');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect((await studio.api(`/goals/${id}`)).issues[0].title).toBe('Write tea.txt');
+
+  await page.getByRole('button', { name: 'Edit Add tea' }).click();
+  await editor.getByLabel('Title').fill('Add green tea');
+  await editor.getByLabel('Check, optional').fill('npm run all');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(await specs()).toEqual([{ run: 'npm run all', timeout_s: 9 }, { run: 'npm run lint' }, { agent: 'iris' }]);
+
+  const where = page.getByRole('combobox', { name: 'Space and repository of Add green tea' });
+  const move = async (to: string) => { await where.click(); await where.fill(to); await page.keyboard.press('Enter'); };
+  await move('No repository');
+  await expect.poll(specs).toEqual([{ agent: 'iris' }]);
+  // Nobody of that name works there, so the lead of that space reviews.
+  await move('Research');
+  await expect.poll(specs).toEqual([{ agent: nova.id }]);
+});

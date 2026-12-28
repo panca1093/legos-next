@@ -57,6 +57,14 @@ export async function changeGoal(api: Client, id: string, edit: (issue: Issue) =
   return (await api.request<Goal>(`/goals/${id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined)).data;
 }
 
+/** The checks that a task keeps in a space: a command needs files to run on, and the lead stands in for a reviewer who is not there. */
+function checksFor(checks: NonNullable<Goal['checks']>, edits: boolean, tree: Tree | undefined, agents: Agent[]) {
+  const here = new Set(agentsOf(tree, agents).flatMap(({ id, name }) => [id, name?.toLowerCase()]));
+  const known = (who: unknown) => !who || here.has(String(who)) || here.has(String(who).toLowerCase());
+  return checks.filter(({ kind }) => kind === 'review' || edits)
+    .map((check) => check.kind !== 'review' || known(check.spec?.agent) ? check : { ...check, spec: { ...check.spec, agent: firstAgent(tree, agents)?.id } });
+}
+
 /** Puts a whole task into another space or repository. Agents that are not there make room for the lead. */
 export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], agents: Agent[]) {
   const [spaceId, repo] = to.split('/');
@@ -73,8 +81,7 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
   }), {
     space_id: spaceId,
     ...(edits !== edited ? { type: edits ? 'code' : 'research' } : {}),
-    // A command needs files to run on, and a reviewer has to be there.
-    checks: (task.goal?.checks || []).filter(({ kind, spec }) => kind === 'review' ? !spec?.agent || here.has(String(spec.agent)) : edits),
+    checks: checksFor(task.goal?.checks || [], edits, tree, agents),
   });
 }
 
@@ -132,6 +139,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   const source = scheduled ? undefined : repos.find(({ id }) => id === repoChoice);
   const edits = Boolean(source) && !reads;
   const kept = (goal?.files || []).filter(({ index }) => !removed.includes(index));
+  const others = (goal?.checks || []).filter((item) => item !== old.check).length;
   // The records of an offer, a schedule and a task hold different things, so some changes make a new one in place of the old.
   const replaces = Boolean(edit) && !several && (scheduled !== Boolean(routine) || (spaceId !== oldSpace && goal?.origin?.by !== 'user') || Boolean(handoff && (files.length || check.trim())));
   const places = placeOptions(trees).filter(({ id }) => !whole || goal?.origin?.by === 'user' || id.startsWith(`${oldSpace}/`));
@@ -198,11 +206,16 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       onHandoff(data);
       return data.id;
     }
-    const command = edits && check.trim() ? [{ ...old.check, kind: 'command' as const, spec: { run: check.trim() } }] : [];
-    const checks = [...(goal?.checks || []).filter(({ kind }) => kind === 'review' || (kind === 'http' && edits)), ...command];
+    // The field is the first command; every other check stays.
+    const command = check.trim() ? [{ ...old.check, kind: 'command' as const, spec: { ...old.check?.spec, run: check.trim() } }] : [];
+    const all = goal?.checks || [];
+    const checks = checksFor(old.check ? all.flatMap((item) => item === old.check ? command : [item]) : [...all, ...command], edits, tree, agents);
     const attachments = files.length ? { attachments: await encodeAttachments(files) } : {};
     if (goal && !replaces) {
-      const changed = await changeGoal(api, goal.id!, () => ({ title: name, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : 'read', source_id: source?.id }), {
+      const changed = await changeGoal(api, goal.id!, (issue) => ({
+        // An agent may have named the job otherwise than the task.
+        title: name === old.title ? issue.title : name, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : issue.kind === 'review' ? 'review' : 'read', source_id: source?.id,
+      }), {
         title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(edits !== (job?.kind === 'edit') ? { type: edits ? 'code' : 'research' } : {}),
       });
       onGoal(changed);
@@ -281,7 +294,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
             { id: 'edits', label: 'Change files', icon: 'hammer', disabled: scheduled || !repos.length,
               note: scheduled ? 'Not on a schedule yet' : repos.length ? `Own branch of ${(source || repos[0]).name}${handoff && !replaces ? '' : ', ends in a pull request'}` : tree ? 'This space has no repository' : 'Choose a space first' },
             { id: 'reads', label: 'Read and report', icon: 'book', note: 'Changes nothing' }]} />
-          {edits && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint="Studio runs it before the task is ready for you." /></div>}
+          {edits && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint={others ? `Studio runs it before the task is ready for you. ${others === 1 ? 'One other check stays' : `${others} other checks stay`}.` : 'Studio runs it before the task is ready for you.'} /></div>}
         </Part>}
         {replaces && Boolean(task?.sessionId || handoff) && <p role="note" className="task-note">With this change it becomes a task of its own. The chat it came from does not hear the result.</p>}
       </div>

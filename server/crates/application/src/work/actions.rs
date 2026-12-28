@@ -110,7 +110,12 @@ impl<A: Adapters> Work<A> {
             }));
         }
         let goal = self
-            .change_goal(id, None, |goal| goal["paused"] = json!(paused))
+            .change_goal(id, None, |goal| {
+                // It may have reached its review since the look above.
+                if goal["status"] == "running" {
+                    goal["paused"] = json!(paused);
+                }
+            })
             .await?;
         if !paused && goal["phase"] != "blocked" {
             self.node.drive(id);
