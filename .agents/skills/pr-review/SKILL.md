@@ -49,10 +49,10 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
   "level & conf": "<LEVEL> - <1-10>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",
-  "fix": "<the cause, and the change that removes it in every place it reaches>"
+  "fix": "<the cause, how to repair it, and every place it reaches>"
 }
 ```
-`fix` repairs the cause, not only the case in `detail`. Before you write it, ask why the case is possible, and search for every other place with the same cause. Name the cause, where the change belongs, and the other places by path, or "only here". One cause is one finding, however many cases it has. No wider than the cause: no clean-up beside it.
+`fix` repairs the cause, not only the case in `detail`. Before you write it, ask why the case is possible, and search for every other place with the same cause. Name the cause, where the change belongs, and the other places by path, or "only here". One cause is one finding, however many cases it has. Keep the behaviour and make it right; taking the code or the feature away is the last resort, and then say why it cannot be repaired. No wider than the cause: no clean-up beside it.
 
 `level & conf` is `<LEVEL> - <confidence 1-10>`. Levels:
 - **BLOCKER** users hit a wrong result, security hole, data loss, or a broken repo rule.
