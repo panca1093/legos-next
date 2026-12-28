@@ -9,6 +9,14 @@ use super::goals::{Team, at_rest, lay, lead_takes_no_questions, report, seeded, 
 use super::spaces::{agent, get, sql};
 use super::*;
 
+const KINDS: [&str; 5] = [
+    "answer",
+    "retry",
+    "raise_job_tokens",
+    "raise_limits",
+    "continue",
+];
+
 /// One way to stand still. The driver itself has to stop the goal, so nothing seeds the cause.
 struct Case {
     name: &'static str,
@@ -206,27 +214,20 @@ async fn begun(env: &Env, id: &str) -> usize {
     jobs.count() + checks.count()
 }
 
-/// Sends an action the way the app does.
-async fn press(env: &Env, goal: &str, blocker: &Value, action: &Value) -> i32 {
-    let job = blocker["issue_id"].as_str().unwrap_or_default();
-    let retry = format!("/issues/{job}/retry");
-    let (path, body) = match action["kind"].as_str().unwrap() {
-        "answer" => (retry, json!({"answer":"The blue one"})),
-        "retry" => (retry, json!({})),
-        "raise_job_tokens" => (retry, json!({"token_budget":action["tokens"]})),
-        "raise_limits" => {
-            let mut limits = json!({});
-            for key in ["tokens", "minutes"] {
-                if !action[key].is_null() {
-                    limits[key] = action[key].clone();
-                }
-            }
-            (format!("/goals/{goal}/limits"), limits)
-        }
-        "continue" => (format!("/goals/{goal}/resume"), json!({})),
-        other => panic!("unknown action {other}"),
-    };
+/// Sends an action the way the app does: which blocker, and what to do about it.
+async fn press(env: &Env, goal: &str, blocker: &Value, kind: &str) -> i32 {
+    let mut body = json!({"blocker":blocker["id"],"action":kind});
+    if kind == "answer" {
+        body["answer"] = json!("The blue one");
+    }
+    let path = format!("/goals/{goal}/unblock");
     i32::from(env.call_raw(Method::POST, &path, Some(body), &[]).await.0)
+}
+
+async fn restart(env: &Env) {
+    env.app
+        .scope(async || crate::goal::recover().await.unwrap())
+        .await;
 }
 
 fn listed(goal: &Value) -> Vec<(String, Vec<String>)> {
@@ -296,6 +297,15 @@ async fn a_goal_that_stands_still_says_every_reason_and_what_can_be_done() {
                 goal["reason"]
             ));
         }
+        restart(&env).await;
+        let after = get(&env, &format!("/goals/{}", store::field(&goal, "id"))).await;
+        if after["blockers"] != goal["blockers"] {
+            wrong.push(format!(
+                "{}: after a restart {:?}",
+                case.name,
+                listed(&after)
+            ));
+        }
         for blocker in goal["blockers"].as_array().into_iter().flatten() {
             assert!(
                 !store::field(blocker, "text").is_empty(),
@@ -338,7 +348,7 @@ async fn every_listed_action_moves_the_work_on() {
                     json!({"Kai":[[says("done", "Read")]],"Iris":[[says("done", "Good")]]}),
                 );
                 let before = begun(&env, id).await;
-                let status = press(&env, id, blocker, &blocker["actions"][m]).await;
+                let status = press(&env, id, blocker, kind).await;
                 let after = at_rest(&env, id).await;
                 // With several blockers an action takes away its own, and the last one starts the work.
                 let left = after["blockers"].as_array().map_or(0, Vec::len);
@@ -366,29 +376,34 @@ async fn an_action_that_is_not_listed_is_refused() {
     let mut wrong = vec![];
     for case in cases(&lonely, &pia) {
         let goal = stopped(&env, &team, &case).await;
-        if goal["phase"] != "blocked" {
-            continue;
-        }
         let id = store::field(&goal, "id");
-        let may = |wanted: &str| {
-            case.want
-                .iter()
-                .any(|(_, actions)| actions.contains(&wanted))
-        };
-        if !may("continue") {
-            let status = press(&env, id, &json!({}), &json!({"kind":"continue"})).await;
-            if status != 409 {
-                wrong.push(format!("{}: continue got {status}", case.name));
+        let mut blockers = goal["blockers"].as_array().unwrap().clone();
+        blockers.push(json!({"id":"gone"}));
+        for blocker in &blockers {
+            for kind in KINDS {
+                let mut actions = blocker["actions"].as_array().into_iter().flatten();
+                if actions.any(|action| action["kind"] == kind) {
+                    continue;
+                }
+                let status = press(&env, id, blocker, kind).await;
+                if status != 409 {
+                    wrong.push(format!(
+                        "{}: {kind} of {} got {status}",
+                        case.name, blocker["id"]
+                    ));
+                }
             }
         }
-        let job = json!({"issue_id":goal["issues"][0]["id"]});
-        if !may("retry") && !may("answer") {
-            let status = press(&env, id, &job, &json!({"kind":"retry"})).await;
-            if status != 409 {
-                wrong.push(format!("{}: retry got {status}", case.name));
-            }
+        assert_eq!(
+            get(&env, &format!("/goals/{id}")).await,
+            goal,
+            "{}",
+            case.name
+        );
+        if goal["phase"] == "blocked" {
+            let resume = format!("/goals/{id}/resume");
+            assert_eq!(env.call_raw(Method::POST, &resume, None, &[]).await.0, 409);
         }
-        at_rest(&env, id).await;
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
@@ -441,7 +456,7 @@ async fn an_open_question_is_carried_by_the_blocker_that_answers_it() {
         );
         let blocker = &goal["blockers"][0];
         assert_eq!(blocker["packet_id"], open[0], "{name}");
-        assert_eq!(press(&env, &id, blocker, &blocker["actions"][0]).await, 202);
+        assert_eq!(press(&env, &id, blocker, "answer").await, 200);
         assert_eq!(at_rest(&env, &id).await["status"], "review", "{name}");
         assert!(open_questions(&env).await.is_empty(), "{name}");
     }
@@ -499,6 +514,238 @@ async fn a_review_goes_on_as_soon_as_somebody_can_do_it() {
     );
     let _script = set_fake_script(json!({"Nova":[[says("done", "Good")]]}));
     let blocker = &goal["blockers"][0];
-    assert_eq!(press(&env, id, blocker, &blocker["actions"][0]).await, 200);
+    assert_eq!(press(&env, id, blocker, "continue").await, 200);
     assert_eq!(at_rest(&env, id).await["status"], "review");
+}
+
+/// How the last turn of a job ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum End {
+    Done,
+    Blocked,
+    Silent,
+    Broken,
+}
+
+/// Whom a job asks with the tool during that turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Asks {
+    Nobody,
+    Owner,
+    /// The lead, who cannot answer either.
+    Lead,
+}
+
+/// What happened to one job before its goal stood still.
+#[derive(Debug, Clone, Copy)]
+struct Story {
+    /// It asked before, and the owner answered.
+    answered: bool,
+    asks: Asks,
+    end: End,
+    out_of_tokens: bool,
+}
+
+/// Every story that can happen.
+fn stories() -> Vec<Story> {
+    let mut all = vec![];
+    for answered in [false, true] {
+        for asks in [Asks::Nobody, Asks::Owner, Asks::Lead] {
+            for end in [End::Done, End::Blocked, End::Silent, End::Broken] {
+                for out_of_tokens in [false, true] {
+                    // An engine that breaks reports no tokens.
+                    if end == End::Broken && out_of_tokens {
+                        continue;
+                    }
+                    all.push(Story {
+                        answered,
+                        asks,
+                        end,
+                        out_of_tokens,
+                    });
+                }
+            }
+        }
+    }
+    all
+}
+
+impl Story {
+    /// What stopped the job itself, and whether a question is open. Two facts that do not hide each other.
+    fn want(self) -> Vec<(String, Vec<String>)> {
+        let asked = self.asks != Asks::Nobody;
+        let own = match self.end {
+            _ if self.out_of_tokens => Some((Cause::JobTokens, "raise_job_tokens")),
+            End::Broken => Some((Cause::Failed, "retry")),
+            End::Silent if !asked => Some((Cause::Failed, "retry")),
+            _ => None,
+        };
+        let open = asked || self.end == End::Blocked;
+        // Nothing stands still: the job is done and nobody waits for the answer.
+        if own.is_none() && self.end == End::Done && self.asks == Asks::Owner {
+            return vec![];
+        }
+        let question = open.then_some((Cause::Question, "answer"));
+        own.into_iter()
+            .chain(question)
+            .map(|(cause, kind)| (cause.name().to_owned(), vec![kind.to_owned()]))
+            .collect()
+    }
+
+    /// Lets the server live through it.
+    async fn told(self, env: &Env, teams: &[Team; 2]) -> Value {
+        let team = &teams[usize::from(self.asks == Asks::Lead)];
+        let mut last = vec![];
+        if self.asks != Asks::Nobody {
+            last.push(json!({"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","to":"user","summary":"Which key?"}}));
+        }
+        match self.end {
+            End::Done => last.push(says("done", "Read")),
+            End::Blocked => last.push(says("blocked", "Which key?")),
+            End::Silent => last.push(json!({"text":"Hm."})),
+            End::Broken => last.push(json!({"crash":"boom"})),
+        }
+        if self.out_of_tokens {
+            last.push(json!({"usage":{"totalTokens":101}}));
+        }
+        let mut turns = vec![json!(last)];
+        if self.answered {
+            turns.insert(0, json!([says("blocked", "Which door?")]));
+        }
+        let _script =
+            set_fake_script(json!({"Kai":turns,"Rhea":[[says("blocked", "I do not know")]]}));
+        let goal =
+            json!({"status":"running","phase":"working","origin":{"by":"user"},"paused":true});
+        let job = json!({"status":"todo","token_budget":100});
+        let id = seeded(env, team, goal, &[job], &[]).await;
+        env.call(Method::POST, &format!("/goals/{id}/resume"), None, 200)
+            .await;
+        let goal = at_rest(env, &id).await;
+        if !self.answered {
+            return goal;
+        }
+        press(env, &id, &goal["blockers"][0], "answer").await;
+        at_rest(env, &id).await
+    }
+}
+
+/// One team whose lead takes no questions, and one whose lead does.
+async fn teams(env: &Env) -> [Team; 2] {
+    let quiet = team(env).await;
+    lead_takes_no_questions(env, &quiet).await;
+    [quiet, team(env).await]
+}
+
+/// The open questions of one goal.
+async fn open_in(env: &Env, goal: &str) -> Vec<Value> {
+    let list = get(env, "/questions").await;
+    let packets = list["items"].as_array().unwrap().iter();
+    packets
+        .filter(|item| item["kind"] == "packet" && item["goal_id"] == goal)
+        .map(|item| item["packet_id"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn whatever_happened_to_a_job_every_reason_is_said() {
+    let env = server().await;
+    let teams = teams(&env).await;
+    let mut wrong = vec![];
+    for story in stories() {
+        let goal = story.told(&env, &teams).await;
+        let id = store::field(&goal, "id");
+        if listed(&goal) != story.want() {
+            wrong.push(format!(
+                "{story:?}: {:?} instead of {:?}",
+                listed(&goal),
+                story.want()
+            ));
+        }
+        let carried: Vec<_> = goal["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|blocker| blocker["cause"] == "question" && blocker["packet_id"].is_string())
+            .map(|blocker| blocker["packet_id"].clone())
+            .collect();
+        if goal["phase"] == "blocked" && carried != open_in(&env, id).await {
+            wrong.push(format!(
+                "{story:?}: a question is open and no blocker answers it"
+            ));
+        }
+        restart(&env).await;
+        let after = get(&env, &format!("/goals/{id}")).await;
+        if after["blockers"] != goal["blockers"] {
+            wrong.push(format!("{story:?}: after a restart {:?}", listed(&after)));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn whatever_happened_to_a_job_every_action_helps_and_only_an_answer_closes_a_question() {
+    let env = server().await;
+    let teams = teams(&env).await;
+    let mut wrong = vec![];
+    for story in stories() {
+        for (n, (cause, _)) in story.want().iter().enumerate() {
+            let goal = story.told(&env, &teams).await;
+            let id = store::field(&goal, "id");
+            let blocker = &goal["blockers"][n];
+            let Some(kind) = blocker["actions"][0]["kind"].as_str() else {
+                wrong.push(format!("{story:?}: {cause} has no action"));
+                continue;
+            };
+            let open = open_in(&env, id).await;
+            let before = begun(&env, id).await;
+            let _script = set_fake_script(
+                json!({"Kai":[[says("done", "Read")]],"Rhea":[[says("done", "Blue")]]}),
+            );
+            let status = press(&env, id, blocker, kind).await;
+            let after = at_rest(&env, id).await;
+            let left = after["blockers"].as_array().map_or(0, Vec::len);
+            let moved = begun(&env, id).await > before
+                || after["status"] == "review"
+                || (left > 0 && left < story.want().len());
+            if status != 200 || !moved {
+                wrong.push(format!("{story:?}: {kind} got {status} and nothing moved"));
+            }
+            let still = open_in(&env, id).await;
+            if (kind == "answer" && !still.is_empty()) || (kind != "answer" && still != open) {
+                wrong.push(format!(
+                    "{story:?}: after {kind} open are {still:?}, before {open:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The server stops while the lead thinks about a question: the lead has to be asked again.
+#[tokio::test]
+async fn a_lead_that_was_cut_off_is_asked_again() {
+    let env = server().await;
+    let team = team(&env).await;
+    let goal = json!({"status":"running","phase":"working","origin":{"by":"user"}});
+    let [job, lead] = [store::id("iss"), store::id("iss")];
+    let jobs = [
+        json!({"id":job,"status":"blocked","cause":"question","reason":"Which key?","chain_id":"chn_1",
+            "report":{"status":"blocked","reason":"Which key?"},"escalation":lead,"escalated":true}),
+        json!({"id":lead,"status":"in_progress","agent_id":team.rhea,"escalates":job,"chain_id":"chn_1","question":"Which key?"}),
+    ];
+    let id = seeded(&env, &team, goal, &jobs, &[]).await;
+    restart(&env).await;
+    let goal = get(&env, &format!("/goals/{id}")).await;
+    assert_eq!(
+        listed(&goal),
+        [("failed".to_owned(), vec!["retry".to_owned()])]
+    );
+    assert_eq!(goal["blockers"][0]["agent_id"], json!(team.rhea));
+    let _script =
+        set_fake_script(json!({"Rhea":[[says("done", "Blue")]],"Kai":[[says("done", "Read")]]}));
+    assert_eq!(press(&env, &id, &goal["blockers"][0], "retry").await, 200);
+    let goal = at_rest(&env, &id).await;
+    assert_eq!(goal["status"], "review", "{}", goal["reason"]);
+    let brief = store::field(&goal["issues"][0], "brief");
+    assert!(brief.ends_with("Lead: Blue"), "{brief}");
 }
