@@ -224,6 +224,27 @@ test('goal: a form that is older than the task saves nothing, and a review stays
   expect(kept.issues.map((issue: { title: string }) => issue.title)).toEqual(['Black tea', 'White tea']);
 });
 
+test('goal: moving a schedule refuses a stale enabled flag', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  const routine = await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *', enabled: true });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: /Nightly look/ }).first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await editor.getByRole('radio', { name: /Nova/ }).check();
+  const path = `/routines/${routine.id}`;
+  const match = (await studio.request(path)).headers.get('etag') || undefined;
+  expect((await studio.request(path, { method: 'PATCH', body: { enabled: false }, match })).status).toBe(200);
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('changed in the meantime');
+  expect((await studio.api(path)).enabled).toBe(false);
+  expect((await studio.api(`/spaces/${other}/routines`)).items).toEqual([]);
+});
+
 test('goal: a schedule or an offer that changed meanwhile is not written over, and nothing is lost on the way', async ({ page, studio }) => {
   const kai = await studio.agent('Kai', 'Builder');
   const rhea = (await studio.api('/agents')).items.find((agent: { name: string }) => agent.name === 'Rhea');
@@ -280,12 +301,12 @@ test('goal: a schedule or an offer that changed meanwhile is not written over, a
   expect((await studio.api(`/goals/${tea.id}`)).checks).toHaveLength(2);
 });
 
-test('goal: a task of a chat that moves to another space keeps its limits and leaves the chat', async ({ page, studio }) => {
+for (const kind of ['read', 'review']) test(`goal: a ${kind} task of a chat that moves to another space keeps its limits and leaves the chat`, async ({ page, studio }) => {
   await studio.agent('Kai', 'Builder');
   const other = (await studio.api('/spaces', { name: 'Research' })).id;
   await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
   studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
-    issues: [{ key: 'one', agent: 'Kai', kind: 'read', title: 'Name the teas', brief: 'All of them.' }] } }]]);
+    issues: [{ key: 'one', agent: 'Kai', kind, title: 'Check every tea', brief: 'All of them.' }] } }]]);
   await studio.open(page);
   await studio.startSession(page, 'name them');
   await expect(page.getByRole('button', { name: 'Start task' })).toBeVisible();
@@ -304,6 +325,7 @@ test('goal: a task of a chat that moves to another space keeps its limits and le
   const [moved] = (await studio.api(`/spaces/${other}/goals`)).items;
   expect([moved.title, moved.type, moved.limits]).toEqual(['Name the teas', 'doc', { minutes: 7, tokens: 90000 }]);
   expect((await studio.api(`/goals/${old.id}`)).status).toBe('discarded');
+  expect([moved.issues[0].kind, moved.issues[0].title]).toEqual([kind, 'Check every tea']);
   expect(moved.checks.map((check: { kind: string }) => check.kind)).toEqual(['review']);
 });
 

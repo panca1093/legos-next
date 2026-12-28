@@ -42,11 +42,18 @@ it('marks the stage a task is in, and what lies behind it', () => {
   assert.deepEqual(steps(taskOf(goal({ status: 'discarded', outcome: 'cancelled' }))).map(({ state }) => state), ['done', 'done', 'done', 'failed']);
 });
 
+it('keeps planned dependencies and task labels for ordinary keys with reserved-looking prefixes', () => {
+  const issues = [issue('docs'), issue('fix-tests'), issue('review-schema', { blocked_by: ['docs'] }), issue('followup-email')];
+  const task = taskOf(goal({ issues: issues.map((item) => ({ ...item, status: 'done' })) }));
+  assert.deepEqual(graph(task.jobs).edges, [['docs', 'review-schema']]);
+  assert.deepEqual(threads(task, {}, {}).map(({ entries }) => entries[0].kind), ['Task', 'Task', 'Task', 'Task']);
+});
+
 it('draws a job right of all that it waits for, and later work after what came before', () => {
-  const issues = [issue('code'), issue('text'), issue('test', { blocked_by: ['code', 'text'] }), issue('fix-1a2b'), issue('review-3c4d', { kind: 'review' })];
+  const issues = [issue('code'), issue('text'), issue('test', { blocked_by: ['code', 'text'] }), issue('fix-01KAZ1B2'), issue('review-01KAZ3C4', { kind: 'review' })];
   const { nodes, edges } = graph(taskOf(goal({ issues })).jobs);
-  assert.deepEqual(nodes.map(({ job, column, row }) => [job.key, column, row]), [['code', 0, 0], ['text', 0, 1], ['test', 1, 0], ['fix-1a2b', 2, 0], ['review-3c4d', 3, 0]]);
-  assert.deepEqual(edges, [['code', 'test'], ['text', 'test'], ['test', 'fix-1a2b'], ['fix-1a2b', 'review-3c4d']]);
+  assert.deepEqual(nodes.map(({ job, column, row }) => [job.key, column, row]), [['code', 0, 0], ['text', 0, 1], ['test', 1, 0], ['fix-01KAZ1B2', 2, 0], ['review-01KAZ3C4', 3, 0]]);
+  assert.deepEqual(edges, [['code', 'test'], ['text', 'test'], ['test', 'fix-01KAZ1B2'], ['fix-01KAZ1B2', 'review-01KAZ3C4']]);
   const circle = [issue('a', { blocked_by: ['b'] }), issue('b', { blocked_by: ['a'] })];
   assert.equal(graph(taskOf(goal({ issues: circle })).jobs).nodes.length, 2, 'a circle ends');
 });
@@ -59,20 +66,20 @@ it('tells job by job who said what to whom', () => {
   const issues = [
     issue('text', { status: 'done', report: { status: 'done', summary: 'Named' } }),
     issue('code', { status: 'done', report: { status: 'done', summary: 'Written' } }),
-    issue('fix-1a2b', { status: 'blocked', reason: 'No access', brief: 'Check failed: test' }),
+    issue('fix-01KAZ1B2', { status: 'blocked', reason: 'No access', brief: 'Check failed: test' }),
     issue('later'),
   ];
   const said = {
     iss_text: [message('m0', 'agent', 'Named', '2026-01-01T00:02:00Z')],
     iss_code: [message('m1', 'agent', 'I look first', '2026-01-01T00:00:00Z'), message('m2', 'agent', 'I write it', '2026-01-01T00:01:00Z')],
-    'iss_fix-1a2b': [message('m3', 'agent', '', '2026-01-01T00:05:00Z')],
+    'iss_fix-01KAZ1B2': [message('m3', 'agent', '', '2026-01-01T00:05:00Z')],
   };
   const notes = { iss_code: [{ id: 'cmt_1', seq: 1, issue_id: 'iss_code', author: 'user' as const, body: 'Mind the cap', created_at: '2026-01-01T00:00:30Z' }] };
   const told = threads(taskOf(goal({ issues })), said, notes);
   assert.deepEqual(told.map(({ job, n, entries }) => [n, job.key, entries.map(({ kind, text }) => `${kind}: ${text}`)]), [
     [2, 'code', ['Task: Do code', 'Said: I look first', 'Note: Mind the cap', 'Said: I write it', 'Result: Written']],
     [1, 'text', ['Task: Do text', 'Said: Named']],
-    [3, 'fix-1a2b', ['Feedback: Check failed: test', 'Said: ', 'Blocked: No access']],
+    [3, 'fix-01KAZ1B2', ['Feedback: Check failed: test', 'Said: ', 'Blocked: No access']],
   ]);
   assert.deepEqual(told[0].entries.map(({ from, to }) => `${from} ${to}`).slice(0, 3), ['agt_lead agt_code', 'agt_iris agt_lead', 'you agt_code']);
   assert.equal(threads(taskOf(goal({ issues, origin: { by: 'user' } })), said, notes)[0].entries[0].from, 'you');

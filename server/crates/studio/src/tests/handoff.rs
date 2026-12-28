@@ -510,6 +510,42 @@ fn refs_and_trees(dir: &std::path::Path) -> (String, String) {
 }
 
 #[tokio::test]
+async fn changing_a_pending_offer_during_accept_discards_the_old_worktree() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Edit Race").await;
+    let (repo, first) = add_repo(&env, &space).await;
+    let pending = offer(&env, "agent", &fake, json!({"engine_id": "eng_other"})).await;
+    assert_eq!(pending["source_id"], first);
+    let (_other, second) = add_repo(&env, &space).await;
+    let path = format!("/handoffs/{}", pending["id"].as_str().unwrap());
+    let take = format!("{path}/accept");
+    let before = refs_and_trees(repo.path());
+
+    // Hold the commit until Git has started the checkout and the owner has changed the offer.
+    let held = env.daemon.terminal_paths.lock().await;
+    let (reply, ()) = tokio::join!(
+        env.call_raw(Method::POST, &take, None, &[]),
+        async {
+            wait_for(
+                || async { repo.path().join(".git/worktrees").exists() },
+                "checkout of the first repository",
+            )
+            .await;
+            env.call(Method::PATCH, &path, Some(json!({"source_id":second})), 200)
+                .await;
+            drop(held);
+        }
+    );
+    assert_eq!(reply.0, 409, "{}", reply.1);
+    assert_eq!(refs_and_trees(repo.path()), before);
+    let changed = handoff(&env, &pending).await;
+    assert_eq!(changed["state"], "pending");
+    assert!(changed["session_id"].is_null());
+    let (_, session) = accept(&env, &changed).await;
+    assert_eq!(session["source_id"], second);
+}
+
+#[tokio::test]
 async fn double_accept_starts_one_session() {
     let env = server().await;
     let (space, fake) = setup(&env, "Handoff Twice").await;

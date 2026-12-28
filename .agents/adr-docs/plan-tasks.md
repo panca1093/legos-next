@@ -270,3 +270,12 @@ The design this rests on is in [spec-app-server-split](spec-app-server-split.md#
 - [x] 2 Prove: the tests above
 - [x] 3 Build: on the branch `claude/tasks`; the owner looked at the screens five times
 - [ ] 4 Review: results and merge are in [PR 127](https://github.com/panca1093/legos-next/pull/127)
+
+### Step 1 review repairs (PR 127)
+
+Direct bug fixes to preserve the accepted offer, job kind, schedule state and declared dependencies. Red on the previous implementation:
+
+- A second client changed the repository during checkout. Acceptance returned 202 instead of 409. Check the pending offer version at commit and discard the stale worktree.
+- Moving a chat task replaced the job title with the task title and changed a review into a read. Share the job fields between editing and replacing.
+- Moving a schedule disabled in another client closed the drawer without the stale edit warning. Check the enabled flag with the other fields.
+- The graph inferred three dependencies instead of the one declared for jobs named like repairs. Match the server's generated keys in Progress and Activity.
