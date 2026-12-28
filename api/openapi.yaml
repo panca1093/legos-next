@@ -1160,15 +1160,6 @@ paths:
       parameters: [{name: status, in: query, schema: {$ref: "#/components/schemas/GoalStatus"}}, {name: type, in: query, schema: {$ref: "#/components/schemas/GoalType"}}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Goal"}}}}}}}
-    post:
-      tags: [goals]
-      operationId: writeGoal
-      description: "The user writes a goal. It is proposed, as if an agent had planned it, and starts with /start. No chat hears of it."
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/GoalPlan"}}}}
-      responses:
-        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
-        "404": {$ref: "#/components/responses/Problem"}
-        "422": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     get:
@@ -1179,7 +1170,7 @@ paths:
     patch:
       tags: [goals]
       operationId: editProposal
-      description: "Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others)."
+      description: "Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). `attachments` are added to the files it has."
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
       requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}}}]}}}}
       responses:
@@ -1830,9 +1821,9 @@ paths:
         "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [goals]
-      operationId: assignHandoff
-      description: "Gives a pending offer to another agent. The agent is checked as in a new offer; a model of another engine is dropped."
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [agent_id], properties: {agent_id: {type: string}}}}}}
+      operationId: changeHandoff
+      description: "Changes a pending offer. A new agent is checked as in a new offer; a model of another engine is dropped. `source_id` null: without a repository."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {title: {type: string}, brief: {type: string}, agent_id: {type: string}, source_id: {type: [string, "null"]}}}}}}
       responses:
         "200": {description: The changed offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
         "400": {$ref: "#/components/responses/Problem"}
@@ -1873,6 +1864,15 @@ paths:
         - {$ref: "#/components/parameters/Cursor"}
       responses:
         "200": {description: Goals across spaces, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Goal"}}, next_cursor: {type: [string, "null"]}}}}}}
+    post:
+      tags: [goals]
+      operationId: writeGoal
+      description: "The user writes a goal. It waits like a proposed one, and no chat hears of it. `space_id` and the `agent_id` of an issue may be missing or empty until the start."
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}}}]}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/publish:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -3690,6 +3690,7 @@ components:
             character: {type: string}
             placement: {type: string, enum: [in_space, join, new]}
         model_id: {type: [string, "null"]}
+        source_id: {type: [string, "null"], description: "The repository it will work in"}
         title: {type: string}
         summary: {type: [string, "null"]}
         reason: {type: [string, "null"]}

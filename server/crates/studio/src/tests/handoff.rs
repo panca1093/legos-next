@@ -384,7 +384,8 @@ async fn a_waiting_offer_goes_to_another_agent_and_a_taken_one_stays() {
 
     env.call(Method::PATCH, &path, give(&json!(fake)), 400)
         .await;
-    env.call(Method::PATCH, &path, Some(json!({})), 400).await;
+    env.call(Method::PATCH, &path, Some(json!({"title":" "})), 400)
+        .await;
     assert_eq!(handoff(&env, &pending).await["agent"]["id"], first["id"]);
     let given = env
         .call(Method::PATCH, &path, give(&second["id"]), 200)
@@ -398,8 +399,37 @@ async fn a_waiting_offer_goes_to_another_agent_and_a_taken_one_stays() {
         (&second["id"], &json!("eng_fake"), &Value::Null)
     );
 
+    let (_repo, source) = add_repo(&env, &space).await;
+    let more = json!({"title":"Read it","brief":"Read all of it.","source_id":source});
+    let changed = env.call(Method::PATCH, &path, Some(more), 200).await;
+    assert_eq!(
+        (
+            &changed["title"],
+            &changed["brief"],
+            &changed["source_id"],
+            &changed["agent"]["id"]
+        ),
+        (
+            &json!("Read it"),
+            &json!("Read all of it."),
+            &json!(source),
+            &second["id"]
+        )
+    );
+    env.call(
+        Method::PATCH,
+        &path,
+        Some(json!({"source_id":"src_none"})),
+        404,
+    )
+    .await;
+    let bare = Some(json!({"source_id":null,"title":"Review the schema",
+        "brief":"Review the schema and report back."}));
+    env.call(Method::PATCH, &path, bare, 200).await;
+
     let (accepted, session) = accept(&env, &pending).await;
     assert_eq!(accepted["agent"]["id"], second["id"]);
+    assert_eq!(session["worktree_id"], Value::Null);
     assert_eq!(session["lead_agent_id"], second["id"]);
     env.call(Method::PATCH, &path, give(&first["id"]), 409)
         .await;

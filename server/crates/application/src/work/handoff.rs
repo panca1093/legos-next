@@ -415,7 +415,7 @@ async fn create_offer(
         None => text(&agent, "name").to_owned(),
     };
     let words = format!("Handoff offer to {label}: {}", offer.title);
-    let handoff = json!({
+    let mut handoff = json!({
         "id": id,
         "chat_id": chat.id,
         "chat_kind": kind_name(chat.kind),
@@ -440,6 +440,10 @@ async fn create_offer(
         "created_at": tx.now(),
         "resolved_at": Value::Null,
     });
+    // Told now, so that the user sees where it will work; without one, accepting looks again.
+    if let Ok(Some(repo)) = origin_repo(tx, chat, text(&handoff, "space_id")).await {
+        handoff["source_id"] = json!(repo.id);
+    }
     Records::add(tx, Table::Handoff, &chat.id, &handoff).await?;
     let card = Part::Card {
         card: "handoff",
@@ -706,22 +710,35 @@ impl<A: Adapters> Work<A> {
         Ok(view(handoff))
     }
 
-    /// The user gives an offer that still waits to another agent.
-    pub async fn assign_handoff(&self, id: &str, agent_id: &str) -> Result<Value> {
+    /// The user changes an offer that still waits: its words, who gets it, or its repository.
+    pub async fn change_handoff(&self, id: &str, input: &Value) -> Result<Value> {
         let mut tx = self.db.begin().await?;
-        let mut handoff = pending(&mut tx, id, "given to another agent").await?;
-        let (_, level) = origin(&mut tx, &handoff).await?;
-        let engines = self.node.engines();
-        let target = resolve_target(&mut tx, &engines, &json!({"agent": agent_id})).await?;
-        let (space, from) = (text(&handoff, "space_id"), text(&handoff, "from_agent_id"));
-        let checked = check_target(&mut tx, &engines, space, from, level, &target).await?;
-        if handoff["engine_id"] != json!(checked.engine.id) {
-            handoff["model_id"] = Value::Null;
+        let mut handoff = pending(&mut tx, id, "changed").await?;
+        for (key, limit) in [("title", 200), ("brief", 8000)] {
+            if input.get(key).is_some() {
+                handoff[key] = json!(required(input, key, limit)?);
+            }
         }
-        handoff["agent"] = display(&checked, &target);
-        handoff["engine_id"] = json!(checked.engine.id);
-        handoff["engine_name"] = json!(checked.engine.name);
-        handoff["target"] = target;
+        if let Some(source) = input.get("source_id") {
+            if let Some(source) = source.as_str() {
+                tx.repository(text(&handoff, "space_id"), source).await?;
+            }
+            handoff["source_id"] = source.clone();
+        }
+        if let Some(agent) = optional(input, &["agent_id"], 128)? {
+            let (_, level) = origin(&mut tx, &handoff).await?;
+            let engines = self.node.engines();
+            let target = resolve_target(&mut tx, &engines, &json!({"agent": agent})).await?;
+            let (space, from) = (text(&handoff, "space_id"), text(&handoff, "from_agent_id"));
+            let checked = check_target(&mut tx, &engines, space, from, level, &target).await?;
+            if handoff["engine_id"] != json!(checked.engine.id) {
+                handoff["model_id"] = Value::Null;
+            }
+            handoff["agent"] = display(&checked, &target);
+            handoff["engine_id"] = json!(checked.engine.id);
+            handoff["engine_name"] = json!(checked.engine.name);
+            handoff["target"] = target;
+        }
         Records::save(&mut tx, &handoff).await?;
         tell(&mut tx, &handoff, "handoff.updated").await?;
         tx.commit().await?;
@@ -746,7 +763,14 @@ impl<A: Adapters> Work<A> {
                 &handoff["target"],
             )
             .await?;
-            origin_repo(&mut tx, &chat, space_id).await?
+            match handoff.get("source_id") {
+                Some(Value::Null) => None,
+                Some(source) => {
+                    let source = source.as_str().unwrap_or_default();
+                    Some(tx.repository(space_id, source).await?)
+                }
+                None => origin_repo(&mut tx, &chat, space_id).await?,
+            }
         };
         let session_id = self.db.read().await?.new_id("ses");
         let prepared = match &source {

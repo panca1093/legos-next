@@ -8,7 +8,7 @@ import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
 import { ACCEPT_LABEL, continueLimit, type Goal } from '../../lib/goals';
-import { begun, steps, threads, type Entry, type Job, type Task } from '../../lib/tasks';
+import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
 import type { GoalAction } from './GoalCard';
 import './tasks.css';
 
@@ -16,7 +16,7 @@ type Agent = Schema['Agent'];
 type Tab = 'activity' | 'progress' | 'review';
 type Props = {
   api: Client; task: Task; agents: Agent[]; spaceName?: string; from?: string; startJob?: string; back: string; onBack: () => void; permissions: Schema['PermissionRequest'][];
-  onAction: (id: string, action: GoalAction) => Promise<void>; onStart: (task: Task) => Promise<void>; onDecline: (task: Task) => Promise<void>;
+  onAction: (id: string, action: GoalAction) => Promise<void>; onStart: (task: Task) => Promise<void>; onEdit: () => void; onDecline: (task: Task) => Promise<void>;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onSession: (id: string) => void; onDiff: (goal: Goal) => void; onGoal: (goal: Goal) => void; onError: (message: string) => void;
 };
@@ -56,7 +56,7 @@ export function TaskPage(props: Props) {
       <header className="task-head">
         <p>{spaceName}{task.sessionId && <> / <button type="button" className="task-link" onClick={() => onSession(task.sessionId!)}>{from || 'the chat it came from'}</button></>}</p>
         <div><h1>{task.title}</h1><Status state={task.state}>{task.label}</Status></div>
-        <p>{listed([...new Set(task.jobs.map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Agent'))])}{spot && <> · <code>{spot}</code></>}</p>
+        <p>{listed([...new Set(task.jobs.map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Nobody yet'))])}{spot && <> · <code>{spot}</code></>}</p>
         {task.goal?.files?.length ? <ul className="composer-files" aria-label="Attached files">{task.goal.files.map((file, index) =>
           <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{file.name}</li>)}</ul> : null}
       </header>
@@ -83,7 +83,7 @@ function Steps({ task }: { task: Task }) {
 }
 
 /** One sentence on who acts, and the only place with the decisions. */
-function Now({ task, agents, onAction, onStart, onDecline, onSession, onDiff, onReview }: Props & { onReview?: () => void }) {
+function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, onDiff, onReview }: Props & { onReview?: () => void }) {
   const [busy, setBusy] = useState('');
   const { goal, handoff } = task;
   const working = withAsked(task.jobs).filter(({ state }) => state === 'working');
@@ -100,8 +100,9 @@ function Now({ task, agents, onAction, onStart, onDecline, onSession, onDiff, on
   let title = '', body: React.ReactNode, actions: React.ReactNode;
   if (task.column === 'planned') {
     title = 'Not started yet';
-    body = handoff?.agent.placement === 'new' ? `${handoff.agent.name} is created when you start.` : `${listed(names)} will work on this. Nothing runs before you start it.`;
+    body = handoff?.agent.placement === 'new' ? `${handoff.agent.name} is created when you start.` : unready(task) ? 'Choose who does it and in which space, then it can start.' : `${listed(names)} will work on this. Nothing runs before you start it.`;
     actions = <><Button size="sm" variant="accent" icon="play" busy={busy === 'start'} disabled={Boolean(busy)} onClick={() => run('start', () => onStart(task))}>Start</Button>
+      {task.jobs.length === 1 && handoff?.agent.placement !== 'new' && <Button size="sm" icon="pencil" disabled={Boolean(busy)} onClick={onEdit}>Edit</Button>}
       <Button size="sm" variant="ghost" className="ml-auto" busy={busy === 'decline'} disabled={Boolean(busy)} onClick={() => run('decline', () => onDecline(task))}>Remove</Button></>;
   } else if (handoff) {
     title = task.column === 'done' ? 'Done' : task.column === 'needs' ? `${handoff.agent.name} stopped` : `${handoff.agent.name} is working`;

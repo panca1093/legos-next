@@ -100,7 +100,7 @@ Taken from `WorkOrderView` and its parts in `panca1093/legos-factory-v2` at `01f
 - It opens on the tab of its stage and stays there while the task goes on.
 - *Request changes* and *Fix it* go to one agent. Then checks and review run again.
 - A sub-task has no page of its own (owner, 2026-12-28).
-- The agent of a task, or of one of its jobs, can be changed until the task starts.
+- Until the start everything about a task can be changed. A task that the owner writes may miss its agent and its space until then.
 - A working agent without a sign of life for a while says so (in v2: "may be stuck").
 
 **Blocked** (owner, 2026-12-28): a job that says it is stuck asks its manager first (`reports_to`), or else the agent that planned the task, or the lead of the space. The answer goes back to the job, which goes on. Each job asks once. The owner is asked when nobody can answer, when it is stuck again, or when only the owner can know: a secret, money, a choice. A technical failure goes to the owner at once.

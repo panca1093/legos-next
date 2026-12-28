@@ -650,7 +650,9 @@ async fn attached_files_reach_the_engine_as_files_text_or_pictures() {
                     .await
                     .unwrap();
             let id = store::field(&message, "id").to_owned();
-            crate::attachments::save(&mut db, &id, files).await.unwrap();
+            crate::attachments::save(&mut db, &id, 0, files)
+                .await
+                .unwrap();
             id
         })
         .await;

@@ -1288,8 +1288,7 @@ export interface paths {
         };
         get: operations["listGoals"];
         put?: never;
-        /** @description The user writes a goal. It is proposed, as if an agent had planned it, and starts with /start. No chat hears of it. */
-        post: operations["writeGoal"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1311,7 +1310,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). */
+        /** @description Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). `attachments` are added to the files it has. */
         patch: operations["editProposal"];
         trace?: never;
     };
@@ -2285,8 +2284,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Gives a pending offer to another agent. The agent is checked as in a new offer; a model of another engine is dropped. */
-        patch: operations["assignHandoff"];
+        /** @description Changes a pending offer. A new agent is checked as in a new offer; a model of another engine is dropped. `source_id` null: without a repository. */
+        patch: operations["changeHandoff"];
         trace?: never;
     };
     "/handoffs/{handoff_id}/accept": {
@@ -2336,7 +2335,8 @@ export interface paths {
         };
         get: operations["listWorkspaceGoals"];
         put?: never;
-        post?: never;
+        /** @description The user writes a goal. It waits like a proposed one, and no chat hears of it. `space_id` and the `agent_id` of an issue may be missing or empty until the start. */
+        post: operations["writeGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4438,6 +4438,8 @@ export interface components {
                 placement: "in_space" | "join" | "new";
             };
             model_id?: string | null;
+            /** @description The repository it will work in */
+            source_id?: string | null;
             title: string;
             summary?: string | null;
             reason?: string | null;
@@ -7126,34 +7128,6 @@ export interface operations {
             };
         };
     };
-    writeGoal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GoalPlan"];
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Goal"];
-                };
-            };
-            404: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
-        };
-    };
     getGoal: {
         parameters: {
             query?: never;
@@ -8906,7 +8880,7 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
-    assignHandoff: {
+    changeHandoff: {
         parameters: {
             query?: never;
             header?: never;
@@ -8918,7 +8892,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    agent_id: string;
+                    title?: string;
+                    brief?: string;
+                    agent_id?: string;
+                    source_id?: string | null;
                 };
             };
         };
@@ -9015,6 +8992,34 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    writeGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalPlan"] & {
+                    space_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     publishGoal: {

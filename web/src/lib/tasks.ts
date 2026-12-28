@@ -32,7 +32,7 @@ function jobs(issues: Issue[]): Job[] {
     const waited = new Set(all.flatMap(({ after }) => after));
     const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
     const job: Job = {
-      id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id, kind: issue.kind || 'edit', state, label,
+      id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
       after: added(key) ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
       reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
     };
@@ -51,7 +51,7 @@ function ofGoal(goal: Goal): Task {
         : at === 'needs' ? ['needs', goal.status === 'review' ? 'Ready for you' : 'Blocked']
           : goal.paused ? ['queued', 'Paused'] : ['working', goal.phase === 'checking' ? 'Checking' : COLUMN_LABEL.working];
   return {
-    id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id, sessionId: goal.session_id || undefined, leadId: goal.origin?.by === 'user' ? 'you' : goal.proposed_by,
+    id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id || undefined, sessionId: goal.session_id || undefined, leadId: goal.origin?.by === 'user' ? 'you' : goal.proposed_by,
     jobs: jobs(goal.issues || []), need: needsText(goal), paused: Boolean(goal.paused) && goal.status === 'running', goal,
   };
 }
@@ -68,6 +68,9 @@ function ofHandoff(handoff: Schema['Handoff']): Task {
     jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], asked: [], summary: handoff.result || undefined }],
   };
 }
+
+/** Whether a task still misses who does it or where, so that it cannot start. */
+export const unready = (task: Task) => task.column === 'planned' && Boolean(task.goal) && (!task.spaceId || task.jobs.some(({ agentId }) => !agentId));
 
 export const taskOf = (record: Goal | Schema['Handoff']): Task => 'chat_external_id' in record ? ofHandoff(record) : ofGoal(record);
 

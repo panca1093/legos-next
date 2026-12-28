@@ -2134,17 +2134,17 @@ async fn a_goal_that_the_user_writes_waits_for_the_start_and_its_conversation_ca
     let _script = set_fake_script(
         json!({"Kai":[[{"text":"Reading now."}, report("done", json!({"summary":"Read"}))]]}),
     );
-    let path = format!("/spaces/{}/goals", team.space);
-    let plan = json!({"title":"Read the shop","type":"research","checks":[],
+    let path = "/goals";
+    let plan = json!({"title":"Read the shop","type":"research","space_id":team.space,"checks":[],
         "issues":[{"key":"job","agent_id":team.kai,"kind":"read","title":"Read the shop","brief":"Read it all"}]});
-    let made = env.call(Method::POST, &path, Some(plan.clone()), 201).await;
+    let made = env.call(Method::POST, path, Some(plan.clone()), 201).await;
     assert_eq!(
         (&made["status"], &made["proposed_by"], &made["session_id"]),
         (&json!("proposed"), &json!(team.kai), &Value::Null)
     );
     let mut wrong = plan;
     wrong["title"] = json!("");
-    env.call(Method::POST, &path, Some(wrong), 422).await;
+    env.call(Method::POST, path, Some(wrong), 422).await;
 
     let id = store::field(&made, "id");
     let job = store::field(&made["issues"][0], "id");
@@ -2228,9 +2228,9 @@ async fn the_user_answers_the_job_when_the_lead_cannot() {
         "Rhea":[[blocked("Only the owner has it")]],
     }));
     // The user wrote it, so nobody planned it: the lead of the space is asked.
-    let plan = json!({"title":"Prices","type":"research","checks":[],
+    let plan = json!({"title":"Prices","type":"research","checks":[],"space_id":team.space,
         "issues":[{"key":"one","agent_id":team.kai,"kind":"read","title":"one","brief":"Read one"}]});
-    let made = post(&env, &format!("/spaces/{}/goals", team.space), plan).await;
+    let made = post(&env, "/goals", plan).await;
     let id = store::field(&made, "id").to_owned();
     env.call(Method::POST, &format!("/goals/{id}/start"), None, 202)
         .await;
@@ -2262,7 +2262,7 @@ async fn a_written_goal_moves_to_another_space_but_one_of_a_chat_does_not() {
     let team = team(&env).await;
     let other = super::spaces::space(&env, "Research", json!([])).await;
     let nova = agent(&env, "Nova", json!({"space_ids":[other]})).await;
-    let plan = |agent: &str| json!({"title":"Read","type":"research","checks":[],"issues":[{"key":"job","agent_id":agent,"kind":"read","title":"Read","brief":"Read it"}]});
+    let plan = |agent: &str| json!({"title":"Read","type":"research","checks":[],"space_id":team.space,"issues":[{"key":"job","agent_id":agent,"kind":"read","title":"Read","brief":"Read it"}]});
     let moved = async |id: &str, agent: &str| {
         let path = format!("/goals/{id}");
         let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
@@ -2273,7 +2273,7 @@ async fn a_written_goal_moves_to_another_space_but_one_of_a_chat_does_not() {
             .await
     };
     let from = format!("/spaces/{}/goals", team.space);
-    let made = post(&env, &from, plan(&team.kai)).await;
+    let made = post(&env, "/goals", plan(&team.kai)).await;
     let id = store::field(&made, "id");
     assert_eq!(moved(id, &team.kai).await.0, 422);
     let (status, goal, _) = moved(id, &nova).await;
@@ -2290,6 +2290,49 @@ async fn a_written_goal_moves_to_another_space_but_one_of_a_chat_does_not() {
 }
 
 #[tokio::test]
+async fn a_written_goal_may_wait_without_an_agent_and_a_space_until_the_start() {
+    let env = server().await;
+    let team = team(&env).await;
+    let _script = set_fake_script(json!({"Kai":[[report("done", json!({"summary":"Read"}))]]}));
+    let loose = json!({"title":"Read the shop","checks":[],"issues":[{"key":"job","agent_id":"","kind":"read","title":"Read the shop"}]});
+    let made = post(&env, "/goals", loose.clone()).await;
+    assert_eq!(
+        (&made["status"], &made["space_id"], &made["proposed_by"]),
+        (&json!("proposed"), &json!(""), &json!(""))
+    );
+    let id = store::field(&made, "id");
+    let path = format!("/goals/{id}");
+    let listed = get(&env, "/goals").await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    env.call(Method::POST, &format!("{path}/start"), None, 422)
+        .await;
+
+    let change = async |more: Value| {
+        let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+        let headers = [("If-Match", etag.as_deref().unwrap())];
+        let mut plan = loose.clone();
+        lay(&mut plan, &more);
+        env.call_raw(Method::PATCH, &path, Some(plan), &headers)
+            .await
+    };
+    let job = |agent: &str| json!([{"key":"job","agent_id":agent,"kind":"read","title":"Read the shop","brief":"All of it"}]);
+    // With a space but nobody in it, and with somebody but no space, it still waits.
+    assert_eq!(change(json!({"issues":job(&team.kai)})).await.0, 200);
+    env.call(Method::POST, &format!("{path}/start"), None, 422)
+        .await;
+    assert_eq!(change(json!({"space_id":"spc_none"})).await.0, 404);
+    let file = json!([{"name":"a.txt","kind":"file","files":[{"path":"a.txt","data":"dGVh"}]}]);
+    let whole = json!({"space_id":team.space,"issues":job(&team.kai),"attachments":file});
+    let (status, goal, _) = change(whole.clone()).await;
+    assert_eq!((status, &goal["proposed_by"]), (200, &json!(team.kai)));
+    let (_, goal, _) = change(whole).await;
+    assert_eq!(goal["files"].as_array().unwrap().len(), 2);
+    env.call(Method::POST, &format!("{path}/start"), None, 202)
+        .await;
+    assert_eq!(at_rest(&env, id).await["status"], "review");
+}
+
+#[tokio::test]
 async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
     let env = server().await;
     let team = team(&env).await;
@@ -2299,19 +2342,20 @@ async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
     let _script = set_fake_script(
         json!({"Kai":[[report("done", json!({"summary":"Read"}))]],"Rhea":[[report("done", json!({"summary":"Read"}))]]}),
     );
-    let path = format!("/spaces/{}/goals", team.space);
+    let path = "/goals";
     let file = |name: &str| json!({"name":"prices.txt","kind":"file","files":[{"path":name,"data":"dGVhIDEyMzQ1"}]});
-    let mut plan = json!({"title":"Read the prices","type":"research","checks":[],
+    let mut plan = json!({"title":"Read the prices","type":"research","space_id":team.space,"checks":[],
         "issues":[{"key":"job","agent_id":team.rhea,"kind":"read","title":"Read","brief":"Read them"}],
         "attachments":[file("../prices.txt")]});
-    env.call(Method::POST, &path, Some(plan.clone()), 400).await;
+    env.call(Method::POST, path, Some(plan.clone()), 400).await;
     plan["attachments"] = json!([file("prices.txt")]);
-    let made = env.call(Method::POST, &path, Some(plan.clone()), 201).await;
+    let made = env.call(Method::POST, path, Some(plan.clone()), 201).await;
     let kept = json!([{"name":"prices.txt","kind":"file","size":9}]);
     assert_eq!(made["files"], kept);
 
     let goal = format!("/goals/{}", store::field(&made, "id"));
     plan["issues"][0]["agent_id"] = json!(team.kai);
+    plan["attachments"] = json!([]);
     let (_, _, etag) = env.call_raw(Method::GET, &goal, None, &[]).await;
     let headers = [("If-Match", etag.as_deref().unwrap())];
     let (status, changed, _) = env

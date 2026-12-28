@@ -18,6 +18,7 @@ import { HistoryPanel, HomeDashboard, type HistoryTarget } from './HomeDashboard
 import { SessionHistoryPanel } from '../chat/SessionHistoryPanel';
 import { Explorer } from '../work/Explorer';
 import { BoardView } from '../work/BoardView';
+import { TaskDrawer, type Editing } from '../work/TaskDrawer';
 import { TasksView } from '../work/TasksView';
 import { TaskPage } from '../work/TaskPage';
 import type { HomeContext } from '../chat/HomeCards';
@@ -37,7 +38,7 @@ import { endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, 
 import { folderTarget } from '../../lib/repoTree';
 import { FileOpener } from '../ui/Markdown';
 import { column, needsText, upsert, type Goal } from '../../lib/goals';
-import { tasksOf, type Task } from '../../lib/tasks';
+import { tasksOf, unready, type Task } from '../../lib/tasks';
 import { isPhone, usePhone } from '../../lib/pwa';
 import { useWorkspace } from './useWorkspace';
 import { useLiveData } from './useLiveData';
@@ -93,6 +94,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const [explorerChoice, setExplorerChoice] = useState<Record<string, string>>({});
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
+  const [taskDrawer, setTaskDrawer] = useState<{ edit?: Editing; spaceId?: string }>();
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
@@ -222,8 +224,10 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
     open({ kind: 'task', id: task.id, key, label: task.title, spaceId: task.spaceId, jobId, from });
   };
   const showTask = (id: string) => { const task = tasks.find((item) => item.id === id); if (task) openTask(task); };
-  const startTask = (task: Task) => task.handoff ? acceptHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'start');
+  const editTask = (task: Task, job = task.jobs[0], reason?: string) => setTaskDrawer({ edit: { task, job, reason } });
+  const startTask = async (task: Task) => unready(task) ? editTask(task, task.jobs.find(({ agentId }) => !agentId), 'Choose who does it and in which space, then it can start.') : task.handoff ? acceptHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'start');
   const keepGoal = (goal: Goal) => setGoals((items) => upsert(items, goal));
+  const keepHandoff = (handoff: Schema['Handoff']) => setHandoffs((items) => items.map((item) => item.id === handoff.id ? handoff : item));
   const refreshBudgets = () => {
     setHomeTick((value) => value + 1);
     void loadWorkspace().catch((error) => setError(errorText(error)));
@@ -426,6 +430,8 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
     openGoal={openGoal} openStudio={openStudio} onClose={() => setActivity(false)}>{pendingWork}</ActivityPanel> : library;
 
   return <main className="studio-frame">
+    {taskDrawer && <TaskDrawer api={api} trees={trees} agents={agents} edit={taskDrawer.edit} defaultSpaceId={taskDrawer.spaceId} onClose={() => setTaskDrawer(undefined)}
+      onGoal={keepGoal} onHandoff={keepHandoff} onSchedule={() => setHomeTick((value) => value + 1)} onStart={(id, handoff) => handoff ? acceptHandoff(id) : goalAction(id, 'start')} />}
     <div className="workbench">
       <div className="workbench-body">
         {!phone && <NavRail view={settingsOpen ? 'settings' : view}
@@ -456,7 +462,8 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
           : view === 'tasks' ? <TasksView api={api} tasks={tasks} trees={trees} agents={agents} sessions={sessions} refresh={homeTick}
-            onOpen={openTask} onStart={startTask} onGoal={keepGoal} onHandoff={(handoff) => setHandoffs((items) => items.map((item) => item.id === handoff.id ? handoff : item))} onError={setError} />
+            onOpen={openTask} onStart={startTask} onGoal={keepGoal} onHandoff={keepHandoff} onError={setError}
+            onNew={(spaceId) => setTaskDrawer({ spaceId })} onEdit={editTask} />
           : <BoardView tasks={tasks} spaces={spaces} agents={agents} onOpen={openTask} onTasks={() => setView('tasks')} onAccept={(task) => goalAction(task.id, 'accept')} />}
           {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
         </div>}
@@ -545,7 +552,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
               {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} task={shownTask} startJob={tab.jobId}
                 back={tab.from === 'board' ? 'Work Items' : tab.from || !canBack ? 'Tasks' : 'Back to chat'} onBack={() => { if (tab.from || !canBack) setView(tab.from || 'tasks'); else navigate('back'); }} agents={agents} permissions={permissions || []}
                 spaceName={spaces.find(({ id }) => id === shownTask.spaceId)?.name} from={sessions.find(({ id }) => id === shownTask.sessionId)?.title}
-                onAction={goalAction} onStart={startTask} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
+                onAction={goalAction} onStart={startTask} onEdit={() => editTask(shownTask)} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
                 onAnswer={answer} onSession={(id) => void openSession(id)} onDiff={openDiff} onGoal={keepGoal} onError={setError} />
                 : <div className="startup" role="status">This task is no longer on the list.</div>)}
               {fileTab && fileAgent && <div className="min-h-0 flex-1 overflow-y-auto p-5">

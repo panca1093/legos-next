@@ -49,9 +49,24 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   studio.script([[{ text: 'I read the shop.' }, { wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'The shop sells tea' } }]]);
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Add a task' }).fill('Look at the names');
+  const todo = page.getByRole('region', { name: 'To do' });
+  await todo.getByRole('textbox', { name: 'Add task' }).fill('Look at the names');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: 'To do' }).getByText('Look at the names')).toBeVisible();
+  await expect(todo.getByRole('button', { name: /Look at the names/ }).first()).toBeVisible();
+  // Nobody has it yet, so the start asks for the rest first.
+  await todo.getByRole('button', { name: 'Start' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await expect(editor.getByRole('alert')).toContainText('Choose who does it');
+  await editor.getByRole('button', { name: 'Space' }).click();
+  await page.getByRole('menuitemradio', { name: 'Payments' }).click();
+  await editor.getByRole('radio', { name: /Rhea/ }).check();
+  await editor.getByRole('textbox', { name: 'What should be done' }).click();
+  await page.keyboard.type('All of them.');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await expect(todo.getByRole('combobox', { name: 'Agent of Look at the names' })).toHaveValue('Rhea');
+  const [kept] = (await studio.api('/goals')).items;
+  expect([kept.space_id, kept.issues[0].brief]).toEqual([studio.space, 'All of them.']);
 
   await page.getByRole('button', { name: 'New task' }).click();
   const drawer = page.getByRole('dialog', { name: 'New task' });
@@ -91,7 +106,7 @@ test('goal: a stuck agent asks the lead first, and the user only when it is stuc
   studio.script([[says('blocked', 'Which currency?')], [says('blocked', 'Which key?')], [says('done', 'The prices are in')]], 'Kai');
   studio.script([[says('done', 'Use rupiah')]], 'Rhea/home if Escalated approval request');
   const issues = [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }];
-  await studio.api(`/spaces/${studio.space}/goals`, { title: 'Read the prices', checks: [], issues });
+  await studio.api('/goals', { title: 'Read the prices', space_id: studio.space, checks: [], issues });
 
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();

@@ -26,9 +26,11 @@ pub fn parts(text: &str, attachments: &[Attachment]) -> Value {
 pub async fn save(
     db: &mut SqliteConnection,
     message: &str,
+    first: usize,
     attachments: Vec<Attachment>,
 ) -> Result<()> {
     for (index, attachment) in attachments.into_iter().enumerate() {
+        let index = first + index;
         for (path, bytes) in attachment.files {
             sqlx::query(
                 "INSERT INTO attachments(message_id,group_index,path,data) VALUES (?,?,?,?)",

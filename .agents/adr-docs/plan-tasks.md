@@ -33,10 +33,10 @@ Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-ta
 
 | Route | What | Where |
 |---|---|---|
-| `POST /spaces/{id}/goals` | The owner writes a task. The same checks of a plan as for an agent; it is `proposed` and starts with `/start`. It may carry files, which every agent of the task gets; they are kept like those of a message | `write` in `application/src/work/plan.rs` |
+| `POST /goals` | The owner writes a task. It is `proposed` and starts with `/start`, which needs an agent and a space; when both are there, a plan is checked as for an agent. It may carry files, which every agent of the task gets; they are kept like those of a message | `write` in `application/src/work/plan.rs` |
 | `GET /issues/{id}/messages` | The conversation of a job, which is stored already | `conversation` in `application/src/work/goals.rs` |
 | `POST /goals/{id}/pause`, `/resume` | No new turn starts until resumed. Kept as `paused` on the goal, so it survives a restart | `pause` in `actions.rs`, one look in `drive.rs` |
-| `PATCH /handoffs/{id}` | A waiting offer goes to another agent, checked as a new offer | `assign_handoff` in `handoff.rs` |
+| `PATCH /handoffs/{id}` | A waiting offer changes: its agent, checked as in a new offer, its repository, title and brief | `change_handoff` in `handoff.rs` |
 
 ### Web
 
@@ -44,7 +44,7 @@ Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-ta
 |---|---|
 | `lib/tasks.ts` + test | One view of a goal, a handoff and a routine; the threads of its jobs; the columns of the graph. Pure functions |
 | `components/work/TasksView.tsx` | The list, filters, one line to add, `Combobox` for the agent of every job, and for space and repository, until the start |
-| `components/work/NewTask.tsx` | The drawer: the editor of the chat with files, and `Choice` (new in the design system) for the agent, when, and what it may do; the title comes from the brief |
+| `components/work/TaskDrawer.tsx` | The drawer: the editor of the chat with files, and `Choice` (new in the design system) for the agent, when, and what it may do; the title comes from the brief |
 | `components/work/TaskPage.tsx` | Head, stages, *Now*, tabs, composer; a tab of the workbench |
 | `components/work/TaskGraph.tsx` | The graph with drag, zoom and fit |
 | `components/work/BoardView.tsx` | Work Items: only what was started, big and small |
@@ -106,6 +106,19 @@ Third look, the same day:
 | Assign with a combobox, not a dropdown | The agent of every waiting task and job is a `Combobox` |
 | Can space and repository not be changed? | They can until the start, for a task with one job. A task that the owner wrote may move to another space (`space_id` in `PATCH /goals/{id}`); one from a chat only changes its repository. An agent that is not in the new space is replaced by the lead there |
 | What does *Add a task* belong to? | It shows who gets the task and where it works, and both can be chosen |
+
+Fourth look, the same day; where it differs from the third, this holds:
+
+| The owner said | Now |
+|---|---|
+| The title belongs on top and names itself | The heading is back on top and shows the first words of the brief until another title is written |
+| The cards with faces looked better, if the pills solve nothing | Cards again, smaller: five side by side, and a field to find the others |
+| Write a task inside *To do*, as in Jira or Asana, with agent and space empty | *Add task* is the first row of *To do*. Agent and space may stay empty until the start; `POST /goals` replaces `POST /spaces/{id}/goals` |
+| Then a task needs an edit | *Edit* on the row and on the page opens the same drawer. *Start* on a task that misses something opens it too. A job of a big task has its own: title, brief and agent |
+| Why can some places be changed and others not | Everything under *To do* can be: big tasks move as a whole, and an offer of a chat can change its repository, title and brief (`PATCH /handoffs/{id}`). The space of what came from a chat is that of the chat |
+| No outline on the comboboxes, wider, round faces, name and role more different | `quiet` in `Combobox`; the outline comes when it is used |
+
+Not yet: the title of a big task, taking a file away again, and changing a schedule (step 7).
 
 Open question of the owner: a field for the expected result. The answer for now is no: people write it in *What should be done*, and what a machine can test goes into *Check*.
 

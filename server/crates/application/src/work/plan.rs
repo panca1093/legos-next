@@ -111,6 +111,62 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         "checks":checks,"issues":issues}))
 }
 
+/// Whether a goal still misses who does it or where.
+pub(super) fn unfinished(space_id: &str, plan: &Value) -> bool {
+    let nobody = |issue: &Value| first(issue, &["agent", "agent_id"]).is_empty();
+    space_id.is_empty() || plan["issues"].as_array().into_iter().flatten().any(nobody)
+}
+
+/// A plan of the user, who may leave open who does it and where until the start.
+async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
+    if !unfinished(space_id, input) {
+        return normalize(tx, space_id, input).await;
+    }
+    let invalid = |detail: &str| Error::new(Kind::PlanInvalid, detail);
+    let title = input["title"].as_str().unwrap_or_default().trim();
+    let issues = input["issues"].as_array().map_or(&[][..], Vec::as_slice);
+    if title.is_empty() || title.chars().count() > 200 || issues.is_empty() {
+        return Err(invalid("a plan needs a title and at least one issue"));
+    }
+    if !space_id.is_empty() {
+        open_space(tx, space_id).await?;
+    }
+    let mut kept = vec![];
+    for issue in issues {
+        let agent = text(issue, "agent_id");
+        if !agent.is_empty() {
+            tx.get(Table::Agent, agent).await?;
+        }
+        let source = text(issue, "source_id");
+        if !source.is_empty() && tx.get(Table::Source, source).await?.0["space_id"] != space_id {
+            return Err(Error::new(
+                Kind::OutsideSpace,
+                "The repository is not in this space",
+            ));
+        }
+        let key = text(issue, "key").trim();
+        kept.push(
+            json!({"key":key,"agent_id":agent,"kind":first(issue, &["kind"]),
+            "source_id":(!source.is_empty()).then_some(source),
+            "title":issue["title"].as_str().unwrap_or(title),"brief":text(issue, "brief"),
+            "blocked_by":strings(&issue["blocked_by"])}),
+        );
+    }
+    let checks: Vec<Value> = input["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|check| json!({"kind":check["kind"],"spec":check["spec"],"title":check["title"]}))
+        .collect();
+    let edits = kept.iter().any(|issue| issue["kind"] == "edit");
+    let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
+    Ok(
+        json!({"title":title,"type":if edits {"code"} else {"research"},
+        "limits":{"minutes":limit("minutes", 30),"tokens":limit("tokens", 80_000)},
+        "checks":checks,"issues":kept}),
+    )
+}
+
 /// Replaces the plan of a goal that is still proposed.
 async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Result<Value> {
     if goal["status"] != "proposed" {
@@ -127,7 +183,15 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
     if merged.get("type").is_none() {
         merged["type"] = goal["type"].clone();
     }
-    let plan = normalize(tx, text(&goal, "space_id"), &merged).await?;
+    let of_user = goal["origin"]["by"] == "user";
+    let plan = if of_user {
+        users_plan(tx, text(&goal, "space_id"), &merged).await?
+    } else {
+        normalize(tx, text(&goal, "space_id"), &merged).await?
+    };
+    if of_user {
+        goal["proposed_by"] = plan["issues"][0]["agent_id"].clone();
+    }
     tx.clear_plan(&id).await?;
     create::contents(tx, &goal, &plan).await?;
     for key in ["title", "type", "limits"] {
@@ -138,11 +202,13 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
 }
 
 impl<A: Adapters> Work<A> {
-    /// The user's change of a proposed goal. `expected` is the version they saw.
+    /// The user's change of a proposed goal. Files are added to those it has.
+    /// `expected` is the version they saw.
     pub async fn edit(
         &self,
         id: &str,
         input: &Value,
+        files: Vec<Attachment>,
         expected: Option<i64>,
     ) -> Result<(Value, i64, i64)> {
         let mut tx = self.db.begin().await?;
@@ -161,6 +227,13 @@ impl<A: Adapters> Work<A> {
             goal["space_id"] = json!(space);
             tx.move_goal(id, space).await?;
         }
+        if !files.is_empty() {
+            let mut all = goal["files"].as_array().cloned().unwrap_or_default();
+            let first = all.len();
+            all.extend(files.iter().map(|file| json!(file.info())));
+            goal["files"] = json!(all);
+            tx.keep_files(id, first, files).await?;
+        }
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
         let body = view(&mut tx, goal).await?;
@@ -172,9 +245,10 @@ impl<A: Adapters> Work<A> {
 
     /// A goal that the user writes. It waits like a proposed one, and no chat hears of it.
     /// Every agent that works on it gets the files.
-    pub async fn write(&self, space: &str, input: &Value, files: Vec<Attachment>) -> Result<Value> {
+    pub async fn write(&self, input: &Value, files: Vec<Attachment>) -> Result<Value> {
+        let space = text(input, "space_id");
         let mut tx = self.db.begin().await?;
-        let mut plan = normalize(&mut tx, space, input).await?;
+        let mut plan = users_plan(&mut tx, space, input).await?;
         plan["files"] = json!(files.iter().map(Attachment::info).collect::<Vec<_>>());
         let from = create::Proposal {
             space_id: space,
@@ -184,7 +258,7 @@ impl<A: Adapters> Work<A> {
         };
         let goal = create::goal(&mut tx, from, &plan).await?;
         if !files.is_empty() {
-            tx.keep_files(text(&goal, "id"), files).await?;
+            tx.keep_files(text(&goal, "id"), 0, files).await?;
         }
         let goal = view(&mut tx, goal).await?;
         tx.commit().await?;

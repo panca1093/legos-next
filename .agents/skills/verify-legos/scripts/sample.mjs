@@ -125,7 +125,8 @@ export async function fill({ api, call, state, dir }) {
   const coupons = await proposed('Take coupons at checkout', 'Accept coupons at checkout');
   await api(`/goals/${coupons.id}/start`, 'POST');
   await until('an answer of the lead', async () => { const [, , tests] = (await api(`/goals/${coupons.id}`)).issues; return tests.status === 'in_progress' && tests.brief.includes('Lead: '); });
-  await api(`/spaces/${space}/goals`, 'POST', { title: 'Compare the fees of three providers', checks: [], issues: [{ key: 'job', agent_id: iris.id, kind: 'read', title: 'Compare the fees of three providers', brief: 'One table with the fees, and which one you would take.' }] });
+  await api('/goals', 'POST', { title: 'Compare the fees of three providers', space_id: space, checks: [], issues: [{ key: 'job', agent_id: iris.id, kind: 'read', title: 'Compare the fees of three providers', brief: 'One table with the fees, and which one you would take.' }] });
+  await api('/goals', 'POST', { title: 'Ask the bank about refund times', checks: [], issues: [{ key: 'job', agent_id: '', kind: 'read', title: 'Ask the bank about refund times' }] });
 
   const note = (title, body, scope, scope_id, more) => api('/memory', 'POST', { title, body, scope, scope_id, ...more });
   await note('Refunds need a key', 'Every refund carries an idempotency key, so a retry never pays back twice.', 'space', space, { pinned: true });

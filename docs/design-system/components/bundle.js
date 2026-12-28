@@ -223,9 +223,9 @@
       var el = open && document.getElementById(listId + at);
       if (el) el.scrollIntoView({ block: "nearest" });
     }, [open, at]);
-    return h("div", { ref: root, className: cx("lx-combo", p.className), onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
+    return h("div", { ref: root, className: cx("lx-combo", p.quiet && "lx-combo-quiet", p.className), onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
       h("label", { className: "lx-combo-field", onMouseDown: function (e) { if (open && e.target !== field.current) { e.preventDefault(); setOpen(false); } } },
-        !open && current && (current.media || current.icon) && h("span", { className: "lx-combo-media", "aria-hidden": true }, current.media || h(Icon, { name: current.icon, size: 14 })),
+        !open && current && (current.media || current.icon) && h("span", { className: cx("lx-combo-media", current.media && "lx-combo-face"), "aria-hidden": true }, current.media || h(Icon, { name: current.icon, size: 14 })),
         h("input", { ref: field, role: "combobox", type: "text", autoComplete: "off", spellCheck: false, "aria-label": p.label, "aria-expanded": open, "aria-autocomplete": "list", "aria-controls": listId, "aria-activedescendant": open && shown.length ? listId + at : undefined,
           disabled: p.disabled, value: open ? query : current ? current.text || current.label : "", placeholder: open && current ? current.text || current.label : p.placeholder,
           onClick: show, onChange: function (e) { if (!open) show(); setQuery(e.target.value); setActive(0); },
@@ -242,7 +242,7 @@
             o.group && (!i || shown[i - 1].group !== o.group) && h("div", { className: "lx-menu-head", role: "presentation" }, o.group),
             h("div", { id: listId + i, role: "option", "aria-selected": o.id === p.value, "aria-disabled": o.disabled || undefined, "data-active": i === at || undefined, className: "lx-menu-item",
               onMouseDown: function (e) { e.preventDefault(); }, onMouseMove: function () { setActive(i); }, onClick: function () { pick(o); } },
-              o.media || (o.icon && h(Icon, { name: o.icon, size: 14 })),
+              (o.media || o.icon) && h("span", { className: cx("lx-combo-media", o.media && "lx-combo-face"), "aria-hidden": true }, o.media || h(Icon, { name: o.icon, size: 14 })),
               h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
               o.id === p.value && h(Icon, { name: "check", size: 14, className: "lx-menu-check" })));
         }),

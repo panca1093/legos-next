@@ -122,6 +122,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 /* Choice */
 .lx-choice { display: grid; gap: var(--space-2); min-width: 0; }
 .lx-choice-cards { grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }
+.lx-choice-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .lx-choice-pills { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .lx-choice-item { position: relative; display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); cursor: pointer; transition: background .18s ease-out, border-color .18s ease-out, color .18s ease-out, transform .18s ease-out; }
 .lx-choice-item input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
@@ -135,6 +136,8 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-choice-main { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .lx-choice-name { font-weight: 500; }
 .lx-choice-note { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lx-choice-tiles .lx-choice-item { flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-1); text-align: center; }
+.lx-choice-tiles .lx-choice-media { border-radius: var(--radius-pill); }
 .lx-choice-pills .lx-choice-item { align-items: center; min-height: var(--control-md); padding: 0 var(--space-3); border-radius: var(--radius-pill); }
 @keyframes lx-choice-pick { 40% { transform: translateY(-4px) scale(1.12); } }
 @media (prefers-reduced-motion: reduce) { .lx-choice-item, .lx-choice-media { animation: none !important; transition: none; } }
@@ -391,7 +394,16 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-combo-media { display: inline-flex; flex: none; color: var(--muted); }
 .lx-combo-field input[role="combobox"] { flex: 1; min-width: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--type-body-sm-size); font-weight: 400; text-overflow: ellipsis; cursor: inherit; }
 .lx-combo-field input[role="combobox"]::placeholder { color: var(--muted); }
-.lx-combo-list { min-width: 100%; width: max-content; max-width: 288px; animation: lx-select-in .16s ease-out; }
+.lx-combo-quiet .lx-combo-field:not(:focus-within) { border-color: transparent; background: transparent; }
+.lx-combo-quiet .lx-combo-field:hover:not(:focus-within, :has(:disabled)) { background: var(--surface-3); }
+.lx-combo-face { justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface-3); }
+.lx-combo-face > * { width: 100%; height: 100%; border-radius: inherit; }
+.lx-combo-list .lx-combo-face { width: 30px; height: 30px; }
+.lx-combo-list .lx-menu-item { padding: var(--space-1) var(--space-2); }
+.lx-combo-list .lx-menu-name { font-size: var(--type-body-size); line-height: 18px; font-weight: 600; }
+.lx-combo-list .lx-menu-note { font-size: 11px; line-height: 14px; }
+.lx-combo-list .lx-menu-head { padding-inline: var(--space-2); }
+.lx-combo-list { min-width: max(100%, 216px); width: max-content; max-width: 288px; animation: lx-select-in .16s ease-out; }
 @media (prefers-reduced-motion: reduce) { .lx-combo-list { animation: none; } }
 .lx-work-context { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-1); font-size: var(--type-body-sm-size); color: var(--muted); }
 .lx-effort { display: inline-flex; min-width: 0; }

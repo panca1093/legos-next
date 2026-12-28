@@ -6,7 +6,7 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::ports::{Event, Records, Table};
-use super::{packets, tell_goal, tell_issue, text};
+use super::{issues_of, packets, tell_goal, tell_issue, text};
 use crate::chat::ports::ChatStore;
 use crate::chat::send::GoalReply;
 use crate::chat::{Author, Part, say};
@@ -177,6 +177,15 @@ pub async fn begin_step(
     mut goal: Value,
 ) -> Result<Value> {
     rules::goal_step(text(&goal, "status"), "running")?;
+    if goal["origin"]["by"] == "user" {
+        let plan = json!({"issues": issues_of(tx, text(&goal, "id")).await?});
+        if super::plan::unfinished(text(&goal, "space_id"), &plan) {
+            return Err(Error::new(
+                Kind::PlanInvalid,
+                "Choose who does it and in which space before the start",
+            ));
+        }
+    }
     let before = goal.clone();
     goal["status"] = json!("running");
     goal["started_at"] = json!(tx.now());

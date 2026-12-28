@@ -156,16 +156,15 @@ where
         Ok(())
     }
 
-    async fn keep_files(&mut self, goal: &str, files: Vec<Attachment>) -> Result<()> {
-        let message = json!({"id":goal,"chat_id":goal,"author":{"kind":"user"},"state":"completed",
-            "parts":attachments::parts("", &files)});
-        sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?1,?1,?2)")
+    async fn keep_files(&mut self, goal: &str, first: usize, files: Vec<Attachment>) -> Result<()> {
+        let message = json!({"id":goal,"chat_id":goal,"author":{"kind":"user"},"state":"completed","parts":[]});
+        sqlx::query("INSERT OR IGNORE INTO messages(id,chat_id,data) VALUES (?1,?1,?2)")
             .bind(goal)
             .bind(message.to_string())
             .execute(self.conn())
             .await
             .map_err(internal)?;
-        attachments::save(self.conn(), goal, files).await
+        attachments::save(self.conn(), goal, first, files).await
     }
 
     async fn has_messages(&mut self, chat: &str) -> Result<bool> {

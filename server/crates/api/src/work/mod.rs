@@ -53,14 +53,10 @@ async fn space_goals<A: Adapters>(
     list(&*work, &req, Some(&id)).await
 }
 
-async fn write_goal<A: Adapters>(
-    work: Inject<Work<A>>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Answer {
+async fn write_goal<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
     let plan = body(&req)?;
     let files = decode_attachments(&plan, true)?;
-    let goal = work.write(&id, &plan, files).await?;
+    let goal = work.write(&plan, files).await?;
     Ok(json_response(StatusCode::CREATED, goal))
 }
 
@@ -381,7 +377,14 @@ async fn edit_goal<A: Adapters>(
     req: Request,
 ) -> Answer {
     let input = body(&req)?;
-    let (goal, head, version) = work.edit(&id, &input, if_match(&req)).await?;
+    let (goal, head, version) = work
+        .edit(
+            &id,
+            &input,
+            decode_attachments(&input, true)?,
+            if_match(&req),
+        )
+        .await?;
     Ok(snapshot(goal, head, Some(version)))
 }
 
@@ -588,15 +591,12 @@ async fn create_handoff<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Ans
     Ok(json_response(StatusCode::CREATED, handoff))
 }
 
-async fn assign_handoff<A: Adapters>(
+async fn change_handoff<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
     req: Request,
 ) -> Answer {
-    let input = body(&req)?;
-    let handoff = work
-        .assign_handoff(&id, required(&input, "agent_id", 128)?)
-        .await?;
+    let handoff = work.change_handoff(&id, &body(&req)?).await?;
     Ok(json_response(StatusCode::OK, handoff))
 }
 
@@ -613,7 +613,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/handoffs", handoffs::<A>);
     route.post("/handoffs", create_handoff::<A>);
     route.get("/handoffs/{id}", handoff::<A>);
-    route.patch("/handoffs/{id}", assign_handoff::<A>);
+    route.patch("/handoffs/{id}", change_handoff::<A>);
     route.post("/handoffs/{id}/decline", decline_handoff::<A>);
     route.get("/drafts", drafts::<A>);
     route.get("/drafts/{id}", draft::<A>);
@@ -644,8 +644,8 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/checks/{id}/rerun", rerun::<A>);
     route.post("/issues/{id}/cancel", cancel_issue::<A>);
     route.get("/goals", goals::<A>);
+    route.post("/goals", write_goal::<A>);
     route.get("/spaces/{id}/goals", space_goals::<A>);
-    route.post("/spaces/{id}/goals", write_goal::<A>);
     route.get("/goals/{id}", goal::<A>);
     route.get("/spaces/{id}/issues", space_issues::<A>);
     route.get("/issues/{id}", issue::<A>);

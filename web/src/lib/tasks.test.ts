@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { cronOf, graph, steps, taskOf, tasksOf, threads, titleOf, whenOf } from './tasks.ts';
+import { cronOf, graph, steps, taskOf, tasksOf, threads, titleOf, unready, whenOf } from './tasks.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
 const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
@@ -112,4 +112,10 @@ it('names a task after the first words of its brief', () => {
   assert.equal(titleOf('## Fix `retry_count` now'), 'Fix retry_count now');
   assert.equal(titleOf(`${'word '.repeat(20)}`), `${'word '.repeat(14).trim()}…`);
   assert.equal(titleOf('  \n '), '');
+});
+
+it('knows when a task cannot start yet', () => {
+  const planned = (more: Partial<Schema['Goal']>) => unready(taskOf(goal({ status: 'proposed', space_id: 'spc_1', ...more })));
+  assert.deepEqual([planned({}), planned({ space_id: '' }), planned({ issues: [issue('code', { agent_id: '' })] })], [false, true, true]);
+  assert.equal(unready(taskOf(handoff({ state: 'pending', status: null }))), false);
 });

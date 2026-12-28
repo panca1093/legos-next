@@ -110,10 +110,12 @@ pub trait Records: Send {
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Puts a goal under another space.
     fn move_goal(&mut self, goal: &str, space: &str) -> impl Future<Output = Result<()>> + Send;
-    /// Keeps the files that the user gave with a goal, as those of a message with the goal's id.
+    /// Keeps files that the user gave with a goal, as those of a message with the goal's id.
+    /// `first` is how many it has already.
     fn keep_files(
         &mut self,
         goal: &str,
+        first: usize,
         files: Vec<Attachment>,
     ) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
