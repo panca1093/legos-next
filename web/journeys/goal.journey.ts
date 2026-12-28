@@ -56,7 +56,7 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await page.getByRole('button', { name: 'New task' }).click();
   const drawer = page.getByRole('dialog', { name: 'New task' });
   await drawer.getByRole('button', { name: 'Add to list' }).click();
-  await expect(drawer.getByRole('alert')).toHaveText('Write what the task is called.');
+  await expect(drawer.getByRole('alert')).toHaveText('Write what should be done.');
   await drawer.getByLabel('Title').fill('Read the shop');
   await drawer.getByRole('textbox', { name: 'What should be done' }).click();
   await page.keyboard.type('- names');

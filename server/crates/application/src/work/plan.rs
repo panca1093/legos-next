@@ -146,8 +146,21 @@ impl<A: Adapters> Work<A> {
         expected: Option<i64>,
     ) -> Result<(Value, i64, i64)> {
         let mut tx = self.db.begin().await?;
-        let (goal, version) = tx.get(Table::Goal, id).await?;
+        let (mut goal, version) = tx.get(Table::Goal, id).await?;
         require_version(expected, version)?;
+        if let Some(space) = input["space_id"].as_str()
+            && space != text(&goal, "space_id")
+        {
+            if goal["status"] != "proposed" || goal["origin"]["by"] != "user" {
+                return Err(Error::new(
+                    Kind::InvalidTransition,
+                    "Only a goal that you wrote and that has not started can move to another space",
+                ));
+            }
+            open_space(&mut tx, space).await?;
+            goal["space_id"] = json!(space);
+            tx.move_goal(id, space).await?;
+        }
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
         let body = view(&mut tx, goal).await?;

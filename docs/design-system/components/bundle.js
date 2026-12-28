@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -201,6 +201,52 @@
           (o.media || o.icon) && h("span", { className: "lx-choice-media", "aria-hidden": true }, o.media || h(Icon, { name: o.icon, size: p.look === "pills" ? 14 : 16 })),
           h("span", { className: "lx-choice-main" }, h("span", { className: "lx-choice-name" }, o.label), o.note && h("span", { className: "lx-choice-note" }, o.note)));
       }));
+  }
+
+  function Combobox(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], root = R.useRef(null), field = R.useRef(null);
+    var qs = R.useState(""), query = qs[0], setQuery = qs[1];
+    var ac = R.useState(0), active = ac[0], setActive = ac[1];
+    var dr = R.useState(false), up = dr[0], setUp = dr[1];
+    var listId = R.useId(), words = query.trim().toLowerCase();
+    var current = p.options.filter(function (o) { return o.id === p.value; })[0];
+    var shown = p.options.filter(function (o) { return [o.label, o.note, o.group].join(" ").toLowerCase().indexOf(words) >= 0; });
+    var at = Math.min(active, shown.length - 1);
+    function show() {
+      if (open || p.disabled) return;
+      var box = root.current.getBoundingClientRect();
+      setUp(window.innerHeight - box.bottom < 280 && box.top > 280);
+      setQuery(""); setActive(Math.max(0, p.options.indexOf(current))); setOpen(true);
+    }
+    function pick(o) { if (!o || o.disabled) return; setOpen(false); if (o.id !== p.value) p.onChange(o.id); }
+    R.useEffect(function () {
+      var el = open && document.getElementById(listId + at);
+      if (el) el.scrollIntoView({ block: "nearest" });
+    }, [open, at]);
+    return h("div", { ref: root, className: cx("lx-combo", p.className), onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
+      h("label", { className: "lx-combo-field", onMouseDown: function (e) { if (open && e.target !== field.current) { e.preventDefault(); setOpen(false); } } },
+        !open && current && (current.media || current.icon) && h("span", { className: "lx-combo-media", "aria-hidden": true }, current.media || h(Icon, { name: current.icon, size: 14 })),
+        h("input", { ref: field, role: "combobox", type: "text", autoComplete: "off", spellCheck: false, "aria-label": p.label, "aria-expanded": open, "aria-autocomplete": "list", "aria-controls": listId, "aria-activedescendant": open && shown.length ? listId + at : undefined,
+          disabled: p.disabled, value: open ? query : current ? current.text || current.label : "", placeholder: open && current ? current.text || current.label : p.placeholder,
+          onClick: show, onChange: function (e) { if (!open) show(); setQuery(e.target.value); setActive(0); },
+          onKeyDown: function (e) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              if (!open) show(); else if (shown.length) setActive((at + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length);
+            } else if (e.key === "Enter" && open && !e.nativeEvent.isComposing) { e.preventDefault(); pick(shown[at]); }
+            else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+          } })),
+      open && h("div", { id: listId, role: "listbox", "aria-label": p.label, className: cx("lx-menu", "lx-menu-list", "lx-combo-list", !up && "lx-menu-down") },
+        shown.map(function (o, i) {
+          return h(R.Fragment, { key: o.id },
+            o.group && (!i || shown[i - 1].group !== o.group) && h("div", { className: "lx-menu-head", role: "presentation" }, o.group),
+            h("div", { id: listId + i, role: "option", "aria-selected": o.id === p.value, "aria-disabled": o.disabled || undefined, "data-active": i === at || undefined, className: "lx-menu-item",
+              onMouseDown: function (e) { e.preventDefault(); }, onMouseMove: function () { setActive(i); }, onClick: function () { pick(o); } },
+              o.media || (o.icon && h(Icon, { name: o.icon, size: 14 })),
+              h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
+              o.id === p.value && h(Icon, { name: "check", size: 14, className: "lx-menu-check" })));
+        }),
+        !shown.length && h("p", { className: "lx-menu-empty" }, p.empty || "Nothing matches")));
   }
 
   function Tag(p) { return h("span", { className: cx("lx-tag", p.className) }, p.children); }
@@ -502,5 +548,5 @@
         h("div", { className: "lx-studio-pickers" }, model, access)));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

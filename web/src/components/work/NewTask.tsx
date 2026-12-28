@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Choice, ComposerMenu, Field, Icon, IconButton, Kbd } from 'virtual:legos-design-system';
+import { Button, Choice, Combobox, ComposerMenu, Field, Icon, IconButton, Kbd } from 'virtual:legos-design-system';
 import type { IconName } from '../../../../docs/design-system/components';
 import { AgentIcon } from '../agents/AgentIcon';
 import { type Tree } from '../app/WorkspaceSidebar';
@@ -8,7 +8,7 @@ import { ComposerEditor } from '../chat/ComposerEditor';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import { isVisibleAgent } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
-import { cronOf, WEEK } from '../../lib/tasks';
+import { cronOf, titleOf, WEEK } from '../../lib/tasks';
 
 const WHEN = [
   { id: 'once', label: 'Once', icon: 'zap' }, { id: 'day', label: 'Every day', icon: 'refresh' },
@@ -18,6 +18,24 @@ const WHEN = [
 export const reposOf = (tree?: Tree) => (tree?.repos || []).flatMap(({ source }) => source?.id ? [{ id: source.id, name: source.name || 'Repository' }] : []);
 /** Only agents of the space may work in it. */
 export const agentsOf = (tree: Tree | undefined, agents: Schema['Agent'][]) => agents.filter((agent) => agent.id && isVisibleAgent(agent) && tree?.space?.agent_ids?.includes(agent.id));
+
+const FEW = 5;
+const face = (agent: Schema['Agent']) => <AgentIcon agent={agent} size="xs" showTooltip={false} />;
+/** The agents to assign, as options of a `Combobox`. */
+export const agentOptions = (agents: Schema['Agent'][]) => agents.map((agent) => ({ id: agent.id!, label: agent.name || 'Agent', note: agent.role, media: face(agent) }));
+
+/** Where a task works: a space, and one of its repositories or none. */
+export const placeId = (spaceId = '', sourceId = '') => `${spaceId}/${sourceId}`;
+export const placeOptions = (trees: Tree[]) => trees.flatMap((tree) => {
+  const { id, name = 'Space' } = tree.space || {};
+  return id ? [...reposOf(tree).map((repo) => ({ id: placeId(id, repo.id), label: repo.name, text: `${name} · ${repo.name}`, group: name, icon: 'repo' as const })),
+    { id: placeId(id), label: 'No repository', text: name, note: 'Reads and reports', group: name, icon: 'book' as const }] : [];
+});
+/** Who gets a task in this space when nobody was chosen. */
+export function firstAgent(tree: Tree | undefined, agents: Schema['Agent'][]) {
+  const members = agentsOf(tree, agents);
+  return members.find(({ id }) => id === tree?.space?.lead_agent_id) || members[0];
+}
 
 /** A task with one job: it waits on the list until somebody starts it. */
 export async function writeTask(api: Client, tree: Tree, input: { title: string; brief?: string; agentId: string; repo?: string; check?: string; attachments?: Attachment[] }) {
@@ -52,30 +70,32 @@ export function NewTask({ api, trees, agents, defaultSpaceId, onClose, onAdded }
   const tree = trees.find(({ space }) => space?.id === spaceId);
   const spaces = trees.flatMap(({ space }) => space?.id ? [{ id: space.id, label: space.name || 'Space' }] : []);
   const members = agentsOf(tree, agents);
-  const agent = members.find(({ id }) => id === agentChoice) || members.find(({ id }) => id === tree?.space?.lead_agent_id) || members[0];
+  const agent = members.find(({ id }) => id === agentChoice) || firstAgent(tree, agents);
   const repos = reposOf(tree);
+  const suggested = titleOf(brief);
+  const name = title.trim() || suggested;
   const scheduled = when !== 'once';
   const repo = scheduled || reads ? undefined : repos.find(({ id }) => id === repoChoice) || repos[0];
 
   useEffect(() => {
     dialog.current?.showModal();
-    dialog.current?.querySelector<HTMLInputElement>('.task-title')?.focus();
+    dialog.current?.querySelector<HTMLElement>('.cm-content')?.focus();
   }, []);
 
   async function save(start: boolean) {
     if (busy) return;
-    if (!title.trim()) { setError('Write what the task is called.'); return; }
+    if (!name) { setError('Write what should be done.'); return; }
     if (!tree || !agent?.id) { setError('Add an agent to this space first.'); return; }
     if (scheduled && files.length) { setError('A repeating task cannot carry files yet. Remove them, or let it run once.'); return; }
     setBusy(start ? 'start' : 'add');
     setError('');
     try {
       if (scheduled) {
-        await api.request(`/spaces/${spaceId}/routines`, 'POST', { agent_id: agent.id, title: title.trim(), brief: brief.trim() || title.trim(), cron: cronOf(when === 'week' ? day : when, time) });
+        await api.request(`/spaces/${spaceId}/routines`, 'POST', { agent_id: agent.id, title: name, brief: brief.trim() || name, cron: cronOf(when === 'week' ? day : when, time) });
         await onAdded(undefined, false);
       } else {
         const attachments = await encodeAttachments(files);
-        await onAdded(await writeTask(api, tree, { title: title.trim(), brief: brief.trim(), agentId: agent.id, repo: repo?.id, check: check.trim(), attachments }), start);
+        await onAdded(await writeTask(api, tree, { title: name, brief: brief.trim(), agentId: agent.id, repo: repo?.id, check: check.trim(), attachments }), start);
       }
       onClose();
     } catch (reason) {
@@ -91,7 +111,6 @@ export function NewTask({ api, trees, agents, defaultSpaceId, onClose, onAdded }
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void save(false); }}>
       <header><h2 className="text-title">New task</h2><IconButton icon="x" label="Close" onClick={() => dialog.current?.close()} /></header>
       <div className="task-drawer-body">
-        <input data-ds-raw="the title, written as a heading" className="task-title" type="text" aria-label="Title" placeholder="What is the task called?" value={title} onChange={(event) => setTitle(event.target.value)} />
         <div className="lx-composer lx-composer-grow studio-composer task-brief"><div className="lx-composer-card">
           <AttachmentList files={files} disabled={Boolean(busy)} onChange={setFiles} />
           <ComposerEditor lines value={brief} onChange={setBrief} label="What should be done" maxLength={20_000} placeholder="What should be done, and when is it good?" onEnter={() => void save(!scheduled)} />
@@ -100,11 +119,13 @@ export function NewTask({ api, trees, agents, defaultSpaceId, onClose, onAdded }
             <small><Kbd>⌘↵</Kbd> {scheduled ? 'schedules it' : 'starts it'}</small>
           </div>
         </div></div>
+        <Field label="Title, optional" value={title} onChange={(event) => setTitle(event.target.value)} placeholder={suggested || 'Taken from the first words above'} />
 
         <Part icon="user" label="Who does it" aside={spaces.length > 1 && <ComposerMenu icon="spaces" title="Space" align="right" label={tree?.space?.name || 'Space'} value={spaceId} options={spaces}
           onChange={(id) => { setSpaceId(id); setAgent(''); setRepo(''); }} />}>
-          {members.length ? <Choice label="Agent" look="tiles" value={agent?.id || ''} onChange={setAgent}
-            options={members.map((item) => ({ id: item.id!, label: item.name || 'Agent', note: item.role, media: <AgentIcon agent={item} size="lg" showTooltip={false} animate={item.id === agent?.id} /> }))} />
+          {members.length > FEW ? <Combobox label="Agent" value={agent?.id || ''} onChange={setAgent} options={agentOptions(members)} />
+            : members.length ? <Choice label="Agent" look="pills" value={agent?.id || ''} onChange={setAgent}
+              options={members.map((item) => ({ id: item.id!, label: item.name || 'Agent', title: item.role, media: face(item) }))} />
             : <p className="text-body-sm text-[var(--muted)]">No agent in this space.</p>}
         </Part>
 

@@ -25,6 +25,7 @@ declare module 'virtual:legos-design-system' {
     value: T; options: readonly { id: T; label: string; note?: string; disabled?: boolean }[]; onChange: (id: T) => void; className?: string;
   }): import('react').ReactElement;
   export const Choice: Component<import('../../docs/design-system/components').ChoiceProps>;
+  export const Combobox: Component<import('../../docs/design-system/components').ComboboxProps>;
   export const Segmented: Component<import('../../docs/design-system/components').SegmentedProps>;
   export const Status: Component<import('../../docs/design-system/components').StatusProps>;
   export const AgentCharacter: Component<import('../../docs/design-system/components').AgentCharacterProps>;

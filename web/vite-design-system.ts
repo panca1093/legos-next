@@ -28,7 +28,7 @@ export function legosDesignSystem(): Plugin {
       return `import React from 'react';
 const window = { React };
 ${source}
-export const { AgentCharacter, AgentMark, ChatCorner, Button, Checklist, Choice, Composer, SendButton, QueuedMessage, MessageActions, ComposerChip, ComposerMenu, AgentPicker, EffortPicker, WorkContext, DiffView, Field, GoalCard, Icon, IconButton, Kbd, Meter, QuickReplies, Segmented, Select, Status, Switch, Tag, TourHint, UpdateCard } = window.Legos;`;
+export const { AgentCharacter, AgentMark, ChatCorner, Button, Checklist, Choice, Combobox, Composer, SendButton, QueuedMessage, MessageActions, ComposerChip, ComposerMenu, AgentPicker, EffortPicker, WorkContext, DiffView, Field, GoalCard, Icon, IconButton, Kbd, Meter, QuickReplies, Segmented, Select, Status, Switch, Tag, TourHint, UpdateCard } = window.Legos;`;
     },
   };
 }

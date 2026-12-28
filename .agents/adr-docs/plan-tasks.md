@@ -43,8 +43,8 @@ Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-ta
 | File | What |
 |---|---|
 | `lib/tasks.ts` + test | One view of a goal, a handoff and a routine; the threads of its jobs; the columns of the graph. Pure functions |
-| `components/work/TasksView.tsx` | The list, filters, one line to add, `AgentPicker` for every job that has not started |
-| `components/work/NewTask.tsx` | The drawer: the editor of the chat with files, and `Choice` (new in the design system) for the agent, when, and what it may do |
+| `components/work/TasksView.tsx` | The list, filters, one line to add, `Combobox` for the agent of every job, and for space and repository, until the start |
+| `components/work/NewTask.tsx` | The drawer: the editor of the chat with files, and `Choice` (new in the design system) for the agent, when, and what it may do; the title comes from the brief |
 | `components/work/TaskPage.tsx` | Head, stages, *Now*, tabs, composer; a tab of the workbench |
 | `components/work/TaskGraph.tsx` | The graph with drag, zoom and fit |
 | `components/work/BoardView.tsx` | Work Items: only what was started, big and small |
@@ -96,6 +96,18 @@ Second look, the same day:
 |---|---|
 | Why a title and *Done* above every conversation | Gone. Activity is one conversation; the title of a job stands beside its first message, and its result ends it |
 | A blocked job should ask the manager or the lead first, as in Paperclip | It does. The chain of `reports_to` existed, but only for sub-issues. A job without a manager asks who planned the work, or the lead of the space. Each job asks once; the second time, or when nobody can answer, the owner is asked |
+
+Third look, the same day:
+
+| The owner said | Now |
+|---|---|
+| Is the title gone, or automatic? | Automatic: the first words of the brief, shown as a hint. It can still be written |
+| Faces are too big, and what with more than four agents? | Small pills; from six agents on, a field to type in (`Combobox`, new in the design system) |
+| Assign with a combobox, not a dropdown | The agent of every waiting task and job is a `Combobox` |
+| Can space and repository not be changed? | They can until the start, for a task with one job. A task that the owner wrote may move to another space (`space_id` in `PATCH /goals/{id}`); one from a chat only changes its repository. An agent that is not in the new space is replaced by the lead there |
+| What does *Add a task* belong to? | It shows who gets the task and where it works, and both can be chosen |
+
+Open question of the owner: a field for the expected result. The answer for now is no: people write it in *What should be done*, and what a machine can test goes into *Check*.
 
 Technical failures (time, budget, a broken engine) still go to the owner at once: another agent cannot answer them.
 

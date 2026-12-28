@@ -146,6 +146,16 @@ where
         Ok(())
     }
 
+    async fn move_goal(&mut self, goal: &str, space: &str) -> Result<()> {
+        sqlx::query("UPDATE entities SET parent=? WHERE kind='goal' AND id=?")
+            .bind(space)
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn keep_files(&mut self, goal: &str, files: Vec<Attachment>) -> Result<()> {
         let message = json!({"id":goal,"chat_id":goal,"author":{"kind":"user"},"state":"completed",
             "parts":attachments::parts("", &files)});

@@ -1311,7 +1311,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Only while status is proposed. */
+        /** @description Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). */
         patch: operations["editProposal"];
         trace?: never;
     };
@@ -7191,7 +7191,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GoalPlan"];
+                "application/json": components["schemas"]["GoalPlan"] & {
+                    space_id?: string;
+                };
             };
         };
         responses: {

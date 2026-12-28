@@ -2257,6 +2257,39 @@ async fn the_user_answers_the_job_when_the_lead_cannot() {
 }
 
 #[tokio::test]
+async fn a_written_goal_moves_to_another_space_but_one_of_a_chat_does_not() {
+    let env = server().await;
+    let team = team(&env).await;
+    let other = super::spaces::space(&env, "Research", json!([])).await;
+    let nova = agent(&env, "Nova", json!({"space_ids":[other]})).await;
+    let plan = |agent: &str| json!({"title":"Read","type":"research","checks":[],"issues":[{"key":"job","agent_id":agent,"kind":"read","title":"Read","brief":"Read it"}]});
+    let moved = async |id: &str, agent: &str| {
+        let path = format!("/goals/{id}");
+        let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+        let headers = [("If-Match", etag.as_deref().unwrap())];
+        let mut plan = plan(agent);
+        plan["space_id"] = json!(other);
+        env.call_raw(Method::PATCH, &path, Some(plan), &headers)
+            .await
+    };
+    let from = format!("/spaces/{}/goals", team.space);
+    let made = post(&env, &from, plan(&team.kai)).await;
+    let id = store::field(&made, "id");
+    assert_eq!(moved(id, &team.kai).await.0, 422);
+    let (status, goal, _) = moved(id, &nova).await;
+    assert_eq!((status, &goal["space_id"]), (200, &json!(other)), "{goal}");
+    assert_eq!(goal["issues"][0]["space_id"], json!(other));
+    let listed = async |path: &str| get(&env, path).await["items"].as_array().unwrap().len();
+    assert_eq!(listed(&from).await, 0);
+    assert_eq!(listed(&format!("/spaces/{other}/goals")).await, 1);
+
+    let of_chat = json!({"title":"Read","issues":[read_issue("one", "Kai", json!([]))]});
+    let made = propose(&env, &team, of_chat).await.unwrap();
+    let id = store::field(&made, "goal_id");
+    assert_eq!(moved(id, &nova).await.0, 409);
+}
+
+#[tokio::test]
 async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
     let env = server().await;
     let team = team(&env).await;

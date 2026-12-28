@@ -156,6 +156,12 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 
+/** A title from the first words of a brief, without the marks of markdown. */
+export function titleOf(brief: string) {
+  const line = brief.split('\n').map((text) => text.replace(/^\s*(?:#+|[-*+]|\d+[.)]|>)\s+/, '').replace(/(\*\*|\*|`)(\S(?:.*?\S)?)\1/g, '$2').trim()).find(Boolean) || '';
+  return line.length <= 72 ? line.replace(/[.:;,]$/, '') : `${line.slice(0, 72).replace(/\s+\S*$/, '')}…`;
+}
+
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** From Monday, with the numbers that cron uses. */
 export const WEEK = [1, 2, 3, 4, 5, 6, 0].map((day) => ({ id: String(day), label: DAYS[day].slice(0, 3), title: DAYS[day] }));

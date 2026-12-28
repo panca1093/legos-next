@@ -108,6 +108,8 @@ pub trait Records: Send {
     fn repair_after_restart(&mut self) -> impl Future<Output = Result<()>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Puts a goal under another space.
+    fn move_goal(&mut self, goal: &str, space: &str) -> impl Future<Output = Result<()>> + Send;
     /// Keeps the files that the user gave with a goal, as those of a message with the goal's id.
     fn keep_files(
         &mut self,

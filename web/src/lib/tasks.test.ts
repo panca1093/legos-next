@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { cronOf, graph, steps, taskOf, tasksOf, threads, whenOf } from './tasks.ts';
+import { cronOf, graph, steps, taskOf, tasksOf, threads, titleOf, whenOf } from './tasks.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
 const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
@@ -105,4 +105,11 @@ it('reads a handed-off session as one job, without the brief twice', () => {
 it('says a schedule in words and writes the same one', () => {
   for (const [repeat, words] of [['day', 'Every day at 08:30'], ['weekday', 'Every weekday at 08:30'], ['1', 'Every Monday at 08:30']] as const) assert.equal(whenOf(cronOf(repeat, '08:30')), words);
   assert.equal(whenOf('*/5 * * * *'), '*/5 * * * *');
+});
+
+it('names a task after the first words of its brief', () => {
+  assert.equal(titleOf('\n- Look at **three** shops:\n- price'), 'Look at three shops');
+  assert.equal(titleOf('## Fix `retry_count` now'), 'Fix retry_count now');
+  assert.equal(titleOf(`${'word '.repeat(20)}`), `${'word '.repeat(14).trim()}…`);
+  assert.equal(titleOf('  \n '), '');
 });

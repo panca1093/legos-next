@@ -1179,9 +1179,9 @@ paths:
     patch:
       tags: [goals]
       operationId: editProposal
-      description: Only while status is proposed.
+      description: "Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others)."
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/GoalPlan"}}}}
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}}}]}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
