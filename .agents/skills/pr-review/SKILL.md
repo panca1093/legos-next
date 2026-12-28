@@ -18,7 +18,7 @@ Read each hunk's surrounding code, callers and tests. When a signature, route, e
 Read only the standards of the parts that changed. Do not repeat by hand what a green check proves.
 
 ## 3. Rules, then hunt
-**Rules first.** List every numbered rule of the spec for this phase; without numbers, number the acceptance points in their order. For each, look for the code and the test that would fail without it, over its states, histories (new, run again, restarted) and ways in (screen, API, agent). Result: held, broken or not proven. Two reviewers must get the same list.
+**Rules first.** List every numbered rule for this phase, from the spec, or from the plan when there is no spec; without numbers, number the acceptance points in their order. For each, look for the code and the test that would fail without it, over its states, histories (new, run again, restarted) and ways in (screen, API, agent). Result: held, broken or not proven. Two reviewers must get the same list.
 
 **Then hunt**, in this order:
 1. **Bug:** wrong result, crash, edge case (empty, last item, reconnect, cancel mid-turn), broken caller, fix applied in one caller only.
@@ -76,4 +76,4 @@ Levels:
 2. `⚠️ ABSTAIN: <check> could not run`: a ⚠️ row, or CI is not finished.
 3. `✅ APPROVE`: every row is ✅ or ➖.
 
-A broken rule is a BLOCKER, an unproven one a TEST. Then always `Not checked:` with the files and states you did not read, or "nothing".
+A broken rule is a BLOCKER. One that a test could prove now is a TEST; one that the plan openly leaves for later does not block, and the owner confirms the merge. Then always `Not checked:` with the files and states you did not read, or "nothing".

@@ -43,8 +43,8 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner.
-- **The same kind of problem twice: stop.** The design is wrong, not the case. Write the rule that both break, go back to step 2, and ask the owner.
+- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner. A rebase without conflicts that leaves the diff the same (`git range-diff`) needs green CI, not another review.
+- **Two findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 2, and ask the owner.
 - **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
 
@@ -53,10 +53,10 @@ architecture (big ideas only, discussed outside this workflow)
 A lesson in a document can be forgotten; a check cannot.
 
 1. **First time:** the repair and its test are enough.
-2. **Before the merge** the PR body gets the line `Kinds: ...` with every kind of finding that was real, from all rounds (`AGENTS.md`, "Kinds of problems").
+2. **After each review** the PR body gets the line `Kinds: ...` with every kind of finding that was real, from all rounds (`AGENTS.md`, "Kinds of problems").
 3. **Before a new feature:** `node scripts/repeats.mjs`. Green costs nothing more. Red names a kind that came back: its check comes first, in a small PR of its own.
 4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
-5. **No check can see it:** write a standard, and ask the owner whether that is enough. Never build a check only to get green.
+5. **No check can see it:** write a standard, and ask the owner whether that is enough. If so, the standard and the date go into the table. Never build a check only to get green.
 
 ## One session per part
 
@@ -67,7 +67,7 @@ Every call of a long session reads the whole session again. So work with a spec 
 **An agent may merge when all of these are true:**
 
 1. The plan was approved, or the work could go on directly, and the result matches it.
-2. `pr-review` says APPROVE and CI is green, both on the last commit.
+2. `pr-review` says APPROVE and CI is green, both on the last commit; after a rebase that left the diff the same, the approval still counts.
 3. The branch is up to date with `main`, and no comment is open.
 4. Every acceptance point has proof.
 5. The documents and the wiki are up to date.
@@ -77,7 +77,7 @@ Every call of a long session reads the whole session again. So work with a spec 
 - It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
 - It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
 - The result looks different from the approved design.
-- Something could not be tested, or is still not green after two reviews.
+- Something could not be tested, a rule is left open in the plan, or is still not green after two reviews.
 
 Releases and tags are always the owner's.
 

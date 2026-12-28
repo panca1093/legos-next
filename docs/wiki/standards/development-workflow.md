@@ -52,7 +52,7 @@ There is **no review in this step**, only proof: does it do what the spec says? 
 
 A fresh agent that did not build it runs `pr-review`. Whoever wrote the code tends to see what was meant, not what is there. After a fix, the checks run again, because a fix can break something. When the second review does not approve, the owner is told: more rounds usually mean that the plan is wrong, not the code.
 
-**Why one full review, and a stop at the second problem of a kind.** PR 127 (76 files) had eight full reviews on 2026-12-28. Each reviewer read everything again and found another case of the same rule, "a blocked task can go on", which was written nowhere; two repairs made a new case themselves. A test that only asks for a button would have hidden the rest: some buttons did nothing. So the rule is a red test before the code, it tests the effect, and a second problem of a kind stops the repairs until the design is right.
+**Why one full review, and a stop when two findings break the same rule.** PR 127 (76 files) had eight full reviews on 2026-12-28. Each reviewer read everything again and found another case of the same rule, "a blocked task can go on", which was written nowhere; two repairs made a new case themselves. A test that only asks for a button would have hidden the rest: some buttons did nothing. So the rule is a red test before the code, it tests the effect, and a second finding that breaks the same rule stops the repairs until the design is right.
 
 ## Step 5: Learn
 

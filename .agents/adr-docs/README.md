@@ -22,7 +22,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | One web source, browser journeys | [spec](spec-browser-journeys.md) | [plan](plan-one-web-source.md) | Built, released in v0.5.5 |
 | Sidebar, theme and terminal polish | - | [plan](plan-sidebar-theme-polish.md) | Built, released in v0.5.5 |
 | Work records | - | [plan](plan-work-records.md) | Done |
-| Lessons become checks, fewer tokens | - | [plan](plan-lessons-and-tokens.md) | Building |
+| Lessons become checks, fewer tokens | - | [plan](plan-lessons-and-tokens.md) | Built, trial left |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
 | Tasks | [spec](spec-tasks.md) | - | Idea agreed |
 | Agents for any work | [spec](../../docs/architecture/agents-for-any-work.md) | - | Brainstorm |

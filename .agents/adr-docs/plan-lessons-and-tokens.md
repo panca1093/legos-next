@@ -1,6 +1,6 @@
 # Plan: Lessons become checks, with fewer tokens
 
-Status: in review · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131)
+Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131)
 
 ## Why
 
@@ -11,14 +11,16 @@ Status: in review · Started 2026-12-29 · PRs: [#131](https://github.com/panca1
 - A kind of problem that comes back gets its check before the next feature starts. The flow must save tokens.
 - The kinds and what holds them stand in `AGENTS.md`, not in `app-rules.md`.
 
-## Steps
+## Rules
 
-| Step | Check |
-|---|---|
-| `scripts/repeats.mjs` counts the kinds | `scripts/repeats.test.mjs`, red before the script existed |
-| `pr-review`: each numbered rule gets a result, each finding a kind, the verdict one order | Tried on the next feature |
-| `zone-dev`: count before a feature, a new session after a part, two reviews at most | Tried on the next feature |
-| Both skills together stay about as long as before: 2,654 words, now 2,737 | `wc -w` |
+| | Rule | Proof |
+|---|---|---|
+| R1 | A kind in two pull requests is named, and a script that cannot know says so | `scripts/repeats.test.mjs` |
+| R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
+| R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
+| R4 | At most two reviews, and a new session per part | `development-workflow.md` |
+| R5 | Both skills stay about as long: 2,654 words before, now 2,773 | `wc -w` |
+| R6 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 
 ## Left
 

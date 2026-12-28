@@ -26,6 +26,8 @@ const cases = [
   { name: 'twice in one pull request is one', prs: [pr(1, 'Kinds: race, race')], status: 0, says: /ok/ },
   { name: 'a kind seen in two pull requests', prs: [pr(1, 'Kinds: race'), pr(2, 'Kinds: restart, race')], status: 1, says: /race: #1, #2/ },
   { name: 'the line as people write it', prs: [pr(1, 'a\r\n**Kinds:** `race`\r\nb'), pr(2, '- Kinds: Race.')], status: 1, says: /race: #1, #2/ },
+  ...['**Kinds**: race', '> Kinds: race', '## Kinds: race', '`Kinds: race`', '1. Kinds: race', '| Kinds: race |'].map((line) => ({ name: `also written as ${line}`, prs: [pr(1, line), pr(2, line)], status: 1, says: /race: #1, #2/ })),
+  { name: 'a sentence about the line is not the line', prs: [pr(1, 'The body gets `Kinds: race`.'), pr(2, 'All kinds: race')], status: 0, says: /0 of 2/ },
   { name: 'a held kind starts to count again after the date', agents: table('`scripts/x.mjs`, 2027-01-10'), prs: [pr(1, 'Kinds: race'), pr(2, 'Kinds: race'), pr(3, 'Kinds: race', '2027-01-11T08:00:00Z')], status: 0, says: /ok/ },
   { name: 'a held kind that comes back twice', agents: table('`scripts/x.mjs`, 2027-01-09'), prs: [pr(1, 'Kinds: race'), pr(2, 'Kinds: race')], status: 1, says: /race: #1, #2 .*scripts\/x\.mjs/ },
   { name: 'a check without a date', agents: table('`scripts/x.mjs`'), prs: [], status: 1, says: /race: .*date/ },

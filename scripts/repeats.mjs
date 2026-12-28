@@ -21,9 +21,9 @@ const prs = gh.status === 0 ? JSON.parse(gh.stdout) : [];
 const seen = new Map();
 let named = 0;
 for (const { number, body, createdAt } of prs.sort((a, b) => a.number - b.number)) {
-  const lines = [...body.matchAll(/^[ \t*-]*Kinds:(.*)$/gim)];
+  const lines = [...body.replace(/[`*_#>|\r]/g, '').matchAll(/^[ \t]*(?:-|\d+\.)?[ \t]*Kinds[ \t]*:(.*)$/gim)];
   if (lines.length) named++;
-  const kinds = new Set(lines.flatMap(([, text]) => text.toLowerCase().replace(/[`*.\r]/g, '').split(',').map((kind) => kind.trim())));
+  const kinds = new Set(lines.flatMap(([, text]) => text.toLowerCase().replace(/\./g, '').split(',').map((kind) => kind.trim())));
   for (const kind of kinds) {
     if (!kind || kind === 'none') continue;
     // shortcut: a pull request counts from the day it was opened, compare its findings instead when one stays open for long.

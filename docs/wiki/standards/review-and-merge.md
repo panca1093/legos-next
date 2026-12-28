@@ -77,6 +77,8 @@ flowchart LR
 |---|---|
 | ... | ... |
 
+Kinds: <kinds of the findings that were real, or none>
+
 Details: <spec> · <plan>
 ````
 

@@ -14,7 +14,7 @@ Read `.agents/refs/development-workflow.md` first. It holds the order and the co
 | 3 | [Build](steps/3-build.md) | Everything is green and the PR is open |
 | 4 | [Review](steps/4-review.md) | The kinds of problems are in the PR, and it is merged or the owner has the review page |
 
-Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
+Learn, the fifth, happens in steps 1 and 4. Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
 
 ## Start or continue
 
@@ -45,4 +45,4 @@ Write "approved" only after the owner said so in the chat.
 - **Never** weaken, skip or delete a test or a check to get green.
 - **Tokens:** change session as the workflow says ("One session per part"): update **Next**, commit, and give the owner the line to start it. Send check output to a file; read the last line, or the failed part.
 - **Subagents:** one for the review in step 4. More only for parts in different files with fixed interfaces. No subagents in your tool: ask the owner to start the review in a new session.
-- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or the same kind of problem returns a second time.
+- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or two findings break the same rule.

@@ -30,7 +30,7 @@ small work:  plan -> wiki, only if the way it works or a standard changed
 
 - **Names:** the feature in plain words, such as `spec-auto-memory.md`. No code numbers.
 - **Start of a spec or plan:** status, start date and PR links.
-- **Spec:** problem, decisions, behaviour, acceptance. Each acceptance point has a number (`R1`, `R2`) that tests, plan and review use.
+- **Spec:** problem, decisions, behaviour, acceptance. Each acceptance point has a number (`R1`, `R2`) that tests, plan and review use. Without a spec, the plan numbers them.
 - **Plan:** steps, each with its rule numbers, files and check; results; what is left.
 - **A follow-up PR** updates the same files.
 - **The repo is public:** no private data.
