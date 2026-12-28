@@ -77,6 +77,9 @@ flowchart LR
 |---|---|
 | ... | ... |
 
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+
 Kinds: <kinds of the findings that were real, or none>
 
 Details: <spec> · <plan>

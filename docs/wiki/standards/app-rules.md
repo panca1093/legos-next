@@ -10,7 +10,7 @@ generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T12:00:00+07:00"}
 
 # Rules the app must keep
 
-Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code does not keep it everywhere yet, the rule says so. When code moves, the rule moves with it. How we write the code itself is in [Rust](rust.md).
+Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code does not keep it everywhere yet, the rule says so. When code moves, the rule moves with it. How we write the code itself is in [Rust](rust-style.md).
 
 ## Data and events
 
@@ -49,15 +49,5 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 - **A card shows the thing it points to as it is now.** Never a copy from the moment it was sent.
 - **Everything that waits for the owner is one list.** Answered in one place, gone everywhere.
 - **Changing the server never mixes data:** own token and own position in the stream for each.
-
-## Laravel Rust
-
-| Rule | Why |
-|---|---|
-| Background work with `laravel::task::spawn` | `tokio::spawn` loses the app's context and fails at the first database call. Clippy blocks it |
-| Engines with `tokio::process` | The framework's own process type cannot keep the input open |
-| WebSockets with the `ws` part of axum | The framework has none of its own for this |
-| `sqlite-vec` stays at `=0.1.9` | A young package. Upgrade it only with a search test |
-| Framework versions are fixed | Before 1.0 every release may break something. An upgrade is its own task |
 
 [^old-docs]: Rules that were planned but never built are left out. The important ones are in the [backlog](../../../.agents/adr-docs/backlog.md).

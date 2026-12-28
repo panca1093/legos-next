@@ -4,7 +4,7 @@ Goal: every red test green, and a PR that shows it.
 
 For each step of the plan:
 
-1. Smaller tests first, then the least code that makes them pass, then clean up. Follow `docs/wiki/standards/rust.md` and, for the app, `docs/wiki/standards/ui.md`.
+1. Smaller tests first, then the least code that makes them pass, then clean up. Follow `docs/wiki/standards/rust-style.md` and, for the app, `docs/wiki/standards/ui-style.md`.
 2. Run the tests of what you touched. Commit.
 
 If a red test from step 2 turns out to be wrong, stop: go back to step 2 and ask. Do not adjust it on the way.

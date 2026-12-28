@@ -6,7 +6,7 @@ Start when the checks are green and the PR body is complete. Two reviews at most
 
 1. A **fresh** agent runs the `pr-review` skill on the PR. Give it only the PR number, the paths of the spec and plan and, after the first round, the last reviewed commit; not your own opinion.
 2. Before you repair, compare each finding with the earlier ones. Two that break the same rule: stop, and follow "When findings keep coming" in the workflow.
-3. Write `Kinds: ...` in the PR body: every kind of finding that was real, from both reviews, or `none`. For every finding: repair it, or show with a concrete reason why it is wrong. A finding about behaviour gets a red test first. Update the documents that the repair changes.
+3. For every finding: do [step 5](5-learn.md), then repair it, or show with a concrete reason why it is wrong. A finding about behaviour gets a red test first. Update the documents that the repair changes.
 4. Run the checks again, then rebase if `main` moved, and push. A fix makes an earlier approval outdated; a rebase that leaves the diff the same does not.
 5. Wait for CI on the last commit. Rerun a failed job once only if the failure is not related to the change, and name it in the PR.
 

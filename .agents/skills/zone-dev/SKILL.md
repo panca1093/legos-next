@@ -12,9 +12,10 @@ Read `.agents/refs/development-workflow.md` first. It holds the order and the co
 | 1 | [Understand](steps/1-understand.md) | No open question is left |
 | 2 | [Prove](steps/2-prove.md) | Tests are red for the right reason, and the owner approved or the work may go on directly |
 | 3 | [Build](steps/3-build.md) | Everything is green and the PR is open |
-| 4 | [Review](steps/4-review.md) | The kinds of problems are in the PR, and it is merged or the owner has the review page |
+| 4 | [Review](steps/4-review.md) | Merged, or the owner has the review page |
+| 5 | [Learn](steps/5-learn.md), for every finding, before its repair | Each finding has a lesson and a place |
 
-Learn, the fifth, happens in steps 1 and 4. Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
+Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
 
 ## Start or continue
 
@@ -32,6 +33,7 @@ The plan carries this block. Update it at the end of every step:
 - [x] 2 Prove: red in "<commit title>", approved by the owner on <date>
 - [ ] 3 Build: PR <link>
 - [ ] 4 Review: results and merge are in the PR
+- [ ] 5 Learn: lessons are in the PR
 - Next: <the one thing to do now, and what the next session must know>
 ```
 

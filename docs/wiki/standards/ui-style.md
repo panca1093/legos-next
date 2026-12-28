@@ -1,6 +1,6 @@
 ---
 type: Standard
-title: UI standard
+title: UI style
 description: How we build and change screens - what every UI change keeps, what the design-system check allows, and how a new look gets into the design system.
 tags: [ui, design-system, standard]
 sources:
@@ -8,7 +8,7 @@ sources:
 generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-29T07:00:00+07:00"}
 ---
 
-# UI standard
+# UI style
 
 For `web/` and `docs/design-system/`. How the app looks is in the [design system](../../design-system/README.md); this page is how to work on it.
 

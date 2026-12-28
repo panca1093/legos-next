@@ -56,7 +56,7 @@ A fresh agent that did not build it runs `pr-review`. Whoever wrote the code ten
 
 ## Step 5: Learn
 
-PR 127 left its lessons in documents, which nothing enforces. PR 130 put its lesson in the design: the server decides and the screens only show it. The second kind lasts, so a problem that comes back must become a check before the next feature (owner, 2026-12-29). A script counts, so that a feature without repeats costs no extra tokens.
+A repair helps one case. The question "what let it through?" helps the next feature: a missing rule goes into a standard, a missing state into a test, and what a script can see into a check. PR 127 left its lessons in documents, which nothing enforces. PR 130 put its lesson in the design: the server decides and the screens only show it. The second kind lasts, so a problem that comes back must become a check before the next feature (owner, 2026-12-29). A script counts, so that a feature without repeats costs no extra tokens.
 
 **Why sessions are split.** In five days of Claude sessions on this repo, the 35 main sessions had a median of 177 calls with about 250,000 tokens of context each, roughly four fifths of the cost. The 110 reviews were about 15%. All skills, refs and standards together are about 24,000 tokens. So shorter sessions save more than shorter documents.
 

@@ -9,7 +9,7 @@ architecture (big ideas only, discussed outside this workflow)
 2. Prove        spec, plan, code outline, red tests        -> owner review, or go
 3. Build        green step by step, full checks, app tried -> pull request
 4. Review       pr-review by a fresh agent, fix, repeat    -> merge
-5. Learn        name the kinds of problems in the PR       -> a check for what came back
+5. Learn        each finding: what let it through?         -> a test, a check or a standard
 ```
 
 - A small fix starts at step 2 with a short plan and one red test.
@@ -52,9 +52,9 @@ architecture (big ideas only, discussed outside this workflow)
 
 A lesson in a document can be forgotten; a check cannot.
 
-1. **First time:** the repair and its test are enough.
-2. **After each review** the PR body gets the line `Kinds: ...` with every kind of finding that was real, from all rounds (`AGENTS.md`, "Kinds of problems").
-3. **Before a new feature:** `node scripts/repeats.mjs`. Green costs nothing more. Red names a kind that came back: its check comes first, in a small PR of its own.
+1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 5](../skills/zone-dev/steps/5-learn.md)).
+2. **The PR body** gets those answers and the line `Kinds: ...` (`AGENTS.md`, "Kinds of problems").
+3. **Before a new feature:** `node scripts/repeats.mjs`. It is the safety net: red names a kind that came back, so its lesson did not help. Its check comes first, in a small PR of its own.
 4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
 5. **No check can see it:** write a standard, and ask the owner whether that is enough. If so, the standard and the date go into the table. Never build a check only to get green.
 

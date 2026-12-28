@@ -12,9 +12,9 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 | You change | Read |
 |---|---|
-| `server/` | `docs/wiki/standards/rust.md`, and `rust-testing.md` beside it for tests |
-| `web/`, `src-tauri/` | `docs/wiki/standards/ui.md` |
-| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and "Design changes" in `ui.md` |
+| `server/` | `docs/wiki/standards/rust-style.md`, and `rust-testing.md` beside it for tests |
+| `web/`, `src-tauri/` | `docs/wiki/standards/ui-style.md` |
+| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and "Design changes" in `ui-style.md` |
 | A check, CI or the app build | `docs/wiki/standards/checks.md` |
 
 ## State of the code
@@ -24,7 +24,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 | `server/` | The Rust daemon (Laravel Rust), a Cargo workspace of layered crates: `domain` and `application` hold the rules and use cases, `infrastructure` and `api` what reaches the database and HTTP, `studio` wires them and starts it. All new daemon work goes here |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell. The only source for screens |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
-| `docs/design-system/` | The design system: rules, tokens and components the app is built from. The artifact *Legos Studio Design System* shows the same files. Changed only together with the artifact (`docs/wiki/standards/ui.md`) |
+| `docs/design-system/` | The design system: rules, tokens and components the app is built from. The artifact *Legos Studio Design System* shows the same files. Changed only together with the artifact (`docs/wiki/standards/ui-style.md`) |
 | `.agents/skills/verify-legos/` | Project verification skill (`SKILL.md`, isolated harness `scripts/verify-env.mjs`, and `features/` map). Kept in sync with user-facing features |
 
 ## How to work
@@ -69,7 +69,7 @@ The code is organized by module as in `.agents/refs/directory-structure.md`, **n
 | `pr-proof` | Output, screenshots or a list missing from the PR body | - |
 | `logic` | A wrong result for another reason | - |
 
-When a kind gets its check, write both the check and the day here, such as `scripts/x.mjs`, 2027-01-31. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, write the standard and the day the owner agreed.
+When a kind gets its check, write both the check and the day here, such as `scripts/<check>.mjs`, YYYY-MM-DD. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, write the standard and the day the owner agreed.
 
 ## Never
 

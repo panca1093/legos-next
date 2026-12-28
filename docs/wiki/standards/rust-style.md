@@ -1,6 +1,6 @@
 ---
 type: Standard
-title: Rust standard
+title: Rust style
 description: How we write clean Rust in this repo, explained for someone who knows Go.
 tags: [rust, standard, daemon]
 sources:
@@ -11,7 +11,7 @@ sources:
 generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T01:00:00+07:00"}
 ---
 
-# Rust standard
+# Rust style
 
 For new code and code you change. Older code does not follow all of it yet; do not rewrite code you are not working on.
 
@@ -199,7 +199,6 @@ pub async fn send_next(queue: &Mutex<Vec<String>>) -> Option<String> {
 async fn deliver(_message: &str) {}
 ```
 
-- Background work starts with `laravel::task::spawn`, never `tokio::spawn`. Clippy checks this.
 - Every task has an end: who stops it, and what happens at shutdown?
 
 ### 10. Show as little as possible
@@ -208,9 +207,12 @@ Start private. Then `pub(crate)`, and `pub` only for what another crate uses. De
 
 ## In this repo
 
-The rules of the framework and of security are in [Rules the app must keep](app-rules.md): engines, WebSockets, `sqlite-vec`, private routes, starting programs, tokens in logs and in the environment of engines. Besides those:
+What the app must keep, such as private routes, starting programs and tokens, is in [Rules the app must keep](app-rules.md). For the code:
 
-- A library that starts its own tasks gets `Context::scope`, so that they keep the app's context.
+- Background work starts with `laravel::task::spawn`: `tokio::spawn` loses the app's context and fails at the first database call. Clippy checks this. A library that starts its own tasks gets `Context::scope`.
+- Engines run with `tokio::process`; the process type of the framework cannot keep the input open.
+- WebSockets use the `ws` part of axum.
+- `sqlite-vec` stays at `=0.1.9`, a young package: upgrade it only with a search test. Framework versions are fixed too, and an upgrade is its own task.
 - Between the crates, an area may use only areas before it. `scripts/check-layers.mjs` holds this.
 
 ## Naming
