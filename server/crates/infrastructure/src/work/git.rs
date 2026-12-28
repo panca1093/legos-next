@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::db::internal;
 use crate::exec;
-use crate::spaces::git::{git, ssh_without_password};
+use crate::spaces::git::{git, live_base_branch, ssh_without_password};
 use crate::spaces::git::{redact_credentials, redact_url};
 
 /// The name and the commit of the branch a goal starts from; an empty name means the checked out one.
@@ -138,7 +138,7 @@ pub async fn add_tree(
     branch: &str,
     id: &str,
 ) -> Result<(String, String, String)> {
-    let (name, sha) = base(repo, base_branch).await?;
+    let (name, sha) = base(repo, &live_base_branch(repo, base_branch).await).await?;
     let parent = data.join("worktrees");
     tokio::fs::create_dir_all(&parent).await.map_err(internal)?;
     let path = parent.join(id).to_string_lossy().into_owned();

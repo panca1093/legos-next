@@ -359,6 +359,25 @@ pub async fn detect_base_branch(repo: &Path) -> String {
     "main".to_owned()
 }
 
+/// The stored base branch while it exists, else the default branch of `origin`, else the checked out one.
+pub async fn live_base_branch(repo: &Path, stored: &str) -> String {
+    if stored.is_empty() {
+        return String::new();
+    }
+    let origin = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
+    let default = git(repo, &origin).await.unwrap_or_default();
+    for name in [stored, default.trim_start_matches("origin/")] {
+        let reference = format!("refs/heads/{name}");
+        if git(repo, &["show-ref", "--verify", &reference])
+            .await
+            .is_ok()
+        {
+            return name.to_owned();
+        }
+    }
+    detect_base_branch(repo).await
+}
+
 /// Path, base branch and redacted origin of the git repo that contains `path`.
 pub async fn local_repo(raw: &str) -> Result<Repo> {
     let path = expand_home_path(raw)?

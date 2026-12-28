@@ -23,6 +23,9 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 
 | Point | Checked |
 |---|---|
+| A goal that blocks before its first issue runs has only *Stop* on its card, no way to try again | yes |
+| Accepting a goal opens its pull request with `gh` only, so a Bitbucket or GitLab remote gets the branch but no pull request | yes |
+| The committed file that proves a space memory is read from the stored base branch; when that branch is deleted, the proof is never found | yes |
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
 | Idea from the old prototype: a view for the result of a goal that does not end in code (`git show 83e1237b:prototype/src/components/Deliverable.tsx`) | yes |
 | Wake coalescing and the full wake block ([spec](spec-agent-turns.md)) | no |
