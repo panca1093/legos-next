@@ -19,18 +19,21 @@ if (gh.status !== 0) problems.push(`gh pr list failed: ${(gh.stderr || gh.error?
 const prs = gh.status === 0 ? JSON.parse(gh.stdout) : [];
 
 const seen = new Map();
+const empty = [];
 let named = 0;
 for (const { number, body, createdAt } of prs.sort((a, b) => a.number - b.number)) {
   const lines = [...body.replace(/[`*_#>|\r]/g, '').matchAll(/^[ \t]*(?:-|\d+\.)?[ \t]*Kinds[ \t]*:(.*)$/gim)];
-  if (lines.length) named++;
   const kinds = new Set(lines.flatMap(([, text]) => text.toLowerCase().replace(/\./g, '').split(',').map((kind) => kind.trim())));
+  kinds.delete('');
+  if (lines.length) kinds.size ? named++ : empty.push(`#${number}`);
   for (const kind of kinds) {
-    if (!kind || kind === 'none') continue;
+    if (kind === 'none') continue;
     // shortcut: a pull request counts from the day it was opened, compare its findings instead when one stays open for long.
     if (createdAt.slice(0, 10) <= (held.get(kind)?.date ?? '')) continue;
     seen.set(kind, [...(seen.get(kind) ?? []), `#${number}`]);
   }
 }
+if (empty.length) problems.push(`${empty.join(', ')}: write the kinds on the same line as "Kinds:", or none`);
 for (const [kind, numbers] of seen) {
   const where = `${kind}: ${numbers.join(', ')}`;
   if (!held.has(kind)) problems.push(`${where} is not in AGENTS.md: use a kind of the table, or ask the owner to add it`);

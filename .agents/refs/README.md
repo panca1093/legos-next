@@ -1,6 +1,6 @@
 # References: how to work in this repo
 
-Short pages for people and agents. The rules are in [AGENTS.md](../../AGENTS.md); these pages explain how.
+Short pages for people and agents. The rules for every change are in [AGENTS.md](../../AGENTS.md), those for Rust and UI in the [standards](../../docs/wiki/standards/index.md); these pages explain how.
 
 | Page | Read it when |
 |---|---|

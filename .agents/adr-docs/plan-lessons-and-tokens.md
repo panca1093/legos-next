@@ -10,6 +10,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 
 - A kind of problem that comes back gets its check before the next feature starts. The flow must save tokens.
 - The kinds and what holds them stand in `AGENTS.md`, not in `app-rules.md`.
+- `AGENTS.md` keeps only what every change needs. The rules for Rust and for UI move to the standards, and `AGENTS.md` says which one to read before the first edit.
 
 ## Rules
 
@@ -19,8 +20,9 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | Both skills stay about as long: 2,654 words before, now 2,773 | `wc -w` |
-| R6 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
+| R5 | Both skills stay about as long: 2,654 words before, now 2,791 | `wc -w` |
+| R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui.md`; Rust in `app-rules.md` and `rust.md` |
+| R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 
 ## Left
 

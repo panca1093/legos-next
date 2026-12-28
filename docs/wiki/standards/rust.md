@@ -206,6 +206,13 @@ async fn deliver(_message: &str) {}
 
 Start private. Then `pub(crate)`, and `pub` only for what another crate uses. Derive `Debug` on types, except on types that hold a secret: a log line would print it.
 
+## In this repo
+
+The rules of the framework and of security are in [Rules the app must keep](app-rules.md): engines, WebSockets, `sqlite-vec`, private routes, starting programs, tokens in logs and in the environment of engines. Besides those:
+
+- A library that starts its own tasks gets `Context::scope`, so that they keep the app's context.
+- Between the crates, an area may use only areas before it. `scripts/check-layers.mjs` holds this.
+
 ## Naming
 
 `cargo fmt` decides the layout.[^style-guide] For names: types `LikeThis`, functions and files `like_this`, constants `LIKE_THIS`. A getter is `title()`, not `get_title()`. `as_` is free, `to_` makes a copy, `into_` uses the value up.

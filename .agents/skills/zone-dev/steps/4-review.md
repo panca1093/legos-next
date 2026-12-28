@@ -14,7 +14,7 @@ Not approved after the second: tell the owner what is stuck and what you suggest
 
 When the review approves and CI is green:
 
-6. Go through "Who merges?" in the workflow, point by point, and write the result in the PR. Do not commit anything after the approval.
+6. Go through "Who merges?" in the workflow, point by point, and write the result in the PR. Commit nothing after the approval, except a repair of what did not block.
    - **Agent:** merge as `docs/wiki/standards/review-and-merge.md#merging` says.
    - **Owner:** show the review page and wait.
 7. Tell the owner in a few lines: what changed for the user, who merged and why, what is left.

@@ -43,7 +43,7 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner. A rebase without conflicts that leaves the diff the same (`git range-diff`) needs green CI, not another review.
+- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner. A rebase without conflicts that leaves the diff the same (`git range-diff`) needs green CI, not another review. Nor does a repair of what did not block in the second review; then the owner confirms the merge.
 - **Two findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 2, and ask the owner.
 - **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.

@@ -38,7 +38,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Problems that came back
 
-`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table "Kinds of problems" in `AGENTS.md`. It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
+`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table "Kinds of problems" in `AGENTS.md`. It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
 
 ## Browser journeys
 
