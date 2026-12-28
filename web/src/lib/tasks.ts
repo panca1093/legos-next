@@ -174,6 +174,14 @@ export function cronOf(repeat: string, time: string) {
   return `${minute} ${hour} * * ${{ day: '*', weekday: '1-5' }[repeat] ?? repeat}`;
 }
 
+/** The choices of the form that make this schedule; a schedule it cannot make has none. */
+export function repeatOf(cron: string) {
+  const match = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/);
+  if (!match) return undefined;
+  const [, minute, hour, days] = match;
+  return { when: days === '*' ? 'day' : days === '1-5' ? 'weekday' : 'week', day: /^[0-6]$/.test(days) ? days : '1', time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
+}
+
 export function whenOf(cron: string) {
   const match = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/);
   if (!match) return cron;

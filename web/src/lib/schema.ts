@@ -3639,6 +3639,7 @@ export interface components {
             proposed_by?: string;
             /** @description What the user attached */
             files?: {
+                index: number;
                 name: string;
                 /** @enum {string} */
                 kind: "file" | "folder";
@@ -7167,6 +7168,8 @@ export interface operations {
             content: {
                 "application/json": components["schemas"]["GoalPlan"] & {
                     space_id?: string;
+                    /** @description The `index` of files to forget */
+                    remove_files?: number[];
                 };
             };
         };

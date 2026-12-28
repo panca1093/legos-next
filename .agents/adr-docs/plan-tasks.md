@@ -7,12 +7,12 @@ Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-ta
 | Step | Work | The owner sees | PR |
 |---|---|---|---|
 | 1 | Pages *Tasks* and *Work Items*, the page of a task, *New task*, *Pause*, over goals, handoffs and routines | Everything of the prototype that the server can already do | 1 |
-| 2 | A job has its own conversation as a session; the end of a job is saved with the end of its turn | Write to one agent; an update no longer ends jobs | 1 |
+| 2 | The end of a job is saved with the end of its turn, and its engine survives an update; then writing to it as to a chat | Write to one agent; an update no longer ends jobs | 2 |
 | 3 | The report: one turn of the chat's agent when a task is ready or done | Rhea says what came out | 1 |
 | 4 | Side by side: a folder for a job that edits while another edits, and putting the commits together | Two agents at the same time | 1 |
 | 5 | Agents make tasks: a question becomes a task that reads, findings go to the list, new agents on the card | No extra buttons | 1 |
 | 6 | One record. Handoff and goal become a task; old routes go; packets are reduced | One word everywhere | 2 |
-| 7 | Schedules: create and change on the page, one time only, catch up after sleep ([Scheduler](spec-scheduler.md)) | "Friday at 09:00" | 1 |
+| 7 | Schedules: one time only, runs that edit, files, catch up after sleep ([Scheduler](spec-scheduler.md)) | "Friday at 09:00" | 1 |
 | 8 | Tasks from a tracker | GitHub, Linear, Jira | 1 |
 
 ## Step 1: the screens, over today's records
@@ -60,7 +60,7 @@ It says so on the screen instead of pretending.
 | Two agents edit at the same time | One after another, as today |
 | Rhea reports by herself | The result card in the chat, as today |
 | Findings become tasks | Only when an agent proposes them |
-| "Friday at 09:00", once | Repeating schedules only; their runs read and do not edit |
+| "Friday at 09:00", once | Repeating schedules only; they can be changed, and their runs read and do not edit |
 
 ### Checks of step 1
 
@@ -74,7 +74,9 @@ It says so on the screen instead of pretending.
 
 The new journey found a mistake: `role="status"` on the sentence of *Now* hid it as a heading.
 
-After the changes of 2026-12-28: server (461 tests), web, documents and all 11 journeys pass again. Two new server tests: files reach the agent (fails when they are looked up by the turn), and an offer goes to another agent. Driven by hand in light and dark and at 390 px, without errors in the console.
+After the changes of 2026-12-28: server (465 tests), web, documents and all 12 journeys pass. New server tests: files reach the agent (fails when they are looked up by the turn), an offer changes, a job asks the lead before the user (two tests), a task moves to another space, and a task waits without agent and space. Every control of the list and the form was driven by script in light and dark with seven agents and compared with what the server stored; the list also at 390 px. No errors in the console.
+
+Found by repeating the journey `goal`: a task written just while the list loads disappeared until a reload, because one without a space was told to nobody. It is told to every client now, and so is every edit; the server test was red before. The journey passes 6 of 6, before it failed in about a third.
 
 Not tried: a real engine, the built Mac app, a task with many jobs, a server without the new routes.
 
@@ -118,7 +120,14 @@ Fourth look, the same day; where it differs from the third, this holds:
 | Why can some places be changed and others not | Everything under *To do* can be: big tasks move as a whole, and an offer of a chat can change its repository, title and brief (`PATCH /handoffs/{id}`). The space of what came from a chat is that of the chat |
 | No outline on the comboboxes, wider, round faces, name and role more different | `quiet` in `Combobox`; the outline comes when it is used |
 
-Not yet: the title of a big task, taking a file away again, and changing a schedule (step 7).
+Fifth look, the same day:
+
+| The owner said | Now |
+|---|---|
+| Finding other agents could be the last card, and become the one that was found | Four faces and a dashed card *Find*. The agent found there takes its place, chosen; a click searches again |
+| Why can the place not be changed while editing, and why is editing not the same form | It is the same form for everything that waits, with *Where* for space and repository. An offer of a chat cannot carry files, a check, a schedule or another space, so with one of those it becomes a task of its own; the form says that the chat does not hear the result then |
+| How does a user change a schedule, a stored file, or the title of a big task | All three in *Edit*. A schedule can become a single task and the other way round |
+| Only the title in the row; what if it is long | One line, cut off with three dots, whole in the tooltip and on the page. Beside it only the number of jobs or the time of a schedule |
 
 Open question of the owner: a field for the expected result. The answer for now is no: people write it in *What should be done*, and what a machine can test goes into *Check*.
 
@@ -130,11 +139,102 @@ Technical failures (time, budget, a broken engine) still go to the owner at once
 - Only the newest result of a check is kept, so *Review* cannot show earlier ones, unlike the prototype.
 - The home chat, limits and messages of the server still say "goal" here and there. Step 6 makes it one word.
 
-## Steps 2 to 8, what has to be known before
+## Step 2: a job is a conversation that survives (for the next session)
+
+Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.md). No code of it exists yet. It starts from `main` after the pull request of step 1.
+
+### Understand
+
+**What is asked.** An update or a crash must not end the work of an agent on a task, its result must not get lost, and the owner can write to one agent while it works.
+
+**What the code does today**
+
+| Found | Where | What it means for the user |
+|---|---|---|
+| Every turn ends in one transaction: message, run, costs. In it `turn_over` settles a handoff | `turn` in `application/src/chat/run.rs`, `turn_over` in `studio/src/turn.rs` | A handoff is safe. This is the place for a job too |
+| A job is settled after that, in several transactions: tokens, answer that waited, retry, done or blocked, then the git commit | second half of `run_issue` in `application/src/work/drive.rs` | A restart in between loses the result; the work was paid and is done again |
+| `outlives` keeps jobs and handoffs out of the host | `studio/src/turn.rs` | Their engines end with the server, so an update breaks them off |
+| Taking up a turn knows two kinds of chat only, and hands its end to nobody | `prepare` and `take_up` in `studio/src/turn/left.rs` | A job that went on would never tell its goal |
+| The start blocks every running issue and goal with "interrupted by a daemon restart", also those whose engine lives | `repair_after_restart` in `infrastructure/src/work/sqlite.rs` | The owner has to start each one again |
+| The driver waits in memory for the end of the turn, and otherwise reads its next step from the database | `drive_loop` | It can be started again at any point, once the end is saved |
+| A note to a job is read at its next start only | `prompt::told`, `last_comment_seq` | The composer of the page promises little |
+
+**Not part of it:** two agents side by side (step 4), one record for goal and handoff (step 6), and delivery: a push that was cut off stays failed until the owner tries again.
+
+**Riskiest assumption:** that a job can be settled with only what the ending transaction has: the state, the error and the usage of the turn, and the stored issue with its report. `run_issue` uses nothing else today, except the engine's lack of MCP, which is stored too. The git commit cannot be in the transaction.
+
+**Questions for the owner before the build**
+
+| # | Question | Proposal |
+|---|---|---|
+| 1 | A task that was between two steps when the server stopped: go on by itself, or wait? | Go on. It may start a new turn. Only what is lost waits: an engine that is gone with its host |
+| 2 | A message to an agent that works: after this turn, or at once? | As in a chat: Enter queues it, ⌘↵ interrupts |
+| 3 | The agent reports *done* while a message waits | The job goes on with that message, and the last report counts |
+
+### Two pull requests
+
+| PR | Work | Files |
+|---|---|---|
+| 2a | The end of a job is saved with the end of its turn; jobs and handoffs live in the host and are taken up; the driver starts again by itself | `work/drive.rs`, new `work/ending.rs`, `turn.rs`, `turn/left.rs`, `work/sqlite.rs`, `goal/mod.rs` |
+| 2b | Write to a job as to a chat; its page listens to the stream instead of asking every 2.5 seconds | `chat/send.rs`, `api/src/work/mod.rs`, `api/openapi.yaml`, `TaskPage.tsx`, `useLiveData.ts` |
+
+### Outline of 2a
+
+```rust
+// application/src/work/ending.rs: called from `turn_over`, inside the transaction that ends the turn.
+/// What the driver does after a job's turn. Stored with the issue, so a restart does not lose it.
+pub enum Next { Go, RetryAt(String) }
+
+pub struct EndOfTurn<'a> { pub state: &'a str, pub error: Option<&'a str>, pub usage: Option<Usage> }
+
+/// Settles an issue once: a second call for the same run changes nothing.
+pub async fn on_issue_turn(tx: &mut impl Tx, issue: &str, run: &str, end: EndOfTurn<'_>) -> Result<Next>;
+
+// application/src/work/drive.rs
+impl<A: Adapters> Work<A> {
+    /// Starts a job and returns; `on_issue_turn` wakes the driver again.
+    async fn start_issue(&self, goal: &Value, issue: &Value) -> Result<bool>;
+    /// Commits what the last finished edit left behind. Safe to repeat, so it runs before every step.
+    async fn commit_left(&self, goal: &Value) -> Result<()>;
+}
+
+// infrastructure/src/work/sqlite.rs
+/// `alive`: the runs whose engine still works. Only the others are blocked.
+async fn repair_after_restart(&mut self, alive: &[&str]) -> Result<Vec<String>>; // the goals to drive again
+```
+
+`turn_over` gets the usage as well. `Kind` in `prepare` comes from the stored name instead of a guess between two.
+
+### Red tests, one or more per point
+
+Server tests with the fake engine, except where noted. The first five are red on the code of today; 6 to 8 lock what must stay.
+
+| # | Accept | Test |
+|---|---|---|
+| 1 | The server dies after the turn and before the driver looks: the result is there, tokens count once | `a_job_ends_with_its_turn_when_nobody_waits_for_it` |
+| 2 | The same end told twice changes nothing | `the_end_of_a_job_counts_once` |
+| 3 | The server is replaced while an agent works on a job: the job ends once and the goal goes on to review | `a_job_goes_on_while_the_server_is_replaced`, with a host as the chat tests of `turn/left.rs` have |
+| 4 | The same for a handoff: the chat that asked hears it once | `a_handoff_goes_on_while_the_server_is_replaced` |
+| 5 | Stopped during a check, or between two jobs: the check runs again, the next job starts, no job runs twice | `a_goal_goes_on_from_where_the_server_stopped` |
+| 6 | The host is lost too: the job is blocked and says why | extend `work_that_a_restart_broke_off_waits_for_the_user` |
+| 7 | A paused goal, or one that waits for its budget, starts nothing after a restart | `a_restart_starts_nothing_that_was_paused` |
+| 8 | Retry, budget of a packet, question to a lead, silent engine: the same end as today | the tests of `goals.rs` that exist, unchanged |
+| 9 | By hand, isolated copy: an update while a task runs does not ask and does not block it | `verify-legos`, and one short turn of a real engine with the owner's word |
+
+For 2b: a message while a job works is answered in the same job (server), and the journey `goal` writes to an agent that works and sees the answer without a reload.
+
+### Before the build
+
+1. **Experiment for the riskiest assumption**, outside the repo: call `on_issue_turn` from `turn_over` behind the old path, compare its result with that of `run_issue` in all goal tests. Any difference is a rule that was missed. Not run yet.
+2. Mutations that a test must catch: settle after the commit instead of inside, drop the check on the run, block all issues at the start.
+3. Way: **owner review**, because what an update does to running work changes.
+
+The design this rests on is in [spec-app-server-split](spec-app-server-split.md#goals-and-handoffs-in-the-host-step-2c-second-part); its rows hold, with "goal" read as "task".
+
+## Steps 3 to 8, what has to be known before
 
 | Step | The hard part | How it is shown to work |
 |---|---|---|
-| 2 | `run_issue` decides what a job became after its turn, in several transactions. It moves into the transaction that ends the turn | Red tests first, with server and host killed in between ([design](spec-app-server-split.md#goals-and-handoffs-in-the-host-step-2c-second-part)) |
 | 3 | One turn per task, also when several end together, and none when the chat is gone | Count the turns with the fake engine |
 | 4 | Copying commits and conflicts. Measure what a second folder costs with a real repo first | Two jobs on different lines, and on the same line |
 | 5 | Depends on what a real agent chooses | One check with real engines, with the owner's word |
@@ -147,5 +247,5 @@ Technical failures (time, budget, a broken engine) still go to the owner at once
 - Way: owner review, because screens and the contract change
 - [x] 1 Understand: four rounds with a prototype, 2026-12-27
 - [x] 2 Prove: the tests above
-- [x] 3 Build: on the local branch `claude/tasks`; the owner looks at the screens before the PR
+- [x] 3 Build: on the branch `claude/tasks`; the owner looked at the screens five times
 - [ ] 4 Review

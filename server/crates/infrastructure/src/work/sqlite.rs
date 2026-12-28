@@ -167,6 +167,16 @@ where
         attachments::save(self.conn(), goal, first, files).await
     }
 
+    async fn drop_file(&mut self, goal: &str, index: i64) -> Result<()> {
+        sqlx::query("DELETE FROM attachments WHERE message_id=? AND group_index=?")
+            .bind(goal)
+            .bind(index)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn has_messages(&mut self, chat: &str) -> Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
             .bind(chat)

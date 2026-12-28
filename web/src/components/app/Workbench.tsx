@@ -224,8 +224,8 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
     open({ kind: 'task', id: task.id, key, label: task.title, spaceId: task.spaceId, jobId, from });
   };
   const showTask = (id: string) => { const task = tasks.find((item) => item.id === id); if (task) openTask(task); };
-  const editTask = (task: Task, job = task.jobs[0], reason?: string) => setTaskDrawer({ edit: { task, job, reason } });
-  const startTask = async (task: Task) => unready(task) ? editTask(task, task.jobs.find(({ agentId }) => !agentId), 'Choose who does it and in which space, then it can start.') : task.handoff ? acceptHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'start');
+  const editTask = (edit: Editing) => setTaskDrawer({ edit });
+  const startTask = async (task: Task) => unready(task) ? editTask({ task, job: task.jobs.find(({ agentId }) => !agentId) || (task.jobs.length > 1 ? undefined : task.jobs[0]), reason: 'Choose who does it and in which space, then it can start.' }) : task.handoff ? acceptHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'start');
   const keepGoal = (goal: Goal) => setGoals((items) => upsert(items, goal));
   const keepHandoff = (handoff: Schema['Handoff']) => setHandoffs((items) => items.map((item) => item.id === handoff.id ? handoff : item));
   const refreshBudgets = () => {
@@ -461,7 +461,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
           {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
-          : view === 'tasks' ? <TasksView api={api} tasks={tasks} trees={trees} agents={agents} sessions={sessions} refresh={homeTick}
+          : view === 'tasks' ? <TasksView api={api} tasks={tasks} trees={trees} agents={agents} refresh={homeTick}
             onOpen={openTask} onStart={startTask} onGoal={keepGoal} onHandoff={keepHandoff} onError={setError}
             onNew={(spaceId) => setTaskDrawer({ spaceId })} onEdit={editTask} />
           : <BoardView tasks={tasks} spaces={spaces} agents={agents} onOpen={openTask} onTasks={() => setView('tasks')} onAccept={(task) => goalAction(task.id, 'accept')} />}
@@ -552,7 +552,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
               {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} task={shownTask} startJob={tab.jobId}
                 back={tab.from === 'board' ? 'Work Items' : tab.from || !canBack ? 'Tasks' : 'Back to chat'} onBack={() => { if (tab.from || !canBack) setView(tab.from || 'tasks'); else navigate('back'); }} agents={agents} permissions={permissions || []}
                 spaceName={spaces.find(({ id }) => id === shownTask.spaceId)?.name} from={sessions.find(({ id }) => id === shownTask.sessionId)?.title}
-                onAction={goalAction} onStart={startTask} onEdit={() => editTask(shownTask)} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
+                onAction={goalAction} onStart={startTask} onEdit={() => editTask({ task: shownTask, job: shownTask.jobs.length > 1 ? undefined : shownTask.jobs[0] })} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
                 onAnswer={answer} onSession={(id) => void openSession(id)} onDiff={openDiff} onGoal={keepGoal} onError={setError} />
                 : <div className="startup" role="status">This task is no longer on the list.</div>)}
               {fileTab && fileAgent && <div className="min-h-0 flex-1 overflow-y-auto p-5">

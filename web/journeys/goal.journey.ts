@@ -57,8 +57,8 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await todo.getByRole('button', { name: 'Start' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit task' });
   await expect(editor.getByRole('alert')).toContainText('Choose who does it');
-  await editor.getByRole('button', { name: 'Space' }).click();
-  await page.getByRole('menuitemradio', { name: 'Payments' }).click();
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('No repository');
+  await page.keyboard.press('Enter');
   await editor.getByRole('radio', { name: /Rhea/ }).check();
   await editor.getByRole('textbox', { name: 'What should be done' }).click();
   await page.keyboard.type('All of them.');

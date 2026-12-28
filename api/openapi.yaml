@@ -1172,7 +1172,7 @@ paths:
       operationId: editProposal
       description: "Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). `attachments` are added to the files it has."
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
-      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}}}]}}}}
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}, remove_files: {type: array, items: {type: integer}, description: "The `index` of files to forget"}}}]}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
@@ -3007,7 +3007,7 @@ components:
         paused: {type: boolean, description: "No new turn starts until the goal is resumed"}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
-        files: {type: array, description: "What the user attached", items: {type: object, required: [name, kind, size], properties: {name: {type: string}, kind: {type: string, enum: [file, folder]}, size: {type: integer, description: Bytes}}}}
+        files: {type: array, description: "What the user attached", items: {type: object, required: [index, name, kind, size], properties: {index: {type: integer}, name: {type: string}, kind: {type: string, enum: [file, folder]}, size: {type: integer, description: Bytes}}}}
         origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, by: {type: string, enum: [user], description: The user wrote the goal}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}

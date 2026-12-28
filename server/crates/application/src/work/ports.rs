@@ -118,6 +118,8 @@ pub trait Records: Send {
         first: usize,
         files: Vec<Attachment>,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// Forgets one of the files that a goal carries.
+    fn drop_file(&mut self, goal: &str, index: i64) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
     fn cancel_checks(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
 

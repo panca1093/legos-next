@@ -2304,6 +2304,12 @@ async fn a_written_goal_may_wait_without_an_agent_and_a_space_until_the_start() 
     let path = format!("/goals/{id}");
     let listed = get(&env, "/goals").await;
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    // Without a space it is told to everyone, or a client that loads its list just then misses it.
+    let told = async || -> Vec<String> {
+        let all = events(&env, "goal.proposed").await;
+        all.into_iter().map(|event| event.0).collect()
+    };
+    assert_eq!(told().await, [format!("goal:{id}"), "node".to_owned()]);
     env.call(Method::POST, &format!("{path}/start"), None, 422)
         .await;
 
@@ -2320,13 +2326,21 @@ async fn a_written_goal_may_wait_without_an_agent_and_a_space_until_the_start() 
     assert_eq!(change(json!({"issues":job(&team.kai)})).await.0, 200);
     env.call(Method::POST, &format!("{path}/start"), None, 422)
         .await;
+    assert_eq!(told().await.len(), 4, "a change is told as well");
     assert_eq!(change(json!({"space_id":"spc_none"})).await.0, 404);
     let file = json!([{"name":"a.txt","kind":"file","files":[{"path":"a.txt","data":"dGVh"}]}]);
-    let whole = json!({"space_id":team.space,"issues":job(&team.kai),"attachments":file});
+    let whole = json!({"space_id":team.space,"issues":job(&team.kai),"attachments":file.clone()});
     let (status, goal, _) = change(whole.clone()).await;
     assert_eq!((status, &goal["proposed_by"]), (200, &json!(team.kai)));
     let (_, goal, _) = change(whole).await;
-    assert_eq!(goal["files"].as_array().unwrap().len(), 2);
+    assert_eq!(column(&goal, "files", "index"), [0, 1]);
+    // A file keeps its number, so a later one never gets the number of one that is gone.
+    let last = json!({"space_id":team.space,"issues":job(&team.kai),"attachments":file,"remove_files":[1]});
+    let (_, goal, _) = change(last).await;
+    assert_eq!(column(&goal, "files", "index"), [0, 2]);
+    let left = json!({"space_id":team.space,"issues":job(&team.kai),"remove_files":[0,2]});
+    let (_, goal, _) = change(left).await;
+    assert_eq!(goal["files"], json!([]));
     env.call(Method::POST, &format!("{path}/start"), None, 202)
         .await;
     assert_eq!(at_rest(&env, id).await["status"], "review");
@@ -2350,7 +2364,7 @@ async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
     env.call(Method::POST, path, Some(plan.clone()), 400).await;
     plan["attachments"] = json!([file("prices.txt")]);
     let made = env.call(Method::POST, path, Some(plan.clone()), 201).await;
-    let kept = json!([{"name":"prices.txt","kind":"file","size":9}]);
+    let kept = json!([{"index":0,"name":"prices.txt","kind":"file","size":9}]);
     assert_eq!(made["files"], kept);
 
     let goal = format!("/goals/{}", store::field(&made, "id"));

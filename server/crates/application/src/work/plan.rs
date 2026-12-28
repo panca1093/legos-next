@@ -111,6 +111,18 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         "checks":checks,"issues":issues}))
 }
 
+/// What a client is told of files that a goal carries. `index` names one of them for good.
+fn listed(first: usize, files: &[Attachment]) -> Vec<Value> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| {
+            let info = file.info();
+            json!({"index":first + at,"name":info.name,"kind":info.kind,"size":info.size})
+        })
+        .collect()
+}
+
 /// Whether a goal still misses who does it or where.
 pub(super) fn unfinished(space_id: &str, plan: &Value) -> bool {
     let nobody = |issue: &Value| first(issue, &["agent", "agent_id"]).is_empty();
@@ -202,7 +214,7 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
 }
 
 impl<A: Adapters> Work<A> {
-    /// The user's change of a proposed goal. Files are added to those it has.
+    /// The user's change of a proposed goal. Files are added to those it has, less `remove_files`.
     /// `expected` is the version they saw.
     pub async fn edit(
         &self,
@@ -227,16 +239,27 @@ impl<A: Adapters> Work<A> {
             goal["space_id"] = json!(space);
             tx.move_goal(id, space).await?;
         }
+        let mut kept = goal["files"].as_array().cloned().unwrap_or_default();
+        let first = kept
+            .iter()
+            .filter_map(|file| file["index"].as_u64())
+            .max()
+            .map_or(0, |last| last as usize + 1);
+        for index in input["remove_files"].as_array().into_iter().flatten() {
+            kept.retain(|file| file["index"] != *index);
+            tx.drop_file(id, index.as_i64().unwrap_or(-1)).await?;
+        }
+        kept.extend(listed(first, &files));
+        if goal.get("files").is_some() || !kept.is_empty() {
+            goal["files"] = json!(kept);
+        }
         if !files.is_empty() {
-            let mut all = goal["files"].as_array().cloned().unwrap_or_default();
-            let first = all.len();
-            all.extend(files.iter().map(|file| json!(file.info())));
-            goal["files"] = json!(all);
             tx.keep_files(id, first, files).await?;
         }
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
-        let body = view(&mut tx, goal).await?;
+        let body = view(&mut tx, goal.clone()).await?;
+        tell_goal(&mut tx, &goal, "goal.proposed", &body).await?;
         tx.commit().await?;
         self.node.notify();
         let head = self.db.read().await?.head().await?;
@@ -249,7 +272,7 @@ impl<A: Adapters> Work<A> {
         let space = text(input, "space_id");
         let mut tx = self.db.begin().await?;
         let mut plan = users_plan(&mut tx, space, input).await?;
-        plan["files"] = json!(files.iter().map(Attachment::info).collect::<Vec<_>>());
+        plan["files"] = json!(listed(0, &files));
         let from = create::Proposal {
             space_id: space,
             session_id: None,

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Paperclip } from 'lucide-react';
-import { Button, Choice, Combobox, ComposerMenu, Field, Icon, IconButton, Kbd } from 'virtual:legos-design-system';
+import { Button, Choice, Combobox, Field, Icon, IconButton, Kbd } from 'virtual:legos-design-system';
 import type { IconName } from '../../../../docs/design-system/components';
 import { AgentIcon } from '../agents/AgentIcon';
 import { type Tree } from '../app/WorkspaceSidebar';
@@ -9,19 +8,20 @@ import { ComposerEditor } from '../chat/ComposerEditor';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import { isVisibleAgent } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
-import { cronOf, titleOf, WEEK, type Job, type Task } from '../../lib/tasks';
+import { cronOf, repeatOf, titleOf, WEEK, whenOf, type Job, type Task } from '../../lib/tasks';
 
 type Agent = Schema['Agent'];
 type Handoff = Schema['Handoff'];
 type Issue = Schema['Issue'];
-type Plan = Schema['GoalPlan'] & { space_id?: string; type?: Goal['type'] };
+type Routine = Schema['Routine'];
+type Plan = Schema['GoalPlan'] & { space_id?: string; type?: Goal['type']; remove_files?: number[] };
 
 const WHEN = [
   { id: 'once', label: 'Once', icon: 'zap' }, { id: 'day', label: 'Every day', icon: 'refresh' },
   { id: 'weekday', label: 'Weekdays', icon: 'board' }, { id: 'week', label: 'Every week', icon: 'clock' },
 ] as const;
-/** So many faces stand side by side; the rest is found by typing. */
-const FACES = 5;
+/** So many tiles stand side by side; with more agents the last one finds the others. */
+const TILES = 5;
 
 export const reposOf = (tree?: Tree) => (tree?.repos || []).flatMap(({ source }) => source?.id ? [{ id: source.id, name: source.name || 'Repository' }] : []);
 /** Only agents of the space may work in it. */
@@ -75,102 +75,154 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
   });
 }
 
-export type Editing = { task: Task; job: Job; reason?: string };
+/** Without `job` it is a task of several jobs as a whole. */
+export type Editing = { task?: Task; job?: Job; routine?: Routine; reason?: string };
 
 /** Writes a task, or changes one that waits. */
 export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, onGoal, onHandoff, onSchedule, onStart }: {
   api: Client; trees: Tree[]; agents: Agent[]; edit?: Editing; defaultSpaceId?: string; onClose: () => void;
   onGoal: (goal: Goal) => void; onHandoff: (handoff: Handoff) => void; onSchedule: () => void; onStart: (id: string, handoff: boolean) => Promise<unknown>;
 }) {
-  const task = edit?.task;
-  const job = edit?.job;
+  const { task, job, routine } = edit || {};
   const handoff = task?.handoff;
+  const goal = task?.goal;
+  const several = Boolean(task && task.jobs.length > 1);
   /** One job of several: the space and the repository belong to the whole task. */
-  const part = Boolean(task && task.jobs.length > 1);
-  const oldTitle = (part ? job?.title : task?.title) || '';
-  const oldCheck = task?.goal?.checks?.find(({ kind }) => kind === 'command');
-  const [oldSpace = '', oldRepo = ''] = task ? placeOf(task).split('/') : [];
+  const part = several && Boolean(job);
+  const whole = several && !job;
+  const old = {
+    title: (part ? job?.title : task?.title) || routine?.title || '', brief: job?.brief || routine?.brief || '', agent: job?.agentId || routine?.agent_id || '',
+    place: task ? placeOf(task) : placeId(routine?.space_id), check: goal?.checks?.find(({ kind }) => kind === 'command'),
+    repeat: routine && (repeatOf(routine.cron) || { when: 'custom', day: '1', time: '08:00' }),
+  };
+  const [oldSpace = '', oldRepo = ''] = old.place.split('/');
   const dialog = useRef<HTMLDialogElement>(null);
-  const [title, setTitle] = useState(oldTitle);
-  const [brief, setBrief] = useState(job && job.brief !== oldTitle ? job.brief : '');
+  const finder = useRef<HTMLDivElement>(null);
+  const [title, setTitle] = useState(old.title);
+  const [brief, setBrief] = useState(old.brief === old.title ? '' : old.brief);
   const [files, setFiles] = useState<FileSelection[]>([]);
-  const [spaceId, setSpaceId] = useState(task ? oldSpace : defaultSpaceId || trees[0]?.space?.id || '');
-  const [agentChoice, setAgent] = useState(job?.agentId || '');
-  const [reads, setReads] = useState(Boolean(task) && !oldRepo);
+  const [removed, setRemoved] = useState<number[]>([]);
+  const [spaceId, setSpaceId] = useState(edit ? oldSpace : defaultSpaceId || trees[0]?.space?.id || '');
+  const [agentChoice, setAgent] = useState(old.agent);
+  const [finding, setFinding] = useState(false);
+  const [reads, setReads] = useState(Boolean(edit) && !oldRepo);
   const [repoChoice, setRepo] = useState(oldRepo);
-  const [when, setWhen] = useState('once');
-  const [day, setDay] = useState('1');
-  const [time, setTime] = useState('08:00');
-  const [check, setCheck] = useState(String(oldCheck?.spec?.run || ''));
+  const [when, setWhen] = useState(old.repeat?.when || 'once');
+  const [day, setDay] = useState(old.repeat?.day || '1');
+  const [time, setTime] = useState(old.repeat?.time || '08:00');
+  const [check, setCheck] = useState(String(old.check?.spec?.run || ''));
   const [error, setError] = useState(edit?.reason || '');
   const [busy, setBusy] = useState<'start' | 'keep'>();
   const tree = trees.find(({ space }) => space?.id === spaceId);
-  const spaces = trees.flatMap(({ space }) => space?.id ? [{ id: space.id, label: space.name || 'Space' }] : []);
-  // A task from a chat stays in the space of that chat.
-  const fixedSpace = spaces.length < 2 && Boolean(spaceId) || part || Boolean(task && task.goal?.origin?.by !== 'user');
   const lead = tree?.space?.lead_agent_id;
   // An agent does not hand work to itself.
   const members = agentsOf(tree, agents).filter(({ id }) => id !== handoff?.from_agent_id).sort((a, b) => Number(b.id === lead) - Number(a.id === lead));
-  const agent = members.find(({ id }) => id === agentChoice) || (task ? undefined : firstAgent(tree, agents));
-  const near = members.slice(0, FACES);
-  if (agent && !near.includes(agent)) near[FACES - 1] = agent;
+  const agent = members.find(({ id }) => id === agentChoice) || (edit ? undefined : firstAgent(tree, agents));
+  const near = members.length > TILES ? members.slice(0, TILES - 1) : members;
+  const found = agent && !near.includes(agent) ? agent : undefined;
   const repos = reposOf(tree);
   const suggested = titleOf(brief);
   const name = title.trim() || suggested;
   const scheduled = when !== 'once';
   const repo = scheduled || reads ? undefined : repos.find(({ id }) => id === repoChoice) || repos[0];
+  const kept = (goal?.files || []).filter(({ index }) => !removed.includes(index));
+  // The records of an offer, a schedule and a task hold different things, so some changes make a new one in place of the old.
+  const replaces = Boolean(edit) && !several && (scheduled !== Boolean(routine) || (spaceId !== oldSpace && goal?.origin?.by !== 'user') || Boolean(handoff && (files.length || check.trim())));
+  const places = placeOptions(trees).filter(({ id }) => !whole || goal?.origin?.by === 'user' || id.startsWith(`${oldSpace}/`));
 
   useEffect(() => {
     dialog.current?.showModal();
     dialog.current?.querySelector<HTMLInputElement>('.task-title')?.focus();
   }, []);
+  useEffect(() => {
+    const field = finding && finder.current?.querySelector('input');
+    if (!field) return;
+    field.focus();
+    field.click();
+  }, [finding]);
+
+  function setPlace(to: string) {
+    const [space, source] = to.split('/');
+    setSpaceId(space);
+    setRepo(source);
+    setReads(!source);
+    setFinding(false);
+  }
+
+  /** Takes away what a new record replaced. */
+  async function drop() {
+    if (routine) await api.request(`/routines/${routine.id}`, 'DELETE');
+    if (handoff) onHandoff((await api.request<Handoff>(`/handoffs/${handoff.id}/decline`, 'POST')).data);
+    else if (goal) onGoal((await api.request<Goal>(`/goals/${goal.id}/decline`, 'POST')).data);
+  }
 
   async function keep(): Promise<string | undefined> {
     const words = brief.trim() || name;
-    if (scheduled) {
-      await api.request(`/spaces/${spaceId}/routines`, 'POST', { agent_id: agent!.id, title: name, brief: words, cron: cronOf(when === 'week' ? day : when, time) });
-      onSchedule();
-      return undefined;
+    if (whole && task) {
+      const to = placeId(spaceId, repo?.id);
+      if (to !== old.place) onGoal(await moveGoal(api, task, to, trees, agents));
+      onGoal(await changeGoal(api, task.id, () => ({}), { title: name }));
+      return task.id;
     }
-    if (handoff) {
-      const { data } = await api.request<Handoff>(`/handoffs/${handoff.id}`, 'PATCH', { title: name, brief: words, source_id: repo?.id || null, ...(agent && agent.id !== job?.agentId ? { agent_id: agent.id } : {}) });
-      onHandoff(data);
-      return data.id;
-    }
-    if (task && part) {
+    if (part && task) {
       onGoal(await changeGoal(api, task.id, (issue) => issue.id === job?.id ? { title: name, brief: words, agent_id: agent?.id || '' } : {}));
       return task.id;
     }
-    const command = repo && check.trim() ? [{ ...oldCheck, kind: 'command' as const, spec: { run: check.trim() } }] : [];
+    if (scheduled) {
+      const plan = { agent_id: agent!.id, title: name, brief: words, cron: when === 'custom' ? routine!.cron : cronOf(when === 'week' ? day : when, time) };
+      if (routine && spaceId === oldSpace) {
+        const { etag } = await api.request<Routine>(`/routines/${routine.id}`);
+        await api.request(`/routines/${routine.id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined);
+      } else {
+        await api.request(`/spaces/${spaceId}/routines`, 'POST', plan);
+        if (edit) await drop();
+      }
+      onSchedule();
+      return undefined;
+    }
+    if (handoff && !replaces) {
+      const { data } = await api.request<Handoff>(`/handoffs/${handoff.id}`, 'PATCH', { title: name, brief: words, source_id: repo?.id || null, ...(agent && agent.id !== old.agent ? { agent_id: agent.id } : {}) });
+      onHandoff(data);
+      return data.id;
+    }
+    const command = repo && check.trim() ? [{ ...old.check, kind: 'command' as const, spec: { run: check.trim() } }] : [];
+    const checks = [...(goal?.checks || []).filter(({ kind }) => kind === 'review' || (kind === 'http' && repo)), ...command];
     const attachments = files.length ? { attachments: await encodeAttachments(files) } : {};
-    const goal = task
-      ? await changeGoal(api, task.id, () => ({ title: name, brief: words, agent_id: agent?.id || '', kind: repo ? 'edit' : 'read', source_id: repo?.id }), {
-        title: name, space_id: spaceId, ...attachments, ...(Boolean(repo) !== Boolean(oldRepo) ? { type: repo ? 'code' : 'research' } : {}),
-        checks: [...(task.goal?.checks || []).filter(({ kind }) => kind === 'review' || (kind === 'http' && repo)), ...command],
-      })
-      : await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: repo?.id, checks: command, ...attachments });
-    onGoal(goal);
-    return goal.id;
+    if (goal && !replaces) {
+      const changed = await changeGoal(api, goal.id!, () => ({ title: name, brief: words, agent_id: agent?.id || '', kind: repo ? 'edit' : 'read', source_id: repo?.id }), {
+        title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(Boolean(repo) !== Boolean(oldRepo) ? { type: repo ? 'code' : 'research' } : {}),
+      });
+      onGoal(changed);
+      return changed.id;
+    }
+    const made = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: repo?.id, checks, ...attachments });
+    onGoal(made);
+    if (edit) {
+      await drop();
+      if (routine) onSchedule();
+    }
+    return made.id;
   }
 
   async function save(start: boolean) {
     if (busy) return;
     if (!name) { setError('Write what should be done.'); return; }
-    if ((start || scheduled) && (!tree || !agent)) { setError(tree ? 'Choose who does it.' : 'Choose a space, and who does it.'); return; }
-    if (scheduled && files.length) { setError('A repeating task cannot carry files yet. Remove them, or let it run once.'); return; }
+    if ((start || scheduled) && !several && (!tree || !agent)) { setError(tree ? 'Choose who does it.' : 'Choose a space, and who does it.'); return; }
+    if (scheduled && (files.length || kept.length)) { setError('A repeating task cannot carry files yet. Remove them, or let it run once.'); return; }
+    if (replaces && kept.length) { setError('Remove the files first and attach them again: they cannot move along.'); return; }
     setBusy(start ? 'start' : 'keep');
     setError('');
     try {
       const id = await keep();
       onClose();
-      if (id && start) await onStart(id, Boolean(handoff));
+      if (id && start) await onStart(id, Boolean(handoff) && !replaces);
     } catch (reason) {
       setError(errorText(reason));
       setBusy(undefined);
     }
   }
 
-  const heading = task ? 'Edit task' : 'New task';
+  const heading = edit ? 'Edit task' : 'New task';
   return <dialog ref={dialog} className="task-drawer" aria-label={heading} onClose={onClose}
     onClick={(event) => { if (event.target === dialog.current) dialog.current?.close(); }}
     // Escape first closes an open menu, then the drawer.
@@ -179,58 +231,62 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       <header><h2 className="text-title">{heading}</h2><IconButton icon="x" label="Close" onClick={() => dialog.current?.close()} /></header>
       <div className="task-drawer-body">
         <input data-ds-raw="the title, written as a heading" className="task-title" type="text" aria-label="Title" placeholder={suggested || 'What is the task called?'} maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
-        <div className="lx-composer lx-composer-grow studio-composer task-brief"><div className="lx-composer-card">
-          {Boolean(task?.goal?.files?.length) && <ul className="composer-files" aria-label="Files it has">{task?.goal?.files?.map((file, index) =>
-            <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{file.name}</li>)}</ul>}
-          <AttachmentList files={files} disabled={Boolean(busy)} onChange={setFiles} />
-          <ComposerEditor lines value={brief} onChange={setBrief} label="What should be done" maxLength={20_000} placeholder="What should be done, and when is it good?" onEnter={() => void save(!scheduled && !task)} />
-          <div className="lx-composer-bar composer-toolbar">
-            {handoff || part ? <span /> : <AttachmentPicker files={files} disabled={Boolean(busy)} onChange={setFiles} onError={setError} />}
-            <small><Kbd>⌘↵</Kbd> {task ? 'saves it' : scheduled ? 'schedules it' : 'starts it'}</small>
-          </div>
-        </div></div>
+        {whole ? <p className="text-body-sm text-[var(--muted)]">{task?.jobs.length} jobs. Each is changed in its own row of the list.</p>
+          : <div className="lx-composer lx-composer-grow studio-composer task-brief"><div className="lx-composer-card">
+            {kept.length > 0 && <ul className="composer-files" aria-label="Files it has">{kept.map((file) => <li key={file.index} className="composer-file"><span>{file.name}</span>
+              <IconButton icon="x" size="sm" label={`Remove ${file.name}`} disabled={Boolean(busy)} onClick={() => setRemoved([...removed, file.index])} /></li>)}</ul>}
+            <AttachmentList files={files} disabled={Boolean(busy)} onChange={setFiles} />
+            <ComposerEditor lines value={brief} onChange={setBrief} label="What should be done" maxLength={20_000} placeholder="What should be done, and when is it good?" onEnter={() => void save(!scheduled && !edit)} />
+            <div className="lx-composer-bar composer-toolbar">
+              {part ? <span /> : <AttachmentPicker files={files} disabled={Boolean(busy)} onChange={setFiles} onError={setError} />}
+              <small><Kbd>⌘↵</Kbd> {edit ? 'saves it' : scheduled ? 'schedules it' : 'starts it'}</small>
+            </div>
+          </div></div>}
 
-        <Part icon="user" label="Who does it" aside={fixedSpace ? undefined : <ComposerMenu icon="spaces" title="Space" align="right" label={tree?.space?.name || 'Choose a space'} value={spaceId} options={spaces}
-          onChange={(id) => { setSpaceId(id); setAgent(''); setRepo(''); }} />}>
-          {near.length > 0 && <Choice label="Agent" look="tiles" value={agent?.id || ''} onChange={setAgent}
-            options={near.map((item) => ({ id: item.id!, label: item.name || 'Agent', note: item.role, media: <AgentIcon agent={item} size="md" showTooltip={false} animate={item.id === agent?.id} /> }))} />}
-          {members.length > FACES && <Combobox label="Find an agent" value="" placeholder={`Find another of ${members.length} agents`} onChange={setAgent} options={agentOptions(members)} />}
+        {!part && <Part icon="spaces" label="Where"><Combobox label="Space and repository" value={placeId(spaceId, repo?.id)} placeholder="Choose a space" onChange={setPlace} options={places} /></Part>}
+
+        {!whole && <Part icon="user" label="Who does it">
+          {members.length > 0 && <Choice label="Agent" look="tiles" value={agent?.id || ''} onChange={(id) => { setAgent(id); setFinding(false); }}
+            options={near.map((item) => ({ id: item.id!, label: item.name || 'Agent', note: item.role, media: <AgentIcon agent={item} size="md" showTooltip={false} animate={item.id === agent?.id} /> }))}
+            more={members.length > TILES ? { label: found?.name || 'Find', note: found ? found.role : `${members.length - near.length} more`, title: found ? `${found.name}, find another agent` : 'Find another agent', on: Boolean(found), expanded: finding,
+              media: found && <AgentIcon agent={found} size="md" showTooltip={false} animate />, onClick: () => setFinding(!finding) } : undefined} />}
+          {finding && <div ref={finder} className="task-reveal" onKeyDown={(event) => { if (event.key === 'Escape') setFinding(false); }}>
+            <Combobox label="Find an agent" value={found?.id || ''} placeholder="Type a name or a role" onChange={(id) => { setAgent(id); setFinding(false); }} options={agentOptions(members)} /></div>}
           {!members.length && <p className="text-body-sm text-[var(--muted)]">{tree ? 'No agent in this space.' : 'Choose a space to see its agents.'}</p>}
-        </Part>
+        </Part>}
 
-        {!task && <Part icon="clock" label="When">
-          <Choice label="When" look="pills" value={when} onChange={setWhen} options={WHEN} />
-          {scheduled && <div className="task-reveal">
+        {!several && <Part icon="clock" label="When">
+          <Choice label="When" look="pills" value={when} onChange={setWhen} options={old.repeat?.when === 'custom' ? [...WHEN, { id: 'custom', label: whenOf(routine!.cron), icon: 'clock' }] : WHEN} />
+          {scheduled && when !== 'custom' && <div className="task-reveal">
             {when === 'week' && <Choice label="Day" look="pills" value={day} onChange={setDay} options={WEEK} />}
             <span className="lx-input lx-input-mono task-time"><input data-ds-raw="time picker" type="time" aria-label="Time" required value={time} onChange={(event) => setTime(event.target.value)} /></span>
           </div>}
         </Part>}
 
-        {!part && <Part icon="shield" label="What it may do" aside={repo && repos.length > 1 && <ComposerMenu icon="repo" title="Repository" align="right" label={repo.name} value={repo.id}
-          options={repos.map(({ id, name }) => ({ id, label: name }))} onChange={setRepo} />}>
+        {!several && <Part icon="shield" label="What it may do">
           <Choice label="What it may do" value={repo ? 'edits' : 'reads'} onChange={(id) => setReads(id === 'reads')} options={[
             { id: 'edits', label: 'Change files', icon: 'hammer', disabled: scheduled || !repos.length,
-              note: scheduled ? 'Not on a schedule yet' : repos.length ? `Own branch of ${(repo || repos[0]).name}${handoff ? '' : ', ends in a pull request'}` : tree ? 'This space has no repository' : 'Choose a space first' },
+              note: scheduled ? 'Not on a schedule yet' : repos.length ? `Own branch of ${(repo || repos[0]).name}${handoff && !replaces ? '' : ', ends in a pull request'}` : tree ? 'This space has no repository' : 'Choose a space first' },
             { id: 'reads', label: 'Read and report', icon: 'book', note: 'Changes nothing' }]} />
-          {repo && !handoff && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint="Studio runs it before the task is ready for you." /></div>}
+          {repo && <div className="task-reveal"><Field label="Check, optional" icon="terminal" mono value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" hint="Studio runs it before the task is ready for you." /></div>}
         </Part>}
+        {replaces && Boolean(task?.sessionId || handoff) && <p role="note" className="task-note">With this change it becomes a task of its own. The chat it came from does not hear the result.</p>}
       </div>
       <footer>
         {error && <p role="alert" className="form-error">{error}</p>}
-        {scheduled ? <Button type="submit" variant="accent" icon="clock" busy={busy === 'keep'}>Schedule</Button>
-          : task ? <>
-            <Button type="submit" variant="accent" icon="check" busy={busy === 'keep'} disabled={busy === 'start'}>Save</Button>
-            {!part && <Button type="button" variant="quiet" icon="play" busy={busy === 'start'} disabled={busy === 'keep'} onClick={() => void save(true)}>Save and start</Button>}
-          </> : <>
-            <Button type="button" variant="accent" icon="play" busy={busy === 'start'} disabled={busy === 'keep'} onClick={() => void save(true)}>Start now</Button>
-            <Button type="submit" variant="quiet" icon="plus" busy={busy === 'keep'} disabled={busy === 'start'}>Add to list</Button>
-          </>}
+        {!edit ? scheduled ? <Button type="submit" variant="accent" icon="clock" busy={busy === 'keep'}>Schedule</Button> : <>
+          <Button type="button" variant="accent" icon="play" busy={busy === 'start'} disabled={busy === 'keep'} onClick={() => void save(true)}>Start now</Button>
+          <Button type="submit" variant="quiet" icon="plus" busy={busy === 'keep'} disabled={busy === 'start'}>Add to list</Button>
+        </> : <>
+          <Button type="submit" variant="accent" icon="check" busy={busy === 'keep'} disabled={busy === 'start'}>Save</Button>
+          {!part && !scheduled && <Button type="button" variant="quiet" icon="play" busy={busy === 'start'} disabled={busy === 'keep'} onClick={() => void save(true)}>Save and start</Button>}
+        </>}
         <Button type="button" className="ml-auto" variant="ghost" onClick={() => dialog.current?.close()}>Cancel</Button>
       </footer>
     </form>
   </dialog>;
 }
 
-function Part({ icon, label, aside, children }: { icon: IconName; label: string; aside?: ReactNode; children: ReactNode }) {
-  return <section className="task-part"><h3><Icon name={icon} size={14} />{label}{aside}</h3>{children}</section>;
+function Part({ icon, label, children }: { icon: IconName; label: string; children: ReactNode }) {
+  return <section className="task-part"><h3><Icon name={icon} size={14} />{label}</h3>{children}</section>;
 }

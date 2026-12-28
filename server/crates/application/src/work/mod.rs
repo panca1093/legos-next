@@ -98,10 +98,11 @@ pub async fn tell_goal(
     name: &'static str,
     data: &Value,
 ) -> Result<()> {
-    let mut topics = vec![
-        format!("goal:{}", text(goal, "id")),
-        format!("space:{}", text(goal, "space_id")),
-    ];
+    let place = match text(goal, "space_id") {
+        "" => "node".to_owned(),
+        space => format!("space:{space}"),
+    };
+    let mut topics = vec![format!("goal:{}", text(goal, "id")), place];
     if !text(goal, "session_id").is_empty() {
         topics.push(format!("session:{}", text(goal, "session_id")));
     } else if !text(goal, "agent_chat_agent_id").is_empty() {

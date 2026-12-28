@@ -200,7 +200,9 @@
           h("input", { type: "radio", name: name, value: o.id, checked: o.id === p.value, disabled: p.disabled || o.disabled, onChange: function () { p.onChange(o.id); } }),
           (o.media || o.icon) && h("span", { className: "lx-choice-media", "aria-hidden": true }, o.media || h(Icon, { name: o.icon, size: p.look === "pills" ? 14 : 16 })),
           h("span", { className: "lx-choice-main" }, h("span", { className: "lx-choice-name" }, o.label), o.note && h("span", { className: "lx-choice-note" }, o.note)));
-      }));
+      }), p.more && h("button", { type: "button", className: cx("lx-choice-item", "lx-choice-more", p.more.on && "lx-choice-on"), "aria-expanded": p.more.expanded, "aria-label": p.more.title, title: p.more.title, onClick: p.more.onClick },
+        h("span", { className: "lx-choice-media", "aria-hidden": true }, p.more.media || h(Icon, { name: "search", size: 16 })),
+        h("span", { className: "lx-choice-main" }, h("span", { className: "lx-choice-name" }, p.more.label), p.more.note && h("span", { className: "lx-choice-note" }, p.more.note))));
   }
 
   function Combobox(p) {

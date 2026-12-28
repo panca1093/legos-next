@@ -14,7 +14,7 @@ export interface AgentMarkProps { name: string; role?: Role; engine?: string; ch
 export interface ChatCornerProps { agents: AgentMarkProps[]; extra?: React.ReactNode; onSettings?: (() => void) | null }
 export interface FieldProps { label?: string; value?: string; defaultValue?: string; onChange?: (e: any) => void; placeholder?: string; hint?: string; error?: string; icon?: IconName; mono?: boolean; trailing?: React.ReactNode }
 export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string }
-export interface ChoiceProps { label: string; value: string; options: readonly { id: string; label: string; note?: string; icon?: IconName; media?: React.ReactNode; title?: string; disabled?: boolean }[]; onChange: (id: string) => void; look?: "cards"|"tiles"|"pills"; disabled?: boolean }
+export interface ChoiceProps { label: string; value: string; options: readonly { id: string; label: string; note?: string; icon?: IconName; media?: React.ReactNode; title?: string; disabled?: boolean }[]; onChange: (id: string) => void; look?: "cards"|"tiles"|"pills"; more?: { label: string; note?: string; title: string; media?: React.ReactNode; on?: boolean; expanded?: boolean; onClick: () => void }; disabled?: boolean }
 export interface ComboboxProps { label: string; value: string; options: readonly { id: string; label: string; text?: string; note?: string; group?: string; icon?: IconName; media?: React.ReactNode; disabled?: boolean }[]; onChange: (id: string) => void; placeholder?: string; empty?: string; quiet?: boolean; disabled?: boolean }
 export interface TagProps { children: React.ReactNode }
 export interface KbdProps { children: React.ReactNode }

@@ -102,7 +102,7 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
     title = 'Not started yet';
     body = handoff?.agent.placement === 'new' ? `${handoff.agent.name} is created when you start.` : unready(task) ? 'Choose who does it and in which space, then it can start.' : `${listed(names)} will work on this. Nothing runs before you start it.`;
     actions = <><Button size="sm" variant="accent" icon="play" busy={busy === 'start'} disabled={Boolean(busy)} onClick={() => run('start', () => onStart(task))}>Start</Button>
-      {task.jobs.length === 1 && handoff?.agent.placement !== 'new' && <Button size="sm" icon="pencil" disabled={Boolean(busy)} onClick={onEdit}>Edit</Button>}
+      {handoff?.agent.placement !== 'new' && <Button size="sm" icon="pencil" disabled={Boolean(busy)} onClick={onEdit}>Edit</Button>}
       <Button size="sm" variant="ghost" className="ml-auto" busy={busy === 'decline'} disabled={Boolean(busy)} onClick={() => run('decline', () => onDecline(task))}>Remove</Button></>;
   } else if (handoff) {
     title = task.column === 'done' ? 'Done' : task.column === 'needs' ? `${handoff.agent.name} stopped` : `${handoff.agent.name} is working`;
