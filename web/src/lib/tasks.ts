@@ -20,8 +20,8 @@ const JOB: Record<NonNullable<Issue['status']>, [RunState, string]> = {
   todo: ['queued', 'Waiting'], in_progress: ['working', 'Working'], in_review: ['working', 'Reviewing'],
   done: ['done', 'Done'], blocked: ['needs', 'Blocked'], cancelled: ['failed', 'Stopped'],
 };
-/** The server names the issues that it adds itself. */
-const added = (key: string) => /^(fix|review|followup)-/.test(key);
+/** The server appends the first eight characters of a ULID to its own issue keys. */
+const added = (key: string) => /^(fix|review|followup)-[0-7][0-9A-HJKMNP-TV-Z]{7}$/.test(key);
 
 function jobs(issues: Issue[]): Job[] {
   const all: Job[] = [];
@@ -155,7 +155,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
       : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
     return { job, n: task.jobs.indexOf(job) + 1, entries: [
-      entry('given', { at: start, from: lead, to: agent, kind: /^(fix|followup)-/.test(job.key) ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
+      entry('given', { at: start, from: lead, to: agent, kind: added(job.key) && !job.key.startsWith('review-') ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 

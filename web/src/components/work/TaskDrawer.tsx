@@ -43,11 +43,11 @@ export const placeOptions = (trees: Tree[]) => trees.flatMap((tree) => {
 });
 export const placeOf = (task: Task) => placeId(task.spaceId, (task.handoff ? task.handoff.source_id : task.goal?.issues?.find(({ source_id }) => source_id)?.source_id) || undefined);
 
-/** A task with one job, which waits on the list. Who does it and where may be left open. A repository is changed, unless it `reads`. */
-export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks'> & { brief?: string; agentId?: string; repo?: string; reads?: boolean; checks?: Plan['checks'] }) {
-  const { brief, agentId = '', repo, reads, checks = [], ...rest } = plan;
+/** A task with one job, which waits on the list. Who does it and where may be left open. */
+export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks'> & { brief?: string; agentId?: string; repo?: string; jobTitle?: string; kind?: Job['kind']; checks?: Plan['checks'] }) {
+  const { brief, agentId = '', repo, jobTitle, kind, checks = [], ...rest } = plan;
   return (await api.request<Goal>('/goals', 'POST', { ...rest, checks,
-    issues: [{ key: 'job', agent_id: agentId, kind: repo && !reads ? 'edit' : 'read', source_id: repo, title: plan.title, brief: brief || plan.title }] })).data;
+    issues: [{ key: 'job', agent_id: agentId, kind: kind ?? (repo ? 'edit' : 'read'), source_id: repo, title: jobTitle || plan.title, brief: brief || plan.title }] })).data;
 }
 
 /** What was shown before must not be written over something newer. */
@@ -87,7 +87,7 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
   const edited = task.jobs.some(({ kind }) => kind === 'edit');
   // Another repository changes where a job works, not what it may do. Only a task that had none starts to change files.
   const had = placeOf(task).split('/')[1];
-  const edits = Boolean(repo) && (edited || !had);
+  const edits = Boolean(repo) && (edited || (!had && task.jobs.some(({ kind }) => kind !== 'review')));
   return changeGoal(api, task, (issue) => ({
     agent_id: !issue.agent_id || here.has(issue.agent_id) ? issue.agent_id : lead, source_id: repo && (issue.source_id || !had) ? repo : undefined,
     kind: issue.kind === 'review' ? 'review' : !repo ? 'read' : had ? issue.kind : 'edit',
@@ -178,7 +178,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
   function setPlace(to: string) {
     const [space, source] = to.split('/');
     // A first repository is there to be changed; another one leaves what the task may do.
-    if (!source || !repoChoice) setReads(!source);
+    if (!source || !repoChoice) setReads(!source || job?.kind === 'review');
     setSpaceId(space);
     setRepo(source);
     setFinding(false);
@@ -197,8 +197,10 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       sameAs([handoff.state, handoff.title, handoff.brief, handoff.agent.id, handoff.source_id], [data.state, data.title, data.brief, data.agent.id, data.source_id]);
     }
     if (routine) {
-      const { data } = await api.request<Routine>(`/routines/${routine.id}`);
-      sameAs([routine.title, routine.brief, routine.cron, routine.agent_id], [data.title, data.brief, data.cron, data.agent_id]);
+      const current = await api.request<Routine>(`/routines/${routine.id}`);
+      const fields = (item: Routine) => [item.title, item.brief, item.cron, item.agent_id, item.enabled];
+      sameAs(fields(routine), fields(current.data));
+      return current;
     }
   }
 
@@ -221,14 +223,14 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       onGoal(await changeGoal(api, task, (issue) => issue.id === job?.id ? { title: name, brief: words, agent_id: agent?.id || '' } : {}));
       return task.id;
     }
-    if (!made.current) await unchanged();
+    const current = made.current ? undefined : await unchanged();
     if (scheduled) {
       const plan = { agent_id: agent!.id, title: name, brief: words, cron: when === 'custom' ? routine!.cron : cronOf(when === 'week' ? day : when, time) };
       if (routine && spaceId === oldSpace) {
-        const { etag } = await api.request<Routine>(`/routines/${routine.id}`);
+        const etag = current?.etag;
         await api.request(`/routines/${routine.id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined);
       } else {
-        if (!made.current) await api.request(`/spaces/${spaceId}/routines`, 'POST', { ...plan, enabled: routine ? routine.enabled !== false : true });
+        if (!made.current) await api.request(`/spaces/${spaceId}/routines`, 'POST', { ...plan, enabled: current?.data.enabled !== false });
         made.current = {};
         if (edit) await drop();
       }
@@ -245,10 +247,11 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     const all = goal?.checks || [];
     const checks = checksFor(old.check ? all.flatMap((item) => item === old.check ? command : [item]) : [...all, ...command], edits, tree, agents);
     const attachments = files.length ? { attachments: await encodeAttachments(files) } : {};
+    const kind = edits ? 'edit' : job?.kind === 'review' ? 'review' : 'read';
+    const jobTitle = goal && job?.title && job.title !== old.title ? job.title : name;
     if (task && goal && !replaces) {
-      const changed = await changeGoal(api, task, (issue) => ({
-        // An agent may have named the job otherwise than the task.
-        title: issue.title === old.title ? name : issue.title, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : issue.kind === 'review' ? 'review' : 'read', source_id: source?.id,
+      const changed = await changeGoal(api, task, () => ({
+        title: jobTitle, brief: words, agent_id: agent?.id || '', kind, source_id: source?.id,
       }), {
         title: name, space_id: spaceId, checks, ...attachments, ...(removed.length ? { remove_files: removed } : {}), ...(edits !== (job?.kind === 'edit') ? { type: edits ? 'code' : 'research' } : {}),
       });
@@ -256,7 +259,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
       return changed.id;
     }
     if (!made.current) {
-      const task = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, reads, checks, ...attachments,
+      const task = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, jobTitle, kind, checks, ...attachments,
         ...(goal ? { limits: goal.limits, ...(edits === (job?.kind === 'edit') ? { type: goal.type } : {}) } : {}) });
       made.current = task;
       onGoal(task);

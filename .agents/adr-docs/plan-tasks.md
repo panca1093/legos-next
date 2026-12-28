@@ -279,3 +279,5 @@ Direct bug fixes to preserve the accepted offer, job kind, schedule state and de
 - Moving a chat task replaced the job title with the task title and changed a review into a read. Share the job fields between editing and replacing.
 - Moving a schedule disabled in another client closed the drawer without the stale edit warning. Check the enabled flag with the other fields.
 - The graph inferred three dependencies instead of the one declared for jobs named like repairs. Match the server's generated keys in Progress and Activity.
+
+Assigning a first repository also changed a review to a code task in the drawer and the inline picker. The journey checks both paths. A repository alone no longer changes review permissions. The handoff race test verifies HTTP 409, cleanup, and a successful retry in the selected repository. No contract or design change.
