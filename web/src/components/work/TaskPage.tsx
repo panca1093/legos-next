@@ -7,7 +7,7 @@ import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
-import { ACCEPT_LABEL, continueLimit, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, column, continueLimit, type Goal } from '../../lib/goals';
 import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
 import type { GoalAction } from './GoalCard';
 import './tasks.css';
@@ -117,7 +117,8 @@ function Now({ task, agents, onAction, onStart, onEdit, onDecline, onSession, on
   } else if (task.column === 'needs') {
     title = 'Blocked. It needs you';
     body = task.need;
-    actions = <>{more && act('limits', `Continue (${more.label})`, 'play', 'accent')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
+    const stuck = !more && !goal?.issues?.some(({ status }) => status === 'blocked');
+    actions = <>{more && act('limits', `Continue (${more.label})`, 'play', 'accent')}{stuck && act('resume', 'Continue', 'play', 'accent')}{act('cancel', 'Stop', 'x', 'ghost', 'ml-auto')}</>;
   } else if (task.column === 'working') {
     title = task.paused ? working.length ? `Pausing. ${listed(names)} ${names.length > 1 ? 'finish' : 'finishes'} first` : 'Paused'
       : goal?.phase === 'checking' && !working.length ? 'The checks are running' : working.length ? `${listed(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'Waiting for a free agent';
@@ -157,7 +158,7 @@ function Activity({ api, task, agents, startJob }: { api: Client; task: Task; ag
     if (known) return [job.id, known];
     const items = async <T,>(path: string) => (await api.request<Page<T>>(path)).data.items || [];
     const talk = task.goal ? { messages: await items<Message>(`/issues/${job.id}/messages`), notes: await items<Schema['IssueComment']>(`/issues/${job.id}/comments`) }
-      : { messages: session ? await items<Message>(`/sessions/${session}/messages`) : [], notes: [] };
+      : { messages: session ? await items<Message>(`/sessions/${session}/messages?limit=200&latest=true`) : [], notes: [] };
     if (task.goal && job.state === 'done') ended.current.set(job.id, talk);
     return [job.id, talk];
   }))), {} as Record<string, Talk>, `${task.id}:${session}:${withAsked(task.jobs).map(({ id, state }) => id + state).join()}`, task.column === 'working');
@@ -214,6 +215,8 @@ function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; n
 function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goal; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState('');
   const editable = goal.status === 'review' && goal.delivery?.state !== 'pending';
+  // The server runs a check again also while the goal is blocked.
+  const rerunnable = column(goal) === 'needs' && goal.delivery?.state !== 'pending';
   const editor = goal.issues?.slice().reverse().find(({ kind, status }) => kind === 'edit' && status === 'done')?.agent_id;
   const notes = (goal.issues || []).flatMap((issue) => (issue.review_notes || []).map((note) => ({ ...note, by: issue.agent_id || '' })));
   const run = async (key: string, path: string, body?: unknown) => {
@@ -234,7 +237,7 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
         <summary><code>{name}</code><Status state={state}>{label}</Status></summary>
         {check.evidence && <pre>{check.evidence}</pre>}
         <div className="task-actions">{check.candidate_sha && <span>Commit <code>{check.candidate_sha.slice(0, 8)}</code></span>}
-          {editable && <Button size="sm" variant="quiet" icon="refresh" busy={busy === check.id} disabled={Boolean(busy)} onClick={() => void run(check.id!, `/checks/${check.id}/rerun`)}>Run again</Button>}</div>
+          {rerunnable && <Button size="sm" variant="quiet" icon="refresh" busy={busy === check.id} disabled={Boolean(busy)} onClick={() => void run(check.id!, `/checks/${check.id}/rerun`)}>Run again</Button>}</div>
       </details>;
     })}
     {notes.length > 0 && <h3>Notes of the reviewer</h3>}

@@ -52,6 +52,15 @@ pub async fn agent_for(
     Ok(rules::agent(&members(&roster, space), name, needs_mcp)?.to_owned())
 }
 
+fn asked_check(check: &Value) -> rules::Check<'_> {
+    rules::Check {
+        kind: text(check, "kind"),
+        run: text(&check["spec"], "run"),
+        url: text(&check["spec"], "url"),
+        agent: text(&check["spec"], "agent"),
+    }
+}
+
 /// What an agent or a draft asks for, checked, with names turned into ids.
 pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
     let space = open_space(tx, space_id).await?;
@@ -64,14 +73,7 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         minutes: input["limits"]["minutes"].as_i64().unwrap_or(30),
         tokens: input["limits"]["tokens"].as_i64().unwrap_or(80_000),
         kind: text(input, "type"),
-        checks: listed("checks")
-            .map(|check| rules::Check {
-                kind: text(check, "kind"),
-                run: text(&check["spec"], "run"),
-                url: text(&check["spec"], "url"),
-                agent: text(&check["spec"], "agent"),
-            })
-            .collect(),
+        checks: listed("checks").map(asked_check).collect(),
         issues: listed("issues")
             .map(|issue| rules::Issue {
                 key: text(issue, "key").trim(),
@@ -134,11 +136,13 @@ async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Res
     if !unfinished(space_id, input) {
         return normalize(tx, space_id, input).await;
     }
-    let invalid = |detail: &str| Error::new(Kind::PlanInvalid, detail);
     let title = input["title"].as_str().unwrap_or_default().trim();
     let issues = input["issues"].as_array().map_or(&[][..], Vec::as_slice);
-    if title.is_empty() || title.chars().count() > 200 || issues.is_empty() {
-        return Err(invalid("a plan needs a title and at least one issue"));
+    let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
+    let (minutes, tokens) = (limit("minutes", 30), limit("tokens", 80_000));
+    rules::check_size(title, issues.len(), minutes, tokens)?;
+    for check in input["checks"].as_array().into_iter().flatten() {
+        rules::check_kind(&asked_check(check))?;
     }
     if !space_id.is_empty() {
         open_space(tx, space_id).await?;
@@ -170,12 +174,12 @@ async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Res
         .flatten()
         .map(|check| json!({"kind":check["kind"],"spec":check["spec"],"title":check["title"]}))
         .collect();
-    let edits = kept.iter().any(|issue| issue["kind"] == "edit");
-    let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
+    let edits = kept
+        .iter()
+        .any(|issue| matches!(text(issue, "kind"), "" | "edit"));
     Ok(
-        json!({"title":title,"type":if edits {"code"} else {"research"},
-        "limits":{"minutes":limit("minutes", 30),"tokens":limit("tokens", 80_000)},
-        "checks":checks,"issues":kept}),
+        json!({"title":title,"type":rules::plan_type(text(input, "type"), edits),
+        "limits":{"minutes":minutes,"tokens":tokens},"checks":checks,"issues":kept}),
     )
 }
 
@@ -259,7 +263,9 @@ impl<A: Adapters> Work<A> {
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
         let body = view(&mut tx, goal.clone()).await?;
-        tell_goal(&mut tx, &goal, "goal.proposed", &body).await?;
+        let mut told = body.clone();
+        told["by"] = json!("you");
+        tell_goal(&mut tx, &goal, "goal.proposed", &told).await?;
         tx.commit().await?;
         self.node.notify();
         let head = self.db.read().await?.head().await?;
@@ -312,7 +318,8 @@ impl<A: Adapters> Work<A> {
                 ));
             }
             let goal = replace(&mut tx, goal, args).await?;
-            let data = view(&mut tx, goal.clone()).await?;
+            let mut data = view(&mut tx, goal.clone()).await?;
+            data["by"] = json!(format!("agent:{agent_id}"));
             tell_goal(&mut tx, &goal, "goal.proposed", &data).await?;
             tx.commit().await?;
             self.node.notify();

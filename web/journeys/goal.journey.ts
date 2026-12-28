@@ -95,7 +95,10 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await expect(page.getByText('I read the shop.')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Attached files' })).toHaveText('prices.txt');
   await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
-  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  // The owner wrote it, so there is no chat to open: Needs you leads to its page.
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  await page.getByRole('button', { name: /Read the shop.*waiting for your accept/ }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
   await page.getByRole('button', { name: 'Accept findings' }).click();
   await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
 });
@@ -323,4 +326,24 @@ test('goal: the card in the chat and home say that a task is paused', async ({ p
   await expect(card).toContainText('Paused');
   await card.getByRole('button', { name: 'Open task' }).click();
   await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
+});
+
+// A check that keeps failing uses up the fix rounds: the task is blocked and none of its jobs is.
+for (const way of ['Continue', 'Run again']) test(`goal: blocked by its check with no blocked job, ${way} goes on`, async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
+  const cause = join(studio.dir, 'fixed');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Add a hello file', brief: 'Create hello.txt.' }];
+  await studio.api('/goals', { title: 'Add a hello file', space_id: studio.space, checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Add a hello file/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible({ timeout: 30_000 });
+  writeFileSync(cause, '');
+  if (way === 'Run again') await page.getByRole('tab', { name: 'Review' }).click();
+  await page.getByRole('button', { name: way, exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible({ timeout: 20_000 });
 });

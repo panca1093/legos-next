@@ -422,6 +422,7 @@ pub struct Facts<'a> {
 /// Who did it.
 pub fn actor(action: &str, facts: &Facts<'_>) -> String {
     match action {
+        "goal.proposed" if !facts.by.is_empty() => facts.by.into(),
         "goal.proposed" if facts.written => "you".into(),
         "goal.proposed" | "issue.created" | "permission.requested" => facts
             .proposed_by

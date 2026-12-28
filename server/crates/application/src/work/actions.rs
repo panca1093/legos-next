@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use domain::work::goal as rules;
+use domain::work::goal::{self as rules, MAX_FIX_ROUNDS};
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::escalate::complete_from_retry;
 use super::ports::{Adapters, Node, Records, Table};
-use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
+use super::state::{
+    begin, change_check, change_goal, change_issue, drive_state, editable, limit_reached,
+};
 use super::{Work, create, issues_of, public, state, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
@@ -102,7 +104,16 @@ impl<A: Adapters> Work<A> {
     /// While a goal is paused no new turn of it starts. Turns that run are finished.
     pub async fn pause(&self, id: &str, paused: bool) -> Result<Value> {
         let goal = self.current(id).await?;
-        if goal["status"] != "running" || (goal["paused"] == true) == paused {
+        // The goal itself is blocked: no job and no limit offers a way out.
+        let stuck = !paused
+            && goal["phase"] == "blocked"
+            && limit_reached(&goal).is_none()
+            && !goal["issues"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|issue| issue["status"] == "blocked");
+        if goal["status"] != "running" || ((goal["paused"] == true) == paused && !stuck) {
             return Err(refused(if paused {
                 "Only a running goal can be paused"
             } else {
@@ -114,10 +125,16 @@ impl<A: Adapters> Work<A> {
                 // It may have reached its review since the look above.
                 if goal["status"] == "running" {
                     goal["paused"] = json!(paused);
+                    // The user asks again, so a failing check has its repairs again.
+                    if stuck && goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
+                        goal["fix_rounds"] = json!(0);
+                    }
                 }
             })
             .await?;
-        if !paused && goal["phase"] != "blocked" {
+        if stuck {
+            self.resume(id).await?;
+        } else if !paused && goal["phase"] != "blocked" {
             self.node.drive(id);
         }
         self.current(id).await

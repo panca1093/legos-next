@@ -686,7 +686,13 @@ impl<A: Adapters> Work<A> {
         {
             let check_id = text(check, "id");
             let reviewer = match text(&check["spec"], "agent") {
-                "" => self.reviewer_of(id).await?,
+                "" => match self.reviewer_of(id).await? {
+                    Some(reviewer) => reviewer,
+                    None => {
+                        let reason = "Nobody in this space can review. Add an agent that can, then continue.";
+                        return Ok(Next::Blocked(reason.into()));
+                    }
+                },
                 name => {
                     let mut tx = self.db.read().await?;
                     let space = open_space(&mut tx, text(&goal, "space_id")).await?;
@@ -792,12 +798,11 @@ impl<A: Adapters> Work<A> {
     }
 
     /// Who reviews when the check names nobody: the lead that planned the goal. On one that the user
-    /// wrote, the lead of the space or somebody else there, and the worker only when alone.
-    async fn reviewer_of(&self, goal: &str) -> Result<String> {
+    /// wrote, the lead of the space or somebody else there, and who did the work only when alone.
+    async fn reviewer_of(&self, goal: &str) -> Result<Option<String>> {
         let goal = self.current(goal).await?;
-        let planner = text(&goal, "proposed_by").to_owned();
         if goal["origin"]["by"] != "user" {
-            return Ok(planner);
+            return Ok(Some(text(&goal, "proposed_by").to_owned()));
         }
         let mut tx = self.db.read().await?;
         let space = open_space(&mut tx, text(&goal, "space_id")).await?;
@@ -808,18 +813,17 @@ impl<A: Adapters> Work<A> {
             .filter(|issue| issue["kind"] != "review" && issue["escalates"].is_null())
             .map(|issue| &issue["agent_id"])
             .collect();
-        let mut others = Records::list(&mut tx, Table::Agent, None).await?;
-        others.retain(|agent| {
-            allowed(&space, agent)
-                && can_review(text(agent, "engine_id"))
-                && !worked.contains(&&agent["id"])
-        });
-        let lead = others
+        let agents = Records::list(&mut tx, Table::Agent, None).await?;
+        Ok(agents
             .iter()
-            .find(|agent| agent["id"] == space["lead_agent_id"]);
-        Ok(lead
-            .or(others.first())
-            .map_or(planner, |agent| text(agent, "id").to_owned()))
+            .filter(|agent| allowed(&space, agent) && can_review(text(agent, "engine_id")))
+            .min_by_key(|agent| {
+                (
+                    worked.contains(&&agent["id"]),
+                    agent["id"] != space["lead_agent_id"],
+                )
+            })
+            .map(|agent| text(agent, "id").to_owned()))
     }
 
     async fn autofix(&self, goal: &Value, name: &str, evidence: &str) -> Result<Next> {
