@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built, not yet in a PR · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is in review: [PR 127](https://github.com/panca1093/legos-next/pull/127) · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -248,4 +248,4 @@ The design this rests on is in [spec-app-server-split](spec-app-server-split.md#
 - [x] 1 Understand: four rounds with a prototype, 2026-12-27
 - [x] 2 Prove: the tests above
 - [x] 3 Build: on the branch `claude/tasks`; the owner looked at the screens five times
-- [ ] 4 Review
+- [ ] 4 Review: results and merge are in [PR 127](https://github.com/panca1093/legos-next/pull/127)
