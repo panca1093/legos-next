@@ -281,3 +281,5 @@ Direct bug fixes to preserve the accepted offer, job kind, schedule state and de
 - The graph inferred three dependencies instead of the one declared for jobs named like repairs. Match the server's generated keys in Progress and Activity.
 
 Assigning a first repository also changed a review to a code task in the drawer and the inline picker. The journey checks both paths. A repository alone no longer changes review permissions. The handoff race test verifies HTTP 409, cleanup, and a successful retry in the selected repository. No contract or design change.
+
+The first full run caught startup returning to Home Chat after Tasks was selected. The intro now opens only from Home. The three schedule cases passed nine runs after this fix.

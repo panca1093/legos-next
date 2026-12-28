@@ -144,7 +144,7 @@ test('goal: a new title or another space does not change what a task may do', as
   expect([kept.title, kept.type, kept.issues[0].kind, kept.issues[0].source_id]).toEqual(['Read the whole shop', 'research', 'read', source.id]);
 
   // A schedule that is off stays off, also when it is made again elsewhere.
-  await page.getByRole('button', { name: /Nightly look/ }).first().click();
+  await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: /^Nightly look/ }).click();
   await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
   await page.keyboard.press('Enter');
   await editor.getByRole('radio', { name: /Nova/ }).check();
@@ -237,7 +237,7 @@ test('goal: moving a schedule refuses a stale enabled flag', async ({ page, stud
   const routine = await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *', enabled: true });
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await page.getByRole('button', { name: /Nightly look/ }).first().click();
+  await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: /^Nightly look/ }).click();
   const editor = page.getByRole('dialog', { name: 'Edit task' });
   await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
   await page.keyboard.press('Enter');
@@ -274,7 +274,7 @@ test('goal: a schedule or an offer that changed meanwhile is not written over, a
   const editor = page.getByRole('dialog', { name: 'Edit task' });
   const save = () => editor.getByRole('button', { name: 'Save', exact: true }).click();
   const edit = async (title: string) => {
-    await page.getByRole('button', { name: title }).first().hover();
+    await page.getByRole('main', { name: 'Tasks' }).getByRole('button', { name: title }).first().hover();
     await page.getByRole('button', { name: `Edit ${title}` }).click();
   };
 
