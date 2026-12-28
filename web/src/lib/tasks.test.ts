@@ -49,6 +49,13 @@ it('keeps planned dependencies and task labels for ordinary keys with reserved-l
   assert.deepEqual(threads(task, {}, {}).map(({ entries }) => entries[0].kind), ['Task', 'Task', 'Task', 'Task']);
 });
 
+it('honours declared dependencies even when a job key looks generated', () => {
+  const issues = [issue('docs'), issue('build'), issue('fix-01KAZ1B2', { blocked_by: ['docs'], status: 'done' })];
+  const task = taskOf(goal({ issues }));
+  assert.deepEqual(graph(task.jobs).edges, [['docs', 'fix-01KAZ1B2']]);
+  assert.equal(threads(task, {}, {})[0].entries[0].kind, 'Task');
+});
+
 it('draws a job right of all that it waits for, and later work after what came before', () => {
   const issues = [issue('code'), issue('text'), issue('test', { blocked_by: ['code', 'text'] }), issue('fix-01KAZ1B2'), issue('review-01KAZ3C4', { kind: 'review' })];
   const { nodes, edges } = graph(taskOf(goal({ issues })).jobs);
