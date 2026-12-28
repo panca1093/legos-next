@@ -213,6 +213,12 @@ test('goal: a form that is older than the task saves nothing, and a review stays
   await expect(editor).toBeHidden();
   expect((await studio.api(`/goals/${review.id}`)).issues[0].kind).toBe('review');
 
+  const place = page.getByRole('combobox', { name: 'Space and repository of Judge all tea' });
+  await place.fill('repo');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await studio.api(`/goals/${review.id}`)).issues[0].source_id).toBeTruthy();
+  expect((await studio.api(`/goals/${review.id}`)).type).toBe(review.type);
+
   await edit('Look at tea', 'Green tea');
   // Meanwhile the plan is made anew elsewhere.
   const seen = await studio.request(`/goals/${made.id}`);
@@ -301,10 +307,11 @@ test('goal: a schedule or an offer that changed meanwhile is not written over, a
   expect((await studio.api(`/goals/${tea.id}`)).checks).toHaveLength(2);
 });
 
-for (const kind of ['read', 'review']) test(`goal: a ${kind} task of a chat that moves to another space keeps its limits and leaves the chat`, async ({ page, studio }) => {
+for (const [kind, repo] of [['read', false], ['review', false], ['review', true]] as const) test(`goal: a ${kind} task of a chat that moves to another space keeps its job and limits${repo ? ' with a new repository' : ''}`, async ({ page, studio }) => {
   await studio.agent('Kai', 'Builder');
   const other = (await studio.api('/spaces', { name: 'Research' })).id;
   await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  if (repo) await studio.api(`/spaces/${other}/sources`, { kind: 'repo', name: 'samples', path: join(studio.dir, 'repo'), base_branch: 'main' });
   studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
     issues: [{ key: 'one', agent: 'Kai', kind, title: 'Check every tea', brief: 'All of them.' }] } }]]);
   await studio.open(page);
@@ -316,7 +323,7 @@ for (const kind of ['read', 'review']) test(`goal: a ${kind} task of a chat that
   await page.getByRole('button', { name: 'Name the teas' }).first().hover();
   await page.getByRole('button', { name: 'Edit Name the teas' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit task' });
-  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill(repo ? 'samples' : 'Research');
   await page.keyboard.press('Enter');
   await expect(editor.getByRole('note')).toContainText('does not hear the result');
   await editor.getByRole('radio', { name: /Nova/ }).check();
