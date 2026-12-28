@@ -9,6 +9,7 @@ Observe and report. No edits, no commits, no PR comments. `git status` must be u
 
 ## 1. Scope and intent
 - PR: `gh pr view <n> --json title,body,headRefOid,files`, `gh pr diff <n>`. Branch: `git worktree add --detach ../legos-review origin/<branch>`, diff `origin/main...HEAD` there, `git worktree remove ../legos-review` at the end. Nothing named: current branch vs `origin/main`, else uncommitted changes.
+- **A later round** (you were given the last reviewed commit): review `git diff <commit>...<head>`, every caller and state it reaches, and whether each old finding is repaired at its cause. The checks of section 4 still run on the head. What you see outside that part is reported too, at its true level: the smaller scope saves reading, it hides nothing.
 - State the intent in one sentence from the PR body and commits. If the diff contradicts it or it is unclear, stop and ask before reviewing.
 
 ## 2. Read

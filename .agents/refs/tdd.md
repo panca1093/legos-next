@@ -33,6 +33,16 @@ A test that never failed proves nothing. For a fix, check that it fails without 
 
 Choose the fastest row that can prove it. **Today** most server tests use one shared test server (`server/crates/studio/src/tests.rs`). In the [new crates](../adr-docs/spec-server-architecture.md), test a use case at the end of its file with a fake of each interface; in old code, put a new rule in a plain function so it can be tested without the server.
 
+## Test the rule, not only the case
+
+When behaviour depends on several states, examples leave gaps: PR 127 needed eight reviews because each test proved one case. So in step 2, before the code:
+
+1. Write the rule in one sentence, with every state it covers. Take the states from the code, not from memory.
+2. Make it a red test over all of them, on the real server where it can be.
+3. Test the effect, not the sign of it. "A blocked task has a button" passes with a button that does nothing. "Pressing it moves the work on" does not.
+4. A state that breaks the rule is a finding. An exception stands in the test with its reason, and in the backlog. Never narrow the rule to get green.
+5. One place decides, and the others show what it decided. Do not test two copies of a rule against each other when one can go.
+
 ## Habits
 
 - Several inputs for one rule: one test with a list of cases, like a table test in Go.
