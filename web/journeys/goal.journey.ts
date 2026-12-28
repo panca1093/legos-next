@@ -189,3 +189,33 @@ test('goal: every check stays when a task is edited or moved', async ({ page, st
   await move('Research');
   await expect.poll(specs).toEqual([{ agent: nova.id }]);
 });
+
+test('goal: a form that is older than the task saves nothing, and a review stays a review', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const job = (key: string, title: string, kind = 'read') => ({ key, agent_id: kai.id, kind, title, brief: `${title}.` });
+  const made = await studio.api('/goals', { title: 'Look at tea', space_id: studio.space, checks: [], issues: [job('one', 'Look at tea')] });
+  const review = await studio.api('/goals', { title: 'Judge the tea', space_id: studio.space, checks: [], issues: [job('one', 'Judge the tea', 'review')] });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  const edit = async (title: string, next: string) => {
+    await page.getByRole('button', { name: title, exact: true }).hover();
+    await page.getByRole('button', { name: `Edit ${title}` }).click();
+    await editor.getByLabel('Title').fill(next);
+  };
+  await edit('Judge the tea', 'Judge all tea');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect((await studio.api(`/goals/${review.id}`)).issues[0].kind).toBe('review');
+
+  await edit('Look at tea', 'Green tea');
+  // Meanwhile the plan is made anew elsewhere.
+  const seen = await studio.request(`/goals/${made.id}`);
+  const plan = { title: 'Look at tea', checks: [], issues: [job('one', 'Black tea'), job('two', 'White tea')] };
+  await studio.request(`/goals/${made.id}`, { method: 'PATCH', body: plan, match: seen.headers.get('etag')! });
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('This task changed');
+  const kept = await studio.api(`/goals/${made.id}`);
+  expect(kept.issues.map((issue: { title: string }) => issue.title)).toEqual(['Black tea', 'White tea']);
+});

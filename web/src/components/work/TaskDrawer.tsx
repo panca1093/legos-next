@@ -8,7 +8,7 @@ import { ComposerEditor } from '../chat/ComposerEditor';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import { isVisibleAgent } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
-import { cronOf, repeatOf, titleOf, WEEK, whenOf, type Job, type Task } from '../../lib/tasks';
+import { cronOf, repeatOf, taskOf, titleOf, WEEK, whenOf, type Job, type Task } from '../../lib/tasks';
 
 type Agent = Schema['Agent'];
 type Handoff = Schema['Handoff'];
@@ -50,9 +50,18 @@ export async function writeTask(api: Client, plan: Omit<Plan, 'issues' | 'checks
     issues: [{ key: 'job', agent_id: agentId, kind: repo && !reads ? 'edit' : 'read', source_id: repo, title: plan.title, brief: brief || plan.title }] })).data;
 }
 
+/** The task as it is now. A plan that was made anew has new jobs, and what was shown before must not be written over it. */
+async function readGoal(api: Client, task: Task) {
+  const read = await api.request<Goal>(`/goals/${task.id}`);
+  const ids = (read.data.issues || []).map(({ id }) => id).join();
+  if (ids !== task.jobs.map(({ id }) => id).join()) throw new Error('This task changed in the meantime. Close it and open it again.');
+  return read;
+}
+
 /** Changes a task that waits: every job by `edit`, and what `more` names. */
-export async function changeGoal(api: Client, id: string, edit: (issue: Issue) => Partial<Issue>, more: Partial<Plan> = {}) {
-  const { data, etag } = await api.request<Goal>(`/goals/${id}`);
+export async function changeGoal(api: Client, task: Task, edit: (issue: Issue) => Partial<Issue>, more: Partial<Plan> = {}) {
+  const { id } = task;
+  const { data, etag } = await readGoal(api, task);
   const plan = { title: data.title, checks: data.checks || [], limits: data.limits, issues: (data.issues || []).map((issue) => ({ ...issue, ...edit(issue) })), ...more };
   return (await api.request<Goal>(`/goals/${id}`, 'PATCH', plan, etag ? { 'If-Match': etag } : undefined)).data;
 }
@@ -60,9 +69,11 @@ export async function changeGoal(api: Client, id: string, edit: (issue: Issue) =
 /** The checks that a task keeps in a space: a command needs files to run on, and the lead stands in for a reviewer who is not there. */
 function checksFor(checks: NonNullable<Goal['checks']>, edits: boolean, tree: Tree | undefined, agents: Agent[]) {
   const here = new Set(agentsOf(tree, agents).flatMap(({ id, name }) => [id, name?.toLowerCase()]));
+  // Pi cannot report a review.
+  const standIn = firstAgent(tree, agents.filter(({ engine_id }) => engine_id !== 'eng_pi'))?.id;
   const known = (who: unknown) => !who || here.has(String(who)) || here.has(String(who).toLowerCase());
   return checks.filter(({ kind }) => kind === 'review' || edits)
-    .map((check) => check.kind !== 'review' || known(check.spec?.agent) ? check : { ...check, spec: { ...check.spec, agent: firstAgent(tree, agents)?.id } });
+    .map((check) => check.kind !== 'review' || known(check.spec?.agent) ? check : { ...check, spec: { ...check.spec, agent: standIn } });
 }
 
 /** Puts a whole task into another space or repository. Agents that are not there make room for the lead. */
@@ -75,7 +86,7 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
   // Another repository changes where a job works, not what it may do. Only a task that had none starts to change files.
   const had = placeOf(task).split('/')[1];
   const edits = Boolean(repo) && (edited || !had);
-  return changeGoal(api, task.id, (issue) => ({
+  return changeGoal(api, task, (issue) => ({
     agent_id: !issue.agent_id || here.has(issue.agent_id) ? issue.agent_id : lead, source_id: repo && (issue.source_id || !had) ? repo : undefined,
     kind: issue.kind === 'review' ? 'review' : !repo ? 'read' : had ? issue.kind : 'edit',
   }), {
@@ -181,14 +192,15 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     const words = brief.trim() || name;
     if (whole && task) {
       const to = placeId(spaceId, source?.id);
-      if (to !== old.place) onGoal(await moveGoal(api, task, to, trees, agents));
-      onGoal(await changeGoal(api, task.id, () => ({}), { title: name }));
+      const moved = to === old.place ? task : taskOf(await moveGoal(api, task, to, trees, agents));
+      onGoal(await changeGoal(api, moved, () => ({}), { title: name }));
       return task.id;
     }
     if (part && task) {
-      onGoal(await changeGoal(api, task.id, (issue) => issue.id === job?.id ? { title: name, brief: words, agent_id: agent?.id || '' } : {}));
+      onGoal(await changeGoal(api, task, (issue) => issue.id === job?.id ? { title: name, brief: words, agent_id: agent?.id || '' } : {}));
       return task.id;
     }
+    if (task && goal && replaces) await readGoal(api, task);
     if (scheduled) {
       const plan = { agent_id: agent!.id, title: name, brief: words, cron: when === 'custom' ? routine!.cron : cronOf(when === 'week' ? day : when, time) };
       if (routine && spaceId === oldSpace) {
@@ -211,8 +223,8 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     const all = goal?.checks || [];
     const checks = checksFor(old.check ? all.flatMap((item) => item === old.check ? command : [item]) : [...all, ...command], edits, tree, agents);
     const attachments = files.length ? { attachments: await encodeAttachments(files) } : {};
-    if (goal && !replaces) {
-      const changed = await changeGoal(api, goal.id!, (issue) => ({
+    if (task && goal && !replaces) {
+      const changed = await changeGoal(api, task, (issue) => ({
         // An agent may have named the job otherwise than the task.
         title: name === old.title ? issue.title : name, brief: words, agent_id: agent?.id || '', kind: edits ? 'edit' : issue.kind === 'review' ? 'review' : 'read', source_id: source?.id,
       }), {

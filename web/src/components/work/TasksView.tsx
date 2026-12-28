@@ -68,7 +68,7 @@ export function TasksView({ api, tasks, trees, agents, refresh, onOpen, onStart,
   }
   const assign = (task: Task, jobId: string, agentId: string) => run(task.id, async () => {
     if (task.handoff) onHandoff((await api.request<Schema['Handoff']>(`/handoffs/${task.id}`, 'PATCH', { agent_id: agentId })).data);
-    else onGoal(await changeGoal(api, task.id, (issue) => issue.id === jobId ? { agent_id: agentId } : {}, task.spaceId ? {} : { space_id: homeOf(agentId) }));
+    else onGoal(await changeGoal(api, task, (issue) => issue.id === jobId ? { agent_id: agentId } : {}, task.spaceId ? {} : { space_id: homeOf(agentId) }));
   });
   const move = (task: Task, to: string) => run(task.id, async () => {
     if (task.handoff) onHandoff((await api.request<Schema['Handoff']>(`/handoffs/${task.id}`, 'PATCH', { source_id: to.split('/')[1] || null })).data);
