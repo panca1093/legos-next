@@ -1,6 +1,6 @@
 # Spec: Workspace folders and branches
 
-Status: R1 to R9 approved by the owner on 2026-12-29, R10 to R12 added on the owner's word the same day · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
+Status: R1 to R9 approved by the owner on 2026-12-29, R10 to R13 added on the owner's word the same day · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
 
 ## Problem
 
@@ -37,6 +37,7 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | R10 | A new chat for a repository runs in the repository folder, on what is checked out there, also without a branch. The form has no choice of worktree or base branch. Started from a worktree or from one of the other branches, it runs there |
 | R11 | When Studio needs a folder of its own for a chat, as for a handoff, it makes the worktree without a branch. A branch that the caller names is still made or used |
 | R12 | A worktree without a branch that holds commits which no branch or tag has is not removed; the refusal says why. A clean one without such commits is removed as before |
+| R13 | The changed files of a chat are those since that chat started, committed or not, on the branch that is checked out now. A chat in the same folder that started later has its own starting point; what another chat did there since then is shown too. A fork keeps the starting point of its source. A chat from before this change is measured as before |
 
 A folder that is gone still refuses a message, as today.
 

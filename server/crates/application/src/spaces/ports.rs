@@ -129,6 +129,11 @@ pub trait Neighbours: Send {
         &mut self,
         worktree: &str,
     ) -> impl Future<Output = Result<Vec<(String, bool)>>> + Send;
+    /// The folder of a session and the commit it started on, which an older session does not know.
+    fn session_start(
+        &mut self,
+        session: &str,
+    ) -> impl Future<Output = Result<(String, Option<String>)>> + Send;
     /// Whether a goal that runs delivers from this worktree.
     fn goal_runs_on(&mut self, worktree: &str) -> impl Future<Output = Result<bool>> + Send;
     fn candidate(&mut self, goal: &str) -> impl Future<Output = Result<Candidate>> + Send;
@@ -263,6 +268,8 @@ pub trait Repos: Send + Sync {
         path: &str,
         filter: &str,
     ) -> impl Future<Output = Result<Vec<Entry>>> + Send;
+    /// The last commit that a folder has in common with `since`. `None` when there is none.
+    fn common_commit(&self, dir: &str, since: &str) -> impl Future<Output = Option<String>> + Send;
     /// The text of a file and its extension.
     fn read(&self, dir: &str, path: &str) -> impl Future<Output = Result<(String, String)>> + Send;
     fn diff(

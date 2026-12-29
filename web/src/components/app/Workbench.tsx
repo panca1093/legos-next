@@ -371,7 +371,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
                       : `/sessions/${conversation.id}/access`} />}
-                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} busy={busy} turn={lastReply?.id} refresh={`${lastReply?.id}:${lastReply?.state}:${busy}`} /></Suspense>}
+                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} sessionId={conversation.id} busy={busy} turn={lastReply?.id} refresh={`${lastReply?.id}:${lastReply?.state}:${busy}`} /></Suspense>}
                   onSend={send} onCancelQueued={cancelQueued}
                   onFork={conversation.kind === 'session' ? (messageId) => void forkSession(conversation.id, messageId) : undefined}
                   onSideQuestion={askSideQuestion}

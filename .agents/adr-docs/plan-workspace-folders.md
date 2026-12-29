@@ -44,10 +44,17 @@ Built in `WorkspaceSidebar.tsx` with what is there, no new component. Two choice
 - Two old assertions changed with the decision: a handoff's worktree has no branch, and the test of the old clean-up now names its `legos/ses_...` branch itself.
 - A poll of the sidebar that finds a new branch loads the tree again, so the open chat shows it as well, within five seconds.
 
+## What the first review changed
+
+- A new chat hands over the folder and not the name of its branch, which can be old or missing.
+- A worktree whose chats are all closed can be removed again.
+- R13: the start of a chat is kept with the chat, since a folder is shared now.
+- What stays open is in the [backlog](backlog.md).
+
 ## Progress
 
 - Way: owner review, because what a user sees changes and there are new decisions
-- [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29; R9 to R12 added on the owner's word during the build
+- [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29; R9 to R13 added on the owner's word during the build
 - [x] 2 Build: in the pull request
 - [ ] 3 Review: results and merge are in the PR
 - [ ] 4 Learn: lessons are in the PR

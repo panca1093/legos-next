@@ -950,6 +950,7 @@ paths:
       operationId: getDiff
       parameters:
         - {name: candidate, in: query, schema: {type: boolean, default: false}, description: "Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate."}
+        - {name: session_id, in: query, schema: {type: string}, description: "Compare with the commit this session started on, or the last one the checked-out branch has in common with it. The session must work in this folder. Without a stored start the base of the worktree counts."}
       responses:
         "200":
           description: Unified text diff against the base (max 1 MiB). The live checkout includes non-ignored untracked files.

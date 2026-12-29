@@ -149,6 +149,11 @@ impl Repos for Folders {
         files::read(Path::new(dir), path).await
     }
 
+    async fn common_commit(&self, dir: &str, since: &str) -> Option<String> {
+        let args = ["merge-base", since, "HEAD"];
+        git::git(Path::new(dir), &args).await.ok()
+    }
+
     async fn diff(
         &self,
         dir: &str,

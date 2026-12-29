@@ -366,8 +366,27 @@ impl<A: Adapters> Spaces<A> {
         Ok(Snapshot { data, head })
     }
 
-    pub async fn diff(&self, id: &str, candidate: Option<&str>) -> Result<Snapshot<Diff>> {
+    /// With a session, since that session started; a goal candidate has a base of its own.
+    pub async fn diff(
+        &self,
+        id: &str,
+        candidate: Option<&str>,
+        session: Option<&str>,
+    ) -> Result<Snapshot<Diff>> {
         let (tree, sha, head) = self.open_tree(id, candidate).await?;
+        if let (Some(session), None) = (session, &sha) {
+            let (folder, start) = self.db.read().await?.session_start(session).await?;
+            if folder != tree.path {
+                let words = "This session works in another folder";
+                return Err(Error::new(Kind::OutsideSpace, words));
+            }
+            if let Some(start) = start {
+                let base = self.repos.common_commit(&tree.path, &start).await;
+                let base = base.as_deref().unwrap_or("HEAD");
+                let data = self.repos.diff(&tree.path, base, None, None).await?;
+                return Ok(Snapshot { data, head });
+            }
+        }
         let switched = (tree.external && sha.is_none()).then_some(tree.branch.as_str());
         let data = self
             .repos

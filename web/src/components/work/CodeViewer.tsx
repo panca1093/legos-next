@@ -116,9 +116,10 @@ function FileDiff({ file }: { file: DiffFile }) {
   </div>;
 }
 
-export function ChangesCard({ api, worktreeId, refresh, busy, turn }: { api: Client; worktreeId: string; refresh?: string; busy: boolean; turn?: string }) {
-  const first = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'))?.data;
-  const fetched = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'), refresh)?.data;
+export function ChangesCard({ api, worktreeId, sessionId, refresh, busy, turn }: { api: Client; worktreeId: string; sessionId: string; refresh?: string; busy: boolean; turn?: string }) {
+  const url = previewUrl(worktreeId, 'diff', { session_id: sessionId });
+  const first = usePreview<WorktreeDiff>(api, url)?.data;
+  const fetched = usePreview<WorktreeDiff>(api, url, refresh)?.data;
   const last = useRef<{ before?: WorktreeDiff; now?: WorktreeDiff; turn?: string }>({ turn });
   const [seen, setSeen] = useState(last.current);
   const [open, setOpen] = useState<string>();

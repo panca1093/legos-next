@@ -355,7 +355,9 @@ async fn diff<A: Json>(
     req: Request,
 ) -> Answer {
     let candidate = query(&req, "candidate");
-    let Snapshot { data, head } = spaces.diff(&id, candidate.as_deref()).await?;
+    let session = query(&req, "session_id");
+    let found = spaces.diff(&id, candidate.as_deref(), session.as_deref());
+    let Snapshot { data, head } = found.await?;
     Ok(snapshot(json!(data), head, None))
 }
 

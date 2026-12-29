@@ -273,7 +273,7 @@ async fn a_chat_in_the_repository_folder_takes_what_is_checked_out() {
     assert_eq!(trees(&env, &space, &source).await.len(), 1);
 }
 
-/// R3: a fork keeps the history, so what that already says about branches is not said again.
+/// R3 and R13: a fork keeps the history, so what that says about branches is not said again, and its start.
 #[tokio::test]
 async fn a_fork_is_not_told_again_what_its_history_says() {
     let env = server().await;
@@ -288,12 +288,83 @@ async fn a_fork_is_not_told_again_what_its_history_says() {
     let id = store::field(&made, "id");
     git(folder.path(), &["switch", "-c", "feat/a"]);
     ask(&env, id, &kai, "first").await;
+    fs::write(folder.path().join("before-the-fork.txt"), "x\n").unwrap();
+    git(folder.path(), &["add", "."]);
+    git(folder.path(), &["commit", "-m", "work"]);
     let said = items(&env, &format!("/sessions/{id}/messages")).await;
     let from = json!({"message_id": said.last().unwrap()["id"]});
     let (status, fork) = send(&env, &format!("/sessions/{id}/fork"), from).await;
     assert_eq!(status, 201, "{fork}");
     let fork = store::field(&fork, "id");
+    let tree = store::field(&made, "worktree_id");
+    let diff = get(&env, &format!("/worktrees/{tree}/diff?session_id={fork}")).await;
+    assert_eq!(diff["files"][0]["path"], "before-the-fork.txt", "{diff}");
     assert_eq!(ask(&env, fork, &kai, "second").await.0, "completed");
     assert_eq!(told_in_chat(&env, fork).await.len(), 1);
     assert!(!last_prompt(&log).contains("The branch of your working directory changed"));
+}
+
+/// R13: what a chat changed is measured from its own start, on whatever branch it is now.
+#[tokio::test]
+async fn the_changes_of_a_chat_are_those_since_it_started() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let write = |dir: &Path, name: &str, commit: bool| {
+        fs::write(dir.join(name), "x\n").unwrap();
+        if commit {
+            git(dir, &["add", "."]);
+            git(dir, &["commit", "-m", name]);
+        }
+    };
+    let changed = async |tree: &str, session: &str| {
+        let path = format!("/worktrees/{tree}/diff?session_id={session}");
+        let diff = env.call(Method::GET, &path, None, 200).await;
+        let files = diff["files"].as_array().unwrap().iter();
+        let mut names: Vec<String> = files
+            .map(|file| store::field(file, "path").into())
+            .collect();
+        names.sort();
+        names.join(" ")
+    };
+    let chat = async |body: Value| {
+        let mut body = body;
+        body["source_id"] = json!(source);
+        body["lead_agent_id"] = json!(kai);
+        let made = open(&env, &space, body).await;
+        let of = |key: &str| store::field(&made, key).to_owned();
+        (of("worktree_id"), of("id"))
+    };
+    let home = folder.path();
+    let (tree, first) = chat(json!({"mode": "checkout"})).await;
+    write(home, "one.txt", true);
+    git(home, &["switch", "-c", "feat/a"]);
+    write(home, "two.txt", true);
+    let (same, second) = chat(json!({"mode": "checkout"})).await;
+    assert_eq!(tree, same);
+    write(home, "three.txt", true);
+    write(home, "loose.txt", false);
+    assert_eq!(
+        changed(&tree, &first).await,
+        "loose.txt one.txt three.txt two.txt"
+    );
+    assert_eq!(changed(&tree, &second).await, "loose.txt three.txt");
+    fs::remove_file(home.join("loose.txt")).unwrap();
+    git(home, &["switch", "main"]);
+    assert_eq!(changed(&tree, &first).await, "one.txt");
+    assert_eq!(changed(&tree, &second).await, "", "nothing of its own here");
+
+    let (own, third) = chat(json!({"mode": "branch"})).await;
+    let path = trees(&env, &space, &source).await;
+    let path = path.iter().find(|row| row["id"] == own.as_str()).unwrap()["path"].clone();
+    let path = PathBuf::from(path.as_str().unwrap());
+    write(&path, "four.txt", true);
+    let (_, late) = chat(json!({"mode": "reuse", "worktree_id": own})).await;
+    write(&path, "five.txt", true);
+    assert_eq!(changed(&own, &third).await, "five.txt four.txt");
+    assert_eq!(changed(&own, &late).await, "five.txt");
+
+    let elsewhere = format!("/worktrees/{tree}/diff?session_id={third}");
+    env.call(Method::GET, &elsewhere, None, 422).await;
 }
