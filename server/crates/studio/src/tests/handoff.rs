@@ -646,7 +646,6 @@ async fn accept_takes_access_and_repo() {
         })
         .await;
     assert_eq!(tree["branch"], "", "Studio makes no branch of its own");
-    assert!(session["started_at"].is_string(), "{session}");
 
     // One repo: an agent chat uses it; two: it cannot choose.
     let pending = offer(&env, "agent", &fake, json!({"engine_id": "eng_other"})).await;

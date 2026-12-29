@@ -129,11 +129,6 @@ pub trait Neighbours: Send {
         &mut self,
         worktree: &str,
     ) -> impl Future<Output = Result<Vec<(String, bool)>>> + Send;
-    /// The folder of a session and when it started, which an older session does not know.
-    fn session_start(
-        &mut self,
-        session: &str,
-    ) -> impl Future<Output = Result<(String, Option<String>)>> + Send;
     /// Whether a goal that runs delivers from this worktree.
     fn goal_runs_on(&mut self, worktree: &str) -> impl Future<Output = Result<bool>> + Send;
     fn candidate(&mut self, goal: &str) -> impl Future<Output = Result<Candidate>> + Send;
@@ -268,8 +263,6 @@ pub trait Repos: Send + Sync {
         path: &str,
         filter: &str,
     ) -> impl Future<Output = Result<Vec<Entry>>> + Send;
-    /// What the checked-out branch had at this time: its last commit from before, or an empty tree.
-    fn branch_at(&self, dir: &str, time: &str) -> impl Future<Output = Result<String>> + Send;
     /// The text of a file and its extension.
     fn read(&self, dir: &str, path: &str) -> impl Future<Output = Result<(String, String)>> + Send;
     fn diff(
@@ -277,8 +270,9 @@ pub trait Repos: Send + Sync {
         dir: &str,
         base: &str,
         candidate: Option<&str>,
-        branch: Option<&str>,
     ) -> impl Future<Output = Result<Diff>> + Send;
+    /// Where the checked-out branch left the default branch of its remote.
+    fn branch_point(&self, dir: &str) -> impl Future<Output = Result<String>> + Send;
     fn folders(&self, path: Option<String>) -> impl Future<Output = Result<DirListing>> + Send;
 }
 

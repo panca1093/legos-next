@@ -1,6 +1,6 @@
 //! The folder is the workspace; its branch is what git says now (spec-workspace-folders.md, R1 to R4).
 
-use super::chat::{edit, items, seed, send};
+use super::chat::{items, seed, send};
 use super::goals::{attach, repo};
 use super::spaces::get;
 use super::turn_start::{last_prompt, prompts};
@@ -273,7 +273,7 @@ async fn a_chat_in_the_repository_folder_takes_what_is_checked_out() {
     assert_eq!(trees(&env, &space, &source).await.len(), 1);
 }
 
-/// R3 and R13: a fork keeps the history, so what that says about branches is not said again, and its start.
+/// R3: a fork keeps the history, so what that already says about branches is not said again.
 #[tokio::test]
 async fn a_fork_is_not_told_again_what_its_history_says() {
     let env = server().await;
@@ -288,259 +288,177 @@ async fn a_fork_is_not_told_again_what_its_history_says() {
     let id = store::field(&made, "id");
     git(folder.path(), &["switch", "-c", "feat/a"]);
     ask(&env, id, &kai, "first").await;
-    started_at(&env, id, 12).await;
-    commit_at(folder.path(), 13, "before-the-fork.txt");
     let said = items(&env, &format!("/sessions/{id}/messages")).await;
     let from = json!({"message_id": said.last().unwrap()["id"]});
     let (status, fork) = send(&env, &format!("/sessions/{id}/fork"), from).await;
     assert_eq!(status, 201, "{fork}");
     let fork = store::field(&fork, "id");
-    let tree = store::field(&made, "worktree_id");
-    let diff = get(&env, &format!("/worktrees/{tree}/diff?session_id={fork}")).await;
-    assert_eq!(diff["files"][0]["path"], "before-the-fork.txt", "{diff}");
     assert_eq!(ask(&env, fork, &kai, "second").await.0, "completed");
     assert_eq!(told_in_chat(&env, fork).await.len(), 1);
     assert!(!last_prompt(&log).contains("The branch of your working directory changed"));
 }
 
-/// A git command whose commits carry this hour of a past day; the chats below start at 12.
-fn git_at(dir: &Path, hour: u32, args: &[&str]) {
-    let date = format!("2026-01-02T{hour:02}:00:00Z");
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_AUTHOR_DATE", &date)
-        .env("GIT_COMMITTER_DATE", &date)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{args:?}: {out:?}");
-}
-
-fn commit_at(dir: &Path, hour: u32, name: &str) {
-    fs::write(dir.join(name), "x\n").unwrap();
-    git_at(dir, hour, &["add", "."]);
-    git_at(dir, hour, &["commit", "-m", name]);
-}
-
-async fn started_at(env: &Env, session: &str, hour: u32) {
-    edit(env, "session", session, |row| {
-        assert!(row["started_at"].is_string(), "{row}");
-        row["started_at"] = json!(format!("2026-01-02T{hour:02}:00:00.500Z"));
-    })
-    .await;
-}
-
-async fn changed(env: &Env, tree: &str, session: &str) -> String {
-    let diff = get(env, &format!("/worktrees/{tree}/diff?session_id={session}")).await;
+async fn changed(env: &Env, tree: &str) -> String {
+    let diff = get(env, &format!("/worktrees/{tree}/diff")).await;
     let files = diff["files"].as_array().unwrap().iter();
     let mut names: Vec<_> = files.map(|file| store::field(file, "path")).collect();
     names.sort_unstable();
     names.join(" ")
 }
 
-/// R13 over every way a branch can come under a chat; `old` and `main` both moved on before it started.
+fn commit(dir: &Path, name: &str) {
+    fs::write(dir.join(name), "x\n").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-m", name]);
+}
+
+/// R13 over the ways a branch and the default branch move. Before each case the folder is on `feat`, which has
+/// mine.txt, while mate.txt came to the remote's main and is fetched but not pulled.
 #[tokio::test]
-async fn the_changes_of_a_chat_are_those_since_it_started() {
+async fn changed_files_are_what_a_pull_request_would_hold() {
     let env = server().await;
     let (space, kai, _, _) = setup_proposal_session(&env).await;
     let mut broken = vec![];
     type Steps = fn(&Path);
-    let cases: [(&str, &str, Steps, &str); 13] = [
-        ("nothing done", "main", |_| {}, ""),
+    let cases: [(&str, Steps, &str); 17] = [
+        ("work from before the chat", |_| {}, "mine.txt"),
         (
-            "to an older branch",
-            "main",
-            |d| git_at(d, 13, &["switch", "old"]),
-            "",
-        ),
-        (
-            "back to main",
-            "old",
-            |d| git_at(d, 13, &["switch", "main"]),
-            "",
-        ),
-        (
-            "to an older branch, then work",
-            "main",
+            "a commit, a staged and a loose file",
             |d| {
-                git_at(d, 13, &["switch", "old"]);
-                commit_at(d, 13, "new.txt");
-            },
-            "new.txt",
-        ),
-        (
-            "to a branch ahead of the start",
-            "main",
-            |d| git_at(d, 13, &["switch", "ahead"]),
-            "",
-        ),
-        (
-            "a new branch, one commit and one loose file",
-            "main",
-            |d| {
-                git_at(d, 13, &["switch", "-c", "feat"]);
-                commit_at(d, 13, "new.txt");
+                commit(d, "new.txt");
+                fs::write(d.join("staged.txt"), "x\n").unwrap();
+                git(d, &["add", "."]);
                 fs::write(d.join("loose.txt"), "x\n").unwrap();
             },
-            "loose.txt new.txt",
+            "loose.txt mine.txt new.txt staged.txt",
+        ),
+        (
+            "rebased on the remote",
+            |d| drop(git(d, &["rebase", "origin/main"])),
+            "mine.txt",
         ),
         (
             "amended",
-            "main",
-            |d| {
-                commit_at(d, 13, "new.txt");
-                git_at(d, 14, &["commit", "--amend", "-m", "again"]);
-            },
-            "new.txt",
+            |d| drop(git(d, &["commit", "--amend", "-m", "again"])),
+            "mine.txt",
         ),
         (
-            "a rebase writes the commits of the branch again, not those of main",
-            "old",
-            |d| git_at(d, 13, &["rebase", "main"]),
-            "old.txt",
+            "the remote merged into it",
+            |d| drop(git(d, &["merge", "--no-edit", "origin/main"])),
+            "mine.txt",
         ),
         (
-            "a merge brings what it merged",
-            "old",
-            |d| git_at(d, 13, &["merge", "--no-edit", "main"]),
-            "main.txt",
-        ),
-        (
-            "a fast-forward to work from before the start",
-            "main",
-            |d| git_at(d, 13, &["merge", "--ff-only", "ahead"]),
+            "on main, which is behind",
+            |d| drop(git(d, &["switch", "main"])),
             "",
         ),
         (
-            "a fast-forward to older and newer work",
-            "main",
+            "on main, pulled",
             |d| {
-                git_at(d, 14, &["switch", "ahead"]);
-                commit_at(d, 14, "mate.txt");
-                git_at(d, 14, &["switch", "main"]);
-                git_at(d, 14, &["merge", "--ff-only", "ahead"]);
+                git(d, &["switch", "main"]);
+                git(d, &["pull", "--ff-only", "origin", "main"]);
             },
-            "mate.txt",
+            "",
         ),
         (
-            "a fast-forward to older work, then work of its own",
-            "main",
+            "on main, a commit that is not pushed",
             |d| {
-                git_at(d, 13, &["merge", "--ff-only", "ahead"]);
-                commit_at(d, 13, "new.txt");
+                git(d, &["switch", "main"]);
+                commit(d, "new.txt");
             },
             "new.txt",
         ),
         (
-            "a branch without a commit from before",
-            "main",
+            "its pull request was merged and it was brought up to date",
             |d| {
-                git_at(d, 13, &["switch", "--orphan", "fresh"]);
-                commit_at(d, 13, "new.txt");
+                git(d, &["switch", "main"]);
+                git(d, &["pull", "--ff-only", "origin", "main"]);
+                git(d, &["merge", "--no-ff", "--no-edit", "feat"]);
+                git(d, &["push", "origin", "main"]);
+                git(d, &["switch", "feat"]);
+                git(d, &["merge", "--ff-only", "origin/main"]);
+            },
+            "",
+        ),
+        (
+            "a new branch from the remote",
+            |d| drop(git(d, &["switch", "-c", "next", "origin/main"])),
+            "",
+        ),
+        (
+            "a branch on top of it",
+            |d| {
+                git(d, &["switch", "-c", "next"]);
+                commit(d, "new.txt");
+            },
+            "mine.txt new.txt",
+        ),
+        (
+            "no branch",
+            |d| drop(git(d, &["switch", "--detach"])),
+            "mine.txt",
+        ),
+        (
+            "a branch without common history",
+            |d| {
+                git(d, &["switch", "--orphan", "fresh"]);
+                commit(d, "new.txt");
             },
             "new.txt",
+        ),
+        (
+            "git does not know the default branch of the remote",
+            |d| drop(git(d, &["remote", "set-head", "origin", "--delete"])),
+            "mine.txt",
+        ),
+        (
+            "the default branch of the remote has another name",
+            |d| {
+                git(d, &["push", "origin", "main:trunk"]);
+                git(d, &["remote", "set-head", "origin", "trunk"]);
+                git(d, &["update-ref", "-d", "refs/remotes/origin/main"]);
+            },
+            "mine.txt",
+        ),
+        (
+            "no remote",
+            |d| drop(git(d, &["remote", "remove", "origin"])),
+            "mine.txt",
+        ),
+        (
+            "no remote and no main",
+            |d| {
+                git(d, &["remote", "remove", "origin"]);
+                git(d, &["branch", "-m", "main", "other"]);
+                fs::write(d.join("loose.txt"), "x\n").unwrap();
+            },
+            "loose.txt",
         ),
     ];
-    for (what, first, steps, want) in cases {
-        let folder = repo();
+    for (what, steps, want) in cases {
+        let (folder, remote) = (repo(), tempfile::tempdir().unwrap());
         let dir = folder.path();
-        git_at(
+        git(remote.path(), &["init", "--bare", "-b", "main"]);
+        git(
             dir,
-            8,
-            &["commit", "--allow-empty", "--amend", "-m", "root"],
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
         );
-        git_at(dir, 9, &["switch", "-c", "old"]);
-        commit_at(dir, 9, "old.txt");
-        git_at(dir, 9, &["switch", "main"]);
-        commit_at(dir, 10, "main.txt");
-        git_at(dir, 11, &["switch", "-c", "ahead"]);
-        commit_at(dir, 11, "ahead.txt");
-        git_at(dir, 11, &["switch", first]);
+        git(dir, &["push", "origin", "main"]);
+        git(dir, &["remote", "set-head", "origin", "main"]);
+        git(dir, &["switch", "-c", "mate"]);
+        commit(dir, "mate.txt");
+        git(dir, &["push", "origin", "mate:main"]);
+        git(dir, &["switch", "-c", "feat", "main"]);
+        git(dir, &["branch", "-D", "mate"]);
+        commit(dir, "mine.txt");
         let source = attach(&env, &space, what, dir).await;
         let body = json!({"mode": "checkout", "source_id": source, "lead_agent_id": kai});
         let made = open(&env, &space, body).await;
-        let session = store::field(&made, "id");
-        started_at(&env, session, 12).await;
         steps(dir);
-        let tree = store::field(&made, "worktree_id");
-        let found = changed(&env, tree, session).await;
+        let found = changed(&env, store::field(&made, "worktree_id")).await;
         if found != want {
             broken.push(format!("{what}: {found:?}, not {want:?}"));
         }
     }
     assert!(broken.is_empty(), "{}", broken.join("\n"));
-}
-
-/// R13 for chats that share a folder, in the repository and in a worktree.
-#[tokio::test]
-async fn each_chat_of_a_folder_has_its_own_start() {
-    let env = server().await;
-    let (space, kai, _, _) = setup_proposal_session(&env).await;
-    let folder = repo();
-    git_at(
-        folder.path(),
-        8,
-        &["commit", "--allow-empty", "--amend", "-m", "root"],
-    );
-    let source = attach(&env, &space, "app", folder.path()).await;
-    let mut other = String::new();
-    for mode in ["checkout", "branch"] {
-        let body = json!({"mode": mode, "source_id": source, "lead_agent_id": kai});
-        let made = open(&env, &space, body).await;
-        let (tree, first) = (
-            store::field(&made, "worktree_id"),
-            store::field(&made, "id"),
-        );
-        started_at(&env, first, 9).await;
-        let shown = trees(&env, &space, &source).await;
-        let shown = shown.iter().find(|row| row["id"] == tree).unwrap();
-        let path = PathBuf::from(shown["path"].as_str().unwrap());
-        commit_at(&path, 10, "one.txt");
-        let body = match mode {
-            "checkout" => json!({"mode": mode, "source_id": source, "lead_agent_id": kai}),
-            _ => {
-                json!({"mode": "reuse", "worktree_id": tree, "source_id": source, "lead_agent_id": kai})
-            }
-        };
-        let late = open(&env, &space, body).await;
-        assert_eq!(late["worktree_id"], tree);
-        let late = store::field(&late, "id");
-        started_at(&env, late, 11).await;
-        commit_at(&path, 12, "two.txt");
-        assert_eq!(
-            changed(&env, tree, first).await,
-            "one.txt two.txt",
-            "{mode}"
-        );
-        assert_eq!(changed(&env, tree, late).await, "two.txt", "{mode}");
-        if !other.is_empty() {
-            let elsewhere = format!("/worktrees/{tree}/diff?session_id={other}");
-            env.call(Method::GET, &elsewhere, None, 422).await;
-        }
-        other = first.to_owned();
-        // The worktree of the next round starts from here.
-        git_at(&path, 8, &["reset", "--hard", "HEAD~2"]);
-    }
-}
-
-/// R13: a chat from before this change has no start of its own, and the base of its folder counts.
-#[tokio::test]
-async fn a_chat_without_a_start_is_measured_as_before() {
-    let env = server().await;
-    let (space, kai, _, _) = setup_proposal_session(&env).await;
-    let folder = repo();
-    let source = attach(&env, &space, "app", folder.path()).await;
-    let body = json!({"mode": "checkout", "source_id": source, "lead_agent_id": kai});
-    let made = open(&env, &space, body).await;
-    let (tree, id) = (
-        store::field(&made, "worktree_id"),
-        store::field(&made, "id"),
-    );
-    edit(&env, "session", id, |row| {
-        row.as_object_mut().unwrap().remove("started_at").unwrap();
-    })
-    .await;
-    // Older than the chat, so a measure by time would leave it out.
-    commit_at(folder.path(), 9, "work.txt");
-    assert_eq!(changed(&env, tree, id).await, "work.txt");
 }

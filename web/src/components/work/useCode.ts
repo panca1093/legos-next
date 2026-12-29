@@ -70,10 +70,8 @@ export function useCode({ api, trees, agents, worktrees, goals, setGoals, codeTi
     ...(explorerSpace.repos || []).flatMap(({ source }) => source && source.id !== explorerEntry?.sourceId ? [source] : []),
   ] : [];
   const codeGoal = isCodeTab(tab) && tab.kind === 'diff' ? goals.find(({ id }) => id === tab.goalId) : undefined;
-  // In the folder of the open chat, its own changes; elsewhere those of the folder.
-  const ownSession = conversation?.kind === 'session' && worktree?.id === activeCheckout?.id ? { session_id: conversation.id } : undefined;
   const diff = usePreview<WorktreeDiff>(api,
-    worktree && (inspectorTab === 'explorer' && right || isCodeTab(tab)) ? previewUrl(worktree.id, 'diff', tab?.kind === 'diff' ? { candidate: 'true' } : ownSession) : undefined,
+    worktree && (inspectorTab === 'explorer' && right || isCodeTab(tab)) ? previewUrl(worktree.id, 'diff', tab?.kind === 'diff' ? { candidate: 'true' } : undefined) : undefined,
     `${codeTick}:${codeGoal?.candidate?.sha || ''}`);
 
   function openFile(path: string, target = worktree, line?: number) {

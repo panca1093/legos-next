@@ -99,27 +99,7 @@ pub async fn read(dir: &Path, path: &str) -> Result<(String, String)> {
 }
 
 /// The changes of `dir` against `base`; `candidate` pins the other side to a commit.
-/// `external` and `branch`: a checkout of the owner that switched branches is compared with HEAD.
-pub async fn diff(
-    dir: &Path,
-    mut base: &str,
-    candidate: Option<&str>,
-    switched: Option<&str>,
-) -> Result<Diff> {
-    let mut branch_changed = false;
-    if let Some(branch) = switched {
-        let reference = format!("refs/heads/{branch}\n");
-        let head = exec::run("git", &["symbolic-ref", "--quiet", "HEAD"], dir, 20, false).await;
-        // An empty name is a checkout that was taken without a branch.
-        let same = match branch {
-            "" => !head.ok,
-            _ => head.ok && head.stdout == reference.as_bytes(),
-        };
-        if !same {
-            base = "HEAD";
-            branch_changed = true;
-        }
-    }
+pub async fn diff(dir: &Path, base: &str, candidate: Option<&str>) -> Result<Diff> {
     let mut args = vec![
         "--no-optional-locks",
         "diff",
@@ -168,7 +148,6 @@ pub async fn diff(
     }
     Ok(Diff {
         base: base.to_owned(),
-        branch_changed,
         added: files.iter().map(|file| file.added).sum(),
         removed: files.iter().map(|file| file.removed).sum(),
         files,

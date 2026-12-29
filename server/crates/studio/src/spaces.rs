@@ -233,17 +233,6 @@ impl Host for ActivityLog {
         across::sessions_in(db, worktree).await
     }
 
-    async fn session_start(
-        &self,
-        db: &mut SqliteConnection,
-        session: &str,
-    ) -> Result<(String, Option<String>)> {
-        let (session, _) = store::get(db, "session", session).await?;
-        let (tree, _) = store::get(db, "worktree", field(&session, "worktree_id")).await?;
-        let start = session["started_at"].as_str().map(str::to_owned);
-        Ok((field(&tree, "path").to_owned(), start))
-    }
-
     async fn goal_runs_on(&self, db: &mut SqliteConnection, worktree: &str) -> Result<bool> {
         across::goal_runs_on(db, worktree).await
     }

@@ -41,11 +41,6 @@ pub trait Host: Send + Sync {
         db: &mut SqliteConnection,
         worktree: &str,
     ) -> impl Future<Output = Result<Vec<(String, bool)>>> + Send;
-    fn session_start(
-        &self,
-        db: &mut SqliteConnection,
-        session: &str,
-    ) -> impl Future<Output = Result<(String, Option<String>)>> + Send;
     fn goal_runs_on(
         &self,
         db: &mut SqliteConnection,
@@ -93,9 +88,6 @@ where
     }
     async fn sessions_in(&mut self, worktree: &str) -> Result<Vec<(String, bool)>> {
         self.activity.sessions_in(&mut self.conn, worktree).await
-    }
-    async fn session_start(&mut self, session: &str) -> Result<(String, Option<String>)> {
-        self.activity.session_start(&mut self.conn, session).await
     }
     async fn goal_runs_on(&mut self, worktree: &str) -> Result<bool> {
         self.activity.goal_runs_on(&mut self.conn, worktree).await

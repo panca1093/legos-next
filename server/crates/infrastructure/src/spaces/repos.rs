@@ -149,25 +149,12 @@ impl Repos for Folders {
         files::read(Path::new(dir), path).await
     }
 
-    async fn branch_at(&self, dir: &str, time: &str) -> Result<String> {
-        let (dir, before) = (Path::new(dir), format!("--before={time}"));
-        // The first parents only: a merge brings commits that this branch did not have then.
-        let args = ["rev-list", "-1", "--first-parent", &before, "HEAD"];
-        let commit = git::git(dir, &args).await?;
-        if !commit.is_empty() {
-            return Ok(commit);
-        }
-        git::git(dir, &["hash-object", "-t", "tree", "/dev/null"]).await
+    async fn branch_point(&self, dir: &str) -> Result<String> {
+        git::branch_point(Path::new(dir)).await
     }
 
-    async fn diff(
-        &self,
-        dir: &str,
-        base: &str,
-        candidate: Option<&str>,
-        branch: Option<&str>,
-    ) -> Result<Diff> {
-        files::diff(Path::new(dir), base, candidate, branch).await
+    async fn diff(&self, dir: &str, base: &str, candidate: Option<&str>) -> Result<Diff> {
+        files::diff(Path::new(dir), base, candidate).await
     }
 
     async fn folders(&self, path: Option<String>) -> Result<DirListing> {

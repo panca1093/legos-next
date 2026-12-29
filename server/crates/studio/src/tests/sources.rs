@@ -629,14 +629,14 @@ async fn a_diff_shows_every_change_against_the_base() {
     let work = checkout(&env, json!({})).await;
     let route = format!("{}/diff", work.route);
     let base = git(&work.repo, &["rev-parse", "HEAD"]);
-    let clean = json!({"base":base,"branch_changed":false,"added":0,"removed":0,"files":[]});
+    let clean = json!({"base":base,"added":0,"removed":0,"files":[]});
     assert_eq!(get(&env, &route).await, clean);
 
     fs::write(work.path.join("old.txt"), "same\nlines\nhere\n").unwrap();
     git(&work.path, &["add", "."]);
     git(&work.path, &["commit", "-m", "old"]);
-    let set = "UPDATE entities SET data = json_set(data, '$.base_sha', ?) WHERE kind = 'worktree'";
-    sql(&env, set, &git(&work.path, &["rev-parse", "HEAD"])).await;
+    let old = git(&work.path, &["rev-parse", "HEAD"]);
+    git(&work.repo, &["update-ref", "refs/heads/main", &old]);
     git(&work.path, &["mv", "old.txt", "new.txt"]);
     fs::write(work.path.join("app.txt"), "one\n2\nthree\n").unwrap();
     fs::write(work.path.join("two words.txt"), "a\nb").unwrap();

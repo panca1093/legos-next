@@ -5654,8 +5654,6 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
             200,
         )
         .await;
-    assert_eq!(diff["base"], "HEAD", "{diff}");
-    assert_eq!(diff["branch_changed"], true, "{diff}");
     assert!(
         diff["files"]
             .as_array()

@@ -357,7 +357,7 @@ where
         };
         let mut data = json!({"id":session.id,"space_id":session.space_id,"mode":session.mode,
             "lead_agent_id":session.lead_agent_id,"worktree_id":null,"participants":session.participants,
-            "goal_id":null,"started_at":session.now,"updated_at":session.now,"title":title,"derived_title":session.title.is_empty(),
+            "goal_id":null,"updated_at":session.now,"title":title,"derived_title":session.title.is_empty(),
             "in_history":false});
         if let Some((worktree, source)) = &session.worktree {
             data["worktree_id"] = json!(worktree);
@@ -428,14 +428,13 @@ where
             "worktree_id":source["worktree_id"],"participants":source["participants"],"goal_id":null,"updated_at":now,
             "title":title,"derived_title":false,"in_history":false});
         // Named one by one: a link to other work on the source, such as a handoff, must not follow the copy.
-        // The copy keeps the history, so it also keeps its start and what it already says about branches.
+        // The copy keeps the history, so it also keeps what that history already says about branches.
         for key in [
             "source_id",
             "model",
             "effort",
             "access",
             "branch_start",
-            "started_at",
             "branch_told",
             "branches_told",
         ] {

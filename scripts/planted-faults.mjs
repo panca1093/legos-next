@@ -36,7 +36,7 @@ export const FAULTS = [
   { journey: 'goal', where: 'server', what: 'accepting pushes the branch but opens no pull request',
     file: 'server/crates/application/src/work/deliver.rs', find: 'self.node\n                            .pull_request(&repo, remote, branch, base, title, &body)\n                            .await', put: 'let _ = (base, title, body);\n                        Ok::<_, String>((42, "https://github.com/acme/repo/pull/42".to_owned()))' },
   { journey: 'goal', where: 'screen', what: 'the diff shown is not the one of the checked commit',
-    file: 'web/src/components/work/useCode.ts', find: `tab?.kind === 'diff' ? { candidate: 'true' } : ownSession`, put: 'ownSession' },
+    file: 'web/src/components/work/useCode.ts', find: `tab?.kind === 'diff' ? { candidate: 'true' } : undefined`, put: 'undefined' },
   { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen',
     file: 'server/crates/application/src/work/handoff.rs', find: 'lead_agent_id: agent["id"].as_str()', put: 'lead_agent_id: handoff["from_agent_id"].as_str()' },
   { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked',

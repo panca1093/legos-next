@@ -380,6 +380,31 @@ pub async fn live_base(repo: &Path, stored: &str) -> Result<(String, String)> {
     Ok((current, "HEAD".to_owned()))
 }
 
+/// Where the checked-out branch left the default branch, as a pull request would see it.
+pub async fn branch_point(dir: &Path) -> Result<String> {
+    let mut default = "HEAD";
+    for reference in [
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+        "refs/heads/main",
+        "refs/heads/master",
+    ] {
+        let commit = format!("{reference}^{{commit}}");
+        let found = git(dir, &["rev-parse", "--verify", "--quiet", &commit]).await;
+        if found.is_ok() {
+            default = reference;
+            break;
+        }
+    }
+    let point = exec::run("git", &["merge-base", default, "HEAD"], dir, 20, false).await;
+    if point.ok {
+        return Ok(String::from_utf8_lossy(&point.stdout).trim().to_owned());
+    }
+    // Without a common commit all of it is new: compare with an empty tree.
+    git(dir, &["hash-object", "-t", "tree", "/dev/null"]).await
+}
+
 /// Path, base branch and redacted origin of the git repo that contains `path`.
 pub async fn local_repo(raw: &str) -> Result<Repo> {
     let path = expand_home_path(raw)?

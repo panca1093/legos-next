@@ -291,7 +291,6 @@ pub struct DiffFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diff {
     pub base: String,
-    pub branch_changed: bool,
     pub added: usize,
     pub removed: usize,
     pub files: Vec<DiffFile>,

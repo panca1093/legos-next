@@ -950,10 +950,9 @@ paths:
       operationId: getDiff
       parameters:
         - {name: candidate, in: query, schema: {type: boolean, default: false}, description: "Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate."}
-        - {name: session_id, in: query, schema: {type: string}, description: "Compare with the last commit that the checked-out branch had when this session started. The session must work in this folder. Without a stored start the base of the worktree counts."}
       responses:
         "200":
-          description: Unified text diff against the base (max 1 MiB). The live checkout includes non-ignored untracked files.
+          description: "Unified text diff against the base (max 1 MiB), with non-ignored untracked files of the live checkout. The base is where the checked-out branch left the default branch of `origin`; without a remote that of the local `main` or `master`, else HEAD. For a goal it is the commit the goal started from."
           headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}
           content:
             application/json:
@@ -962,9 +961,6 @@ paths:
                 required: [base, added, removed, files]
                 properties:
                   base: {type: string}
-                  branch_changed:
-                    type: boolean
-                    description: "True when an external checkout switched branches since session creation and diff fell back to HEAD"
                   added: {type: integer}
                   removed: {type: integer}
                   files:

@@ -6563,8 +6563,6 @@ export interface operations {
             query?: {
                 /** @description Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate. */
                 candidate?: boolean;
-                /** @description Compare with the last commit that the checked-out branch had when this session started. The session must work in this folder. Without a stored start the base of the worktree counts. */
-                session_id?: string;
             };
             header?: never;
             path: {
@@ -6574,7 +6572,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Unified text diff against the base (max 1 MiB). The live checkout includes non-ignored untracked files. */
+            /** @description Unified text diff against the base (max 1 MiB), with non-ignored untracked files of the live checkout. The base is where the checked-out branch left the default branch of `origin`; without a remote that of the local `main` or `master`, else HEAD. For a goal it is the commit the goal started from. */
             200: {
                 headers: {
                     "X-Event-Seq": components["headers"]["EventSeq"];
@@ -6583,8 +6581,6 @@ export interface operations {
                 content: {
                     "application/json": {
                         base: string;
-                        /** @description True when an external checkout switched branches since session creation and diff fell back to HEAD */
-                        branch_changed?: boolean;
                         added: number;
                         removed: number;
                         files: {
