@@ -59,7 +59,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 ]
 ```
 
-`node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer.
+`node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer. GitHub takes at most 65,536 signs in a PR; a longer list goes into a comment.
 
 Left out is only what is certainly harmless: documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, and lines of only brackets. A line that only moved is listed too: its reason is "moved".
 
