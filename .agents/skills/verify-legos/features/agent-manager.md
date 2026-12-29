@@ -4,9 +4,9 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## Sub-features
 
-- `AF-1`, `AF-2`, `AF-3`, `AF-4`, `AF-5`, `AF-6` and `AF-10` Cover identity, external saves, restricted paths and instruction review.
-- `AF-8` and `AF-9` Cover lifecycle, shared Settings, role suggestions, effective permissions and the workspace inspector.
-- `AF-7`, `AF-11`, `AF-12`, `AF-13`, `AF-14` and `AF-15` Cover prompt inclusion, learning outcomes, sharing decisions and promotion.
+- `AF-1`, `AF-2`, `AF-3`, `AF-4`, `AF-5`, `AF-6` and `AF-10` Together cover identity, external saves, restricted paths and instruction review.
+- `AF-8` and `AF-9` Together cover lifecycle, shared Settings, role suggestions, effective permissions and the workspace inspector.
+- `AF-7`, `AF-11`, `AF-12`, `AF-13`, `AF-14` and `AF-15` Together cover prompt inclusion, learning outcomes, sharing decisions and promotion.
 
 ## How to get to it (user POV)
 

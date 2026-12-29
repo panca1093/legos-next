@@ -187,6 +187,7 @@ test('docs: a verify item is written in the one right way, or it is reported', (
   const lines = [...wrong.map((item) => `- ${item}`), '* `A-1` Text', '+ `A-1` Text', '1. `A-1` Text', '1) `A-1` Text', ' - `A-1` Text'];
   const reported = check(entry(lines));
   assert.deepEqual(lines.filter((_, i) => !reported.includes(`a.md:${i + 3}: write the item as - `)), []);
+  assert.match(reported, /where the text starts with a capital letter/);
 });
 
 test('docs: a plan says "in review" nowhere, except in quotes or code', () => {
