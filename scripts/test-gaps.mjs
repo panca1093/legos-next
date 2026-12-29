@@ -52,7 +52,7 @@ function changes() {
     };
     let more = linesOf(base, 1).filter(([line]) => /\w/.test(line)).length;
     for (const [line, at] of linesOf('HEAD', 3)) {
-      const known = judged(file) && (DECISION.test(line) || (isRust(file) && (CHOICE.test(line) || QUERY.test(line))));
+      const known = DECISION.test(line) || (isRust(file) && (CHOICE.test(line) || QUERY.test(line)));
       if (!known && !/\w/.test(line)) continue;
       if (!judged(file)) more++;
       else {
@@ -72,7 +72,7 @@ else if (!list) {
   for (const { file, line, at } of unknown.values()) console.log(JSON.stringify({ file, line, notJudged: at.length }));
   for (const [file, more] of elsewhere) console.log(JSON.stringify({ file, notJudged: more }));
 }
-if (values.count || !list) process.exit();
+if (!list) process.exit();
 
 const bugs = JSON.parse(readFileSync(list, 'utf8'));
 const problems = [];
