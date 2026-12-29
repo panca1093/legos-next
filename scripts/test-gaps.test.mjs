@@ -62,7 +62,7 @@ write(RS, 'pub fn yes(n: i32) -> bool {\n    match n {\n        _ => five(n),\n 
 write('web/node_modules/pkg/index.js', 'exports.one = 1;');
 write('server/crates/studio/src/tests/b.rs', 'if test {}\n');
 write('docs/a.md', 'if words\n');
-for (const file of ['docs/a.mjs', 'web/src/components/a.ts', 'web/journeys/a.ts', 'src-tauri/src/a.rs']) write(file, 'if a {\n');
+for (const file of ['scripts/a.md', 'docs/a.mjs', 'web/src/components/a.ts', 'web/journeys/a.ts', 'src-tauri/src/a.rs']) write(file, 'if a {\n');
 // A cargo that finds the test "yes" only in the crate domain, builds nothing with "broken" and is red without "five(n)".
 write('bin/cargo', `#!/bin/sh
 case "$*" in *"-p domain --lib -- yes"*) ;; *) exit 0 ;; esac

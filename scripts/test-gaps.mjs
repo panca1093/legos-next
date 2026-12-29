@@ -22,6 +22,7 @@ const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
 const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n[\s\S]*?^\1\}$/gm;
 const COMMENT = /^(?:\/\/|\/\*(?:(?!\*\/).)*\*\/$)/;
 
+const isRust = (file) => file.endsWith('.rs');
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
 const root = git('rev-parse', '--show-toplevel').trim();
 process.chdir(root);
@@ -31,13 +32,12 @@ function decisions() {
   const changed = (...args) => git('diff', '--no-renames', '--no-ext-diff', '--no-color', '--diff-filter=d', ...args);
   for (const file of changed('--name-only', '-z', 'origin/main...HEAD', '--', ...PLACES).split('\0')) {
     if (!/\.(?:rs|ts|mjs)$/.test(file) || TEST.test(file)) continue;
-    const rust = file.endsWith('.rs');
     const text = git('show', `HEAD:${file}`);
-    const lines = (rust ? text.replace(TESTS, (block) => block.replace(/.+/g, '')) : text).split('\n');
+    const lines = (isRust(file) ? text.replace(TESTS, (block) => block.replace(/.+/g, '')) : text).split('\n');
     for (const [, from, count = 1] of changed('-U0', 'origin/main...HEAD', '--', file).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
       for (let at = Number(from); at < Number(from) + Number(count); at++) {
         const line = lines[at - 1].trim();
-        if (COMMENT.test(line) || !(DECISION.test(line) || (rust && (CHOICE.test(line) || QUERY.test(line))))) continue;
+        if (COMMENT.test(line) || !(DECISION.test(line) || (isRust(file) && (CHOICE.test(line) || QUERY.test(line))))) continue;
         const key = `${file}\n${line}`;
         found.set(key, { file, line, at: [...(found.get(key)?.at ?? []), at] });
       }
@@ -70,7 +70,7 @@ if (!problems.length && planted.length)
   await inCopy(root, async (copy, run) => {
     // What the test says: none when it did not run, for example because the code does not build.
     const result = async ({ file, test, in: where }) => {
-      const rust = file.endsWith('.rs');
+      const rust = isRust(file);
       const done = rust
         ? await run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
         : await run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
@@ -78,10 +78,10 @@ if (!problems.length && planted.length)
       const all = [...lines].map(([, word]) => word === 'ok');
       return !all.length ? 'none' : all.every(Boolean) ? 'green' : 'red';
     };
-    if (planted.some(({ file }) => file.endsWith('.rs'))) await run('sh', 'server/scripts/build-fakeengine.sh');
+    if (planted.some(({ file }) => isRust(file))) await run('sh', 'server/scripts/build-fakeengine.sh');
     const before = new Map();
     for (const bug of planted) {
-      const name = `${bug.file.endsWith('.rs')}\n${bug.in ?? (bug.file.endsWith('.rs') ? '' : bug.file)}\n${bug.test}`;
+      const name = `${isRust(bug.file)}\n${bug.in ?? (isRust(bug.file) ? '' : bug.file)}\n${bug.test}`;
       if (!before.has(name)) before.set(name, await result(bug));
       if (before.get(name) !== 'green') {
         say(bug, before.get(name) === 'none' ? `the test "${bug.test}" does not run: is its name right, and "in"?` : `the test "${bug.test}" fails without the bug`);
@@ -92,7 +92,7 @@ if (!problems.length && planted.length)
       const lines = good.split('\n');
       for (const at of needed.get(`${bug.file}\n${bug.line.trim()}`).at) {
         writeFileSync(path, lines.with(at - 1, bug.put).join('\n'));
-        const builds = bug.file.endsWith('.rs') || (await run(process.execPath, '--check', bug.file)).status === 0;
+        const builds = isRust(bug.file) || (await run(process.execPath, '--check', bug.file)).status === 0;
         const now = builds ? await result(bug) : 'none';
         writeFileSync(path, good);
         if (now === 'none') say(bug, `line ${at} does not build with the bug, or its test does not end: write another bug`);
