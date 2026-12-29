@@ -80,6 +80,9 @@
   font-weight: 400;
 }
 .branch-name[data-machine="true"] { font-family: var(--font-mono); font-size: var(--type-mono-sm-size); }
+.library-folder > .space-row { min-height: var(--control-sm); padding-inline-start: var(--space-5); }
+.library-folder > .space-row > .branch-name { flex: 1; }
+.studio-library .library-folder > .library-session { padding-inline-start: var(--space-8); }
 .studio-library .library-others { padding-inline-start: var(--space-5); color: var(--muted); }
 .library-others .row-chevron { opacity: 1; }
 .studio-library .library-session { padding-inline-start: var(--space-5); }

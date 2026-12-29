@@ -167,3 +167,39 @@ async fn a_folder_has_one_workspace_on_whatever_branch_it_is_opened() {
     assert_eq!(shown[0]["sessions"].as_array().unwrap().len(), 3);
     assert_eq!(ask(&env, "ses_old", &kai, "go").await.0, "completed");
 }
+
+/// R3 with several chats in one folder: a switch in one is told in each, before its own next turn.
+#[tokio::test]
+async fn chats_that_share_a_folder_are_each_told_about_a_switch() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let made = json!({"mode": "checkout", "branch": "main", "source_id": source, "lead_agent_id": kai, "title": "Chat"});
+    let dir = tempfile::tempdir().unwrap();
+    let log = prompts(&dir);
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let mut chats = vec![];
+    for _ in 0..2 {
+        let chat = open(&env, &space, made.clone()).await;
+        let id = store::field(&chat, "id").to_owned();
+        assert_eq!(ask(&env, &id, &kai, "start").await.0, "completed");
+        chats.push(id);
+    }
+    git(folder.path(), &["switch", "-c", "feat/a"]);
+    let mut broken = vec![];
+    for id in &chats {
+        let (state, error) = ask(&env, id, &kai, "next").await;
+        if state != "completed" {
+            broken.push(format!("{id}: {state} {error}"));
+        }
+        if !last_prompt(&log).contains("it was `main`, it is now `feat/a`") {
+            broken.push(format!("{id}: the agent is not told"));
+        }
+        let lines = told_in_chat(&env, id).await.len();
+        if lines != 1 {
+            broken.push(format!("{id}: the chat has {lines} lines"));
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}

@@ -16,7 +16,8 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 |---|---|
 | Identity | The folder. The branch is what git says now |
 | A switch | Normal. It is told, never refused |
-| Sidebar | Chats first. What has no chat is folded away |
+| Sidebar | Chats first, and each branch once. What has no chat is folded away. This replaces the choice of 2026-12-22 to keep a bordered card around each branch and to have no row for the other branches |
+| Several chats in a folder | They share its files and its branch, so a switch in one is a switch for all |
 | Several folders in a space | Stays as it is |
 
 ## Behaviour
@@ -25,14 +26,16 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 |---|---|
 | R1 | The branch of a workspace is read from git whenever it is shown or used. A folder without a branch (detached HEAD) says so |
 | R2 | A switch of branch never stops a chat, whoever made it |
-| R3 | When the branch differs from the one of the last turn, the agent is told both names before its next turn, and the chat shows one line. Once for each switch |
+| R3 | When the branch differs from the one of the last turn, the agent is told both names before its next turn, and the chat shows one line. Once for each switch and each chat: chats that share a folder are each told before their own next turn |
 | R4 | A folder has one workspace record, on whatever branch it is opened. Records that are already doubled count as one |
-| R5 | In the sidebar the chats of a repository are listed directly under it, with their branch as small text |
+| R5 | In the sidebar the chats of a repository are listed directly under it, and a branch is shown once for each folder: chats in the repository folder show none, because the row of the repository has it; a worktree with one chat has it as small text under the title; a worktree with several chats has it once above them |
 | R6 | Worktrees and branches without an open chat, also those of goals, are in one closed row "Other branches" with their number. The filter still finds them. What can be done with them today stays possible there |
 | R7 | The house marks only the folder of the repository itself, with the branch that is checked out there now |
 
 A folder that is gone still refuses a message, as today.
 
 ## Not in this spec yet
+
+Two chats in one folder can still edit at the same time. Nothing prevents that today, and this work does not change it.
 
 Agreed in direction, with a pull request of their own: a new chat without a choice of worktree, worktrees that the app makes by itself, the branch name used when a goal is accepted, and time limits that do not count the wait for the owner.
