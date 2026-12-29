@@ -1,6 +1,6 @@
 # Plan: Workspace folders and branches
 
-Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec-workspace-folders.md) · PRs: [#132](https://github.com/panca1093/legos-next/pull/132)
+Status: built and released in v0.5.6 · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec-workspace-folders.md) · PRs: [#132](https://github.com/panca1093/legos-next/pull/132)
 
 ## Steps
 
@@ -56,6 +56,6 @@ Built in `WorkspaceSidebar.tsx` with what is there, no new component. Two choice
 - Way: owner review, because what a user sees changes and there are new decisions
 - [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29; R9 to R13 added on the owner's word during the build
 - [x] 2 Build: in the pull request
-- [ ] 3 Review: results and merge are in the PR
-- [ ] 4 Learn: lessons are in the PR
+- [x] 3 Review: five rounds, merged on the owner's word on 2026-12-29
+- [x] 4 Learn: lessons are in the PR
 - Next: a worktree by itself for a second chat that edits, the branch of a goal, and time limits that do not count the wait for the owner, each with a pull request of its own
