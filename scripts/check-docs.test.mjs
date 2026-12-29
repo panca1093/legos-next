@@ -104,18 +104,14 @@ const cases = [
     ],
   },
   {
-    name: 'a verify entry whose numbers cannot be read',
-    files: {
-      '.agents/skills/verify-legos/features/a.md': '# A\n## Sub-features\n- `A-1`, `A-2` and `A-3` One\n- A-4 Two\n* **A-5** Three\n1. `A-6` Four\n- `A-3` Five\n  - `A-1` holds here too\n- `A-7`, `A-8`, and `A-9` Six\n- `A-10`/`A-9` Seven\n- `A-11` & `A-8` Eight\n- `A-12` to `A-14` Nine\n- `A-15`–`A-17` Ten\n- `A-18`, A-19 Eleven\n- `A-20` like `A-1`',
-      '.agents/skills/verify-legos/features/b.md': '# B\n## Features\n- `B-1` One',
-      '.agents/skills/verify-legos/features/README.md': '# Entries',
-    },
-    want: [
-      ...[4, 5, 6].map((line) => `.agents/skills/verify-legos/features/a.md:${line}: start the item with its number, such as - \`ABC-1\`; write what is no feature as a paragraph`),
-      ...[[7, 'A-3', 3], [10, 'A-9', 9], [11, 'A-8', 9]].map(([line, number, first]) => `.agents/skills/verify-legos/features/a.md:${line}: ${number} is already used on line ${first}: give this one the next free number`),
-      ...[12, 13, 14].map((line) => `.agents/skills/verify-legos/features/a.md:${line}: write each number of the item in backticks, not a range`),
-      '.agents/skills/verify-legos/features/b.md:1: no list under "## Sub-features": the numbers cannot be checked',
-    ],
+    name: 'a verify entry without a list of numbers',
+    files: { '.agents/skills/verify-legos/features/b.md': '# B\n## Features\n- `B-1` One', '.agents/skills/verify-legos/features/README.md': '# Entries' },
+    want: ['.agents/skills/verify-legos/features/b.md:1: no list under "## Sub-features": the numbers cannot be checked'],
+  },
+  {
+    name: 'every number of an item counts, and an indented detail is no item',
+    files: { '.agents/skills/verify-legos/features/a.md': '# A\n## Sub-features\n- `A-1`, `A-2` and `A-3` One\n  - `A-1` holds here too\n- `A-4` and `A-3` Two\n- `A-2` Three' },
+    want: [[5, 'A-3'], [6, 'A-2']].map(([line, number]) => `.agents/skills/verify-legos/features/a.md:${line}: ${number} is already used on line 3: give this one the next free number`),
   },
   {
     name: 'a number used twice in the list of a verify entry',
@@ -123,17 +119,6 @@ const cases = [
       '.agents/skills/verify-legos/features/chat.md': '# Chat\n## Sub-features\n- `SES-1` One\n- `SES-2` Two, like `SES-1`\n- `SES-1` Three\n## Driving it by hand\n- `SES-2`: open it\n- `SES-2`: again',
     },
     want: ['.agents/skills/verify-legos/features/chat.md:5: SES-1 is already used on line 3: give this one the next free number'],
-  },
-  {
-    name: 'a plan that says it is in review, wherever it says so',
-    files: {
-      '.agents/adr-docs/plan-a.md': '# A\n\nStatus: step 1 is in review: PR 1',
-      '.agents/adr-docs/plan-b.md': '# B\n\nStatus: building,\nstep 1 is in review\n\n**Status:** In review\n\n| Status | in review |\n\n## Status (today)\n\nBuilt.\n\n### Step 1\n\nPart 2 is in review.\n\n| Step | Status |\n|---|---|\n| 1 | In review |\n\nA goal moves to "in review" or `in review`.',
-      '.agents/adr-docs/spec-c.md': '# C\n\nStatus: in review by the owner',
-    },
-    want: ['plan-a.md:3', 'plan-b.md:4', 'plan-b.md:6', 'plan-b.md:8', 'plan-b.md:16', 'plan-b.md:20'].map(
-      (at) => `.agents/adr-docs/${at}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"; a text about something else puts the words in quotes`,
-    ),
   },
   {
     name: 'a plan without a status line',
@@ -165,3 +150,52 @@ for (const { name, files, deleted, want } of cases) {
     if (!want.length) assert.match(stdout, /^docs: \d+ files, \d+ links: ok\n$/);
   });
 }
+
+// One right way each, and everything else is reported: the cases try to get something past it.
+function check(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'docs-'));
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  const { stdout, stderr } = spawnSync(process.execPath, [script], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 24 });
+  rmSync(dir, { recursive: true });
+  assert.match(stdout + stderr, /^(docs: |\.agents\/)/, 'the script did not finish');
+  return stderr;
+}
+
+const right = [
+  '`A-1` Text', '`A-1` (G15) A text', '`A-1` **Forget** asks', '`A-1` *Test* hides', '`A-1` `GET /x` returns', '`A-1` Über uns', '`A-1` Names in UTF-8 stay',
+  '`A-1` A text like `A-4`', '`A-1`, `A-4` Text', '`A-1` and `A-4` Text', '`A-1`, `A-2` and `A-4` Text',
+];
+const between = [
+  ',', ' , ', ', ', ' and ', ' or ', ', and ', ', or ', ' & ', ' + ', '/', ' / ', '-', ' - ', '–', ' – ', '—', ' — ', '..', '...', '…', ' to ', ' through ', ' until ', ' up to ', ' plus ', ' as well as ',
+  '; ', ': ', ' ', '  ', ' | ', ' ~ ', ' → ', ' (', ' [', ' **and** ',
+];
+const second = ['`A-4`', 'A-4', '4', '`4`', '**`A-4`**', '_A-4_'];
+const wrong = [
+  'A-1 Text', '**`A-1`** Text', '[`A-1`](x.md) Text', '[ ] `A-1` Text', '`a-1` Text', '`A1` Text', '`A-1`Text', '`A-1`: Text', '`A-1`', '`A-1` text', '`A-1` `studio doctor` runs', '``A-1`` Text',
+  '`A-1, A-4` Text', '`A-1..4` Text', '`A-1` and `A-4` and `A-5` Text', '`A-1`, `A-4`, Text',
+  ...between.flatMap((mark) => second.map((number) => `\`A-1\`${mark}${number} Text`)).filter((item) => !right.includes(item)),
+];
+
+test('docs: a verify item is written in the one right way, or it is reported', () => {
+  const entry = (items) => ({ 'AGENTS.md': '# A', '.agents/skills/verify-legos/features/a.md': `# A\n## Sub-features\n${items.join('\n')}` });
+  for (const item of right) assert.equal(check(entry([`- ${item}`])), '', item);
+  const lines = [...wrong.map((item) => `- ${item}`), '* `A-1` Text', '+ `A-1` Text', '1. `A-1` Text', '1) `A-1` Text', ' - `A-1` Text'];
+  const reported = check(entry(lines));
+  assert.deepEqual(lines.filter((_, i) => !reported.includes(`a.md:${i + 3}: write the item as - `)), []);
+});
+
+test('docs: a plan says "in review" nowhere, except in quotes or code', () => {
+  const plan = (text) => check({ 'AGENTS.md': '# A', '.agents/adr-docs/plan-a.md': `# A\n\n${text}\n` });
+  for (const [line, text] of [
+    [3, 'Status: step 1 is in review: PR 1'], [3, 'Status: _in review_'], [3, 'Status: __In review__'], [3, 'Status: **in** review'], [3, 'Status: in-review'], [3, 'Status: in  review'], [3, 'Status: in\u00a0review'],
+    [3, 'Status: ~~in review~~ built'], [3, 'Status: in\nreview'], [5, 'Status: built\n\n**Status:** in review'], [7, 'Status: built\n\n| Step | Status |\n|---|---|\n| 1 | in review |'],
+    [9, 'Status: built\n\n## Status\n\n### One\n\nIn review.'], [5, 'Status: built\n\n- [ ] step 2 (in review)'], [5, 'Status: built\n\n> in review'],
+  ]) assert.match(plan(text), new RegExp(`^\\.agents/adr-docs/plan-a\\.md:${line}: a plan is written as it will be true after the merge: `), text);
+  for (const text of ['A goal moves to "in review".', 'It shows `in review`.', 'Built in reviewed parts.', 'We begin review soon.', 'Checked in, review follows.', 'In reviews of others.', 'Within review time.'])
+    assert.equal(plan(`Status: built\n\n${text}`), '', text);
+});
