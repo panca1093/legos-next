@@ -345,7 +345,7 @@ async fn the_changes_of_a_chat_are_those_since_it_started() {
     let (space, kai, _, _) = setup_proposal_session(&env).await;
     let mut broken = vec![];
     type Steps = fn(&Path);
-    let cases: [(&str, &str, Steps, &str); 10] = [
+    let cases: [(&str, &str, Steps, &str); 13] = [
         ("nothing done", "main", |_| {}, ""),
         (
             "to an older branch",
@@ -404,6 +404,32 @@ async fn the_changes_of_a_chat_are_those_since_it_started() {
             "old",
             |d| git_at(d, 13, &["merge", "--no-edit", "main"]),
             "main.txt",
+        ),
+        (
+            "a fast-forward to work from before the start",
+            "main",
+            |d| git_at(d, 13, &["merge", "--ff-only", "ahead"]),
+            "",
+        ),
+        (
+            "a fast-forward to older and newer work",
+            "main",
+            |d| {
+                git_at(d, 14, &["switch", "ahead"]);
+                commit_at(d, 14, "mate.txt");
+                git_at(d, 14, &["switch", "main"]);
+                git_at(d, 14, &["merge", "--ff-only", "ahead"]);
+            },
+            "mate.txt",
+        ),
+        (
+            "a fast-forward to older work, then work of its own",
+            "main",
+            |d| {
+                git_at(d, 13, &["merge", "--ff-only", "ahead"]);
+                commit_at(d, 13, "new.txt");
+            },
+            "new.txt",
         ),
         (
             "a branch without a commit from before",
@@ -495,4 +521,26 @@ async fn each_chat_of_a_folder_has_its_own_start() {
         // The worktree of the next round starts from here.
         git_at(&path, 8, &["reset", "--hard", "HEAD~2"]);
     }
+}
+
+/// R13: a chat from before this change has no start of its own, and the base of its folder counts.
+#[tokio::test]
+async fn a_chat_without_a_start_is_measured_as_before() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let body = json!({"mode": "checkout", "source_id": source, "lead_agent_id": kai});
+    let made = open(&env, &space, body).await;
+    let (tree, id) = (
+        store::field(&made, "worktree_id"),
+        store::field(&made, "id"),
+    );
+    edit(&env, "session", id, |row| {
+        row.as_object_mut().unwrap().remove("started_at").unwrap();
+    })
+    .await;
+    // Older than the chat, so a measure by time would leave it out.
+    commit_at(folder.path(), 9, "work.txt");
+    assert_eq!(changed(&env, tree, id).await, "work.txt");
 }

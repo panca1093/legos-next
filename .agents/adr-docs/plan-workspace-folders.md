@@ -48,7 +48,7 @@ Built in `WorkspaceSidebar.tsx` with what is there, no new component. Two choice
 
 - A new chat hands over the folder and not the name of its branch, which can be old or missing.
 - A worktree whose chats are all closed can be removed again.
-- R13: the start of a chat is kept with the chat, since a folder is shared now. The second review showed that a start commit cannot tell what other branches already had, so the start is a time, written where every session is stored.
+- R13: the start of a chat is kept with the chat, since a folder is shared now. The second review showed that a start commit cannot tell what other branches already had, so the start is a time, written where every session is stored. The third review found one sentence of R13 that no test had checked; now each sentence has one.
 - What stays open is in the [backlog](backlog.md).
 
 ## Progress
