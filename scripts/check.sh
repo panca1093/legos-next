@@ -45,7 +45,7 @@ docs() {
 }
 
 web() {
-  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs scripts/check-layers.test.mjs scripts/repeats.test.mjs scripts/pr-text.test.mjs scripts/test-gaps.test.mjs
+  node --test scripts/ci.test.mjs scripts/check-docs.test.mjs scripts/check-layers.test.mjs scripts/copy.test.mjs scripts/repeats.test.mjs scripts/pr-text.test.mjs scripts/test-gaps.test.mjs
   packages web
   npm --prefix web test
   npm --prefix web run lint

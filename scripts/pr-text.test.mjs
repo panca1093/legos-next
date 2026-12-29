@@ -24,7 +24,7 @@ git('init', '-q', '-b', 'main');
 write('.gitignore', 'bin\n*.json');
 write('AGENTS.md', '| `race` | x | - |\n| `logic` | x | - |\n');
 write('scripts/check-docs.mjs', "console.log('docs: 3 files: ok');");
-write('scripts/repeats.mjs', "console.error('race: came back');\nconsole.error('and more');\nprocess.exitCode = 1;");
+write('scripts/repeats.mjs', "console.log('4 of 9 pull requests have a Kinds line');\nconsole.error('race: came back');\nconsole.error('and more');\nprocess.exitCode = 1;");
 const main = commit('server/a.rs', '1');
 git('update-ref', 'refs/remotes/origin/main', main);
 const early = commit('server/a.rs', '2');
@@ -33,8 +33,13 @@ const changed = commit('web/src/lib/a.ts', '2');
 const head = commit('docs/a.md', '2');
 git('checkout', '-q', main);
 const elsewhere = commit('docs/b.md', 'other');
+// A commit for each place; only documents can change without running the slow checks again.
+const PLACES = ['server/b.rs', 'web/b.tsx', 'api/b.yaml', 'scripts/b.sh', 'docs/design-system/b.css', '.github/b.yml', 'src-tauri/b.rs', '.agents/skills/verify-legos/scripts/b.mjs', 'install.sh', 'docs/b.mdx', 'b.md/c'];
+const places = PLACES.map((file) => (git('checkout', '-q', main), [file, commit(file, 'x')]));
+git('checkout', '-q', main);
+const documents = ['a.md', 'server/a.md', 'docs/design-system/a.md'].map((file) => commit(file, 'x')).at(-1);
 git('checkout', '-q', head);
-write('bin/gh', '#!/bin/sh\ncat "$BODY"\n');
+write('bin/gh', '#!/bin/sh\n[ "$*" = "pr view 7 --json body,headRefOid" ] || { echo "asked for $*" >&2; exit 1; }\ncat "$BODY"\n');
 chmodSync(join(dir, 'bin/gh'), 0o755);
 
 let runs = 0;
@@ -75,7 +80,7 @@ $ node scripts/repeats.mjs
   and more
   exit 1
 $ scripts/check.sh server
-  ok on ${api}
+  ok on ${changed}
 $ scripts/check.sh web
   ok on ${changed}
 $ scripts/check.sh journeys
@@ -132,14 +137,12 @@ test('pr text: anything else than what is true is reported', async () => {
     ...lines.flatMap((text, i) => (counts(text, i) ? [[`without: ${text}`, lines.toSpliced(i, 1).join('\n')], [`twice: ${text}`, lines.toSpliced(i, 0, text).join('\n')]] : [])),
     ['a result that is no longer true', change('race: came back\n  and more\n  exit 1', 'repeats: ok\n  exit 0'), /the part Checks is there once and says:\n\n### Checks/],
     ['a number that is no longer true', change('3 files', '2 files'), /the part Checks is there once/],
-    ['the server changed since', change(`server\n  ok on ${api}`, `server\n  ok on ${main}`), /server": one of server, api, .* changed since/],
-    ['the library changed since', change(`web\n  ok on ${changed}`, `web\n  ok on ${early}`), /web": one of web, api, scripts, .* changed since/],
-    ['the contract changed since, which the server reads', change(`server\n  ok on ${api}`, `server\n  ok on ${early}`), /server": one of server, api, .* changed since/],
+    ['a file changed since', change(`server\n  ok on ${changed}`, `server\n  ok on ${api}`), /server": web\/src\/lib\/a\.ts changed since .*: run it again/],
     ['a commit of another branch', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${elsewhere}`), /journeys" was right on .*, which is not in this branch/],
     ['no such commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${'a'.repeat(40)}`), /not in this branch/],
     ['a short commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${head.slice(0, 8)}`), /journeys" is followed by/],
-    ['not needed, but it is', change(`server\n  ok on ${api}`, 'server\n  not needed: only documents'), /server": one of server, api, .* changed since/],
-    ['a word behind the result', change(`server\n  ok on ${api}`, `server\n  ok on ${api}, almost`), /server" is followed by/],
+    ['not needed, but it is', change(`server\n  ok on ${changed}`, 'server\n  not needed: only documents'), /server": api\/openapi\.yaml, server\/a\.rs, web\/src\/lib\/a\.ts changed since/],
+    ['a word behind the result', change(`server\n  ok on ${changed}`, `server\n  ok on ${changed}, almost`), /server" is followed by/],
     ['words after the block', change('```\n\n### Risks', '```\n\nAll fine.\n\n### Risks'), /the part Checks is there once/],
     ['a finding without a row', change('CHANGES, 2 findings', 'CHANGES, 3 findings'), /needs a table whose rows .* up to 3/],
     ['a kind that nobody knows', change('| race |', '| speed |'), /row 1: "speed" is not a kind/],
@@ -160,10 +163,18 @@ test('pr text: anything else than what is true is reported', async () => {
   assert.deepEqual(missed, []);
 });
 
-test('pr text: not needed is right when nothing of it changed', async () => {
-  git('checkout', '-q', '-b', 'words', main);
-  const words = commit('docs/c.md', 'words');
-  assert.equal(await run(first.replace(/ok on [0-9a-f]{40}/g, 'not needed: only documents'), words), '');
+test('pr text: a slow check holds while only documents changed, and no longer after anything else', async () => {
+  const COMMANDS = ['scripts/check.sh server', 'scripts/check.sh web', 'scripts/check.sh journeys', 'node scripts/test-gaps.mjs <bugs>'];
+  for (const said of ['not needed: only documents', `ok on ${main}`]) {
+    const body = first.replace(/ok on [0-9a-f]{40}/g, said);
+    git('checkout', '-q', documents);
+    assert.equal(await run(body, documents), '');
+    for (const [file, commit] of said.startsWith('ok') ? places.slice(0, 1) : places) {
+      git('checkout', '-q', commit);
+      const want = COMMANDS.map((command) => `"$ ${command}": ${file} changed since ${main.slice(0, 8)}: run it again\n`).join('');
+      assert.equal(await run(body, commit), want, file);
+    }
+  }
   git('checkout', '-q', head);
 });
 

@@ -5,13 +5,10 @@ import { readFileSync } from 'node:fs';
 
 // These run again, and the text has to hold what they say now.
 const QUICK = ['node scripts/check-docs.mjs', 'node scripts/repeats.mjs'];
-// These are not run again: the text names the commit they were right on, and what they look at has not changed since.
-const SLOW = {
-  'scripts/check.sh server': ['server', 'api', 'install.sh', 'scripts/check.sh', 'scripts/check-layers.mjs', 'scripts/install.test.sh'],
-  'scripts/check.sh web': ['web', 'api', 'scripts', 'docs/design-system', '.github', 'src-tauri', 'install.sh'],
-  'scripts/check.sh journeys': ['server', 'web', 'api', 'scripts/check.sh', '.agents/skills/verify-legos/scripts'],
-  'node scripts/test-gaps.mjs <bugs>': ['server', 'web/src/lib', 'scripts'],
-};
+// Left out, because every new pull request changes it.
+const COUNT = /^\d+ of \d+ pull requests have a Kinds line\n/m;
+// These are not run again: the text names the commit they were right on, and since then only documents changed.
+const SLOW = ['scripts/check.sh server', 'scripts/check.sh web', 'scripts/check.sh journeys', 'node scripts/test-gaps.mjs <bugs>'];
 const VERDICTS = 'APPROVE|REQUEST_CHANGES|ABSTAIN';
 
 const sh = (program, ...args) => spawnSync(program, args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -19,7 +16,7 @@ const git = (...args) => sh('git', ...args);
 process.chdir(git('rev-parse', '--show-toplevel').stdout.trim());
 const problems = [];
 
-const asked = sh('gh', 'pr', 'view', process.argv[2] ?? '', '--json', 'body,headRefOid');
+const asked = sh('gh', 'pr', 'view', ...process.argv.slice(2), '--json', 'body,headRefOid');
 if (asked.status !== 0) {
   console.error(`gh pr view failed: ${(asked.stderr || asked.error?.message || '').trim()}`);
   process.exit(1);
@@ -37,16 +34,17 @@ const checks = parts('Checks');
 let right = '### Checks\n\n```\n';
 for (const command of QUICK) {
   const { stdout, stderr, status } = sh(...command.split(' '));
-  right += `$ ${command}\n${`${stdout}${stderr}`.trim().replace(/^/gm, '  ')}\n  exit ${status}\n`;
+  right += `$ ${command}\n${`${stdout}${stderr}`.replace(COUNT, '').trim().replace(/^/gm, '  ')}\n  exit ${status}\n`;
 }
 const start = git('merge-base', 'origin/main', head).stdout.trim();
-for (const [command, places] of Object.entries(SLOW)) {
+for (const command of SLOW) {
   const said = (checks[0] ?? '').split(`$ ${command}\n`)[1]?.split('\n')[0] ?? '';
   const [line, commit] = said.match(/^  (?:ok on ([0-9a-f]{40})|not needed: \S.*)$/) ?? [];
   const from = commit ?? start;
+  const since = git('diff', '--name-only', '--no-renames', from, head, '--', '.', ':(exclude)*.md').stdout.trim().replace(/\n/g, ', ');
   if (!line) problems.push(`"$ ${command}" is followed by "  ok on <the whole commit>" or "  not needed: <why>"`);
   else if (git('merge-base', '--is-ancestor', from, head).status !== 0) problems.push(`"$ ${command}" was right on ${from.slice(0, 8)}, which is not in this branch: run it again`);
-  else if (git('diff', '--quiet', from, head, '--', ...places).status !== 0) problems.push(`"$ ${command}": one of ${places.join(', ')} changed since ${from.slice(0, 8)}: run it again`);
+  else if (since) problems.push(`"$ ${command}": ${since} changed since ${from.slice(0, 8)}: run it again`);
   right += `$ ${command}\n${line ?? '  ?'}\n`;
 }
 right += '```\n';

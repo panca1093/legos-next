@@ -76,26 +76,26 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const faults = FAULTS.filter((fault) => !only || only.includes(fault.journey));
   if (!faults.length) throw new Error(`no such journey: ${only}`);
   await inCopy(root, async (copy, run) => {
-    const must = (...command) => {
-      const done = run(...command);
+    const must = async (...command) => {
+      const done = await run(...command);
       if (done.status !== 0) throw new Error(`${command.join(' ')}\n${done.stdout}${done.stderr}`.slice(-3000));
     };
-    const build = (...files) => {
+    const build = async (...files) => {
       const touched = (part) => !files.length || files.some((file) => file.startsWith(part));
-      if (touched('server/')) must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
-      if (touched('web/')) must('npm', '--prefix', 'web', 'run', 'build');
+      if (touched('server/')) await must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
+      if (touched('web/')) await must('npm', '--prefix', 'web', 'run', 'build');
     };
-    const red = () => {
-      const done = run('npm', '--prefix', 'web', 'run', 'journeys');
+    const red = async () => {
+      const done = await run('npm', '--prefix', 'web', 'run', 'journeys');
       const output = done.stdout + done.stderr;
       const names = output.matchAll(/^ +\d+\) (\S+?):\d+/gm);
       const failed = [...new Set([...names].map((name) => name[1]))];
       if ((done.status !== 0) !== failed.length > 0) throw new Error(output.slice(-3000));
       return failed;
     };
-    must('sh', 'server/scripts/build-fakeengine.sh');
-    build();
-    const before = red();
+    await must('sh', 'server/scripts/build-fakeengine.sh');
+    await build();
+    const before = await red();
     console.log(`without a fault: ${before.length ? `RED in ${before.join(' ')}` : 'green'}`);
     if (before.length) throw new Error('the journeys must be green before a fault is planted');
     let caught = 0;
@@ -105,8 +105,8 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       const good = readFileSync(path, 'utf8');
       if (good.split(find).length !== 2) throw new Error(`"${what}": its place in ${file} is gone or not unique`);
       writeFileSync(path, good.replace(find, () => put));
-      build(file, ...restored);
-      const failed = red().filter((name) => !before.includes(name));
+      await build(file, ...restored);
+      const failed = (await red()).filter((name) => !before.includes(name));
       if (failed.length) caught++;
       console.log(`${failed.length ? 'caught' : 'MISSED'}  ${journey} (${where}): ${what}${failed.length ? ` [${failed.join(' ')}]` : ''}`);
       writeFileSync(path, good);

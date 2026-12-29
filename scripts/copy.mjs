@@ -1,16 +1,44 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // Gives `use` a throw-away copy of HEAD, ready to build, and removes it afterwards.
-export async function inCopy(root, use) {
-  // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
-  process.on('SIGINT', () => {});
+export async function inCopy(root, use, limit = 15 * 60_000) {
   const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
-  // Without NODE_TEST_CONTEXT, which a test runner started by a test takes as its own.
-  const run = (program, ...args) => spawnSync(program, args, { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, NODE_TEST_CONTEXT: undefined, CARGO_TARGET_DIR: join(copy, 'server/target') } });
+  let running;
+  let stopped = false;
+  // A group of its own, so that a program that hangs is stopped with everything it started.
+  const stop = () => {
+    try {
+      process.kill(-running.pid, 'SIGKILL');
+    } catch {}
+  };
+  const interrupt = () => {
+    stopped = true;
+    stop();
+  };
+  process.on('SIGINT', interrupt);
+  const run = (program, ...args) =>
+    new Promise((done, fail) => {
+      // Without NODE_TEST_CONTEXT, which a test runner started by a test takes as its own.
+      running = spawn(program, args, { cwd: copy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_TEST_CONTEXT: undefined, CARGO_TARGET_DIR: join(copy, 'server/target') } });
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        stop();
+      }, limit);
+      const said = { stdout: '', stderr: '' };
+      for (const name of ['stdout', 'stderr']) running[name].setEncoding('utf8').on('data', (part) => (said[name] += part));
+      running.on('error', fail);
+      running.on('close', (status) => {
+        clearTimeout(timer);
+        if (stopped) fail(new Error('stopped by Ctrl-C'));
+        // What a program said before it was stopped is no result.
+        else done(late ? { status, stdout: '', stderr: `stopped after ${limit / 1000} seconds` } : { status, ...said });
+      });
+    });
   try {
     git('worktree', 'add', '--detach', copy, 'HEAD');
     // On a Mac this copy takes no space and saves building the packages again; elsewhere it fails and they are built.
@@ -18,6 +46,7 @@ export async function inCopy(root, use) {
     if (existsSync(join(root, 'web/node_modules'))) symlinkSync(join(root, 'web/node_modules'), join(copy, 'web/node_modules'));
     await use(copy, run);
   } finally {
+    process.off('SIGINT', interrupt);
     git('worktree', 'remove', '--force', copy);
     rmSync(resolve(copy, '..'), { recursive: true, force: true });
   }

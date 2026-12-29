@@ -11,11 +11,16 @@ import { join } from 'node:path';
 import { inCopy } from './copy.mjs';
 
 // shortcut: words and signs, not a parser; a decision written in another way is not listed.
-const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |\.(?:filter|filter_map|find|find_map|any|all|some|every|is_some_and|is_ok_and|is_none_or|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|or_else|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |(?:^|[\s(&|=,[])![\w(]|\.is_\w+\(|\.take\([^)]|\.(?:filter|filter_map|find|find_map|findIndex|findLast|indexOf|position|any|all|some|every|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|and_then|or|or_else|min|max|clamp|cmp|sort_by|sort_by_key|partition|strip_prefix|strip_suffix|skip|nth|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+// In SQL.
+const QUERY = /\b(?:WHERE|AND|OR|NOT|JOIN|CASE|WHEN|HAVING|LIMIT|ORDER BY|GROUP BY|DISTINCT|EXISTS|COALESCE|ON CONFLICT)\b/;
 // In Rust `=>` is a choice of a match; elsewhere it only starts a function.
 const CHOICE = /=>/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
+// Only what is certainly no code of the app is left out: test files, whole blocks of tests, and lines that are only a comment.
 const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
+const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n[\s\S]*?^\1\}$/gm;
+const COMMENT = /^(?:\/\/|\/\*(?:(?!\*\/).)*\*\/$)/;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
 const root = git('rev-parse', '--show-toplevel').trim();
@@ -23,28 +28,19 @@ process.chdir(root);
 
 function decisions() {
   const found = new Map();
-  let file = '';
-  let at = 0;
-  let tests = Infinity;
-  // A line that is also taken out of the same file has only moved.
-  let gone = new Set();
-  const lines = git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', 'origin/main...HEAD', '--', ...PLACES).split('\n');
-  for (const [i, line] of lines.entries()) {
-    if (line.startsWith('+++ ')) {
-      file = line.slice(6);
-      const end = lines.findIndex((next, n) => n > i && next.startsWith('diff '));
-      gone = new Set(lines.slice(i + 1, end < 0 ? undefined : end).filter((old) => old.startsWith('-')).map((old) => old.slice(1).trim()));
-      // The tests of a Rust file stand at its end.
-      tests = /\.rs$/.test(file) ? git('show', `HEAD:${file}`).split('\n').findIndex((text) => text.startsWith('#[cfg(test)]')) + 1 || Infinity : Infinity;
-    } else if (line.startsWith('@@')) at = Number(line.match(/\+(\d+)/)[1]);
-    else if (line.startsWith('+')) {
-      const text = line.slice(1).trim();
-      if (/\.(?:rs|ts|mjs)$/.test(file) && !TEST.test(file) && at < tests && !gone.has(text) && !/^(?:\/\/|\/?\*)/.test(text) && (DECISION.test(text) || (file.endsWith('.rs') && CHOICE.test(text)))) {
-        const key = `${file}\n${text}`;
-        found.set(key, { file, line: text, at: [...(found.get(key)?.at ?? []), at] });
+  const changed = (...args) => git('diff', '--no-renames', '--no-ext-diff', '--no-color', '--diff-filter=d', ...args);
+  for (const file of changed('--name-only', '-z', 'origin/main...HEAD', '--', ...PLACES).split('\0')) {
+    if (!/\.(?:rs|ts|mjs)$/.test(file) || TEST.test(file)) continue;
+    const rust = file.endsWith('.rs');
+    const text = git('show', `HEAD:${file}`);
+    const lines = (rust ? text.replace(TESTS, (block) => block.replace(/.+/g, '')) : text).split('\n');
+    for (const [, from, count = 1] of changed('-U0', 'origin/main...HEAD', '--', file).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
+      for (let at = Number(from); at < Number(from) + Number(count); at++) {
+        const line = lines[at - 1].trim();
+        if (COMMENT.test(line) || !(DECISION.test(line) || (rust && (CHOICE.test(line) || QUERY.test(line))))) continue;
+        const key = `${file}\n${line}`;
+        found.set(key, { file, line, at: [...(found.get(key)?.at ?? []), at] });
       }
-      at++;
-    }
   }
   return found;
 }
@@ -73,20 +69,20 @@ const planted = [...given.values()].flat().filter((bug) => !bug.why);
 if (!problems.length && planted.length)
   await inCopy(root, async (copy, run) => {
     // What the test says: none when it did not run, for example because the code does not build.
-    const result = ({ file, test, in: where }) => {
+    const result = async ({ file, test, in: where }) => {
       const rust = file.endsWith('.rs');
       const done = rust
-        ? run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
-        : run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
+        ? await run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
+        : await run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
       const lines = rust ? done.stdout.matchAll(/^test .* \.\.\. (ok|FAILED)$/gm) : done.stdout.matchAll(/^ *(ok|not ok) \d+ - (?!\S*\.test\.\w+$)(?!.*# SKIP)/gm);
       const all = [...lines].map(([, word]) => word === 'ok');
       return !all.length ? 'none' : all.every(Boolean) ? 'green' : 'red';
     };
-    if (planted.some(({ file }) => file.endsWith('.rs'))) run('sh', 'server/scripts/build-fakeengine.sh');
+    if (planted.some(({ file }) => file.endsWith('.rs'))) await run('sh', 'server/scripts/build-fakeengine.sh');
     const before = new Map();
     for (const bug of planted) {
       const name = `${bug.file.endsWith('.rs')}\n${bug.in ?? (bug.file.endsWith('.rs') ? '' : bug.file)}\n${bug.test}`;
-      if (!before.has(name)) before.set(name, result(bug));
+      if (!before.has(name)) before.set(name, await result(bug));
       if (before.get(name) !== 'green') {
         say(bug, before.get(name) === 'none' ? `the test "${bug.test}" does not run: is its name right, and "in"?` : `the test "${bug.test}" fails without the bug`);
         continue;
@@ -96,10 +92,10 @@ if (!problems.length && planted.length)
       const lines = good.split('\n');
       for (const at of needed.get(`${bug.file}\n${bug.line.trim()}`).at) {
         writeFileSync(path, lines.with(at - 1, bug.put).join('\n'));
-        const builds = bug.file.endsWith('.rs') || run(process.execPath, '--check', bug.file).status === 0;
-        const now = builds ? result(bug) : 'none';
+        const builds = bug.file.endsWith('.rs') || (await run(process.execPath, '--check', bug.file)).status === 0;
+        const now = builds ? await result(bug) : 'none';
         writeFileSync(path, good);
-        if (now === 'none') say(bug, `line ${at} does not build with the bug: write one that builds`);
+        if (now === 'none') say(bug, `line ${at} does not build with the bug, or its test does not end: write another bug`);
         if (now === 'green') say(bug, `line ${at} can be wrong and "${bug.test}" stays green: extend that test`);
       }
     }
