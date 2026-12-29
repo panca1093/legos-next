@@ -233,6 +233,8 @@ where
     let body = match top {
         Some(v)
             => v,
+        Some(0) =>
+            compute_val(0),
         None => 0,
     };
     let plain = 42;
@@ -244,6 +246,8 @@ where
 export const chosen = (ready) => ready
   ? computeA()
   : computeB();
+export const gated = (ready) => ready &&
+  proceed();
 `);
     write('web/src/components/view.tsx', 'export const x = (n: number) => (n > 0 ? 1 : 0);\n');
     git('add', '-A');
@@ -257,12 +261,14 @@ export const chosen = (ready) => ready
       'let next = val.saturating_sub(1);',
       '|| next == 0;',
       '=> v,',
+      'compute_val(0),',
       '? computeA()',
+      'proceed();',
     ]) assert.ok(listed.includes(want), `missing decision: ${want}`);
     for (const avoid of ['T: Clone,', 'compute();'])
       assert.ok(!listed.includes(avoid), `should not be listed as a decision: ${avoid}`);
     const summary = plant(...items.map(({ file: f, line }) => ({ file: f, line, why: 'checked in test' })));
-    assert.equal(summary, 'test gaps: 11 changed decisions, 0 bugs caught, 11 without a test; not judged: 9 lines, 1 files (web/src/components/view.tsx): ok\n');
+    assert.equal(summary, 'test gaps: 15 changed decisions, 0 bugs caught, 15 without a test; not judged: 9 lines, 1 files (web/src/components/view.tsx): ok\n');
   } finally {
     git('checkout', '-q', 'main');
   }
