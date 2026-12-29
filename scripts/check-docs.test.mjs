@@ -89,9 +89,32 @@ const cases = [
   {
     name: 'a named section that is there, and quotes that name none',
     files: {
-      'docs/a.md': 'AGENTS.md "Agents" and `page.md` "The goal: `api_key` & v2", page.md "same."\nsaid in AGENTS.md. "Gone"\nunknown.md "Gone"\n```\nAGENTS.md "Gone"\n```\nAGENTS.md **Gone**',
+      'docs/a.md': 'AGENTS.md "Agents" and `page.md` "The goal: `api_key` & v2", page.md "same."\nsaid in AGENTS.md. "Gone"\n[web](https://a.b/c.md) "Gone" and https://a.b/c.md "Gone"\nrun `rg -n AGENTS.md "TODO"` first\nread AGENTS.md, *then* stop\n```\nAGENTS.md "Gone"\n```\nAGENTS.md **Gone**',
     },
     want: [],
+  },
+  {
+    name: 'a named section that cannot be looked up',
+    files: { 'docs/a.md': 'old.md "Gone"\n`index.md` "Wiki"\n[page](wiki/page.md#same) "Gone"\nAGENTS.md “Gone”', 'docs/b/index.md': '# B' },
+    want: [
+      'docs/a.md:1: "Gone" is looked for in old.md, which is no file here or fits several: write its path from the top of the repository',
+      'docs/a.md:2: "Wiki" is looked for in index.md, which is no file here or fits several: write its path from the top of the repository',
+      'docs/a.md:3: no section "Gone" in docs/wiki/page.md: name the section and file where it is now',
+      'docs/a.md:4: no section "Gone" in AGENTS.md: name the section and file where it is now',
+    ],
+  },
+  {
+    name: 'a verify entry whose numbers cannot be read',
+    files: {
+      '.agents/skills/verify-legos/features/a.md': '# A\n## Sub-features\n- `A-1`, `A-2` and `A-3` One\n- A-4 Two\n* **A-5** Three\n1. `A-6` Four\n- `A-3` Five\n\nA line, and\n  - a detail',
+      '.agents/skills/verify-legos/features/b.md': '# B\n## Features\n- `B-1` One',
+      '.agents/skills/verify-legos/features/README.md': '# Entries',
+    },
+    want: [
+      ...[4, 5, 6].map((line) => `.agents/skills/verify-legos/features/a.md:${line}: start the item with its number, such as - \`ABC-1\`; write what is no feature as a paragraph`),
+      '.agents/skills/verify-legos/features/a.md:7: A-3 is already used on line 3: give this one the next free number',
+      '.agents/skills/verify-legos/features/b.md:1: no list under "## Sub-features": the numbers cannot be checked',
+    ],
   },
   {
     name: 'a number used twice in the list of a verify entry',
@@ -101,13 +124,20 @@ const cases = [
     want: ['.agents/skills/verify-legos/features/chat.md:5: SES-1 is already used on line 3: give this one the next free number'],
   },
   {
-    name: 'a plan that says it is in review',
+    name: 'a plan that says it is in review, in each way of writing a status',
     files: {
       '.agents/adr-docs/plan-a.md': '# A\n\nStatus: step 1 is in review: PR 1\n\nWhat was in review is told here.',
-      '.agents/adr-docs/plan-b.md': '# B\n\nStatus: building, step 1 is built',
+      '.agents/adr-docs/plan-b.md': '# B\n\nStatus: building,\nstep 1 is in review\n\n**Status:** In review\n\n| Status | in review |\n\n## Status (today)\n\nBuilt.\n\nPart 2 is in review.\n\n## Later\n\nWhat was in review.',
       '.agents/adr-docs/spec-c.md': '# C\n\nStatus: in review by the owner',
     },
-    want: ['.agents/adr-docs/plan-a.md:3: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"'],
+    want: ['plan-a.md:3', 'plan-b.md:4', 'plan-b.md:6', 'plan-b.md:8', 'plan-b.md:14'].map(
+      (at) => `.agents/adr-docs/${at}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"`,
+    ),
+  },
+  {
+    name: 'a plan without a status line',
+    files: { '.agents/adr-docs/plan-a.md': '# A\n\n**Status:** built', '.agents/adr-docs/plan-b.md': '# B\n\nStatus:' },
+    want: ['a', 'b'].map((plan) => `.agents/adr-docs/plan-${plan}.md:1: no line that starts with "Status:" and says how far the plan is`),
   },
   {
     name: 'every problem at once',
