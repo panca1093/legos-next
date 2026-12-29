@@ -1,4 +1,4 @@
-# Step 5: Learn
+# Step 4: Learn
 
 Goal: the next feature starts with what this one taught, whoever builds it.
 
@@ -26,4 +26,4 @@ Do this for every real finding: from a review, from the owner's comments, or a b
 
 A lesson that did not help shows up as a kind that comes back: `node scripts/repeats.mjs` names it before the next feature, and then it must become a check (workflow, "Learn").
 
-Then go back to step 4 and repair.
+Then go back to step 3 and repair.

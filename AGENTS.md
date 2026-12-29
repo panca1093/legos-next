@@ -29,7 +29,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 ## How to work
 
-- **Every change follows `.agents/refs/development-workflow.md`,** run with the `zone-dev` skill: understand, prove with red tests, build, review, learn.
+- **Every change follows `.agents/refs/development-workflow.md`,** run with the `zone-dev` skill: prove (read, decide, red tests), build, review, learn.
 - **One phase of a plan = one branch = one PR.** Branch `<agent>/<slug>`, e.g. `codex/auto-memory-capture`.
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.

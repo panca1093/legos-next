@@ -35,7 +35,7 @@ Choose the fastest row that can prove it. **Today** most server tests use one sh
 
 ## Test the rule, not only the case
 
-When behaviour depends on several states, examples leave gaps: PR 127 needed eight reviews because each test proved one case. So in step 2, before the code:
+When behaviour depends on several states, examples leave gaps: PR 127 needed eight reviews because each test proved one case. So in step 1, before the code:
 
 1. Write the rule in one sentence, and a table of what it covers: each **state**, its **history** (new, run again, restarted) and each **way in** (screen, API, agent). Take them from the code, not from memory.
 2. Make it a red test over all of them, on the real server where it can be.
