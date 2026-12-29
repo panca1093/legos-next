@@ -47,6 +47,32 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 `node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table in `AGENTS.md`, "Kinds of problems". It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
 
+## Every changed decision has a test
+
+`node scripts/test-gaps.mjs` lists the lines with a decision (a condition, a loop, a choice, a pattern, a comparison) that the branch adds in `server/crates`, `web/src/lib` and `scripts`. For each one, write a bug and the test that must turn red:
+
+```json
+[
+  { "file": "scripts/a.mjs", "line": "if (n < 0) return 0;", "put": "if (n < 5) return 0;", "test": "small numbers count" },
+  { "file": "server/crates/domain/src/chat.rs", "line": "if level == Level::Plan {", "put": "    if false {", "test": "plan_allows_no_edit", "in": "domain --lib" },
+  { "file": "server/crates/infrastructure/src/process.rs", "line": "if cfg!(windows) {", "why": "we do not build for Windows" }
+]
+```
+
+`node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer.
+
+It does not see a second decision on the same line, a decision that was only removed, a crash that stands in for a bug, or screens (`.tsx`), which have no unit tests.
+
+## The text of a pull request
+
+`node scripts/pr-text.mjs <number>` compares the body with what is true on the last commit:
+
+- **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and nothing it looks at has changed since. When the part differs, the script prints it as it should be.
+- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. The last commit is reviewed, or a line "Not reviewed:" says why not.
+- **Kinds:** the line holds the kinds of those rows.
+
+Another pull request can change the output of `repeats.mjs`; then put the new output in. The script does not see whether a sentence is true, or whether a finding was left out of the count.
+
 ## Browser journeys
 
 `scripts/check.sh journeys` builds the server and the app, and runs the nine journeys in `web/journeys/` with Playwright Test, three at a time, in Chrome ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Each one starts its own server with its own data folder and port, so nothing of yours is touched. One by name: `scripts/check.sh journeys chat`. A journey that fails leaves a trace in the temporary folder and prints its path; GitHub keeps it.

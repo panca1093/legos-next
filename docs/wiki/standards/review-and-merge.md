@@ -77,10 +77,11 @@ flowchart LR
 |---|---|
 | ... | ... |
 
-| Finding | Let through by | Lesson | Kept in |
-|---|---|---|---|
+### Checks
 
-Kinds: <kinds of the findings that were real, or none>
+<the block that `node scripts/pr-text.mjs <n>` prints>
+
+<the parts for the reviews and the line "Kinds:", as step 4 of `zone-dev` says>
 
 Details: <spec> · <plan>
 ````

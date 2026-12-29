@@ -2,7 +2,7 @@
 
 Goal: a PR that can be merged, and the right one to merge it.
 
-Start when the checks are green and the PR body is complete. Two reviews at most, one full and one of the repairs:
+Start when the checks are green and `node scripts/pr-text.mjs <n>` says ok. Run it again after every push and every change of the body, and right before the merge. Two reviews at most, one full and one of the repairs:
 
 1. A **fresh** agent runs the `pr-review` skill on the PR. Give it only the PR number, the paths of the spec and plan and, after the first round, the last reviewed commit; not your own opinion.
 2. Before you repair, compare each finding with the earlier ones. Two that break the same rule: stop, and follow "When findings keep coming" in the workflow.

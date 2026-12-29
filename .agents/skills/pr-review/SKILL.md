@@ -30,13 +30,14 @@ Read only the standards of the parts that changed. Do not repeat by hand what a 
 Every finding needs a concrete case: this input or state gives this wrong result. No case, no finding. Re-read the lines to confirm it. No style taste.
 
 ## 4. Checks (run each one)
-- **Checks:** two parts, both on the head SHA.
+- **Checks:** three parts, all on the head SHA.
+  - *The text:* `node scripts/pr-text.mjs <n>`, in a clean checkout of the head. What it reports is a `pr-proof` finding. It does not see whether a sentence is true or a finding was left out.
   - *GitHub:* `gh pr checks <n>`. `ci` must pass. No result: run `scripts/check.sh` in the review worktree. Fakeengine only, never real engines.
   - *This computer:* GitHub does not test Keychain code or build the app on a PR. The PR body must show the result of `scripts/check.sh journeys` when the server or the app changed; if not, run it. Run `scripts/check.sh server` when `server/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
 - **Spec:** read the feature's `spec-` and `plan-` files in `.agents/adr-docs/`. Every rule of section 3 is held or openly left for later in the plan, nothing beyond the plan was added, and no test was weakened since the red tests. No spec (a small fix): compare with the plan.
 - **Repo rules** (`AGENTS.md` and the standards it names): openapi changed in the same PR; engine env drops gh tokens; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to the artifact.
 - **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match the code, or the PR says why not needed; no decision in a spec changed without the owner; open points are in `.agents/adr-docs/backlog.md`; verify-legos `features/` entry; PR body has real Verify output.
-- **Missing tests:** each TEST finding names the test file, the input and what it asserts.
+- **Missing tests:** read the planted bugs in the PR body: a crash is not a bug, a reason has to hold, and a line with two decisions needs two. Do not plant them again; plant others where you doubt. Each TEST finding names the test file, the input and what it asserts.
 - **UI** (only if `web/` changed): `ui-inventory.mjs` shows no new hand-built components; light and dark screenshots, before and after; a new look was shown to the owner before the rest was built (the PR body says so). Contrast passes when `npm run lint` passes and no new colour token or text/background pair was added; otherwise measure 4.5:1. New clickable elements are buttons or links (keyboard reachable).
 - **Security** (only if in `server/crates/`: `studio/src/{http/,lib.rs,node.rs,hub.rs}`, `{infrastructure,application}/src/spaces/terminals.rs`, `api/src/spaces/stream.rs`, `domain/src/network.rs`, any `security/` or `security.rs`, `engines/`, `{access,permission,mcp_proxy,exec,pty,process}.rs`, or engine env changed): every new route checks the token; no path escapes the space, worktree or agent folder; no argument or shell injection into `git`/`gh`/terminal; no token or stream ticket in logs or URLs; no gh token in engine env; engines stay within the chat's access level.
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Plants one bug at a time in a throw-away copy of HEAD and checks that the browser journeys turn red.
 // Usage: node scripts/planted-faults.mjs [--only chat,goal]
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inCopy } from './copy.mjs';
 
 const ASK = 'server/crates/application/src/chat/mod.rs';
 
@@ -76,33 +75,24 @@ const only = option('only') > 0 ? process.argv[option('only') + 1].split(',') : 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const faults = FAULTS.filter((fault) => !only || only.includes(fault.journey));
   if (!faults.length) throw new Error(`no such journey: ${only}`);
-  // Ctrl-C also stops the program that runs now, which then throws, so `finally` cleans up.
-  process.on('SIGINT', () => {});
-  const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
-  const git = (...args) => execFileSync('git', args, { cwd: root });
-  const run = (program, ...args) => spawnSync(program, args, { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, CARGO_TARGET_DIR: join(copy, 'server/target') } });
-  const must = (...command) => {
-    const done = run(...command);
-    if (done.status !== 0) throw new Error(`${command.join(' ')}\n${done.stdout}${done.stderr}`.slice(-3000));
-  };
-  const build = (...files) => {
-    const touched = (part) => !files.length || files.some((file) => file.startsWith(part));
-    if (touched('server/')) must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
-    if (touched('web/')) must('npm', '--prefix', 'web', 'run', 'build');
-  };
-  const red = () => {
-    const done = run('npm', '--prefix', 'web', 'run', 'journeys');
-    const output = done.stdout + done.stderr;
-    const names = output.matchAll(/^ +\d+\) (\S+?):\d+/gm);
-    const failed = [...new Set([...names].map((name) => name[1]))];
-    if ((done.status !== 0) !== failed.length > 0) throw new Error(output.slice(-3000));
-    return failed;
-  };
-  try {
-    git('worktree', 'add', '--detach', copy, 'HEAD');
-    // On a Mac this copy takes no space and saves building the packages again; elsewhere it fails and they are built.
-    spawnSync('cp', ['-cR', join(root, 'server/target'), join(copy, 'server/target')]);
-    symlinkSync(join(root, 'web/node_modules'), join(copy, 'web/node_modules'));
+  await inCopy(root, async (copy, run) => {
+    const must = (...command) => {
+      const done = run(...command);
+      if (done.status !== 0) throw new Error(`${command.join(' ')}\n${done.stdout}${done.stderr}`.slice(-3000));
+    };
+    const build = (...files) => {
+      const touched = (part) => !files.length || files.some((file) => file.startsWith(part));
+      if (touched('server/')) must('cargo', 'build', '--locked', '--manifest-path', 'server/Cargo.toml');
+      if (touched('web/')) must('npm', '--prefix', 'web', 'run', 'build');
+    };
+    const red = () => {
+      const done = run('npm', '--prefix', 'web', 'run', 'journeys');
+      const output = done.stdout + done.stderr;
+      const names = output.matchAll(/^ +\d+\) (\S+?):\d+/gm);
+      const failed = [...new Set([...names].map((name) => name[1]))];
+      if ((done.status !== 0) !== failed.length > 0) throw new Error(output.slice(-3000));
+      return failed;
+    };
     must('sh', 'server/scripts/build-fakeengine.sh');
     build();
     const before = red();
@@ -124,8 +114,5 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     }
     console.log(`\n${caught} of ${faults.length} caught`);
     process.exitCode = caught === faults.length ? 0 : 1;
-  } finally {
-    git('worktree', 'remove', '--force', copy);
-    rmSync(resolve(copy, '..'), { recursive: true, force: true });
-  }
+  });
 }

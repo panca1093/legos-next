@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// Every changed decision needs a test that turns red when the decision is wrong.
+// Usage: node scripts/test-gaps.mjs                lists the changed decisions of this branch
+//        node scripts/test-gaps.mjs <bugs.json>    plants a bug in each of them, in a throw-away copy of HEAD
+// A bug: {"file", "line": "<the line as it is>", "put": "<the line with the bug>", "test": "<name>", "in": "<where the test is>"}
+// `in` is a cargo choice such as "domain --lib" (without it "studio --lib"), or a test file (without it the one beside the file).
+// Where no test is possible: {"file", "line", "why": "<reason>"}. The reviewer judges it.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inCopy } from './copy.mjs';
+
+// shortcut: words and signs, not a parser; a decision written in another way is not listed.
+const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|=>|&&|\|\||\?\?|\s\? |\.(?:filter|filter_map|find|find_map|any|all|some|every|is_some_and|is_ok_and|is_none_or|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|or_else|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
+const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
+
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
+const root = git('rev-parse', '--show-toplevel').trim();
+process.chdir(root);
+
+function decisions() {
+  const found = new Map();
+  let file = '';
+  let at = 0;
+  let tests = Infinity;
+  for (const line of git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', 'origin/main...HEAD', '--', ...PLACES).split('\n')) {
+    if (line.startsWith('+++ ')) {
+      file = line.slice(6);
+      // The tests of a Rust file stand at its end.
+      tests = /\.rs$/.test(file) ? git('show', `HEAD:${file}`).split('\n').findIndex((text) => text.startsWith('#[cfg(test)]')) + 1 || Infinity : Infinity;
+    } else if (line.startsWith('@@')) at = Number(line.match(/\+(\d+)/)[1]);
+    else if (line.startsWith('+')) {
+      const text = line.slice(1).trim();
+      if (/\.(?:rs|ts|mjs)$/.test(file) && !TEST.test(file) && at < tests && !/^(?:\/\/|\/?\*)/.test(text) && DECISION.test(text)) {
+        const key = `${file}\n${text}`;
+        found.set(key, { file, line: text, at: [...(found.get(key)?.at ?? []), at] });
+      }
+      at++;
+    }
+  }
+  return found;
+}
+
+const [list] = process.argv.slice(2);
+const needed = decisions();
+if (!list) {
+  for (const { file, line } of needed.values()) console.log(JSON.stringify({ file, line }));
+  process.exit();
+}
+
+const bugs = JSON.parse(readFileSync(list, 'utf8'));
+const problems = [];
+const say = (bug, text) => problems.push(`${bug.file}: ${bug.line}\n  ${text}`);
+if (git('status', '--porcelain').trim()) problems.push('commit first: the bugs are planted in a copy of the last commit');
+const given = new Map();
+for (const bug of bugs) {
+  const key = `${bug.file}\n${bug.line?.trim()}`;
+  if (!needed.has(key)) say(bug, 'is not a changed decision of this branch: take the line from the list without an argument');
+  else if (!(bug.why?.trim() || (typeof bug.put === 'string' && bug.test?.trim()))) say(bug, 'needs "put" and "test", or "why" no test is possible');
+  else given.set(key, [...(given.get(key) ?? []), bug]);
+}
+for (const [key, decision] of needed) if (!given.has(key)) say(decision, 'has no bug: write one, with the test that catches it');
+
+const planted = [...given.values()].flat().filter((bug) => !bug.why);
+if (!problems.length && planted.length)
+  await inCopy(root, async (copy, run) => {
+    // What the test says: none when it did not run, for example because the code does not build.
+    const result = ({ file, test, in: where }) => {
+      const rust = file.endsWith('.rs');
+      const done = rust
+        ? run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
+        : run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
+      const lines = rust ? done.stdout.matchAll(/^test .* \.\.\. (ok|FAILED)$/gm) : done.stdout.matchAll(/^ *(ok|not ok) \d+ - (?!\S*\.test\.\w+$)(?!.*# SKIP)/gm);
+      const all = [...lines].map(([, word]) => word === 'ok');
+      return !all.length ? 'none' : all.every(Boolean) ? 'green' : 'red';
+    };
+    if (planted.some(({ file }) => file.endsWith('.rs'))) run('sh', 'server/scripts/build-fakeengine.sh');
+    const before = new Map();
+    for (const bug of planted) {
+      const name = `${bug.file.endsWith('.rs')}\n${bug.in ?? (bug.file.endsWith('.rs') ? '' : bug.file)}\n${bug.test}`;
+      if (!before.has(name)) before.set(name, result(bug));
+      if (before.get(name) !== 'green') {
+        say(bug, before.get(name) === 'none' ? `the test "${bug.test}" does not run: is its name right, and "in"?` : `the test "${bug.test}" fails without the bug`);
+        continue;
+      }
+      const path = join(copy, bug.file);
+      const good = readFileSync(path, 'utf8');
+      const lines = good.split('\n');
+      for (const at of needed.get(`${bug.file}\n${bug.line.trim()}`).at) {
+        writeFileSync(path, lines.with(at - 1, bug.put).join('\n'));
+        const builds = bug.file.endsWith('.rs') || run(process.execPath, '--check', bug.file).status === 0;
+        const now = builds ? result(bug) : 'none';
+        writeFileSync(path, good);
+        if (now === 'none') say(bug, `line ${at} does not build with the bug: write one that builds`);
+        if (now === 'green') say(bug, `line ${at} can be wrong and "${bug.test}" stays green: extend that test`);
+      }
+    }
+  });
+
+if (problems.length) {
+  console.error(problems.join('\n'));
+  process.exitCode = 1;
+} else console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${given.size - new Set(planted.map(({ file, line }) => file + line.trim())).size} without a test: ok`);

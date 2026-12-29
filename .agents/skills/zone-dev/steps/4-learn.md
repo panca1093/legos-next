@@ -15,13 +15,21 @@ Do this for every real finding: from a review, from the owner's comments, or a b
 
 2. **What is the lesson for any feature?** One sentence without the names of this feature. None: write "only this case". Do not invent one.
 3. **Write it where the table says.** Look for a sentence that already says it, and sharpen that one before you add another. A sentence that a check now holds can go.
-4. **In the PR body,** one row per finding and the kinds (`AGENTS.md`, "Kinds of problems"):
+4. **In the PR body,** a part for each review and one for the owner's comments, one row per finding, and the kinds (`AGENTS.md`, "Kinds of problems"). `scripts/pr-text.mjs` reads this form:
 
    ```markdown
-   | Finding | Let through by | Lesson | Kept in |
-   |---|---|---|---|
+   ### Review 1 of `<8 signs of the commit>`: REQUEST_CHANGES, 2 findings
 
-   Kinds: <kinds, or none>
+   | # | Kind | Finding | Let through by | Lesson | Kept in |
+   |---|---|---|---|---|---|
+   | 1 | race | ... | ... | ... | ... |
+   | 2 | none | <a NIT> | - | - | - |
+
+   ### Owner's comments: 0 findings
+
+   Not reviewed: <why, or what comes next; only when the last commit has no review>
+
+   Kinds: race
    ```
 
 A lesson that did not help shows up as a kind that comes back: `node scripts/repeats.mjs` names it before the next feature, and then it must become a check (workflow, "Learn").
