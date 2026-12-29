@@ -18,14 +18,19 @@ const JS = 'scripts/a.mjs';
 const RS = 'server/crates/domain/src/a.rs';
 git('init', '-q', '-b', 'main');
 write('.gitignore', 'bin\nbugs.json');
-write(JS, 'export const old = (n) => (n > 1 ? 1 : 0);\n');
+write(JS, 'export const old = (n) => (n > 1 ? 1 : 0);\nif (old(0) === 9) throw 0;\n');
+write('scripts/b.mjs', 'if (1 > 2) throw 1;\n');
 write('server/scripts/build-fakeengine.sh', '');
 git('add', '-A');
 git('commit', '-qm', 'main');
 git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 write(JS, `export const old = (n) => (n > 1 ? 1 : 0);
 // if this were code
+{
+  if (old(0) === 9) throw 0;
+}
 const sum = 1 + 1;
+export const twice = (n) => n + n;
 export function sign(n) {
   if (n < 0) return -sum;
   return sum;
@@ -90,17 +95,17 @@ test('test gaps: anything else is reported', () => {
     ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed decision/],
     ['no test named', [{ ...js, test: ' ' }, rs], /needs "put" and "test"/],
     ['an empty reason', [{ file: JS, line: IF, why: ' ' }, rs], /needs "put" and "test"/],
-    ['no bug in the bug', [{ ...js, put: `  ${IF}` }, rs], /line 5 can be wrong[\s\S]*line 9 can be wrong/],
-    ['only a comment', [{ ...js, put: `  ${IF} // bug` }, rs], /line 5 can be wrong/],
-    ['one of two equal lines is held', [{ ...js, test: 'sign of a number' }, rs], /^scripts\/a\.mjs: [^\n]*\n  line 9 can be wrong and "sign of a number" stays green: extend that test\n$/],
-    ['a test that looks at something else', [{ ...js, test: 'size of a (small) number' }, rs], /line 5 can be wrong[\s\S]*line 9 can be wrong/],
+    ['no bug in the bug', [{ ...js, put: `  ${IF}` }, rs], /line 9 can be wrong[\s\S]*line 13 can be wrong/],
+    ['only a comment', [{ ...js, put: `  ${IF} // bug` }, rs], /line 9 can be wrong/],
+    ['one of two equal lines is held', [{ ...js, test: 'sign of a number' }, rs], /^scripts\/a\.mjs: [^\n]*\n  line 13 can be wrong and "sign of a number" stays green: extend that test\n$/],
+    ['a test that looks at something else', [{ ...js, test: 'size of a (small) number' }, rs], /line 9 can be wrong[\s\S]*line 13 can be wrong/],
     ['a test that does not exist', [{ ...js, test: 'no such test' }, rs], /"no such test" does not run/],
     ['a test that is red already', [{ ...js, test: 'red already' }, rs], /fails without the bug/],
-    ['a line that does not parse', [{ ...js, put: 'if (((' }, rs], /line 5 does not build/],
+    ['a line that does not parse', [{ ...js, put: 'if (((' }, rs], /line 9 does not build/],
     ['Rust that does not build', [js, { ...rs, put: 'broken' }], /line 2 does not build/],
     ['a test of another crate', [js, { ...rs, in: undefined }], /"yes" does not run/],
     ['Rust that its test does not hold', [js, { ...rs, put: '    n != 5' }], /line 2 can be wrong/],
-    ['a second bug that is not caught', [js, { ...js, put: IF }, rs], /line 5 can be wrong/],
+    ['a second bug that is not caught', [js, { ...js, put: IF }, rs], /line 9 can be wrong/],
   ]) assert.match(plant(...bugs), want, what);
   write('docs/a.md', 'more');
   assert.match(plant(js, rs), /^commit first/);

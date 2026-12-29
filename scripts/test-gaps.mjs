@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { inCopy } from './copy.mjs';
 
 // shortcut: words and signs, not a parser; a decision written in another way is not listed.
-const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|=>|&&|\|\||\?\?|\s\? |\.(?:filter|filter_map|find|find_map|any|all|some|every|is_some_and|is_ok_and|is_none_or|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|or_else|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |\.(?:filter|filter_map|find|find_map|any|all|some|every|is_some_and|is_ok_and|is_none_or|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|or_else|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+// In Rust `=>` is a choice of a match; elsewhere it only starts a function.
+const CHOICE = /=>/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
 const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
 
@@ -24,15 +26,20 @@ function decisions() {
   let file = '';
   let at = 0;
   let tests = Infinity;
-  for (const line of git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', 'origin/main...HEAD', '--', ...PLACES).split('\n')) {
+  // A line that is also taken out of the same file has only moved.
+  let gone = new Set();
+  const lines = git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', 'origin/main...HEAD', '--', ...PLACES).split('\n');
+  for (const [i, line] of lines.entries()) {
     if (line.startsWith('+++ ')) {
       file = line.slice(6);
+      const end = lines.findIndex((next, n) => n > i && next.startsWith('diff '));
+      gone = new Set(lines.slice(i + 1, end < 0 ? undefined : end).filter((old) => old.startsWith('-')).map((old) => old.slice(1).trim()));
       // The tests of a Rust file stand at its end.
       tests = /\.rs$/.test(file) ? git('show', `HEAD:${file}`).split('\n').findIndex((text) => text.startsWith('#[cfg(test)]')) + 1 || Infinity : Infinity;
     } else if (line.startsWith('@@')) at = Number(line.match(/\+(\d+)/)[1]);
     else if (line.startsWith('+')) {
       const text = line.slice(1).trim();
-      if (/\.(?:rs|ts|mjs)$/.test(file) && !TEST.test(file) && at < tests && !/^(?:\/\/|\/?\*)/.test(text) && DECISION.test(text)) {
+      if (/\.(?:rs|ts|mjs)$/.test(file) && !TEST.test(file) && at < tests && !gone.has(text) && !/^(?:\/\/|\/?\*)/.test(text) && (DECISION.test(text) || (file.endsWith('.rs') && CHOICE.test(text)))) {
         const key = `${file}\n${text}`;
         found.set(key, { file, line: text, at: [...(found.get(key)?.at ?? []), at] });
       }
