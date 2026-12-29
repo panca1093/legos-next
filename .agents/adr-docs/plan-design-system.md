@@ -2,7 +2,7 @@
 
 Status: everything below is built. Open points are in the [backlog](backlog.md). · Moved from the v0.3.0 plan on 2026-12-24
 
-The rules are in [AGENTS.md](../../AGENTS.md), the system itself in [docs/design-system](../../docs/design-system/README.md).
+The rules are in [ui-style.md](../../docs/wiki/standards/ui-style.md), the system itself in [docs/design-system](../../docs/design-system/README.md).
 
 ## Built
 
@@ -10,13 +10,13 @@ The rules are in [AGENTS.md](../../AGENTS.md), the system itself in [docs/design
 
 **Status:** built and released in v0.3.0
 
-v0.3.0 screens are in `prototype/` (`?onboarding=v0.3`, or the account menu): Create your first agent, Ready, opening chat with proposal and suggested-agent cards, repo request. Agents wear animated lineup characters (`design/agent-lineup`), chosen in the agent drawer; every chat uses one `Composer`. Chats have no header bar: a `ChatCorner` pill holds the agents (a spinner ring on the one working), the view toggle and settings; rail, sidebar and workbench bar share `surface-2` with no dividing line. The opening chat continues after accept (progress, approval, result card), offers next options as `QuickReplies`, and hands its goal to the studio (spec §5 *After accept*). Screenshots in `prototype/screenshots/v0.3.0/`; the design system artifact and `design/system/` carry `AgentCharacter`, the new `Composer` and `GoalCard` `needs`. Design work follows [AGENTS.md](../../AGENTS.md) *Design changes*
+v0.3.0 screens are in `prototype/` (`?onboarding=v0.3`, or the account menu): Create your first agent, Ready, opening chat with proposal and suggested-agent cards, repo request. Agents wear animated lineup characters (`design/agent-lineup`), chosen in the agent drawer; every chat uses one `Composer`. Chats have no header bar: a `ChatCorner` pill holds the agents (a spinner ring on the one working), the view toggle and settings; rail, sidebar and workbench bar share `surface-2` with no dividing line. The opening chat continues after accept (progress, approval, result card), offers next options as `QuickReplies`, and hands its goal to the studio (spec §5 *After accept*). Screenshots in `prototype/screenshots/v0.3.0/`; the design system artifact and `design/system/` carry `AgentCharacter`, the new `Composer` and `GoalCard` `needs`. Design work follows [ui-style.md](../../docs/wiki/standards/ui-style.md) *Design changes*
 
 ### Design-system enforcement
 
 **Status:** built and released in v0.2.5 ([#34](https://github.com/panca1093/legos-next/pull/34))
 
-`npm run lint` in `web/` and `prototype/` runs `scripts/check-ds.mjs`: type, spacing, radius, colour, shadow and weight only from the tokens, filled buttons and text inputs through the design-system components. `web/` imports all 22 design-system components; both `tokens.css` files come from one generator. Rules and replacements in [AGENTS.md](../../AGENTS.md) *Design-system enforcement*. **Merged**
+`npm run lint` in `web/` and `prototype/` runs `scripts/check-ds.mjs`: type, spacing, radius, colour, shadow and weight only from the tokens, filled buttons and text inputs through the design-system components. `web/` imports all 22 design-system components; both `tokens.css` files come from one generator. Rules and replacements in [ui-style.md](../../docs/wiki/standards/ui-style.md) *Design-system enforcement*. **Merged**
 
 ### UI audit tooling
 

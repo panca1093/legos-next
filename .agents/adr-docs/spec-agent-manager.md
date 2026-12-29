@@ -94,7 +94,7 @@ Show the owner the proposed diff and reason against the original file hash. Reje
 
 **G12 integration.** Follow [G12 D56](plan-skills-and-mcp.md) for tool ownership. The Tools tab consumes effective capabilities from G12 when available. Until then show unavailable capabilities as unavailable, omit fabricated counts and keep existing settings reachable. Do not build a second permission store or equate MCP filtering with control of native shell commands. G12 owns the gateway and the decision on harness-specific enforcement.
 
-Desktop app on the node's own machine: **Show in Finder** for the folder (needs a small Tauri command; the shell has none today). Remote clients see the path with a copy button. Prototype first, then the design system, screenshots in light and dark (AGENTS.md "Design changes").
+Desktop app on the node's own machine: **Show in Finder** for the folder (needs a small Tauri command; the shell has none today). Remote clients see the path with a copy button. Prototype first, then the design system, screenshots in light and dark (`docs/wiki/standards/ui-style.md`, "Design changes").
 
 ### 4.5 Lifecycle
 

@@ -5,20 +5,21 @@ How work goes from an idea to `main`. Agents run it with the [`zone-dev`](../ski
 ```
 architecture (big ideas only, discussed outside this workflow)
       |
-1. Understand   read, find out, interview the owner        -> summary
-2. Prove        spec, plan, code outline, red tests        -> owner review, or go
-3. Build        green step by step, full checks, app tried -> pull request
-4. Review       pr-review by a fresh agent, fix, repeat    -> merge
+1. Prove        read > decide > try > red tests            -> owner review, or go
+2. Build        green step by step, full checks, app tried -> pull request
+3. Review       pr-review by a fresh agent, fix, repeat    -> merge
+4. Learn        each finding: what let it through?         -> a test, a check or a standard
 ```
 
-- A small fix starts at step 2 with a short plan and one red test.
+- **Step 1 has an order:** no test before every question is answered, because a test on a guess proves the guess. Parts can run in parallel inside it ([step 1](../skills/zone-dev/steps/1-prove.md)).
+- A small fix needs a short plan and one red test.
 - One phase is one pull request.
 - Progress is written in `plan-<feature>.md`. If it disagrees with git, git is right.
 
 | What is wrong | Go back to |
 |---|---|
-| The code | Step 3 |
-| The spec, or a red test | Step 2, and ask the owner |
+| The code | Step 2 |
+| The spec, or a red test | Step 1, part B, and ask the owner |
 | The architecture | Stop and discuss it outside this workflow |
 
 ## Does the owner review before building?
@@ -42,17 +43,39 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review.** Later rounds look at what changed since the last reviewed commit, what that reaches, and the old findings.
-- **The same kind of problem twice: stop.** The design is wrong, not the case. Write the rule that both break, go back to step 2, and ask the owner.
+- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner.
+- **Two findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 1, part B, and ask the owner.
 - **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
+
+**What an approval still covers** when a commit comes after it:
+
+| The new commit | Needs |
+|---|---|
+| A rebase that leaves the diff the same (`git range-diff`) | Green CI |
+| A repair of findings that did not block | Green CI, and the owner confirms the merge |
+| Anything else | The second review; when that is used up, the owner decides |
+
+## Learn
+
+A lesson in a document can be forgotten; a check cannot.
+
+1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 4](../skills/zone-dev/steps/4-learn.md)).
+2. **The PR body** gets those answers and the line `Kinds: ...` (`AGENTS.md`, "Kinds of problems").
+3. **Before a new feature:** `node scripts/repeats.mjs`. It is the safety net: red names a kind that came back, so its lesson did not help. Its check comes first, in a small PR of its own.
+4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
+5. **No check can see it:** write a standard, and ask the owner whether that is enough. If so, the standard and the date go into the table. Never build a check only to get green.
+
+## One session per part
+
+Every call of a long session reads the whole session again. So work with a spec changes session after step 1, and again when the first review has findings. The plan is what the next session gets: its **Next** line, the spec, the diff. If it needs the old chat, the plan is not complete. A small fix stays in one session.
 
 ## Who merges?
 
 **An agent may merge when all of these are true:**
 
 1. The plan was approved, or the work could go on directly, and the result matches it.
-2. `pr-review` says APPROVE and CI is green, both on the last commit.
+2. `pr-review` says APPROVE and CI is green, both on the last commit, or the approval still covers it ("When findings keep coming").
 3. The branch is up to date with `main`, and no comment is open.
 4. Every acceptance point has proof.
 5. The documents and the wiki are up to date.
@@ -62,7 +85,8 @@ architecture (big ideas only, discussed outside this workflow)
 - It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
 - It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
 - The result looks different from the approved design.
-- Something could not be tested, or is still not green after three review rounds.
+- A finding that did not block was repaired after the approval.
+- Something could not be tested, a rule is left open in the plan, or is still not green after two reviews.
 
 Releases and tags are always the owner's.
 

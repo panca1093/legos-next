@@ -30,8 +30,9 @@ small work:  plan -> wiki, only if the way it works or a standard changed
 
 - **Names:** the feature in plain words, such as `spec-auto-memory.md`. No code numbers.
 - **Start of a spec or plan:** status, start date and PR links.
-- **Spec:** problem, decisions, behaviour, acceptance.
-- **Plan:** steps, each with how to check it; results; what is left.
+- **Spec:** problem, decisions, behaviour, acceptance. Each acceptance point has a number (`R1`, `R2`) that tests, plan and review use. Without a spec, the plan numbers them.
+- **Plan:** steps, each with its rule numbers, files and check; results; what is left.
+- **A rule stands without its story.** Name a case only when the rule is hard to understand without it; the history belongs in the wiki.
 - **A follow-up PR** updates the same files.
 - **The repo is public:** no private data.
 - The wiki uses the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md): one topic per page, a header with at least `type`, normal relative links, and an `index.md` in each folder.

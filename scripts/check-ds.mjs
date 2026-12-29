@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fails when a package's styles bypass the design-system tokens. Rules: AGENTS.md "UI rules".
+// Fails when a package's styles bypass the design-system tokens. Rules: docs/wiki/standards/ui-style.md.
 // Usage (from web/): node ../scripts/check-ds.mjs src [--elements]
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -77,7 +77,7 @@ for (const file of css) {
 
 if (problems.length) {
   console.error(problems.join('\n'));
-  console.error(`\n${problems.length} design-system violations. Rules: AGENTS.md "UI rules".`);
+  console.error(`\n${problems.length} design-system violations. Rules: docs/wiki/standards/ui-style.md.`);
   process.exit(1);
 }
 console.log(`design system: ${tsx.length + css.length} files ok`);
