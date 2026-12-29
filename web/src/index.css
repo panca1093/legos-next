@@ -611,6 +611,16 @@ code { font-family: var(--font-mono); }
   display: grid;
   gap: var(--space-6);
 }
+/* The time and actions row hangs in this room on hover devices; on touch it sits in the flow. */
+@media (hover: hover) {
+  .chat-column { row-gap: calc(var(--space-8) + var(--space-5)); }
+  .chat-scroll { padding-bottom: calc(var(--space-8) + var(--space-4)); }
+}
+/* In a narrow window the row's buttons grow to the phone target size. */
+@media (hover: hover) and (max-width: 767px) {
+  .chat-column { row-gap: calc(var(--control-md) + var(--space-8)); }
+  .chat-scroll { padding-bottom: calc(var(--control-md) + var(--space-6)); }
+}
 .chat-thread .lx-chat-corner .lx-ibtn { width: calc(var(--space-6) + var(--space-1)); height: calc(var(--space-6) + var(--space-1)); }
 .message { display: flex; min-width: 0; gap: var(--space-3); line-height: 1.55; }
 .agent-message > span { margin-top: var(--space-1); }
