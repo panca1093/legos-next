@@ -61,19 +61,27 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 `node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer.
 
-Left out are only test files, whole blocks `#[cfg(test)] mod x { }` and non-executable lines (comments, blank lines, braces, pure imports/attributes). A line that only moved is listed too: its reason is "moved".
+Left out is only what is certainly harmless: documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, and lines of only brackets. A line that only moved is listed too: its reason is "moved".
 
-Everything executable that the script could not judge is never skipped quietly: the summary line prints the count of unjudged executable lines and lists every changed non-test code file outside `server/crates`, `web/src/lib` and `scripts` (such as `web/src/components`, `src-tauri`, migrations and shell scripts). It still does not see a second decision on the same line, a decision that was only removed, a crash that stands in for a bug, or a wrong number or text.
+The script knows decisions by their words and signs. **Everything else counts as not judged and is never skipped quietly:** other changed lines, removed lines, and files that are not Rust, `.ts` or `.mjs` in those three folders, such as screens, `src-tauri`, migrations, styles and settings. The list shows them with `notJudged`, the result names their files, and the number stands in the text of the pull request. They need no bug but can have one, and then they no longer count. The reviewer reads them.
+
+A branch on top of another one: add `--base <that branch>`.
+
+It does not see a second decision on the same line, or a crash that stands in for a bug.
+
+Ctrl-C, a closed terminal or `kill` ends the run: the program that runs gets 5 seconds to clean up, for example to close a browser, and then the copy is removed. This also holds for `scripts/planted-faults.mjs`.
 
 ## The text of a pull request
 
 `node scripts/pr-text.mjs <number>` compares the body with what is true on the last commit:
 
-- **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents. When the part differs, the script prints it as it should be.
-- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. The last commit is reviewed, or a line "Not reviewed:" says why not.
-- **Kinds:** the line holds the kinds of those rows.
+- **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents; for the app build it fits when `scripts/ci-scope.mjs` says `app=false`. When a changed file of the server has code for macOS, the command reads `scripts/check.sh server # on macOS`. When the part differs, the script prints it as it should be.
+- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. A review, comments or findings under another title, in bold, in another table, as a number or as a verdict are reported: write them in the form, or use other words. The last commit is reviewed, or a line "Not reviewed:" says why not.
+- **Kinds:** the line holds the kinds of those rows, and is the only line that `repeats.mjs` reads as one.
 
-Another pull request can bring a kind back, which changes the output of `repeats.mjs`; then put the new output in. The number of pull requests in it is left out. The script does not see whether a sentence is true, or whether a finding was left out of the count.
+A pull request on top of another one is compared with that one, and its commands end with `--base <branch>`.
+
+Another pull request can bring a kind back, which changes the output of `repeats.mjs`; then put the new output in. The number of pull requests in it is left out. The script does not see whether a sentence is true, or a finding that is told in plain words.
 
 ## Browser journeys
 

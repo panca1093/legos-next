@@ -25,6 +25,7 @@ write('.gitignore', 'bin\n*.json');
 write('AGENTS.md', '| `race` | x | - |\n| `logic` | x | - |\n');
 write('scripts/check-docs.mjs', "console.log('docs: 3 files: ok');");
 write('scripts/repeats.mjs', "console.log('4 of 9 pull requests have a Kinds line');\nconsole.error('race: came back');\nconsole.error('and more');\nprocess.exitCode = 1;");
+write('scripts/test-gaps.mjs', "console.log(`${process.argv.slice(2)}: 3 lines`);");
 const main = commit('server/a.rs', '1');
 git('update-ref', 'refs/remotes/origin/main', main);
 const early = commit('server/a.rs', '2');
@@ -39,13 +40,13 @@ const places = PLACES.map((file) => (git('checkout', '-q', main), [file, commit(
 git('checkout', '-q', main);
 const documents = ['a.md', 'server/a.md', 'docs/design-system/a.md'].map((file) => commit(file, 'x')).at(-1);
 git('checkout', '-q', head);
-write('bin/gh', '#!/bin/sh\n[ "$*" = "pr view 7 --json body,headRefOid" ] || { echo "asked for $*" >&2; exit 1; }\ncat "$BODY"\n');
+write('bin/gh', '#!/bin/sh\n[ "$*" = "pr view 7 --json body,headRefOid,baseRefName" ] || { echo "asked for $*" >&2; exit 1; }\ncat "$BODY"\n');
 chmodSync(join(dir, 'bin/gh'), 0o755);
 
 let runs = 0;
-async function run(body, commit = head) {
+async function run(body, commit = head, baseRefName = 'main') {
   const file = join(dir, `${++runs}.json`);
-  writeFileSync(file, JSON.stringify({ body, headRefOid: commit }));
+  writeFileSync(file, JSON.stringify({ body, headRefOid: commit, baseRefName }));
   const env = { ...process.env, BODY: file, PATH: `${join(dir, 'bin')}:${process.env.PATH}` };
   const { code, stdout, stderr } = await new Promise((done) => execFile(process.execPath, [script, '7'], { cwd: join(dir, 'scripts'), env }, (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
   assert.doesNotMatch(stderr, /node:internal/, 'the script did not finish');
@@ -79,12 +80,17 @@ $ node scripts/repeats.mjs
   race: came back
   and more
   exit 1
+$ node scripts/test-gaps.mjs --count
+  --count: 3 lines
+  exit 0
 $ scripts/check.sh server
   ok on ${changed}
 $ scripts/check.sh web
   ok on ${changed}
 $ scripts/check.sh journeys
   ok on ${head}
+$ scripts/check.sh app
+  not needed: nothing of the app build changed
 $ node scripts/test-gaps.mjs <bugs>
   ok on ${changed}
 \`\`\`
@@ -164,18 +170,78 @@ test('pr text: anything else than what is true is reported', async () => {
 });
 
 test('pr text: a slow check holds while only documents changed, and no longer after anything else', async () => {
-  const COMMANDS = ['scripts/check.sh server', 'scripts/check.sh web', 'scripts/check.sh journeys', 'node scripts/test-gaps.mjs <bugs>'];
+  const COMMANDS = ['scripts/check.sh server', 'scripts/check.sh web', 'scripts/check.sh journeys', 'scripts/check.sh app', 'node scripts/test-gaps.mjs <bugs>'];
   for (const said of ['not needed: only documents', `ok on ${main}`]) {
-    const body = first.replace(/ok on [0-9a-f]{40}/g, said);
+    const body = first.replace(/ok on [0-9a-f]{40}|not needed: .*/g, said);
     git('checkout', '-q', documents);
     assert.equal(await run(body, documents), '');
     for (const [file, commit] of said.startsWith('ok') ? places.slice(0, 1) : places) {
       git('checkout', '-q', commit);
-      const want = COMMANDS.map((command) => `"$ ${command}": ${file} changed since ${main.slice(0, 8)}: run it again\n`).join('');
+      // The app build is only needed when ci-scope.mjs says so.
+      const needed = COMMANDS.filter((command) => said.startsWith('ok') || command !== 'scripts/check.sh app' || file.startsWith('src-tauri/'));
+      const want = needed.map((command) => `"$ ${command}": ${file} changed since ${main.slice(0, 8)}: run it again\n`).join('');
       assert.equal(await run(body, commit), want, file);
     }
   }
   git('checkout', '-q', head);
+});
+
+const other = (text) => change('- None.', `- None.\n\n${text}`);
+
+test('pr text: a review in another form is reported and never skipped', async () => {
+  const cases = [
+    ...[
+      `### Second review of \`${head.slice(0, 8)}\`: REQUEST_CHANGES, 2 findings`, `#### Review 3 of \`${head.slice(0, 8)}\`: APPROVE, 0 findings`, '# The review', '  ## Reviewed twice', 'Second review\n---', 'Second review\n===', '**Second review**', '__Review 3__:',
+      '<h3>Review 3</h3>', '<details><summary>Review 3</summary>', '- **Review 3**', '### Findings', "### Owner's remarks and comments", '> ### Review 3', 'The review of last week had 5 findings.', 'It said REQUEST_CHANGES.', 'One finding: a race', '| # | Kind | Finding |\n|---|---|---|\n| 1 | race | x |', '| ID | Level | kind |', '| `Kind` | what |',
+      '```json\n{"id": "F1", "kind": "logic", "detail": "x"}\n```', '```json\n[{"file": "a", "line": "b", "kind": "race"}]\n```', '```\n### Second review\n```', 'It has two blockers.', '*Review 3*', '_Second review_', '> **Review:** changes', 'Review 3: changes requested', 'Review 3 asked for changes', 'Findings: 3', 'zero findings',
+      'Not reviewed: the review of last week asked for changes (5 findings)',
+    ].map((text) => [text, other(text)]),
+    ['the same table a second time', other('### Risks again\n\n| # | Kind | Finding |\n|---|---|---|\n| 1 | race | A | B |')],
+    ['inside a review', change('| 1 | race | A | B |', '| 1 | race | A | B |\n\n#### Review 2 again')],
+    ['a row without a number', change('| 2 | none | C |', '| 2 | none | C |\n| F3 | logic | E |')],
+    ['a row that is moved in', change('| 2 | none | C |', '| 2 | none | C |\n  | 3 | logic | E |')],
+    ...['1. Kinds: race', '_Kinds_: race', '| Kinds: race |', '+ Kinds: race'].map((text) => [text, other(text), /stand on one line/]),
+  ];
+  const missed = [];
+  await each(cases, async (what, body, want = /is not read|needs a table/) => want.test(await run(body)) || missed.push(what));
+  assert.deepEqual(missed, []);
+  await each([
+    ['other words', other('### Limits\n\nThe reviewer reads the preview. **A comment** in the code says why.\n\nA review page and its _words_: fine.\n\n---\n\n**Merge:** after the review.')],
+    ['planted bugs', other('### Bugs\n\n```json\n[\n{"file": "a", "line": "### Review 9", "put": "REQUEST_CHANGES, 2 findings"},\n{"file": "a", "line": "# Review", "why": "moved"}\n]\n```')],
+    ['a verdict of ABSTAIN', change('REQUEST_CHANGES', 'ABSTAIN')],
+  ], async (what, body) => assert.equal(await run(body), '', what));
+});
+
+test('pr text: the app build is needed when ci-scope.mjs says so', async () => {
+  const app = places.find(([file]) => file.startsWith('src-tauri/'))[1];
+  const body = first.replace(/ok on [0-9a-f]{40}/g, `ok on ${app}`);
+  git('checkout', '-q', app);
+  assert.match(await run(body, app), /^"\$ scripts\/check\.sh app": src-tauri\/b\.rs changed since/);
+  assert.equal(await run(body.replace(/not needed: .*/, `ok on ${app}`), app), '');
+  git('checkout', '-q', head);
+});
+
+test('pr text: code for macOS needs the server check on macOS, also when it is taken out', async () => {
+  git('checkout', '-q', '-b', 'mac', main);
+  const added = commit('server/mac.rs', '#[cfg(target_os = "macos")]');
+  git('update-ref', 'refs/remotes/origin/mac', added);
+  const removed = commit('server/mac.rs', 'nothing');
+  for (const [at, base] of [[added, 'main'], [removed, 'mac']]) {
+    git('checkout', '-q', at);
+    const below = base === 'main' ? '' : ` --base ${base}`;
+    const body = first.replace(/ok on [0-9a-f]{40}/g, `ok on ${at}`).replace('mjs --count\n  --count', `mjs --count${below}\n  --count${below.replaceAll(' ', ',').replace(/^,/, ',')}`).replace('<bugs>', `<bugs>${below}`);
+    assert.match(await run(body, at, base), /"\$ scripts\/check\.sh server # on macOS" is followed by/);
+    assert.equal(await run(body.replace('check.sh server', 'check.sh server # on macOS'), at, base), '');
+  }
+  git('checkout', '-q', head);
+});
+
+test('pr text: a pull request on top of another one is compared with that one', async () => {
+  git('update-ref', 'refs/remotes/origin/below', changed);
+  const body = first.replace(/ok on [0-9a-f]{40}/g, 'not needed: only documents').replace('--count\n  --count:', '--count --base below\n  --count,--base,below:').replace('<bugs>', '<bugs> --base below');
+  assert.equal(await run(body, head, 'below'), '');
+  assert.match(await run(body, head), /server": .* changed since/);
+  assert.match(await run(body, head, 'gone'), /origin\/gone is not here: run git fetch/);
 });
 
 test('pr text: it says so when it looks at another state, or GitHub does not answer', async () => {

@@ -12,7 +12,7 @@ If a red test from step 1 turns out to be wrong because the spec or decision cha
 When all steps are done:
 
 3. No `todo!()` is left. `git fetch origin && git rebase origin/main`, and solve conflicts.
-   - `node scripts/test-gaps.mjs` lists the decisions you changed. Write a bug for each, with the test that catches it, in a file outside the repo, and run it with that file (`docs/wiki/standards/checks.md`, "Every changed decision has a test"). A bug that no test catches is a missing test: write the test.
+   - `node scripts/test-gaps.mjs` lists the decisions you changed, and what it cannot judge (on top of another branch: `--base <branch>`). Write a bug for each, with the test that catches it, in a file outside the repo, and run it with that file (`docs/wiki/standards/checks.md`, "Every changed decision has a test"). A bug that no test catches is a missing test: write the test.
 4. **Run the shared audit checklist before opening the PR** ([audit-checklist.md](../../../refs/audit-checklist.md)):
    - **Mechanical gate:** for docs-only diffs (`scripts/ci-scope.mjs`: `server=false`, `web=false`, `app=false`), run `scripts/check.sh docs`. Otherwise run `scripts/check.sh`, `scripts/check.sh journeys` when anything but documents (`.md`) changed, `scripts/check.sh app` when `scripts/ci-scope.mjs` says `app=true`, and `scripts/check.sh server` on macOS when `target_os = "macos"` changed. Put the real command exit and last line in the PR.
    - **Pass A (Contract Matrix):** fill in the proof for every `C1..Cm` row. `DEFERRED` is allowed only when openly deferred in the plan, and means the owner confirms the merge.

@@ -2,13 +2,11 @@
 // Compares the text of a pull request with what is true now. Usage: node scripts/pr-text.mjs <number>, on its last commit.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { scope } from './ci-scope.mjs';
+import { kindsLines } from './kinds.mjs';
 
-// These run again, and the text has to hold what they say now.
-const QUICK = ['node scripts/check-docs.mjs', 'node scripts/repeats.mjs'];
 // Left out, because every new pull request changes it.
 const COUNT = /^\d+ of \d+ pull requests have a Kinds line\n/m;
-// These are not run again: the text names the commit they were right on, and since then only documents changed.
-const SLOW = ['scripts/check.sh server', 'scripts/check.sh web', 'scripts/check.sh journeys', 'node scripts/test-gaps.mjs <bugs>'];
 const VERDICTS = 'APPROVE|REQUEST_CHANGES|ABSTAIN';
 
 const sh = (program, ...args) => spawnSync(program, args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -16,12 +14,28 @@ const git = (...args) => sh('git', ...args);
 process.chdir(git('rev-parse', '--show-toplevel').stdout.trim());
 const problems = [];
 
-const asked = sh('gh', 'pr', 'view', ...process.argv.slice(2), '--json', 'body,headRefOid');
+const asked = sh('gh', 'pr', 'view', ...process.argv.slice(2), '--json', 'body,headRefOid,baseRefName');
 if (asked.status !== 0) {
   console.error(`gh pr view failed: ${(asked.stderr || asked.error?.message || '').trim()}`);
   process.exit(1);
 }
-const { body: written, headRefOid: head } = JSON.parse(asked.stdout);
+const { body: written, headRefOid: head, baseRefName: base } = JSON.parse(asked.stdout);
+const start = git('merge-base', `origin/${base}`, head).stdout.trim();
+if (!start) {
+  console.error(`the commit ${head.slice(0, 8)} or origin/${base} is not here: run git fetch`);
+  process.exit(1);
+}
+// The files that changed from a commit to the last one, without documents.
+const changedSince = (from) => git('diff', '--name-only', '--no-renames', from, head, '--', '.', ':(exclude)*.md').stdout.split('\n').filter(Boolean);
+const files = changedSince(start);
+const below = base === 'main' ? '' : ` --base ${base}`;
+const servers = files.filter((file) => file.startsWith('server/'));
+const onMac = servers.length > 0 && [start, head].some((commit) => git('grep', '-qE', 'target_os *= *"macos"', commit, '--', ...servers).status === 0);
+// These run again, and the text has to hold what they say now.
+const QUICK = ['node scripts/check-docs.mjs', 'node scripts/repeats.mjs', `node scripts/test-gaps.mjs --count${below}`];
+// These are not run again: the text names the commit they were right on, and since then only documents changed.
+const APP = 'scripts/check.sh app';
+const SLOW = [`scripts/check.sh server${onMac ? ' # on macOS' : ''}`, 'scripts/check.sh web', 'scripts/check.sh journeys', APP, `node scripts/test-gaps.mjs <bugs>${below}`];
 const body = written.replace(/\r/g, '');
 if (git('rev-parse', 'HEAD').stdout.trim() !== head || git('status', '--porcelain').stdout.trim())
   problems.push(`run this on the last commit of the pull request, ${head.slice(0, 8)}, with nothing changed`);
@@ -36,12 +50,12 @@ for (const command of QUICK) {
   const { stdout, stderr, status } = sh(...command.split(' '));
   right += `$ ${command}\n${`${stdout}${stderr}`.replace(COUNT, '').trim().replace(/^/gm, '  ')}\n  exit ${status}\n`;
 }
-const start = git('merge-base', 'origin/main', head).stdout.trim();
 for (const command of SLOW) {
   const said = (checks[0] ?? '').split(`$ ${command}\n`)[1]?.split('\n')[0] ?? '';
   const [line, commit] = said.match(/^  (?:ok on ([0-9a-f]{40})|not needed: \S.*)$/) ?? [];
   const from = commit ?? start;
-  const since = git('diff', '--name-only', '--no-renames', from, head, '--', '.', ':(exclude)*.md').stdout.trim().replace(/\n/g, ', ');
+  // What the app build needs is decided in one place, for GitHub too.
+  const since = (command === APP && !commit ? files.filter((file) => scope([file]).app) : changedSince(from)).join(', ');
   if (!line) problems.push(`"$ ${command}" is followed by "  ok on <the whole commit>" or "  not needed: <why>"`);
   else if (git('merge-base', '--is-ancestor', from, head).status !== 0) problems.push(`"$ ${command}" was right on ${from.slice(0, 8)}, which is not in this branch: run it again`);
   else if (since) problems.push(`"$ ${command}": ${since} changed since ${from.slice(0, 8)}: run it again`);
@@ -53,7 +67,8 @@ if (checks.length !== 1 || checks[0].trimEnd() !== right.trimEnd()) problems.pus
 const known = [...readFileSync('AGENTS.md', 'utf8').matchAll(/^\| `([a-z-]+)` \|/gm)].map(([, kind]) => kind);
 const kinds = new Set();
 let reviewed = '';
-for (const [i, part] of [...parts('Review '), ...parts("Owner's comments")].entries()) {
+const reviews = [...parts('Review '), ...parts("Owner's comments")];
+for (const [i, part] of reviews.entries()) {
   const [title] = part.split('\n');
   const [ok, number, commit, found] = title.match(new RegExp(`^### (?:Review (\\d+) of \`([0-9a-f]{8})\`: (?:${VERDICTS}), |Owner's comments: )(\\d+) findings?$`)) ?? [];
   if (!ok || (commit && Number(number) !== i + 1)) {
@@ -61,7 +76,8 @@ for (const [i, part] of [...parts('Review '), ...parts("Owner's comments")].entr
     continue;
   }
   if (commit) reviewed = commit;
-  const rows = [...part.matchAll(/^\| *(\d+) *\| *([^|]*?) *\|/gm)];
+  // Every row of its table, without the title and the line below it.
+  const rows = [...part.matchAll(/^ *\| *([^|\n]*?) *\|(?: *([^|\n]*?) *\|)?.*$/gm)].filter(([row, first]) => first !== '#' && !/^[ |:-]+$/.test(row));
   const wanted = Array.from({ length: Number(found) }, (_, n) => String(n + 1));
   if (rows.map(([, n]) => n).join() !== wanted.join()) problems.push(`"${title}" needs a table whose rows start with "| 1 | <kind> |" up to ${found}, one for each finding`);
   for (const [, n, kind] of rows) {
@@ -70,9 +86,30 @@ for (const [i, part] of [...parts('Review '), ...parts("Owner's comments")].entr
   }
 }
 
+// Whatever else speaks of a review is reported, because it would not be counted. Left out is only what is certain:
+// the parts that were read above, and a list of planted bugs.
+const isBugs = (text) => {
+  try {
+    return JSON.parse(text).every(({ file, line, put, why }) => file && line && (put ?? why) !== undefined);
+  } catch {
+    return false;
+  }
+};
+const unread = (part) => part.split('\n').slice(1).filter((text) => !/^ *\|/.test(text)).join('\n');
+const rest = [...reviews.map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
+  .reduce((text, [part, left]) => text.replace(part, () => left), body)
+  .replace(/^```json\n([\s\S]*?)\n```$/gm, (block, text) => (isBugs(text) ? '' : block))
+  .split('\n');
+const isTitle = (text, next = '') => /^[\s>*+-]*#{1,6}\s|<(?:h\d|summary|b|strong)\b|^[\W\d]*(?:\*|\b_).*[*_]\W*$/i.test(text) || (/\w/.test(text) && /^ *(?:=+|-{2,}) *$/.test(next));
+// A line that starts with it, such as "Review 2: changes requested".
+const START = /^[\W\d_]*(?:(?:first|second|third|last)\s+)?(?:reviews?|findings?)\b[^\w\n]*(?:\w+[^\w\n]*)?:|^[\W\d_]*reviews?\W+\d/i;
+const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) (?:findings?|blockers?))\\b|\\|\\W*kinds?\\W*\\||"kind"\\s*:`, 'i');
+for (const [i, text] of rest.entries())
+  if (RESULT.test(text) || START.test(text) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text)))
+    problems.push(`"${text}" is not read: write "### Review <n> of ..." or "### Owner's comments: ...", or use other words`);
+
 const line = `Kinds: ${[...kinds].sort().join(', ') || 'none'}`;
-const lines = [...body.matchAll(/^[^\w\n]*Kinds\W*:.*$/gim)].map(([text]) => text);
-if (lines.join('\n') !== line) problems.push(`the kinds of the rows above stand on one line: "${line}"`);
+if (kindsLines(body).join('\n') !== line) problems.push(`the kinds of the rows above stand on one line: "${line}"`);
 const open = /^Not reviewed: \S/m.test(body);
 if (reviewed && head.startsWith(reviewed) ? open : !open) problems.push(open ? 'the last commit is reviewed: take the line "Not reviewed:" out' : `the last commit, ${head.slice(0, 8)}, has no review: add a line "Not reviewed: <why, or what comes next>"`);
 
