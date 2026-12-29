@@ -11,6 +11,14 @@ Review rounds (`R1 -> R2 -> R3`) shifted expectations and different engines (Cla
 - Round 2 started without a cumulative Review Ledger, and `4-learn.md` edited repo-wide standards mid-review inside feature PRs.
 - Repair commits had no pre-flight gate (positive/negative cases, branch check, dogfooding), causing fresh delta bugs to enter Round 2/3.
 
+## Boundary Map
+
+| Target | Callers / References |
+|---|---|
+| `.agents/refs/audit-checklist.md` | `.agents/refs/README.md`, `.agents/refs/development-workflow.md`, `.agents/skills/pr-review/SKILL.md`, `.agents/skills/zone-dev/SKILL.md`, `.agents/skills/zone-dev/steps/2-build.md`, `.agents/skills/zone-dev/steps/4-learn.md`, `docs/wiki/standards/development-workflow.md`, `.agents/adr-docs/plan-consistent-workflow.md` |
+| Review Ledger & Verdict rules | `.agents/skills/pr-review/SKILL.md`, `.agents/skills/zone-dev/steps/3-review.md`, `.agents/refs/development-workflow.md`, `docs/wiki/standards/development-workflow.md` |
+| Named workflow sections (`"When findings keep coming"`, `"Learn"`, `"Who merges?"`) | `AGENTS.md`, `scripts/repeats.mjs`, `docs/wiki/standards/review-and-merge.md`, `.agents/skills/zone-dev/` |
+
 ## Rules
 
 | | Rule | Proof |

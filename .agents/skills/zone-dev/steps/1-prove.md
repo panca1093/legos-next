@@ -29,7 +29,7 @@ Four parts, **in this order**. A part starts when the one before it is closed.
 6. Write the spec and plan as `.agents/refs/work-records.md` says, with numbered rules (`R1..Rn`). Expand every rule into a **Contract Matrix** table in the plan (or spec) so no agent has to guess edge cases later:
 
    ```markdown
-   | Case | Rule | State / Input | History | Entry | Expected | Test |
+   | Case | Rule | State / Input | History | Entry | Expected | Proof |
    |---|---|---|---|---|---|---|
    ```
 

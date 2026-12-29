@@ -13,10 +13,10 @@ When all steps are done:
 
 3. No `todo!()` is left. `git fetch origin && git rebase origin/main`, and solve conflicts.
 4. **Run the shared audit checklist before opening the PR** ([audit-checklist.md](../../../refs/audit-checklist.md)):
-   - **Mechanical gate:** run `scripts/check.sh`, `scripts/check.sh journeys` when server/app changed, `scripts/check.sh app` when `scripts/ci-scope.mjs` says `app=true`, and `scripts/check.sh server` on macOS when `target_os = "macos"` changed. Put the real command exit and last line in the PR.
-   - **Pass A (Contract Matrix):** fill in the test proving every `C1..Cm` row. "Not proven" is allowed only when openly deferred, and means the owner confirms the merge.
-   - **Pass B (Caller & Boundary Closure):** grep every changed signature, route, event, schema, DB column, CLI flag or doc format and record `Target | Callers found | Inspected | Result`.
-   - **Pass C (Domain Checklists):** verify every triggered section (`C1..C5`) and fix any gap before opening the PR.
+   - **Mechanical gate:** for docs-only diffs (`scripts/ci-scope.mjs`: `server=false`, `web=false`, `app=false`), run `scripts/check.sh docs`. Otherwise run `scripts/check.sh`, `scripts/check.sh journeys` when server/app changed, `scripts/check.sh app` when `scripts/ci-scope.mjs` says `app=true`, and `scripts/check.sh server` on macOS when `target_os = "macos"` changed. Put the real command exit and last line in the PR.
+   - **Pass A (Contract Matrix):** fill in the proof for every `C1..Cm` row. `DEFERRED` is allowed only when openly deferred in the plan, and means the owner confirms the merge.
+   - **Pass B (Caller & Boundary Closure):** grep every changed signature, route, event, schema, DB column, CLI flag or doc format across the paths in `audit-checklist.md` and record `Target | Callers found | Inspected | Result`.
+   - **Pass C (Domain Checklists):** verify every triggered section (`D1..D5`) and fix any gap before opening the PR.
 5. Try it in the app with the `verify-legos` skill, and add or update its feature entry. Include a phone width and light and dark when the UI changed.
 6. Update the documents: spec, plan, refs and wiki. Note each as updated, or "not needed" and why. Write the plan as it will be true after the merge.
 7. Push and open the PR. The body has the review page in Markdown, the Contract Matrix proof table, the Self-Audit summary (Pass B caller counts + Pass C triggered checks), the real output of the mechanical checks, screenshots for UI, and the list of documents.
