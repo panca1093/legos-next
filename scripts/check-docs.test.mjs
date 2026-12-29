@@ -78,6 +78,38 @@ const cases = [
   { name: 'a wiki page missing in the index', files: { 'docs/wiki/new.md': page('') }, want: ['docs/wiki/new.md:1: not linked from docs/wiki/index.md'] },
   { name: 'a wiki folder without an index', files: { 'docs/wiki/sub/new.md': page('') }, want: ['docs/wiki/sub/new.md:1: not linked from docs/wiki/sub/index.md'] },
   {
+    name: 'a named section that moved, in each way of naming it',
+    files: {
+      'docs/a.md': 'AGENTS.md "Gone"\n`AGENTS.md`, "Gone"\n[AGENTS.md](../AGENTS.md) *Gone*\n[the rules](../AGENTS.md) ("Gone")\n`docs/wiki/page.md` "Gone"\nwiki/page.md "Gone"\npage.md "Gone"',
+    },
+    want: ['AGENTS.md', 'AGENTS.md', 'AGENTS.md', 'AGENTS.md', 'docs/wiki/page.md', 'docs/wiki/page.md', 'docs/wiki/page.md'].map(
+      (file, i) => `docs/a.md:${i + 1}: no section "Gone" in ${file}: name the section and file where it is now`,
+    ),
+  },
+  {
+    name: 'a named section that is there, and quotes that name none',
+    files: {
+      'docs/a.md': 'AGENTS.md "Agents" and `page.md` "The goal: `api_key` & v2", page.md "same."\nsaid in AGENTS.md. "Gone"\nunknown.md "Gone"\n```\nAGENTS.md "Gone"\n```\nAGENTS.md **Gone**',
+    },
+    want: [],
+  },
+  {
+    name: 'a number used twice in the list of a verify entry',
+    files: {
+      '.agents/skills/verify-legos/features/chat.md': '# Chat\n## Sub-features\n- `SES-1` One\n- `SES-2` Two, like `SES-1`\n- `SES-1` Three\n## Driving it by hand\n- `SES-2`: open it\n- `SES-2`: again',
+    },
+    want: ['.agents/skills/verify-legos/features/chat.md:5: SES-1 is already used on line 3: give this one the next free number'],
+  },
+  {
+    name: 'a plan that says it is in review',
+    files: {
+      '.agents/adr-docs/plan-a.md': '# A\n\nStatus: step 1 is in review: PR 1\n\nWhat was in review is told here.',
+      '.agents/adr-docs/plan-b.md': '# B\n\nStatus: building, step 1 is built',
+      '.agents/adr-docs/spec-c.md': '# C\n\nStatus: in review by the owner',
+    },
+    want: ['.agents/adr-docs/plan-a.md:3: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"'],
+  },
+  {
     name: 'every problem at once',
     files: { 'AGENTS.md': '[a](a.md)\n[b](b.md)' },
     want: ['AGENTS.md:1: broken link: a.md', 'AGENTS.md:2: broken link: b.md'],
