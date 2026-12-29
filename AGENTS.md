@@ -58,16 +58,16 @@ The code is organized by module as in `.agents/refs/directory-structure.md`, **n
 
 | Kind | What went wrong | Held by, since |
 |---|---|---|
-| `rule-gap` | A state, history or way in that the spec or the rule did not name | - |
-| `caller` | A change or repair that reached only some of its callers or copies | - |
+| `rule-gap` | A state, history or way in that the spec or the rule did not name | Standard: `.agents/refs/work-records.md`, "Writing them", 2026-12-29 |
+| `caller` | A change or repair that reached only some of its callers or copies | `scripts/check-docs.mjs` for sections that moved. Standard for the rest: `docs/wiki/standards/app-rules.md`, "Data and events", 2026-12-29 |
 | `restart` | State wrong after a restart, reload or reconnect | - |
 | `race` | Two things at once: order, double run, late answer | - |
 | `lost-data` | Something the user made is dropped, cut or overwritten | - |
 | `security` | Login, tokens, paths, input, or what an agent may do | - |
 | `weak-test` | No test, or one that passes with the bug in it | - |
-| `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | - |
+| `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | `scripts/check-docs.mjs`: moved sections, doubled verify numbers, plans "in review", 2026-12-29 |
 | `pr-proof` | Output, screenshots or a list missing from the PR body | - |
-| `logic` | A wrong result for another reason | - |
+| `logic` | A wrong result for another reason | Standard: `.agents/refs/tdd.md`, "Habits", 2026-12-29 |
 
 When a kind gets its check, write both the check and the day here, such as `scripts/<check>.mjs`, YYYY-MM-DD. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, write the standard and the day the owner agreed.
 

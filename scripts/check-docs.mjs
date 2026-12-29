@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the links and wiki headers of the documents. Usage: node scripts/check-docs.mjs
+// Checks the links, named sections, wiki headers, verify numbers and plan status of the documents. Usage: node scripts/check-docs.mjs
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
@@ -7,6 +7,8 @@ import { posix } from 'node:path';
 const PLACES = ['.agents', 'docs', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
 const LINK = /\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 const DEFINITION = /^ {0,3}\[[^\]^][^\]]*\]:\s*(<[^>]*>|\S+)/g;
+// A file and the section it names: `x.md` "Section", x.md, "Section", [x](x.md) *Section*.
+const SECTION = /(?:\]\(([^)\s#]+\.md)\)|([\w./-]+\.md)`?),? \(?(?:"([^"]+)"|\*([^*]+)\*(?!\*))/g;
 const CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
@@ -111,6 +113,34 @@ for (const file of files) {
   if (!/^type:[ \t]+(?!""|''|#)\S/m.test(header)) problems.push(`${file}:1: no header with a type`);
   const index = `${posix.dirname(file)}/index.md`;
   if (!linked.has(`${index}\n${file}`)) problems.push(`${file}:1: not linked from ${index}`);
+}
+
+// A file as a text names it: from the folder of that text, from the root, or by the end of its path when only one file fits.
+function named(file, name) {
+  const near = [posix.join(posix.dirname(file), name), posix.normalize(name)].find((path) => targets.has(path));
+  if (near) return near;
+  const fits = [...targets].filter((path) => path.endsWith(`/${name}`));
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
+for (const file of files) {
+  const verify = file.startsWith('.agents/skills/verify-legos/features/');
+  const plan = /^\.agents\/adr-docs\/plan-[^/]*$/.test(file);
+  const numbers = new Map();
+  let section = '';
+  for (const [i, line] of prose(file).entries()) {
+    const at = `${file}:${i + 1}`;
+    for (const [, link, path, quoted, slanted] of line.matchAll(SECTION)) {
+      const target = named(file, link ?? path);
+      const title = quoted ?? slanted;
+      if (target && !headings(target).has(slug(title.replace(/[.,]$/, '')))) problems.push(`${at}: no section "${title}" in ${target}: name the section and file where it is now`);
+    }
+    section = line.match(/^##\s+(.*?)\s*$/)?.[1] ?? section;
+    const number = verify && section === 'Sub-features' && line.match(/^- `([A-Z]+-\d+)`/)?.[1];
+    if (number && numbers.has(number)) problems.push(`${at}: ${number} is already used on line ${numbers.get(number)}: give this one the next free number`);
+    else if (number) numbers.set(number, i + 1);
+    if (plan && /^Status:.*\bin review\b/i.test(line)) problems.push(`${at}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"`);
+  }
 }
 
 if (problems.length) {

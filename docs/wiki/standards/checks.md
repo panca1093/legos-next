@@ -30,9 +30,12 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a link or image to a file that does not exist;
 - a `#heading` link to a heading that does not exist;
 - a wiki page without a header that has a `type`;
-- a wiki page that the `index.md` of its folder does not link to.
+- a wiki page that the `index.md` of its folder does not link to;
+- a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`; the title in full, in quotes or slanted, right after the file;
+- a number that is twice in the "Sub-features" list of a verify-legos entry;
+- a plan whose status says "in review", because after the merge that is no longer true.
 
-Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered.
+Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered. A sentence that describes old behaviour is not found either; the review looks for it.
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
 

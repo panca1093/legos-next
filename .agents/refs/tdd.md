@@ -48,6 +48,7 @@ When behaviour depends on several states, examples leave gaps: PR 127 needed eig
 
 - Several inputs for one rule: one test with a list of cases, like a table test in Go.
 - The name says the rule: `quiet_only_after_30_minutes_without_work`.
+- Code that reads free text is tested with what people really write, and says so when it does not understand.
 - No waiting with `sleep` for a rule about time. Pass the time in.
 - Let types remove cases: a state as an `enum` cannot have a wrong value.
 - Test the result, not how it was reached.

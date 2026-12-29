@@ -29,8 +29,20 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
 | R9 | No test, outline or experiment before the questions are answered | `zone-dev` step 1; Progress says `Open questions: none` |
 
+## The first kinds that came back (owner, 2026-12-29)
+
+After #131 and #132, `repeats.mjs` named four kinds. The reviews gave them 24 findings.
+
+| Kind | Findings | Held by | Seen red on |
+|---|---|---|---|
+| `stale-doc` | 2 | `check-docs.mjs`: doubled verify numbers, plans "in review" | `ce491357` (`SES-11`), `8de5a101` |
+| `caller` | 6 | `check-docs.mjs`: named sections. The rest: a standard in `app-rules.md` | `e2c4391b`, four places |
+| `rule-gap` | 13 | A standard in `work-records.md`. A script can see that a list is there, not that it is complete: #132 had a test over 17 git histories, and the review found one more | - |
+| `logic` | 3 | A standard in `tdd.md`. It is the group for everything else, so no check fits it | - |
+
+Not built: a type that keeps a new chat from getting a branch where it needs the folder. It prevents one finding, which has a test.
+
 ## Left
 
-- `check-docs.mjs` sees a broken link, but not a text that names a section that moved.
 - Try it on one feature, with Claude and Codex on the same commit. Compare reviews per PR, blockers in the first review, kinds that came back, and tokens. PR 127 needed eight reviews.
-- Older pull requests have no `Kinds:` line, so counting starts at zero. `stale-doc` and `pr-proof` are known to come back often; the owner decides whether their checks come first.
+- Older pull requests have no `Kinds:` line, so counting starts at zero. `pr-proof` is known to come back often; the owner decides whether its check comes first.
