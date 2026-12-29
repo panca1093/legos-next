@@ -48,7 +48,12 @@ test('sign of a number', () => { assert.equal(sign(-1), -2); assert.equal(sign(1
 test('size of a (small) number', () => assert.equal(size(1), 1));
 test('size of all', () => { assert.equal(size(1), 1); assert.equal(size(-1), -2); assert.equal(sign(-1), -2); });
 test('red already', () => assert.ok(false));
-if (sign(1) === 5) throw new Error();
+`);
+// A test that only starts the file, so that it is also red when the file does not parse.
+write('scripts/start.test.mjs', `import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+test('it starts', () => assert.equal(spawnSync(process.execPath, ['scripts/a.mjs']).status, 0));
 `);
 write(RS, 'pub fn yes(n: i32) -> bool {\n    match n {\n        _ => five(n),\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    if true && true {}\n}\n');
 write('server/crates/studio/src/tests/b.rs', 'if test {}\n');
@@ -82,9 +87,26 @@ test('test gaps: the list has each changed decision once, without tests, comment
   assert.deepEqual(run().trim().split('\n').map((line) => JSON.parse(line)), [{ file: JS, line: IF }, { file: RS, line: rs.line }]);
 });
 
+test('test gaps: each kind of decision is listed, and nothing else', () => {
+  const yes = ['if a {', '} else {', 'match a {', 'switch (a) {', 'case 1:', 'for a in b {', 'while a {', 'loop {', '} catch {', 'a && b', 'a || b', 'a ?? b', 'a ? b : c', 'a == b', 'a !== b', 'a <= b', 'a < b', 'a > b', 'matches!(a, B)',
+    ...['filter', 'filter_map', 'find', 'find_map', 'any', 'all', 'some', 'every', 'is_some_and', 'is_ok_and', 'is_none_or', 'map_or', 'map_or_else', 'unwrap_or', 'unwrap_or_else', 'unwrap_or_default', 'then', 'then_some', 'or_else',
+      'take_while', 'skip_while', 'retain', 'test', 'match', 'matchAll', 'replace', 'includes', 'contains', 'starts_with', 'startsWith', 'ends_with', 'endsWith'].map((name) => `a.${name}(b)`)];
+  const no = ['a + b', 'a.b(c)', 'let a: Vec<u8> = b;', 'elsewhere()', 'a?.b', 'a(b)?;', '// if a', '/// if a', '* if a', '/* if a */'];
+  git('checkout', '-q', '-b', 'words');
+  for (const file of ['server/crates/domain/src/w.rs', 'web/src/lib/w.ts', 'scripts/w.mjs']) write(file, [...yes, ...no, 'A => b'].join('\n'));
+  write('web/src/lib/w.tsx', 'if a {');
+  git('add', '-A');
+  git('commit', '-qm', 'words');
+  const got = run().trim().split('\n').map((line) => JSON.parse(line));
+  git('checkout', '-q', 'main');
+  for (const [file, want] of [['server/crates/domain/src/w.rs', [...yes, 'A => b']], ['web/src/lib/w.ts', yes], ['scripts/w.mjs', yes], ['web/src/lib/w.tsx', []]])
+    assert.deepEqual(got.filter((decision) => decision.file === file).map(({ line }) => line), want, file);
+});
+
 test('test gaps: a bug in each decision that its test catches is right, and so is a reason', () => {
   assert.equal(plant(js, rs), 'test gaps: 2 changed decisions, 2 bugs caught, 0 without a test: ok\n');
   assert.equal(plant(js, { file: RS, line: rs.line, why: 'only on a Mac' }), 'test gaps: 2 changed decisions, 1 bugs caught, 1 without a test: ok\n');
+  assert.match(plant({ ...js, test: 'size of' }, rs), /2 bugs caught/, 'one of two tests with that name turns red');
   assert.equal(git('worktree', 'list').split('\n').length, 1, 'the copy is gone');
   assert.equal(git('status', '--porcelain'), '');
 });
@@ -103,10 +125,14 @@ test('test gaps: anything else is reported', () => {
     ['a test that does not exist', [{ ...js, test: 'no such test' }, rs], /"no such test" does not run/],
     ['a test that is red already', [{ ...js, test: 'red already' }, rs], /fails without the bug/],
     ['a line that does not parse', [{ ...js, put: 'if (((' }, rs], /line 9 does not build/],
+    ['a line that does not parse, and a test that only sees an error', [{ ...js, put: 'if (((', test: 'it starts', in: 'scripts/start.test.mjs' }, rs], /line 9 does not build/],
     ['Rust that does not build', [js, { ...rs, put: 'broken' }], /line 3 does not build/],
     ['a test of another crate', [js, { ...rs, in: undefined }], /"yes" does not run/],
     ['Rust that its test does not hold', [js, { ...rs, put: '        _ => five(n), // 4' }], /line 3 can be wrong/],
     ['a second bug that is not caught', [js, { ...js, put: IF }, rs], /line 9 can be wrong/],
+    ['a first bug that is not caught', [{ ...js, put: IF }, js, rs], /line 9 can be wrong/],
+    ['a second test that is red already', [js, { ...js, test: 'red already' }, rs], /"red already" fails without the bug/],
+    ['nothing is planted while a bug is missing', [{ ...js, put: IF }], /^server[^\n]*\n  has no bug[^\n]*\n$/],
   ]) assert.match(plant(...bugs), want, what);
   write('docs/a.md', 'more');
   assert.match(plant(js, rs), /^commit first/);

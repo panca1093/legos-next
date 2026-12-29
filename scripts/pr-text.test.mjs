@@ -105,6 +105,8 @@ $ node scripts/test-gaps.mjs <bugs>
 Kinds: logic, race
 
 **Merge:** the owner.
+
+| 1 | a table after all that |
 `;
 const first = good.replace(/### Review 1[\s\S]*$/, 'Not reviewed: the review comes next\n\nKinds: none\n');
 const change = (from, to, text = good) => {
@@ -124,33 +126,35 @@ test('pr text: right before the first review, after the last, and with a commit 
 test('pr text: anything else than what is true is reported', async () => {
   const lines = good.split('\n');
   const from = lines.indexOf('### Checks');
-  const counts = (text, i) => i >= from && text.trim() && !/^\|[-|]+$|^\| # |^### Risks|^- None|^\*\*Merge/.test(text);
+  const counts = (text, i) => i >= from && text.trim() && !/^\|[-|]+$|^\| # |^### Risks|^- None|^\*\*Merge|a table after/.test(text);
   const cases = [
     ...lines.flatMap((text, i) => (counts(text, i) ? [[`without: ${text}`, lines.toSpliced(i, 1).join('\n')], [`twice: ${text}`, lines.toSpliced(i, 0, text).join('\n')]] : [])),
-    ['a result that is no longer true', change('race: came back\n  and more\n  exit 1', 'repeats: ok\n  exit 0')],
-    ['a number that is no longer true', change('3 files', '2 files')],
-    ['the server changed since', change(`server\n  ok on ${early}`, `server\n  ok on ${main}`)],
-    ['the library changed since', change(`web\n  ok on ${changed}`, `web\n  ok on ${early}`)],
-    ['a commit of another branch', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${elsewhere}`)],
-    ['no such commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${'a'.repeat(40)}`)],
-    ['a short commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${head.slice(0, 8)}`)],
-    ['not needed, but it is', change(`server\n  ok on ${early}`, 'server\n  not needed: only documents')],
-    ['a word behind the result', change(`server\n  ok on ${early}`, `server\n  ok on ${early}, almost`)],
-    ['words after the block', change('```\n\n### Risks', '```\n\nAll fine.\n\n### Risks')],
-    ['a finding without a row', change('CHANGES, 2 findings', 'CHANGES, 3 findings')],
-    ['a kind that nobody knows', change('| race |', '| speed |')],
-    ['a kind left out', change('Kinds: logic, race', 'Kinds: race')],
-    ['a kind too many', change('Kinds: logic, race', 'Kinds: caller, logic, race')],
-    ['bold kinds', change('Kinds: logic, race', '**Kinds:** logic, race')],
-    ['a verdict in other words', change('REQUEST_CHANGES', 'some changes')],
-    ['reviews in the wrong order', change('Review 1', 'Review 3')],
-    ['a commit after the review', change(`of \`${head.slice(0, 8)}\``, `of \`${changed.slice(0, 8)}\``)],
-    ['reviewed and not reviewed', change('Kinds:', 'Not reviewed: later\n\nKinds:')],
-    ['no reason why it is not reviewed', change('Not reviewed: the review comes next', 'Not reviewed:', first)],
-    ['no text', ''],
+    ['a result that is no longer true', change('race: came back\n  and more\n  exit 1', 'repeats: ok\n  exit 0'), /the part Checks is there once and says:\n\n### Checks/],
+    ['a number that is no longer true', change('3 files', '2 files'), /the part Checks is there once/],
+    ['the server changed since', change(`server\n  ok on ${early}`, `server\n  ok on ${main}`), /server": server, scripts changed since/],
+    ['the library changed since', change(`web\n  ok on ${changed}`, `web\n  ok on ${early}`), /web": web, api, scripts changed since/],
+    ['a commit of another branch', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${elsewhere}`), /journeys" was right on .*, which is not in this branch/],
+    ['no such commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${'a'.repeat(40)}`), /not in this branch/],
+    ['a short commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${head.slice(0, 8)}`), /journeys" is followed by/],
+    ['not needed, but it is', change(`server\n  ok on ${early}`, 'server\n  not needed: only documents'), /server": server, scripts changed since/],
+    ['a word behind the result', change(`server\n  ok on ${early}`, `server\n  ok on ${early}, almost`), /server" is followed by/],
+    ['words after the block', change('```\n\n### Risks', '```\n\nAll fine.\n\n### Risks'), /the part Checks is there once/],
+    ['a finding without a row', change('CHANGES, 2 findings', 'CHANGES, 3 findings'), /needs a table whose rows .* up to 3/],
+    ['a kind that nobody knows', change('| race |', '| speed |'), /row 1: "speed" is not a kind/],
+    ['a kind left out', change('Kinds: logic, race', 'Kinds: race'), /stand on one line: "Kinds: logic, race"/],
+    ['a kind too many', change('Kinds: logic, race', 'Kinds: caller, logic, race'), /stand on one line/],
+    ['bold kinds', change('Kinds: logic, race', '**Kinds:** logic, race'), /stand on one line/],
+    ['a second line of kinds, in bold', change('Kinds: logic, race', 'Kinds: logic, race\n\n> **Kinds:** none'), /stand on one line/],
+    ['a verdict in other words', change('REQUEST_CHANGES', 'some changes'), /should be "### Review 1 of/],
+    ['words behind the title', change('CHANGES, 2 findings', 'CHANGES, 2 findings, repaired'), /should be "### Review 1 of/],
+    ['reviews in the wrong order', change('Review 1', 'Review 3'), /should be "### Review 1 of/],
+    ['a commit after the review', change(`of \`${head.slice(0, 8)}\``, `of \`${changed.slice(0, 8)}\``), /has no review: add a line/],
+    ['reviewed and not reviewed', change('Kinds:', 'Not reviewed: later\n\nKinds:'), /the last commit is reviewed/],
+    ['no reason why it is not reviewed', change('Not reviewed: the review comes next', 'Not reviewed: ', first), /has no review: add a line/],
+    ['no text', '', /the part Checks is there once/],
   ];
   const missed = [];
-  await each(cases, async (what, body) => (await run(body)) || missed.push(what));
+  await each(cases, async (what, body, want = /./) => want.test(await run(body)) || missed.push(what));
   assert.deepEqual(missed, []);
 });
 
