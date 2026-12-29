@@ -1,0 +1,169 @@
+//! The folder is the workspace; its branch is what git says now (spec-workspace-folders.md, R1 to R4).
+
+use super::chat::{items, seed, send};
+use super::goals::{attach, repo};
+use super::spaces::get;
+use super::turn_start::{last_prompt, prompts};
+use super::*;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+async fn open(env: &Env, space: &str, body: Value) -> Value {
+    let path = format!("/spaces/{space}/sessions");
+    env.call(Method::POST, &path, Some(body), 201).await
+}
+
+/// Sends a message and gives the state and error of the answer once the agent is done.
+async fn ask(env: &Env, session: &str, agent: &str, text: &str) -> (Value, Value) {
+    let path = format!("/sessions/{session}/messages");
+    let (status, answer) = send(env, &path, json!({"text": text})).await;
+    assert_eq!(status, 202, "{answer}");
+    wait_for(
+        || async { env.daemon.turns.status(agent) == "idle" },
+        "an idle agent",
+    )
+    .await;
+    let said = items(env, &path).await;
+    let last = said.iter().rfind(|m| m["author"]["kind"] == "agent");
+    let last = last.unwrap();
+    (last["state"].clone(), last["error"].clone())
+}
+
+async fn trees(env: &Env, space: &str, source: &str) -> Vec<Value> {
+    let tree = get(env, &format!("/spaces/{space}/tree")).await;
+    let repos = tree["repos"].as_array().unwrap();
+    let repo = repos.iter().find(|repo| repo["source"]["id"] == source);
+    repo.unwrap()["worktrees"].as_array().unwrap().clone()
+}
+
+/// Lines that Studio wrote in the chat about a branch.
+async fn told_in_chat(env: &Env, session: &str) -> Vec<String> {
+    items(env, &format!("/sessions/{session}/messages"))
+        .await
+        .iter()
+        .filter(|m| m["author"]["kind"] == "system")
+        .filter_map(|m| m["parts"][0]["text"].as_str().map(str::to_owned))
+        .filter(|text| text.starts_with("Branch changed"))
+        .collect()
+}
+
+/// R1, R2 and R3 over every kind of folder and every way its branch can change, one after the other.
+#[tokio::test]
+async fn a_switch_of_branch_is_shown_and_told_once_and_never_stops_a_chat() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let dir = tempfile::tempdir().unwrap();
+    let log = prompts(&dir);
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let mut broken = vec![];
+    for (mode, first) in [("checkout", "main"), ("branch", "work")] {
+        let folder = repo();
+        let source = attach(&env, &space, mode, folder.path()).await;
+        let made = json!({"mode": mode, "branch": first, "source_id": source, "lead_agent_id": kai, "title": mode});
+        let made = open(&env, &space, made).await;
+        let id = store::field(&made, "id");
+        let path = trees(&env, &space, &source).await[0]["path"].clone();
+        let path = PathBuf::from(path.as_str().unwrap());
+        assert_eq!(ask(&env, id, &kai, "start").await.0, "completed");
+
+        let mut before = first;
+        let mut lines = 0;
+        for (what, args, now) in [
+            ("a new branch", vec!["switch", "-c", "feat/a"], "feat/a"),
+            ("renamed", vec!["branch", "-m", "feat/b"], "feat/b"),
+            ("no branch", vec!["switch", "--detach"], ""),
+            ("back on a branch", vec!["switch", "feat/b"], "feat/b"),
+        ] {
+            let at = format!("{mode}, {what}");
+            git(&path, &args);
+            let shown = trees(&env, &space, &source).await[0]["branch"].clone();
+            if shown != now {
+                broken.push(format!("R1 {at}: shows {shown}"));
+            }
+            let (state, error) = ask(&env, id, &kai, "next").await;
+            if state != "completed" {
+                broken.push(format!("R2 {at}: {state} {error}"));
+            }
+            let name = |branch: &str| match branch {
+                "" => "no branch".to_owned(),
+                branch => format!("`{branch}`"),
+            };
+            let told = format!(
+                "The branch of your working directory changed: it was {}, it is now {}.",
+                name(before),
+                name(now)
+            );
+            if !last_prompt(&log).contains(&told) {
+                broken.push(format!("R3 {at}: the agent is not told"));
+            }
+            lines += 1;
+            let _ = ask(&env, id, &kai, "again").await;
+            if last_prompt(&log).contains("The branch of your working directory changed") {
+                broken.push(format!("R3 {at}: the agent is told twice"));
+            }
+            let said = told_in_chat(&env, id).await;
+            if said.len() != lines {
+                broken.push(format!("R3 {at}: the chat has {} lines", said.len()));
+            }
+            before = now;
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// R2: a folder that is gone is another case, and still refuses.
+#[tokio::test]
+async fn a_folder_that_is_gone_still_refuses_a_message() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let made =
+        json!({"mode": "branch", "source_id": source, "lead_agent_id": kai, "title": "Work"});
+    let made = open(&env, &space, made).await;
+    let path = trees(&env, &space, &source).await[0]["path"].clone();
+    fs::remove_dir_all(path.as_str().unwrap()).unwrap();
+    let (state, error) = ask(&env, store::field(&made, "id"), &kai, "go").await;
+    assert_eq!(
+        (state, error),
+        (
+            json!("failed"),
+            json!("The session worktree is unavailable")
+        )
+    );
+}
+
+/// R4: opened again on another branch, and with records that an older version doubled.
+#[tokio::test]
+async fn a_folder_has_one_workspace_on_whatever_branch_it_is_opened() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let made = |branch: &str| json!({"mode": "checkout", "branch": branch, "source_id": source, "lead_agent_id": kai, "title": branch});
+    let first = open(&env, &space, made("main")).await;
+    git(folder.path(), &["switch", "-c", "feat/a"]);
+    let second = open(&env, &space, made("feat/a")).await;
+    assert_eq!(first["worktree_id"], second["worktree_id"]);
+    assert_eq!(trees(&env, &space, &source).await.len(), 1);
+
+    let known = trees(&env, &space, &source).await[0].clone();
+    let double = json!({"id": "wt_zz_double", "source_id": source, "kind": "session", "branch": "old", "path": known["path"],
+        "external": true, "state": "active", "base_sha": known["base_sha"], "changed_files": 0});
+    seed(&env, "worktree", &source, double).await;
+    let old = json!({"id": "ses_old", "space_id": space, "mode": "checkout", "lead_agent_id": kai, "worktree_id": "wt_zz_double",
+        "participants": [kai], "title": "Old", "source_id": source, "updated_at": store::now()});
+    seed(&env, "session", &space, old).await;
+    let shown = trees(&env, &space, &source).await;
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0]["sessions"].as_array().unwrap().len(), 3);
+    assert_eq!(ask(&env, "ses_old", &kai, "go").await.0, "completed");
+}

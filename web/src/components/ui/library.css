@@ -64,14 +64,24 @@
 .studio-library :is(.space-row, .sidebar-group-heading) .icon-button:hover:not(:disabled) { background: var(--line); }
 .studio-library .space-action[open] { opacity: 1; }
 .studio-library .tree-indent { margin-inline-start: 0; }
-.studio-library .library-branch { margin: 0; background: transparent; border-color: transparent; }
-.studio-library .library-branch[data-has-sessions="true"] {
-  margin-block: var(--space-1);
-  border-color: var(--line);
-  background: var(--surface);
+.studio-library .branch-title { padding-inline-start: var(--space-8); color: var(--ink-2); }
+.library-session-name { display: grid; min-width: 0; text-align: start; }
+.studio-library .tree-row:has(.branch-name) { padding-block: var(--space-1); }
+/* The button takes the place of the count, so counts stay in one column. */
+.library-chat > .space-action { position: absolute; inset-inline-end: var(--space-1); }
+.library-chat:is(:hover, :focus-within) .library-session-meta { visibility: hidden; }
+.branch-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--type-label-size);
+  font-weight: 400;
 }
-.studio-library .branch-title { color: var(--ink-2); }
-.studio-library .library-branch[data-active="true"] .branch-title { color: var(--accent); }
+.branch-name[data-machine="true"] { font-family: var(--font-mono); font-size: var(--type-mono-sm-size); }
+.studio-library .library-others { padding-inline-start: var(--space-5); color: var(--muted); }
+.library-others .row-chevron { opacity: 1; }
 .studio-library .library-session { padding-inline-start: var(--space-5); }
 .library-session-meta {
   margin-inline-start: auto;
@@ -102,7 +112,11 @@
 .session-history .lx-seg { display: flex; width: 100%; }
 .session-history .lx-seg > button { flex: 1; justify-content: center; }
 .session-history .lx-input input { min-height: 0; padding: 0; }
-@media (hover: none) { .studio-library .space-action { opacity: 1; } }
+@media (hover: none) {
+  .studio-library .space-action { opacity: 1; }
+  .library-chat > .space-action { position: static; }
+  .library-chat .library-session-meta { visibility: visible; }
+}
 .studio-workspace-dialog {
   width: min(calc(100% - var(--space-8)), 460px);
 }

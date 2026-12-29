@@ -30,7 +30,7 @@ impl Drop for NoProgram {
     }
 }
 
-fn prompts(env_dir: &tempfile::TempDir) -> PathBuf {
+pub(super) fn prompts(env_dir: &tempfile::TempDir) -> PathBuf {
     let path = env_dir.path().join("prompts");
     fs::write(&path, "").unwrap();
     unsafe {
@@ -39,7 +39,7 @@ fn prompts(env_dir: &tempfile::TempDir) -> PathBuf {
     path
 }
 
-fn last_prompt(log: &Path) -> String {
+pub(super) fn last_prompt(log: &Path) -> String {
     let log = fs::read_to_string(log).unwrap();
     let asked: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     store::field(&asked["prompt"][0], "text").to_owned()
