@@ -37,7 +37,7 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 
 An item of a verify list is written as ``- `ABC-1` Text`` or ``- `ABC-1`, `ABC-2` and `ABC-3` Text``. The text starts with a capital letter, which may stand in brackets, code or stars. Indented details are not items.
 
-Name a section with its full title, after its file and on the same line: in quotes, or slanted without a comma before it. In another order it is not checked. A text that is wholly inside one piece of code is not read as a name.
+Name a section with its full title right after its file, on the same line: in quotes, with at most a comma, a bracket, "section", §, > or → between them, or slanted without a comma. Any other order or word between them makes it ordinary text, which is not checked. A text that is wholly inside one piece of code is not read as a name.
 
 Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered. A sentence that describes old behaviour is not found either; the review looks for it.
 

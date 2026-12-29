@@ -7,8 +7,9 @@ import { posix } from 'node:path';
 const PLACES = ['.agents', 'docs', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
 const LINK = /\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 const DEFINITION = /^ {0,3}\[[^\]^][^\]]*\]:\s*(<[^>]*>|\S+)/g;
-// A file and the section it names: `x.md` "Section", x.md, "Section", [x](x.md) *Section*.
-const SECTION = /(?:\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)|(?<![\w./:-])([\w./-]+\.md)`?)(?:,? \(?["“]([^"“”]+)["”]| \(?\*([^*]+)\*(?!\*))/g;
+// A file and, right after it, the section it names: in quotes, also after a comma, "section", §, > or →; or slanted.
+const SECTION = /(?<![\w./:%-])([\w./-]+\.md)(?:#[\w-]+)?\s?[)`*>]*(?:,?\s+(?:section\s+|[§>→]\s*)?[(*_]*(?:["“]([^"“”]+)["”]|(['‘])([^'’]+)['’])|\s+\(?([*_])(?![*_\s])([^*_]+)\5(?![*_\w]))/g;
+const LINK_TITLE = /(\]\(\s*[^)\s]+)\s+(?:"[^"]*"|'[^']*')\s*\)/g;
 // The only way to write an item: its numbers, then text that starts with a capital letter. All else is reported.
 const ITEM = /^- (`[A-Z]+-\d+`(?:, `[A-Z]+-\d+`)*(?: and `[A-Z]+-\d+`)?) (?![(*_`]*[A-Z]+-\d)[(*_`]*\p{Lu}/u;
 const CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
@@ -119,7 +120,7 @@ for (const file of files) {
 
 // A file as a text names it: from the folder of that text, from the root, or by the end of its path when only one file fits.
 function named(file, name) {
-  const near = [posix.join(posix.dirname(file), name), posix.normalize(name)].find((path) => targets.has(path));
+  const near = [posix.join(posix.dirname(file), name), posix.join('.', name)].find((path) => targets.has(path));
   if (near) return near;
   const fits = [...targets].filter((path) => path.endsWith(`/${name}`));
   return fits.length === 1 ? fits[0] : undefined;
@@ -128,14 +129,13 @@ function named(file, name) {
 // What these checks cannot read is a problem too: a form that is skipped looks the same as a document that is right.
 for (const file of files) {
   const lines = prose(file);
-  for (const [i, line] of lines.entries()) {
+  for (const [i, written] of lines.entries()) {
+    const line = written.replace(LINK_TITLE, '$1)');
     const code = [...line.matchAll(CODE)].map(({ 0: text, index }) => [index, index + text.length]);
-    for (const { 0: text, 1: link, 2: path, 3: quoted, 4: slanted, index } of line.matchAll(SECTION)) {
+    for (const { 0: text, 1: path, 2: double, 4: single, 6: slanted, index } of line.matchAll(SECTION)) {
       if (code.some(([from, to]) => from <= index && index + text.length <= to)) continue;
-      // The links are checked above.
-      const target = link ? resolve(file, link)?.target : named(file, path);
-      if (link && !targets.has(target)) continue;
-      const title = quoted ?? slanted;
+      const target = named(file, path);
+      const title = double ?? single ?? slanted;
       if (!target) problems.push(`${file}:${i + 1}: "${title}" is looked for in ${path}, which is no file here or fits several: write its path from the top of the repository, or put the whole text in code when it names no section`);
       else if (!headings(target).has(slug(title))) problems.push(`${file}:${i + 1}: no section "${title}" in ${target}: name the section and file where it is now`);
     }

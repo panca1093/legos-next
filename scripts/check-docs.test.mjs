@@ -162,7 +162,7 @@ function check(files) {
   spawnSync('git', ['add', '-A'], { cwd: dir });
   const { stdout, stderr } = spawnSync(process.execPath, [script], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 24 });
   rmSync(dir, { recursive: true });
-  assert.match(stdout + stderr, /^(docs: |\.agents\/)/, 'the script did not finish');
+  assert.match(stdout + stderr, /^(docs: |\S+:\d+: )/, 'the script did not finish');
   return stderr;
 }
 
