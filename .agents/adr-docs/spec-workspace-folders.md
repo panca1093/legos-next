@@ -1,6 +1,6 @@
 # Spec: Workspace folders and branches
 
-Status: approved by the owner on 2026-12-29 (R1 to R7) · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
+Status: R1 to R4, R6 and R7 approved by the owner on 2026-12-29; R5 and R8 follow the owner's notes of the same day and wait for a yes on the look · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
 
 ## Problem
 
@@ -16,7 +16,7 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 |---|---|
 | Identity | The folder. The branch is what git says now |
 | A switch | Normal. It is told, never refused |
-| Sidebar | Chats first, and each branch once. What has no chat is folded away. This replaces the choice of 2026-12-22 to keep a bordered card around each branch and to have no row for the other branches |
+| Sidebar | Chats first, and each branch once. What has no chat is folded away. The bordered card around a branch with chats stays, as chosen on 2026-12-22. New is one row for the other branches, which that choice had removed |
 | Several chats in a folder | They share its files and its branch, so a switch in one is a switch for all |
 | Several folders in a space | Stays as it is |
 
@@ -28,9 +28,10 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | R2 | A switch of branch never stops a chat, whoever made it |
 | R3 | When the branch differs from the one of the last turn, the agent is told both names before its next turn, and the chat shows one line. Once for each switch and each chat: chats that share a folder are each told before their own next turn |
 | R4 | A folder has one workspace record, on whatever branch it is opened. Records that are already doubled count as one |
-| R5 | In the sidebar the chats of a repository are listed directly under it, and a branch is shown once for each folder: chats in the repository folder show none, because the row of the repository has it; a worktree with one chat has it as small text under the title; a worktree with several chats has it once above them |
-| R6 | Worktrees and branches without an open chat, also those of goals, are in one closed row "Other branches" with their number. The filter still finds them. What can be done with them today stays possible there |
-| R7 | The house marks only the folder of the repository itself, with the branch that is checked out there now |
+| R5 | In the sidebar each folder with open chats is a group with a background, in line with its repository. Its head is the branch, shown once, and its chats stand below. The repository folder comes first. Each group folds; folded, it shows the number of its chats and whether one works or needs the owner |
+| R6 | Worktrees and branches without an open chat, also those of goals, are in one group "Other branches", closed at first, with their number. The filter still finds them. What can be done with them today stays possible there |
+| R7 | The house marks only the folder of the repository itself, with the branch that is checked out there now. It is shown also without a chat |
+| R8 | A chat in the sidebar shows how long ago its last message was, in one unit: `s`, `m`, `h` or `d`. Days never become weeks or months: `40d`. It counts on by itself. Without a message it says "New". Working and needs you go before it. The number of messages is not shown |
 
 A folder that is gone still refuses a message, as today.
 
