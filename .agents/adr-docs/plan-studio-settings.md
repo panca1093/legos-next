@@ -1,5 +1,7 @@
 # Plan: Studio settings, agent access and harness sync
 
+Status: built and released in v0.5.0
+
 Behaviour and decisions: [spec-studio-settings.md](spec-studio-settings.md) · Open points: [backlog](backlog.md)
 
 ## Result (old row G13)

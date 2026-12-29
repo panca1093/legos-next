@@ -38,7 +38,7 @@ Four parts, **in this order**. A part starts when the one before it is closed.
 ## D. Red tests
 
 11. One or more per numbered rule, as `docs/wiki/standards/rust-testing.md` says. Run them, read why each fails, and save the output in the plan in short.
-    - Behaviour that depends on several states: the general rule over every state, history and way in, before the examples (`.agents/refs/tdd.md`, "Test the rule").
+    - Behaviour that depends on several states: the general rule over every state, history and way in, before the examples (`.agents/refs/tdd.md`, "Test the rule, not only the case").
     - Bug: one test that shows the bug on today's code.
     - Refactor: tests that lock today's behaviour. They are green.
     - Only documents: no test; say how it is checked.

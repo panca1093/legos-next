@@ -47,7 +47,7 @@ Status: done 2026-12-24, except one release run by hand (part 4.4) · Spec for s
 |---|---|---|---|
 | `f7_review_request_and_change_request_flow` | The automatic fix of a failed check raced with the reviewer's change request and used the agent's old script. The goal then stopped, so a longer wait never helped | 28 of 42 runs failed | 0 of 42 |
 | `g1_6_cancel_queued_message_prevents_dispatch` | It took the second message for the reply. When the agent starts late, the withdrawn message is second | 6 of 6 failed | 0 of 6 |
-| The same test, a second cause found in review | The first turn lasted only 0.4 seconds, so a slow machine withdrew the message too late. It now waits for the test | 3 of 3 failed with a pause of 1 second | 0 of 12, with pauses up to 2 seconds |
+| The same test, a second cause that the review found | The first turn lasted only 0.4 seconds, so a slow machine withdrew the message too late. It now waits for the test | 3 of 3 failed with a pause of 1 second | 0 of 12, with pauses up to 2 seconds |
 
 **2026-12-24, steps 2 and 3, browser journeys:** all 33 that can run without real tokens, a packaged app or the memory model pass on the Mac.
 

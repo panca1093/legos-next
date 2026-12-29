@@ -1,5 +1,7 @@
 # Plan: First teammate
 
+Status: built and released in v0.3.0
+
 Behaviour and decisions: [spec-onboarding.md](spec-onboarding.md)
 
 Start from main with the isolated teammate prototype as the G4 visual reference. Keep Welcome and local or remote pairing. End at the existing standing agent chat. G5 conversation, memory and workspace changes are outside this branch.
@@ -11,7 +13,7 @@ Start from main with the isolated teammate prototype as the G4 visual reference.
 
 ## Differences from the original G4 reference
 
-The reviewed prototype combines identity and model selection. Readiness appears in place with Start together instead of a separate Ready screen. Character choice is available at setup. Retain the existing engine-backed identity, permission model and shared CLI login. Confirm these presentation changes in review before changing the ADR.
+The reviewed prototype combines identity and model selection. Readiness appears in place with Start together instead of a separate Ready screen. Character choice is available at setup. Retain the existing engine-backed identity, permission model and shared CLI login. Confirm these presentation changes in the review before changing the ADR.
 
 ## Built
 

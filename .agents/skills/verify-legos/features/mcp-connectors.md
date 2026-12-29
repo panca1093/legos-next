@@ -4,17 +4,18 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 
 ## Sub-features
 
-- MC-1 Settings › Apps & MCP opens the shared catalog (search, category chips, Add by URL) and adds an app to no agent.
-- MC-2 The agent inspector Tools tab opens the same catalog; adding there allows only that agent.
-- MC-3 Capabilities lists the allowed item for the agent's next session.
-- G13 Task 13 — From Tools → Manage apps & skills, open a specific app or assigned skill in Studio. Check the highlighted agent and grant, then return to the same resource. From Studio use View Rhea’s tools and verify the matching resource, grant, tool names and delivery reason. Excluding a copied app must retain its independent native warning. A failed scan shows unknown until Retry succeeds. Keep only one dialog open.
-- The journey `tools` adds a server and a skill, gives them to one agent and checks what the engine gets. The checks below are done by hand on a launched run, with `--home-intro` for the connection and catalog checks.
-- MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only. One Add button opens a panel with a source choice and a "Keep it in <harness> too" switch: on copies, off moves.
-- MC-5 Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
-- MC-6 Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).
-- MC-7 Re-sync restores edits only at the recorded destination. Startup repairs preserve edits made since the initial read.
-- *Test connection* hides the text of an upstream error whenever the server is given a secret: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure an_upstream_error_is_hidden`.
-- A program skill limited to one harness is in that agent's list and can be confirmed: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p studio a_skill_limited_to_the_harness`.
+- `MC-1` Settings › Apps & MCP opens the shared catalog (search, category chips, Add by URL) and adds an app to no agent.
+- `MC-2` The agent inspector Tools tab opens the same catalog; adding there allows only that agent.
+- `MC-3` Capabilities lists the allowed item for the agent's next session.
+- `MC-8` From Tools → Manage apps & skills, open a specific app or assigned skill in Studio. Check the highlighted agent and grant, then return to the same resource. From Studio use View Rhea’s tools and verify the matching resource, grant, tool names and delivery reason. Excluding a copied app must retain its independent native warning. A failed scan shows unknown until Retry succeeds. Keep only one dialog open.
+- `MC-4` Found in your harnesses lists servers and skills from the harness homes, read-only. One Add button opens a panel with a source choice and a "Keep it in <harness> too" switch: on copies, off moves.
+- `MC-5` Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
+- `MC-6` Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).
+- `MC-7` Re-sync restores edits only at the recorded destination. Startup repairs preserve edits made since the initial read.
+- `MC-9` *Test connection* hides the text of an upstream error whenever the server is given a secret: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p infrastructure an_upstream_error_is_hidden`.
+- `MC-10` A program skill limited to one harness is in that agent's list and can be confirmed: `NO_PROXY=127.0.0.1,localhost cargo test --manifest-path server/Cargo.toml -p studio a_skill_limited_to_the_harness`.
+
+The journey `tools` adds a server and a skill, gives them to one agent and checks what the engine gets. The checks below are done by hand on a launched run, with `--home-intro` for the connection and catalog checks.
 
 ## How to get to it (user POV)
 

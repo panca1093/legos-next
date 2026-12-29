@@ -1,6 +1,6 @@
 # Plan: Lessons become checks, with fewer tokens
 
-Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131)
+Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131), [#134](https://github.com/panca1093/legos-next/pull/134)
 
 ## Why
 
@@ -23,14 +23,29 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 3,271 with the Learn step | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 3,275 with the Learn step | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
 | R9 | No test, outline or experiment before the questions are answered | `zone-dev` step 1; Progress says `Open questions: none` |
 
+## The first kinds that came back (owner, 2026-12-29)
+
+After #131 and #132, `repeats.mjs` named four kinds. The reviews gave them 24 findings.
+
+| Kind | Findings | Held by | Seen red on |
+|---|---|---|---|
+| `stale-doc` | 2 | `check-docs.mjs`: doubled verify numbers, plans "in review" | `ce491357` (`SES-11`), `8de5a101` |
+| `caller` | 6 | `check-docs.mjs`: named sections. The rest: a standard in `app-rules.md` | `e2c4391b`, four places |
+| `rule-gap` | 13 | A standard in `work-records.md`. A script can see that a list is there, not that it is complete: #132 had a test over 17 git histories, and the review found one more | - |
+| `logic` | 3 | A standard in `tdd.md`. It is the group for everything else, so no check fits it | - |
+
+Verify items and plans have one right way each, and the script reports everything else. A list of wrong ways always misses one, as the first three reviews of #134 showed. A section is read when its title stands right after its file; other orders are not read. The rules are in [checks](../../docs/wiki/standards/checks.md#what-the-document-check-finds).
+
+Not built: a type that keeps a new chat from getting a branch where it needs the folder. It prevents one finding, which has a test.
+
 ## Left
 
-- `check-docs.mjs` sees a broken link, but not a text that names a section that moved.
 - Try it on one feature, with Claude and Codex on the same commit. Compare reviews per PR, blockers in the first review, kinds that came back, and tokens. PR 127 needed eight reviews.
-- Older pull requests have no `Kinds:` line, so counting starts at zero. `stale-doc` and `pr-proof` are known to come back often; the owner decides whether their checks come first.
+- Older pull requests have no `Kinds:` line, so counting starts at zero.
+- `weak-test` (#132, #134) and `pr-proof` (#131, #134) came back. Their checks or standards come before the next feature, in a pull request of their own.

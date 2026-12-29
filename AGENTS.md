@@ -14,7 +14,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 |---|---|
 | `server/` | `docs/wiki/standards/rust-style.md`, and `rust-testing.md` beside it for tests |
 | `web/`, `src-tauri/` | `docs/wiki/standards/ui-style.md` |
-| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and "Design changes" in `ui-style.md` |
+| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and `docs/wiki/standards/ui-style.md`, "Design changes" |
 | A check, CI or the app build | `docs/wiki/standards/checks.md` |
 
 ## State of the code
@@ -37,7 +37,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 - **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
 - Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and `.agents/adr-docs/backlog.md` for what stays open. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
-- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition under "Who merges?" in `.agents/refs/development-workflow.md` is met; otherwise the owner merges. Releases and tags are always the owner's.
+- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition of `.agents/refs/development-workflow.md`, "Who merges?", is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
 - Checks before a PR: `scripts/check.sh`; `scripts/check.sh journeys` when the server or the app changed; `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
 - Tests that call real engines spend real tokens: run them only when the plan or the owner asks. Use the fakeengine otherwise.
@@ -58,16 +58,16 @@ The code is organized by module as in `.agents/refs/directory-structure.md`, **n
 
 | Kind | What went wrong | Held by, since |
 |---|---|---|
-| `rule-gap` | A state, history or way in that the spec or the rule did not name | - |
-| `caller` | A change or repair that reached only some of its callers or copies | - |
+| `rule-gap` | A state, history or way in that the spec or the rule did not name | Standard: `.agents/refs/work-records.md`, "Writing them", 2026-12-29 |
+| `caller` | A change or repair that reached only some of its callers or copies | `scripts/check-docs.mjs` for sections that moved. Standard for the rest: `docs/wiki/standards/app-rules.md`, "Data and events", 2026-12-29 |
 | `restart` | State wrong after a restart, reload or reconnect | - |
 | `race` | Two things at once: order, double run, late answer | - |
 | `lost-data` | Something the user made is dropped, cut or overwritten | - |
 | `security` | Login, tokens, paths, input, or what an agent may do | - |
 | `weak-test` | No test, or one that passes with the bug in it | - |
-| `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | - |
+| `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | `scripts/check-docs.mjs`: moved sections, doubled verify numbers, plans "in review", 2026-12-29 |
 | `pr-proof` | Output, screenshots or a list missing from the PR body | - |
-| `logic` | A wrong result for another reason | - |
+| `logic` | A wrong result for another reason | Standard: `.agents/refs/tdd.md`, "Habits", 2026-12-29 |
 
 When a kind gets its check, write both the check and the day here, such as `scripts/<check>.mjs`, YYYY-MM-DD. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, write the standard and the day the owner agreed.
 

@@ -4,7 +4,7 @@ Users initialize a local Legos Studio node, verify prerequisites via `studio doc
 
 ## Sub-features
 
-- `ONB-1` `studio doctor` reports missing engine or missing `gh` auth as one fail line each, and exits `0` when clean.
+- `ONB-1` The command `studio doctor` reports missing engine or missing `gh` auth as one fail line each, and exits `0` when clean.
 - `ONB-2` Local pairing succeeds with `local.token` and refuses invalid tokens or foreign `Origin` headers.
 - `ONB-6` One device per client ([spec](../../../adr-docs/spec-devices-and-pairing.md)): the app that pairs again replaces its old device and may use terminals; a new browser tab uses the same device; *Forget* in the node switch revokes it; each device shows the app or browser name and when it was last seen.
 - `ONB-3` On desktop there is no Welcome step: setup pairs locally by itself, with an automatic retry for late credentials and a Try again button when it still fails. Browser and remote clients keep Welcome and pair by code or approval. Start opens the personalized engine agent’s standing chat with the sidebar visible and inspector closed on desktop.

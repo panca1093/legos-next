@@ -1,5 +1,7 @@
 # Plan: Agent handoff
 
+Status: built and released in v0.5.0
+
 Behaviour and decisions: [spec-agent-handoff.md](spec-agent-handoff.md)
 
 ## Status (2026-12-23)

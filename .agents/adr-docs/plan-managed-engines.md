@@ -1,5 +1,7 @@
 # Plan: Engine connection fixes
 
+Status: built and released; the state of each row is below
+
 Behaviour and decisions: [spec-managed-engines.md](spec-managed-engines.md)
 
 ## Status (2026-12-14)

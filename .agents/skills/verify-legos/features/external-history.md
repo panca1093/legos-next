@@ -11,7 +11,8 @@ The History panel also lists sessions that Claude and Codex wrote to their own t
 - `HX-5` A paired device without terminal access gets `403` from `GET /history/external`; sessions run in a `.legos` folder or the daemon data dir are never listed.
 - `HX-6` With more than 200 imported sessions the panel shows 200, then **Load more imported sessions** follows `next_cursor`; the panel polls while `indexing` is true.
 - `HX-7` On a device without terminal access the panel says the Claude and Codex sessions are hidden and **Open General** opens Settings. Any other failure shows its reason and **Retry**.
-- Out of scope: opening an imported session as a Legos chat.
+
+Out of scope: opening an imported session as a Legos chat.
 
 ## How to get to it (user POV)
 

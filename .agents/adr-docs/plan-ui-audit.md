@@ -1,5 +1,7 @@
 # Plan: v0.2.0 UI and execution audit
 
+Status: done 2026-12-10; problems that stayed open are marked in the table
+
 Branch `claude/v020-ui-audit-83e2e6`, 2026-12-10. Daemon built from `main` (ec65268), fakeengine, fake `gh`. Onboarding screens are out of scope (replaced in v0.3.0).
 
 ## Execution

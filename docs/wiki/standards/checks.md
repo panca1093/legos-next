@@ -30,15 +30,22 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a link or image to a file that does not exist;
 - a `#heading` link to a heading that does not exist;
 - a wiki page without a header that has a `type`;
-- a wiki page that the `index.md` of its folder does not link to.
+- a wiki page that the `index.md` of its folder does not link to;
+- a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`, or a file that it cannot find or tell apart;
+- a number that is twice in the "Sub-features" list of a verify-legos entry, an item there in any other form than the one below, and an entry without that list;
+- a plan without a line that starts with `Status:`, or one that says "in review" anywhere, because after the merge that is no longer true. The words in quotes or code are about something else.
 
-Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered.
+An item of a verify list is written as ``- `ABC-1` Text`` or ``- `ABC-1`, `ABC-2` and `ABC-3` Text``. The text starts with a capital letter, which may stand in brackets, code or stars. Indented details are not items.
+
+Name a section with its full title right after its file, on the same line: in quotes, or slanted. Before the quotes may stand a comma and one of "section", §, > or →; a bracket opens only directly before the title. Slanted titles have none of these but the bracket, and a title with `_` or `*` in it stands in quotes. Any other order or word between them makes it ordinary text, which is not checked. A text that is wholly inside one piece of code is not read as a name.
+
+Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered. A sentence that describes old behaviour is not found either; the review looks for it.
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
 
 ## Problems that came back
 
-`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table "Kinds of problems" in `AGENTS.md`. It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
+`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table in `AGENTS.md`, "Kinds of problems". It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
 
 ## Browser journeys
 
