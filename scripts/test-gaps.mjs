@@ -11,13 +11,13 @@ import { join } from 'node:path';
 import { inCopy } from './copy.mjs';
 
 // shortcut: words and signs, not a parser; anything executable that does not match is counted as not judged.
-const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |(?:^|[\s(&|=,[])![\w(]|\.is_\w+\(|\.take\([^)]|\.(?:filter|filter_map|find|find_map|findIndex|findLast|indexOf|position|any|all|some|every|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|ok_or|ok_or_else|or_insert|or_insert_with|or_insert_with_key|or_default|then|then_some|and_then|or|or_else|min|max|min_by|min_by_key|max_by|max_by_key|clamp|cmp|sort_by|sort_by_key|partition|strip_prefix|strip_suffix|skip|nth|take_while|skip_while|take_if|retain|truncate|drain|entry|try_fold|saturating_add|saturating_sub|saturating_mul|checked_add|checked_sub|checked_mul|split_once|rsplit_once|slice|splice|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|(?:^|\s)\? |(?:^|[\s(&|=,[])![\w(]|\.is_\w+\(|\.take\([^)]|\.(?:filter|filter_map|find|find_map|findIndex|findLast|indexOf|position|any|all|some|every|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|ok_or|ok_or_else|or_insert|or_insert_with|or_insert_with_key|or_default|then|then_some|and_then|or|or_else|min|max|min_by|min_by_key|max_by|max_by_key|clamp|cmp|sort_by|sort_by_key|partition|strip_prefix|strip_suffix|skip|nth|take_while|skip_while|take_if|retain|truncate|drain|entry|try_fold|saturating_add|saturating_sub|saturating_mul|checked_add|checked_sub|checked_mul|split_once|rsplit_once|slice|splice|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
 // In SQL.
 const QUERY = /\b(?:WHERE|AND|OR|NOT|JOIN|CASE|WHEN|HAVING|LIMIT|ORDER BY|GROUP BY|DISTINCT|EXISTS|COALESCE|ON CONFLICT)\b/;
 // In Rust `=>` is a choice of a match, and a leading `|` continues a match OR-pattern.
 const CHOICE = /=>|^\|\s/;
-// Multi-line continuation of a decision condition or branch operator.
-const CONTINUES = /(?:&&|\|\||\?|=>|\b(?:if|else|match|while|where))$/;
+// Multi-line continuation of a decision condition or branch operator (`=>` is Rust-only).
+const CONTINUES = /(?:&&|\|\||\?|\b(?:if|else|match|while))$/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
 const CODE_EXT = /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|sh|sql)$/;
 // Only what is certainly no code of the app is left out: test files, whole blocks of tests, and non-executable lines.
@@ -50,7 +50,7 @@ function scan() {
         const line = lines[at - 1].trim();
         if (!line || COMMENT.test(line)) continue;
         const prev = at > 1 ? lines[at - 2].trim() : '';
-        const continued = prev && !COMMENT.test(prev) && CONTINUES.test(prev);
+        const continued = prev && !COMMENT.test(prev) && (CONTINUES.test(prev) || (isRust(file) && prev.endsWith('=>')));
         const isDecision = DECISION.test(line) || continued || (isRust(file) && (CHOICE.test(line) || QUERY.test(line)));
         if (!isDecision) {
           if (!NON_EXEC.test(line)) unjudgedLines++;

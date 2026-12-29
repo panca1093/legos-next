@@ -219,7 +219,11 @@ test('test gaps: additional decision methods, multi-line decisions, and explicit
   git('checkout', '-q', '-b', 'extra-decisions', 'origin/main');
   try {
     const file = 'server/crates/domain/src/extra.rs';
-    write(file, `pub fn pick(xs: &mut Vec<i32>, opt: Option<i32>) -> Result<i32, &'static str> {
+    const jsFile = 'scripts/extra.mjs';
+    write(file, `pub fn pick<T>(xs: &mut Vec<i32>, opt: Option<i32>) -> Result<i32, &'static str>
+where
+    T: Clone,
+{
     xs.truncate(3);
     let top = xs.iter().copied().max_by(order);
     let val = opt.ok_or("missing")?;
@@ -235,10 +239,17 @@ test('test gaps: additional decision methods, multi-line decisions, and explicit
     Ok(if flag { body } else { plain })
 }
 `);
+    write(jsFile, `export const run = () =>
+  compute();
+export const chosen = (ready) => ready
+  ? computeA()
+  : computeB();
+`);
     write('web/src/components/view.tsx', 'export const x = (n: number) => (n > 0 ? 1 : 0);\n');
     git('add', '-A');
     git('commit', '-qm', 'extra');
-    const listed = run().trim().split('\n').map((line) => JSON.parse(line)).map(({ line }) => line);
+    const items = run().trim().split('\n').map((line) => JSON.parse(line));
+    const listed = items.map(({ line }) => line);
     for (const want of [
       'xs.truncate(3);',
       'let top = xs.iter().copied().max_by(order);',
@@ -246,9 +257,12 @@ test('test gaps: additional decision methods, multi-line decisions, and explicit
       'let next = val.saturating_sub(1);',
       '|| next == 0;',
       '=> v,',
+      '? computeA()',
     ]) assert.ok(listed.includes(want), `missing decision: ${want}`);
-    const summary = plant(...listed.map((line) => ({ file, line, why: 'checked in test' })));
-    assert.match(summary, /not judged: \d+ lines, 1 files \(web\/src\/components\/view\.tsx\): ok/);
+    for (const avoid of ['T: Clone,', 'compute();'])
+      assert.ok(!listed.includes(avoid), `should not be listed as a decision: ${avoid}`);
+    const summary = plant(...items.map(({ file: f, line }) => ({ file: f, line, why: 'checked in test' })));
+    assert.equal(summary, 'test gaps: 11 changed decisions, 0 bugs caught, 11 without a test; not judged: 9 lines, 1 files (web/src/components/view.tsx): ok\n');
   } finally {
     git('checkout', '-q', 'main');
   }
