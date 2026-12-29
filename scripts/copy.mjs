@@ -49,8 +49,8 @@ export async function inCopy(root, use, limit = 15 * 60_000) {
     if (existsSync(join(root, 'web/node_modules'))) symlinkSync(join(root, 'web/node_modules'), join(copy, 'web/node_modules'));
     await use(copy, run);
   } finally {
-    process.off('SIGINT', interrupt);
     git('worktree', 'remove', '--force', copy);
     rmSync(resolve(copy, '..'), { recursive: true, force: true });
+    process.off('SIGINT', interrupt);
   }
 }
