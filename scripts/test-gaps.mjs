@@ -96,7 +96,7 @@ else if (!list) {
   for (const { file, line, at } of unknown.values()) console.log(JSON.stringify({ file, line, notJudged: at.length }));
   for (const [file, more] of elsewhere) console.log(JSON.stringify({ file, notJudged: more }));
 }
-if (values.count || !list) process.exit();
+if (!list) process.exit();
 
 const bugs = JSON.parse(readFileSync(list, 'utf8'));
 const problems = [];

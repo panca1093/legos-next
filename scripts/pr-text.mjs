@@ -26,7 +26,7 @@ if (!start) {
   process.exit(1);
 }
 // The files that changed from a commit to the last one, without documents.
-const changedSince = (from) => git('diff', '--name-only', '--no-renames', from, head, '--', '.', ':(exclude)*.md').stdout.split('\n').filter(Boolean);
+const changedSince = (from) => git('diff', '--name-only', '--no-renames', from, head, '--', '.', ':(exclude)*.md').stdout.trim().split('\n');
 const files = changedSince(start);
 const below = base === 'main' ? '' : ` --base ${base}`;
 const servers = files.filter((file) => file.startsWith('server/'));
@@ -100,10 +100,10 @@ const rest = [...reviews.map((part) => [part, unread(part)]), ...checks.map((par
   .reduce((text, [part, left]) => text.replace(part, () => left), body)
   .replace(/^```json\n([\s\S]*?)\n```$/gm, (block, text) => (isBugs(text) ? '' : block))
   .split('\n');
-const isTitle = (text, next = '') => /^[\s>*+-]*#{1,6}\s|<(?:h\d|summary|b|strong)\b|^[\W\d]*(?:\*|\b_).*[*_]\W*$/i.test(text) || (/\w/.test(text) && /^ *(?:=+|-{2,}) *$/.test(next));
+const isTitle = (text, next = '') => /^[\s>*+-]*#{1,6}\s|<(?:h\d|summary|b|strong)\b|^[\W\d]*(?:\*|\b_).*[*_]\W*$/i.test(text) || /^ *(?:=+|-{2,}) *$/.test(next);
 // A line that starts with it, such as "Review 2: changes requested".
 const START = /^[\W\d_]*(?:(?:first|second|third|last)\s+)?(?:reviews?|findings?)\b[^\w\n]*(?:\w+[^\w\n]*)?:|^[\W\d_]*reviews?\W+\d/i;
-const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) (?:findings?|blockers?))\\b|\\|\\W*kinds?\\W*\\||"kind"\\s*:`, 'i');
+const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) findings?)\\b|\\|\\W*kinds?\\W*\\||"kind"\\s*:`, 'i');
 for (const [i, text] of rest.entries())
   if (RESULT.test(text) || START.test(text) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text)))
     problems.push(`"${text}" is not read: write "### Review <n> of ..." or "### Owner's comments: ...", or use other words`);

@@ -193,7 +193,7 @@ test('pr text: a review in another form is reported and never skipped', async ()
     ...[
       `### Second review of \`${head.slice(0, 8)}\`: REQUEST_CHANGES, 2 findings`, `#### Review 3 of \`${head.slice(0, 8)}\`: APPROVE, 0 findings`, '# The review', '  ## Reviewed twice', 'Second review\n---', 'Second review\n===', '**Second review**', '__Review 3__:',
       '<h3>Review 3</h3>', '<details><summary>Review 3</summary>', '- **Review 3**', '### Findings', "### Owner's remarks and comments", '> ### Review 3', 'The review of last week had 5 findings.', 'It said REQUEST_CHANGES.', 'One finding: a race', '| # | Kind | Finding |\n|---|---|---|\n| 1 | race | x |', '| ID | Level | kind |', '| `Kind` | what |',
-      '```json\n{"id": "F1", "kind": "logic", "detail": "x"}\n```', '```json\n[{"file": "a", "line": "b", "kind": "race"}]\n```', '```\n### Second review\n```', 'It has two blockers.', '*Review 3*', '_Second review_', '> **Review:** changes', 'Review 3: changes requested', 'Review 3 asked for changes', 'Findings: 3', 'zero findings',
+      '```json\n[{"file": "a", "line": "b", "put": "c"}, {"file": "a", "line": "b", "kind": "race"}]\n```', '```json\n{"id": "F1", "kind": "logic", "detail": "x"}\n```', '```json\n[{"file": "a", "line": "b", "kind": "race"}]\n```', '```\n### Second review\n```', 'It has two blockers.', '*Review 3*', '_Second review_', '> **Review:** changes', 'Review 3: changes requested', 'Review 3 asked for changes', 'Findings: 3', 'zero findings',
       'Not reviewed: the review of last week asked for changes (5 findings)',
     ].map((text) => [text, other(text)]),
     ['the same table a second time', other('### Risks again\n\n| # | Kind | Finding |\n|---|---|---|\n| 1 | race | A | B |')],
@@ -246,7 +246,7 @@ test('pr text: a pull request on top of another one is compared with that one', 
 
 test('pr text: it says so when it looks at another state, or GitHub does not answer', async () => {
   write('docs/new.md', 'not committed');
-  assert.match(await run(good), /^run this on the last commit of the pull request/);
+  assert.match(await run(good), new RegExp(`^run this on the last commit of the pull request, ${head.slice(0, 8)}, with`));
   rmSync(join(dir, 'docs/new.md'));
   git('checkout', '-q', changed);
   assert.match(await run(good), /^run this on the last commit of the pull request/);
