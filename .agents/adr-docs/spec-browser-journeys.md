@@ -38,7 +38,7 @@ A journey is here only if it crosses the screen, the server and an engine or git
 | 2 | Chat: send, watch the reply arrive, stop one, reload | History is there exactly once |
 | 3 | Permission: allow one edit, deny another; Plan allows none | The file on disk changed, or did not |
 | 4 | Goal: proposal, start, read the diff, accept | The branch is in a real git remote, and a fake `gh` got one pull request |
-| 5 | Handoff: accept an offer, the other agent works and reports back | A second session with its own branch |
+| 5 | Handoff: accept an offer, the other agent works and reports back | A second session in a folder of its own, without a branch |
 | 6 | Terminal: open, run a command, leave, come back | The same shell answers |
 | 7 | Tools: add an MCP server and a skill, give them to an agent | The engine received both in its next session |
 | 8 | Budget: reach the limit, get the card, raise it | The waiting work goes on once |

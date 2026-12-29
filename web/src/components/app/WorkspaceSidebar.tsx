@@ -5,7 +5,7 @@ import { characterFor } from '../agents/AgentIcon';
 import { SpaceSettingsDialog } from '../spaces/SpaceSettingsDialog';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import '../ui/library.css';
-import { age, branchLabel, repoTree } from '../../lib/repoTree';
+import { age, branchLabel, folderTarget, repoTree } from '../../lib/repoTree';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../../lib/conversations';
 
 export type Tree = Schema['SpaceTree'];
@@ -326,7 +326,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
         const label = branchLabel(branch);
         const canFold = chats.length > 0;
         const expanded = !folded[key] || !!filter;
-        const start = () => onNew({ spaceId, sourceId, branch: branch || undefined, worktreeId: worktree?.id });
+        const start = () => onNew({ spaceId, sourceId, ...folderTarget(worktree) });
         return <div className="branch-group library-branch" data-filled={canFold} data-active={chats.some((session) => sessionTab(session)?.key === active)} key={key}>
           <div className="space-row library-folder">
             <button type="button" className="tree-row branch-title" data-machine={label === branch} title={home ? `Checked out in the repository: ${label}` : branch || label}
@@ -348,10 +348,9 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
         <button type="button" className="tree-row library-others" aria-expanded={listOthers} onClick={() => setOthersOpen(!othersOpen)}>
           <GitBranch size={13} aria-hidden />Other branches<Chevron /><span className="library-session-meta">{shownOthers.length}</span>
         </button>
-        {listOthers && shownOthers.map(({ worktree, branch }) => {
+        {listOthers && shownOthers.map(({ worktree, branch, removable: removableID }) => {
           const label = branch || 'Detached worktree';
           const start = () => onNew({ spaceId, sourceId, branch: branch || undefined, worktreeId: worktree?.id });
-          const removableID = worktree && !worktree.sessions?.length ? worktree.id : undefined;
           return <div className="space-row" key={worktree?.id || branch}>
             <button type="button" className="tree-row branch-title library-other" data-machine aria-label={label} title={label} onClick={start}>
               <span className="truncate">{label}</span>

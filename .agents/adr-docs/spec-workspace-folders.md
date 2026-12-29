@@ -1,6 +1,6 @@
 # Spec: Workspace folders and branches
 
-Status: R1 to R9 approved by the owner on 2026-12-29 · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
+Status: R1 to R9 approved by the owner on 2026-12-29, R10 to R12 added on the owner's word the same day · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
 
 ## Problem
 

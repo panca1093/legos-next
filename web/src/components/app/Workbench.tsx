@@ -32,6 +32,7 @@ import { WorkbenchBar, type InspectorTab } from './WorkbenchBar';
 import { agentTab, sessionTab, WorkspaceSidebar } from './WorkspaceSidebar';
 import { chooseFolder, Client, errorText, type PairedNode, type Schema } from '../../lib/client';
 import { endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, topic, type Tab } from '../../lib/conversations';
+import { folderTarget } from '../../lib/repoTree';
 import { FileOpener } from '../ui/Markdown';
 import { column, needsText, type Goal } from '../../lib/goals';
 import { isPhone, usePhone } from '../../lib/pwa';
@@ -492,7 +493,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
               if (tab?.kind === 'new') return;
               if (!activeSpaceId) { setSpaceModal({}); return; }
               const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
-              openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
+              openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, ...folderTarget(checkout?.worktree) });
             }}
             onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}

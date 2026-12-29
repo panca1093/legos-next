@@ -272,3 +272,28 @@ async fn a_chat_in_the_repository_folder_takes_what_is_checked_out() {
     }
     assert_eq!(trees(&env, &space, &source).await.len(), 1);
 }
+
+/// R3: a fork keeps the history, so what that already says about branches is not said again.
+#[tokio::test]
+async fn a_fork_is_not_told_again_what_its_history_says() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let log = prompts(&dir);
+    let body = json!({"mode": "checkout", "source_id": source, "lead_agent_id": kai});
+    let made = open(&env, &space, body).await;
+    let id = store::field(&made, "id");
+    git(folder.path(), &["switch", "-c", "feat/a"]);
+    ask(&env, id, &kai, "first").await;
+    let said = items(&env, &format!("/sessions/{id}/messages")).await;
+    let from = json!({"message_id": said.last().unwrap()["id"]});
+    let (status, fork) = send(&env, &format!("/sessions/{id}/fork"), from).await;
+    assert_eq!(status, 201, "{fork}");
+    let fork = store::field(&fork, "id");
+    assert_eq!(ask(&env, fork, &kai, "second").await.0, "completed");
+    assert_eq!(told_in_chat(&env, fork).await.len(), 1);
+    assert!(!last_prompt(&log).contains("The branch of your working directory changed"));
+}

@@ -1,6 +1,6 @@
 # Plan: Workspace folders and branches
 
-Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec-workspace-folders.md) · PRs: -
+Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec-workspace-folders.md) · PRs: [#132](https://github.com/panca1093/legos-next/pull/132)
 
 ## Steps
 

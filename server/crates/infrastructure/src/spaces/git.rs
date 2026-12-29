@@ -512,6 +512,9 @@ pub fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<PathBuf> {
 pub async fn holds_loose_commits(repo: &Path, path: &Path) -> Result<bool> {
     let (dir, head) = if path.is_dir() {
         (path, "HEAD".to_owned())
+    } else if !repo.is_dir() {
+        // Nothing is left to protect, and the record may go.
+        return Ok(false);
     } else {
         let trees = git(repo, &["worktree", "list", "--porcelain"]).await?;
         // By name, because git spells the path with links resolved and the folder cannot be.
@@ -722,5 +725,7 @@ mod committed_tests {
         assert!(holds_loose_commits(&repo, &tree).await.unwrap());
         std::fs::remove_dir_all(&tree).unwrap();
         assert!(holds_loose_commits(&repo, &tree).await.unwrap());
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!holds_loose_commits(&repo, &tree).await.unwrap());
     }
 }

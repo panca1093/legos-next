@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { age, branchLabel, chatStart, repoTree } from './repoTree.ts';
+import { age, branchLabel, chatStart, folderTarget, repoTree } from './repoTree.ts';
 
 type Repo = Parameters<typeof repoTree>[0];
 const chat = (id: string, in_history = false) => ({ id, title: id, in_history });
@@ -57,4 +57,19 @@ test('a new chat runs in the repository folder unless it was started from anothe
     ['from a branch that is in use elsewhere', chatStart('src', { branch: 'away' }, found('main')), { refused: 'away is checked out in another folder, so a chat cannot start on it here.' }],
     ['from a branch that is gone', chatStart('src', { branch: 'old' }, found('main')), { refused: 'This branch is no longer available. Reopen it from the workspace tree.' }],
   ] as const) assert.deepEqual(got, want, what);
+});
+
+test('a chat started beside another one gets its folder, whatever name the screen shows for it', () => {
+  const now = catalog('feat/a', 'feat/a', 'main');
+  const start = (worktree: object) => chatStart('src', folderTarget(worktree), now);
+  assert.deepEqual(start({ id: 'wt', branch: '', external: false }), { mode: 'reuse', worktreeId: 'wt' }, 'a worktree without a branch');
+  assert.deepEqual(start({ id: 'wt', branch: 'feat/b', external: false }), { mode: 'reuse', worktreeId: 'wt' }, 'a worktree on a branch');
+  assert.deepEqual(start({ id: 'home', branch: 'main', external: true }), { mode: 'checkout', branch: 'feat/a' }, 'the repository folder under an old name');
+});
+
+test('a worktree can be removed when its chats are closed, not only when it never had one', () => {
+  const closed = { id: 'wt_closed', branch: 'feat/done', external: false, sessions: [chat('closed', true)] };
+  const never = { id: 'wt_never', branch: '', external: false, sessions: [] };
+  const { others } = repoTree(repo(closed, never), catalog('main', 'main', 'feat/done', 'old'));
+  assert.deepEqual(others.map(({ removable }) => removable), ['wt_closed', 'wt_never', undefined]);
 });

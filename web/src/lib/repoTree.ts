@@ -1,5 +1,5 @@
 import type { Schema } from './client.ts';
-import type { BranchList } from './conversations.ts';
+import type { BranchList, SessionTarget } from './conversations.ts';
 
 type Repo = NonNullable<Schema['SpaceTree']['repos']>[number];
 
@@ -32,11 +32,16 @@ export function repoTree(repo: Repo, catalog?: BranchList) {
       ...own.filter(({ chats }) => chats.length > 0),
     ],
     others: [
-      ...own.filter(({ chats }) => !chats.length).map(({ worktree, branch }) => ({ worktree, branch })),
-      ...(catalog?.items || []).filter(({ name }) => !known.has(name)).map(({ name }) => ({ worktree: undefined, branch: name })),
+      // Without an open chat it may go; the server still refuses one that is in use.
+      ...own.filter(({ chats }) => !chats.length).map(({ worktree, branch }) => ({ worktree, branch, removable: worktree.id })),
+      ...(catalog?.items || []).filter(({ name }) => !known.has(name)).map(({ name }) => ({ worktree: undefined, branch: name, removable: undefined })),
     ],
   };
 }
+
+/** Hands over the folder and not its branch: the name on the screen can be old, or missing. */
+export const folderTarget = (worktree?: { id?: string; external?: boolean }): Pick<SessionTarget, 'worktreeId'> =>
+  ({ worktreeId: worktree?.external ? undefined : worktree?.id });
 
 type ChatStart = { mode: 'none' | 'checkout' | 'reuse' | 'existing'; branch?: string; worktreeId?: string } | { refused: string };
 
