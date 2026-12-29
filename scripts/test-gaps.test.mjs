@@ -172,6 +172,50 @@ if last {
   assert.deepEqual(got.map(({ line }) => line), ['if first {', 'if second {', 'if third {', 'if in_a_function {', '*held = if fourth {', '++ if fifth {', '/* a */ if sixth /* b */', 'if last {']);
 });
 
+test('test gaps: a block of tests ends at its own closing bracket, with at most a comment behind it', () => {
+  const block = (end, pad = '') => `#[cfg(test)]\nmod tests {\n\n    if in_tests {\n    }\n${end}\n`.replace(/^(?=.)/gm, pad);
+  const files = {};
+  const want = {};
+  const add = (name, text, ...listed) => {
+    files[`server/crates/domain/src/${name}.rs`] = text;
+    want[`server/crates/domain/src/${name}.rs`] = listed;
+  };
+  add('plain', `${block('} // tests')}if after {\n}\n`, 'if after {');
+  add('closed', `${block('} /* tests */ ')}if after {\n}\n`, 'if after {');
+  add('code', `${block('} fn real() { if behind {')}}\nif after {\n}\n`, 'if in_tests {', '} fn real() { if behind {', 'if after {');
+  add('opened', `${block('} /* a */ if behind /* b */')}if after {\n}\n`, 'if in_tests {', '} /* a */ if behind /* b */', 'if after {');
+  add('nested', `mod a {\n${block('} // tests', '    ')}    if after {\n    }\n}\n`, 'if after {');
+  add('two', `${block('} // one')}if between {\n}\n${block('}')}if after {\n}\n`, 'if between {', 'if after {');
+  add('unclosed', 'mod a {\n    #[cfg(test)]\n    mod tests {\n        if in_tests {}\n}\nfn b() {\n    if after {}\n    }\n', 'if in_tests {}', 'if after {}');
+  add('margin', `${block('}').replace('    }\n', '    }\nlet s = r#"\n}\n"#;\n')}`, 'if in_tests {');
+  add('quoted', 'const S: &str = r#"\n#[cfg(test)]\nmod x {\n"#;\nfn real() {\n    if after {}\n}\n', 'if after {}');
+  onBranch('ends', files, () => {
+    const got = decisions();
+    for (const [file, listed] of Object.entries(want)) assert.deepEqual(got.filter((decision) => decision.file === file).map(({ line }) => line), listed, file);
+  });
+});
+
+test('test gaps: a removed block of tests is not counted, a removed line beside it is', () => {
+  const file = 'server/crates/domain/src/gone.rs';
+  onBranch('before-removal', { [file]: 'pub struct Real;\n#[cfg(test)]\nmod tests {\n    fn a() {}\n}\n' }, () => git('update-ref', 'refs/remotes/origin/before-removal', 'HEAD'));
+  git('checkout', '-q', '-b', 'removal', 'before-removal');
+  write(file, '// nothing left\n');
+  git('commit', '-qam', 'removal');
+  const got = run('--count', '--base', 'before-removal');
+  git('checkout', '-q', 'main');
+  assert.equal(got, '0 changed decisions; not judged: 1 lines in 1 files\n');
+});
+
+test('test gaps: the same line in two roles counts where the bug was not planted', () => {
+  const file = 'web/src/lib/roles.mjs';
+  const text = 'export const f = (ready) => ready &&\n  work();\nexport function g() {\n  work();\n}\n';
+  const held = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { f } from './roles.mjs';\ntest('ready', () => { globalThis.work = () => 1; assert.equal(f(true), 1); assert.equal(f(false), false); });\n";
+  onBranch('roles', { [file]: text, 'web/src/lib/roles.test.mjs': held }, () => {
+    const got = plant({ file, line: 'export const f = (ready) => ready &&', put: 'export const f = (ready) => !ready &&', test: 'ready' }, { file, line: 'work();', put: '  0;', test: 'ready' });
+    assert.equal(got, 'test gaps: 2 changed decisions, 2 bugs caught, 0 without a test; not judged: 2 lines in 1 files (web/src/lib/roles.mjs): ok\n');
+  });
+});
+
 test('test gaps: a line that moved is listed, also when the same line is taken out elsewhere in the file', () => {
   git('checkout', '-q', '-b', 'moved', 'origin/main');
   write(JS, 'if (old(0) === 9) throw 0;\nexport const old = (n) => (n > 1 ? 1 : 0);\n');

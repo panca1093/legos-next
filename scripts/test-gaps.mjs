@@ -27,7 +27,8 @@ const JS_GOES_ON = /\?$/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
 // Only what is certainly no code of the app is left out: documents, test files, whole blocks of tests, comments and brackets.
 const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
-const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n[\s\S]*?^\1\}$/gm;
+// Before the closing bracket only blank and deeper lines, so that a block which ends in another way leaves nothing out.
+const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n(?:(?:\1 .*)?\n)*\1\}[ \t]*(?:\/\/.*|\/\*(?:(?!\*\/).)*\*\/[ \t]*)?$/gm;
 const COMMENT = /^(?:\/\/|\/\*(?:(?!\*\/).)*\*\/$)/;
 const BRACKETS = /^[{}()[\];,]*$/;
 
@@ -158,7 +159,7 @@ if (problems.length) {
   console.error(problems.join('\n'));
   process.exitCode = 1;
 } else {
-  for (const bug of planted) unknown.delete(keyOf(bug));
+  for (const bug of planted) if (!needed.has(keyOf(bug))) unknown.delete(keyOf(bug));
   const { files, text } = notJudged();
   const without = [...given.values()].filter(([bug]) => bug.why).length;
   console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${without} without a test; ${text}${files.length ? ` (${files.join(', ')})` : ''}: ok`);
