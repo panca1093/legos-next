@@ -61,19 +61,27 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 `node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer.
 
-Left out are only test files, whole blocks `#[cfg(test)] mod x { }` and lines that are only a comment. A line that only moved is listed too: its reason is "moved".
+It knows decisions by words and signs. Every other changed line counts as **not judged**, and their number stands in the result, so "ok" never hides one. The list without a file shows them with `notJudged`:
 
-It does not see a second decision on the same line, a decision that was only removed, a crash that stands in for a bug, a wrong number or text, or other places: screens and their hooks in `web/src`, `src-tauri`, migrations and shell scripts.
+- a new line in those three places that it does not know, such as `rows.truncate(limit);`. It needs no bug, but you can write one, and then it is judged. A reason does not count.
+- for each file, the number of removed lines, and of changed lines in other places: screens and their hooks in `web/src`, `src-tauri`, migrations, shell scripts and data.
+
+A person reads those. `node scripts/test-gaps.mjs --count` says only the numbers, without looking at your bugs. For a branch on top of another one, add `--base <that branch>` to each form.
+
+Left out are only documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, lines without a letter or digit, and files that are not text. A line that only moved is listed too: its reason is "moved". Its test is red only when its run fails as well, so a test marked `todo` catches nothing.
+
+It does not see a second decision on the same line, a crash that stands in for a bug, or a wrong number or text in a line that has a bug.
 
 ## The text of a pull request
 
 `node scripts/pr-text.mjs <number>` compares the body with what is true on the last commit:
 
-- **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents. When the part differs, the script prints it as it should be.
+- **Checks:** it runs the quick commands again, and the text has to hold their output of now, also the number of lines that `test-gaps.mjs` does not know. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents, compared with the branch it goes into. When the part differs, the script prints it as it should be.
 - **Reviews:** a part with n findings has the rows 1 to n, each with a kind. The last commit is reviewed, or a line "Not reviewed:" says why not.
-- **Kinds:** the line holds the kinds of those rows.
+  Any other title about a review, comments or findings is reported, and so is a table with the columns Kind and Finding outside these parts.
+- **Kinds:** the line holds the kinds of those rows. `repeats.mjs` finds the line in the same way.
 
-Another pull request can bring a kind back, which changes the output of `repeats.mjs`; then put the new output in. The number of pull requests in it is left out. The script does not see whether a sentence is true, or whether a finding was left out of the count.
+Another pull request can bring a kind back, which changes the output of `repeats.mjs`; then put the new output in. The number of pull requests in it is left out. The script does not see a finding that stands only in a sentence, whether a sentence is true, or whether a finding was left out of the count.
 
 ## Browser journeys
 

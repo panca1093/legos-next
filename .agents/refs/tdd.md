@@ -50,7 +50,7 @@ When behaviour depends on several states, examples leave gaps: PR 127 needed eig
 - The name says the rule: `quiet_only_after_30_minutes_without_work`.
 - Code that reads free text is tested with what people really write, and says so when it does not understand.
 - No waiting with `sleep` for a rule about time. Pass the time in.
-- A script that checks leaves out only what is certain, and a test holds each thing it leaves out.
+- A script that checks leaves out only what is certain, and a test holds each thing it leaves out. What it cannot judge, it shows and counts: "ok" about something it did not look at is a wrong result.
 - Let types remove cases: a state as an `enum` cannot have a wrong value.
 - Test the result, not how it was reached.
 

@@ -71,20 +71,20 @@ The second review of #135 found that `test-gaps.mjs` said "ok" about lines it do
 
 | Case | Start | Action | Must happen, and must not | Proof |
 |---|---|---|---|---|
-| R10.1 | A known decision | A bug that its test catches | ok | Pending |
-| R10.2 | A changed line in an unknown form, or one part of a condition over several lines | List, plant, count | Shown as not judged and counted. Never "ok" without the number | Pending |
-| R10.3 | A line that is not judged | A bug for it | Planted like the others, and not in the number of that run. With only a reason: reported | Pending |
-| R10.7 | A guard or a file is removed | List, count | Counted for its file | Pending |
-| R10.8 | A screen, a migration or a shell script changed | List, count | Counted for its file | Pending |
-| R10.4 | A test marked `todo` | A bug that makes it fail | Reported: it stays green | Pending |
-| R10.5 | `a_tests.rs`, `tests.rs`, `latest.rs` | List | Only `latest.rs` is listed | Pending |
-| R10.6 | A branch on top of another | `--base` | Only its own lines | Pending |
-| R11.1 | A pull request on top of another, only documents changed | "not needed" | ok. With code changed: reported | Pending |
-| R11.2 | The number of lines not judged is old or missing | Compare | Reported | Pending |
-| R11.3 | A review or comments under any other title, or a table of findings outside a review | Compare | Reported, never skipped | Pending |
-| R11.4 | A line that `repeats.mjs` reads as `Kinds:` | Compare | The same line counts in both scripts | Pending |
-| R11.5 | A review with the verdict ABSTAIN | Compare | ok | Pending |
-| R12.1 | A program runs in the copy | Ctrl-C, the terminal closes, or SIGTERM | The program and all it started stop, and the copy is gone | Pending |
+| R10.1 | A known decision | A bug that its test catches | ok | `test-gaps.test.mjs`, "a bug in each decision" |
+| R10.2 | A changed line in an unknown form, or one part of a condition over several lines | List, plant, count | Shown as not judged and counted. Never "ok" without the number | "what it does not know", "each kind of decision" |
+| R10.3 | A line that is not judged | A bug for it | Planted like the others, and not in the number of that run. With only a reason: reported | "a bug in each decision", "anything else is reported" |
+| R10.7 | A guard or a file is removed | List, count | Counted for its file | "what it does not know" |
+| R10.8 | A screen, a migration or a shell script changed | List, count | Counted for its file | "what it does not know" |
+| R10.4 | A test marked `todo` | A bug that makes it fail | Reported: it stays green | "anything else is reported" |
+| R10.5 | `a_tests.rs`, `tests.rs`, `latest.rs` | List | Only `latest.rs` is listed | "a file is a test by its whole name" |
+| R10.6 | A branch on top of another | `--base` | Only its own lines | "what it does not know" |
+| R11.1 | A pull request on top of another, only documents changed | "not needed" | ok. With code changed: reported | `pr-text.test.mjs`, "on top of another one" |
+| R11.2 | The number of lines not judged is old or missing | Compare | Reported | "anything else than what is true" |
+| R11.3 | A review or comments under any other title, or a table of findings outside a review | Compare | Reported, never skipped | "anything else than what is true" |
+| R11.4 | A line that `repeats.mjs` reads as `Kinds:` | Compare | The same line counts in both scripts | The same, and `repeats.test.mjs` |
+| R11.5 | A review with the verdict ABSTAIN | Compare | ok | "right before the first review" |
+| R12.1 | A program runs in the copy | Ctrl-C, the terminal closes, or SIGTERM | The program and all it started stop, and the copy is gone | `copy.test.mjs`, three signals |
 
 An independent read-only agent challenged the first cases. It found R10.7 and R10.8, and that the two numbers (with and without the bugs) had to be told apart.
 
@@ -92,10 +92,10 @@ An independent read-only agent challenged the first cases. It found R10.7 and R1
 
 - Way: direct. The owner chose the rule in the chat on 2026-12-29; the rest repairs what R10 to R12 already say
 - [x] 1 Prove: Open questions: none. Red in "test: what the scripts cannot judge is shown"
-- [ ] 2 Build
+- [x] 2 Build
 - [ ] 3 Review: results are in the pull request
 - [ ] 4 Learn: lessons are in the pull request
-- Next: make the red tests green
+- Next: see the pull request
 
 ## Left
 
