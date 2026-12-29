@@ -30,7 +30,7 @@ This wins over the baseline.
 |---|---|
 | Offer | The lead calls the existing `handoff` tool with a title, a one-sentence summary, the reason, the full brief and exactly one target: an existing agent, a new agent (name, purpose, engine) or an engine. A card appears; nothing else changes |
 | Card | Summary, then the agent (figure, name, role, engine) and the reason. The full brief is not shown. Buttons: *Start*, *Add to space and start* or *Create and start*, and *Decline* |
-| Accept | In the same space: the agent is created or added when needed, then a **new session** led by that agent starts with the brief, in its own worktree and branch. One transaction: a failure leaves nothing behind and the card stays open. The user stays in the current chat and can open the session from the card |
+| Accept | In the same space: the agent is created or added when needed, then a **new session** led by that agent starts with the brief, in its own worktree, which has no branch until the agent makes one ([workspace folders](spec-workspace-folders.md)). One transaction: a failure leaves nothing behind and the card stays open. The user stays in the current chat and can open the session from the card |
 | Result | When the agent finishes a turn without waiting for an answer, its reply goes to the card and to the original chat. A failed or stopped turn shows as failed; a later finished turn makes it done |
 | Decline | Only the card changes |
 | Lead | Sees the agents in the space, the other agents and the installed engines, and the state of the chat's latest five handoffs in every turn |

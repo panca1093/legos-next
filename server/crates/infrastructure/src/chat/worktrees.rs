@@ -32,10 +32,6 @@ pub async fn folder(data: &Path, kind: ChatKind, chat: &Value, agent: &str) -> R
         };
         let path = PathBuf::from(field(&tree, "path"));
         application::chat::usable_tree(&tree, path.is_dir())?;
-        if tree["external"] == true {
-            let branch = git(&path, &["branch", "--show-current"]).await?;
-            application::chat::still_on_branch(&tree, &branch)?;
-        }
         return Ok(path);
     }
     let path = data.join("scratch").join(field(chat, "id")).join(agent);
@@ -62,6 +58,12 @@ impl application::chat::ports::Git for Worktrees {
 
     async fn discard(&self, repo: &Repo, prepared: &PreparedWorktree) {
         discard_worktree(Some(repo), Some(prepared)).await
+    }
+
+    async fn branch(&self, path: &str) -> Option<String> {
+        git(Path::new(path), &["branch", "--show-current"])
+            .await
+            .ok()
     }
 }
 
@@ -98,60 +100,63 @@ pub async fn prepare_worktree(
     let id = new_id("wt");
     let external = mode == "checkout";
     let existing = mode == "existing";
-    let branch = if external || existing {
+    let branch = if existing {
         let branch = required_text(input.branch.as_deref(), "branch", 255)?.to_owned();
-        if existing {
-            git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
-            let reference = format!("refs/heads/{branch}");
-            if git(
-                repo_path,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    "--end-of-options",
-                    &reference,
-                ],
-            )
-            .await
-            .is_err()
-            {
-                return Err(Error::new(
-                    Kind::NotFound,
-                    format!("Branch {branch} does not exist locally"),
-                ));
-            }
-            let trees = git(repo_path, &["worktree", "list", "--porcelain"]).await?;
-            if parse_live_worktree_branches(&trees).contains(&branch) {
+        git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
+        let reference = format!("refs/heads/{branch}");
+        if git(
+            repo_path,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &reference,
+            ],
+        )
+        .await
+        .is_err()
+        {
+            return Err(Error::new(
+                Kind::NotFound,
+                format!("Branch {branch} does not exist locally"),
+            ));
+        }
+        let trees = git(repo_path, &["worktree", "list", "--porcelain"]).await?;
+        if parse_live_worktree_branches(&trees).contains(&branch) {
+            return Err(conflict(format!(
+                "Branch {branch} is already checked out in another worktree"
+            )));
+        }
+        let prunable = prunable_worktree_paths(&trees, &branch);
+        if !prunable.is_empty() {
+            let studio_root = data.join("worktrees");
+            let canonical_root = studio_root.canonicalize().unwrap_or(studio_root);
+            if prunable.iter().all(|p| p.starts_with(&canonical_root)) {
+                for p in &prunable {
+                    remove_stale_studio_worktree_entry(repo_path, p).await;
+                }
+            } else {
                 return Err(conflict(format!(
-                    "Branch {branch} is already checked out in another worktree"
+                    "Branch {branch} is registered in another worktree whose folder is unavailable"
                 )));
             }
-            let prunable = prunable_worktree_paths(&trees, &branch);
-            if !prunable.is_empty() {
-                let studio_root = data.join("worktrees");
-                let canonical_root = studio_root.canonicalize().unwrap_or(studio_root);
-                if prunable.iter().all(|p| p.starts_with(&canonical_root)) {
-                    for p in &prunable {
-                        remove_stale_studio_worktree_entry(repo_path, p).await;
-                    }
-                } else {
-                    return Err(conflict(format!(
-                        "Branch {branch} is registered in another worktree whose folder is unavailable"
-                    )));
-                }
-            }
-        } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
-            return Err(conflict("Switch to the requested branch first"));
         }
         branch
-    } else {
-        let branch = input
-            .branch
-            .clone()
-            .unwrap_or_else(|| format!("legos/{session}"));
+    } else if external {
+        let current = git(repo_path, &["branch", "--show-current"]).await?;
+        if input.branch.is_some()
+            && required_text(input.branch.as_deref(), "branch", 255)? != current
+        {
+            return Err(conflict("Switch to the requested branch first"));
+        }
+        current
+    } else if let Some(branch) = input.branch.clone() {
         git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
         branch
+    } else {
+        // Studio makes no branch of its own: the worktree starts detached.
+        String::new()
     };
     let (base, path) = if external {
         (
@@ -191,7 +196,7 @@ pub async fn prepare_worktree(
         branch: branch.clone(),
         path: path.clone(),
         external,
-        created_branch: !external && !existing,
+        created_branch: !external && !existing && !branch.is_empty(),
         state: "active".into(),
         base_sha: base.clone(),
         changed_files: 0,
@@ -201,12 +206,14 @@ pub async fn prepare_worktree(
     }
     let add: Vec<&str> = if existing {
         vec!["worktree", "add", "--", &path, &branch]
+    } else if branch.is_empty() {
+        vec!["worktree", "add", "--detach", "--", &path, &base]
     } else {
         vec!["worktree", "add", "-b", &branch, "--", &path, &base]
     };
     if let Err(error) = git(repo_path, &add).await {
         if Path::new(&path).is_dir() {
-            remove_new_worktree(repo_path, &tree, !existing).await;
+            remove_new_worktree(repo_path, &tree, tree.created_branch).await;
         }
         return Err(error);
     }
@@ -222,8 +229,7 @@ pub async fn discard_worktree(source: Option<&Repo>, prepared: Option<&PreparedW
     if let Some(source) = source
         && let Some(PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree)) = prepared
     {
-        let created = matches!(prepared, Some(PreparedWorktree::Branch(_)));
-        remove_new_worktree(Path::new(&source.path), tree, created).await;
+        remove_new_worktree(Path::new(&source.path), tree, tree.created_branch).await;
     }
 }
 

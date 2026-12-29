@@ -380,6 +380,31 @@ pub async fn live_base(repo: &Path, stored: &str) -> Result<(String, String)> {
     Ok((current, "HEAD".to_owned()))
 }
 
+/// Where the checked-out branch left the default branch, as a pull request would see it.
+pub async fn branch_point(dir: &Path) -> Result<String> {
+    let mut default = "HEAD";
+    for reference in [
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+        "refs/heads/main",
+        "refs/heads/master",
+    ] {
+        let commit = format!("{reference}^{{commit}}");
+        let found = git(dir, &["rev-parse", "--verify", "--quiet", &commit]).await;
+        if found.is_ok() {
+            default = reference;
+            break;
+        }
+    }
+    let point = exec::run("git", &["merge-base", default, "HEAD"], dir, 20, false).await;
+    if point.ok {
+        return Ok(String::from_utf8_lossy(&point.stdout).trim().to_owned());
+    }
+    // Without a common commit all of it is new: compare with an empty tree.
+    git(dir, &["hash-object", "-t", "tree", "/dev/null"]).await
+}
+
 /// Path, base branch and redacted origin of the git repo that contains `path`.
 pub async fn local_repo(raw: &str) -> Result<Repo> {
     let path = expand_home_path(raw)?
@@ -506,6 +531,41 @@ pub fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<PathBuf> {
         }
     }
     paths
+}
+
+/// A folder that is gone still has its HEAD in what git remembers of it.
+pub async fn holds_loose_commits(repo: &Path, path: &Path) -> Result<bool> {
+    let (dir, head) = if path.is_dir() {
+        (path, "HEAD".to_owned())
+    } else if !repo.is_dir() {
+        // Nothing is left to protect, and the record may go.
+        return Ok(false);
+    } else {
+        let trees = git(repo, &["worktree", "list", "--porcelain"]).await?;
+        // By name, because git spells the path with links resolved and the folder cannot be.
+        let detached = trees.split("\n\n").find_map(|stanza| {
+            let mut lines = stanza.lines();
+            let listed = Path::new(lines.next()?.strip_prefix("worktree ")?);
+            let head = lines.next()?.strip_prefix("HEAD ")?;
+            (listed.file_name() == path.file_name() && lines.any(|line| line == "detached"))
+                .then(|| head.to_owned())
+        });
+        match detached {
+            Some(head) => (repo, head),
+            None => return Ok(false),
+        }
+    };
+    let args = [
+        "rev-list",
+        "-n",
+        "1",
+        &head,
+        "--not",
+        "--branches",
+        "--remotes",
+        "--tags",
+    ];
+    Ok(!git(dir, &args).await?.is_empty())
 }
 
 /// Removes only the single git worktree admin entry matching `wt_path` (never runs repo-wide prune).
@@ -659,5 +719,38 @@ mod committed_tests {
         assert_eq!(committed(&dir, "main", "a", 5).await.unwrap().1, "12345");
         assert!(committed(&dir, "main", "a", 4).await.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_deleted_folder_still_counts_the_commits_only_it_had() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tree) = (dir.path().join("repo"), dir.path().join("wt_gone"));
+        std::fs::create_dir_all(&repo).unwrap();
+        let path = tree.to_str().unwrap();
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ];
+        git(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        git(&repo, &commit).await.unwrap();
+        git(&repo, &["worktree", "add", "-q", "--detach", path])
+            .await
+            .unwrap();
+        assert!(!holds_loose_commits(&repo, &tree).await.unwrap());
+        git(&tree, &commit).await.unwrap();
+        assert!(holds_loose_commits(&repo, &tree).await.unwrap());
+        std::fs::remove_dir_all(&tree).unwrap();
+        assert!(holds_loose_commits(&repo, &tree).await.unwrap());
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!holds_loose_commits(&repo, &tree).await.unwrap());
     }
 }

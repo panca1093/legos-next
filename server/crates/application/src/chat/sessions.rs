@@ -152,6 +152,10 @@ impl<A: Adapters> Chats<A> {
                 })?;
             Some(tx.repository(space, source).await?)
         };
+        let reused = match (&draft.worktree.worktree_id, draft.mode.as_str()) {
+            (Some(id), "reuse") => tx.tree_at(id.trim()).await.ok(),
+            _ => None,
+        };
         drop(tx);
         let prepared = match &source {
             Some(source) => Some(
@@ -161,9 +165,24 @@ impl<A: Adapters> Chats<A> {
             ),
             None => None,
         };
+        // What a switch is measured from until one is told.
+        let start = match &prepared {
+            Some(PreparedWorktree::Reuse(_)) => match &reused {
+                Some((path, _)) => self.git.branch(path).await,
+                None => None,
+            },
+            Some(
+                PreparedWorktree::Checkout(tree)
+                | PreparedWorktree::Branch(tree)
+                | PreparedWorktree::Existing(tree),
+            ) => Some(tree.branch.clone()),
+            None => None,
+        };
+        let extra = start.map(|branch| serde_json::json!({"branch_start":branch}).to_string());
         let result = {
             let _paths = self.node.hold_paths().await;
-            self.commit_session(space, &session, &draft, source.as_ref(), prepared.as_ref())
+            let repo = source.as_ref();
+            self.commit_session(space, &session, &draft, repo, prepared.as_ref(), extra)
                 .await
         };
         match (&result, &source, &prepared) {
@@ -181,9 +200,10 @@ impl<A: Adapters> Chats<A> {
         draft: &Draft,
         source: Option<&Repo>,
         prepared: Option<&PreparedWorktree>,
+        extra: Option<String>,
     ) -> Result<String> {
         let mut tx = self.db.begin().await?;
-        let data = insert(&mut tx, space, session, draft, source, prepared, None).await?;
+        let data = insert(&mut tx, space, session, draft, source, prepared, extra).await?;
         tx.commit().await?;
         Ok(data)
     }

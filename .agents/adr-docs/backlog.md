@@ -65,6 +65,13 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The server test `terminal_streams_resize_and_replay_without_persisting_bytes` failed once on 2026-12-25 while another build and journeys ran on the same Mac, waiting for terminal output, and passed alone and in the next full run | yes |
 | The access level saved on an agent is not used; the engine's own mode does not follow the chat's level; an access level where another agent reviews | no |
 | The rounded conversation card is not in the prototype or the design system | no |
+| Two chats in one folder can edit at the same time; nothing holds the second one back or gives it a worktree ([workspace folders](spec-workspace-folders.md)) | yes |
+| A goal still makes its own `goal/...` branch, and is pushed under that name also when its agent renamed the branch | yes |
+| For a repository folder with two records from an older version, Session history filtered by worktree shows the chats of one of them | yes |
+| The sidebar's list of branches asks git once for each worktree of Studio, every five seconds; one `git worktree list` already has them all | yes |
+| When git does not know the default branch of `origin` and it is neither `main` nor `master`, changed files lose what is committed, until the next fetch or `git remote set-head origin -a` ([R13](spec-workspace-folders.md)) | yes |
+| Changes of a branch over 1 MiB show no Changed files card and no reason; only an open file tab says it | yes |
+| A worktree on a new branch without any commit cannot be removed in Studio, because git cannot tell what it holds | yes |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
 
 ## Skills, MCP and memory

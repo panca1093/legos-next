@@ -246,6 +246,12 @@ pub trait Repos: Send + Sync {
         path: &str,
         force: bool,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// Whether the HEAD of a worktree holds commits that no branch or tag has. Fails when git cannot tell.
+    fn holds_loose_commits(
+        &self,
+        repo: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
     /// Deletes a branch only while it is still at this commit.
     fn drop_branch(&self, repo: &str, branch: &str, at: &str) -> impl Future<Output = ()> + Send;
 
@@ -264,8 +270,9 @@ pub trait Repos: Send + Sync {
         dir: &str,
         base: &str,
         candidate: Option<&str>,
-        branch: Option<&str>,
     ) -> impl Future<Output = Result<Diff>> + Send;
+    /// Where the checked-out branch left the default branch of its remote.
+    fn branch_point(&self, dir: &str) -> impl Future<Output = Result<String>> + Send;
     fn folders(&self, path: Option<String>) -> impl Future<Output = Result<DirListing>> + Send;
 }
 

@@ -17,6 +17,7 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 - **A change and its event are saved together,** in one transaction. The app hears about it after that, never before.
 - **States move only along the allowed steps.** Anything else is an error, not a silent change.
 - **A client that was away gets the events it missed once, in order.** The rules are in [API and stream](../api.md).
+- **What belongs to one user of a record stays with that user.** When several chats, goals or devices come to share a record, their start, position and choices move out of it (2026-12-29).
 - **One writer.** Start a writing transaction with `BEGIN IMMEDIATE`, keep it short, and do no slow work inside.
 - **Never hold a lock for the whole server** while git, an engine or the network is working. Known places that still do: removing a worktree, and renewing the sign-in of an MCP connection ([backlog](../../../.agents/adr-docs/backlog.md)).
 

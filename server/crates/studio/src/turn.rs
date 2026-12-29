@@ -772,6 +772,7 @@ pub(crate) async fn compose(
             identity: &who(agent),
             engine_read_only: engine.read_only(),
             task,
+            note: None,
             trigger,
             opened: &Opened {
                 resumed,

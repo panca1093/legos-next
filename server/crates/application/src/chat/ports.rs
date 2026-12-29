@@ -179,6 +179,8 @@ pub trait Neighbours: Send {
         space: &str,
         source: &str,
     ) -> impl Future<Output = Result<Repo>> + Send;
+    /// The folder of a worktree and the branch in its record, empty when detached.
+    fn tree_at(&mut self, id: &str) -> impl Future<Output = Result<(String, String)>> + Send;
     /// Whether the folder of a worktree is still there. False also when it is unknown.
     fn worktree_live(&mut self, id: &str) -> impl Future<Output = bool> + Send;
     /// Whether a worktree is active and there. Fails when it is unknown.
@@ -203,6 +205,8 @@ pub trait Git: Send + Sync {
     ) -> impl Future<Output = Result<PreparedWorktree>> + Send;
     /// Undoes `prepare` when the session was not stored.
     fn discard(&self, repo: &Repo, prepared: &PreparedWorktree) -> impl Future<Output = ()> + Send;
+    /// What is checked out in a folder, empty for a detached HEAD. `None` when git cannot say.
+    fn branch(&self, path: &str) -> impl Future<Output = Option<String>> + Send;
 }
 
 /// The running node: its engines and turns.

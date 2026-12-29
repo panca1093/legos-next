@@ -22,6 +22,7 @@ test('handoff: a declined offer starts nothing, an accepted one works apart and 
 
   const made = (await sessions()).filter((session: { id: string }) => session.id !== id);
   expect(made).toEqual([expect.objectContaining({ lead_agent_id: kai.id })]);
-  expect(studio.worktrees()).toHaveLength(2);
+  // Only the handoff works apart; the chat that offered it is in the repository folder.
+  expect(studio.worktrees()).toHaveLength(1);
   expect(JSON.stringify(await studio.api(`/sessions/${id}/messages`))).toContain('Kai finished');
 });

@@ -645,7 +645,7 @@ async fn accept_takes_access_and_repo() {
             store::get(&mut db, "worktree", worktree).await.unwrap().0
         })
         .await;
-    assert_eq!(tree["branch"], format!("legos/{id}"));
+    assert_eq!(tree["branch"], "", "Studio makes no branch of its own");
 
     // One repo: an agent chat uses it; two: it cannot choose.
     let pending = offer(&env, "agent", &fake, json!({"engine_id": "eng_other"})).await;

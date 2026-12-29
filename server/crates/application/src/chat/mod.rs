@@ -13,6 +13,7 @@ use crate::ops::default_level;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 pub mod apart;
+mod branch;
 pub mod model;
 pub mod ports;
 pub mod probe;
@@ -521,30 +522,18 @@ pub fn usable_tree(tree: &serde_json::Value, on_disk: bool) -> domain::Result<()
     Ok(())
 }
 
-/// A checkout made outside Studio must still be on the branch of the session.
-pub fn still_on_branch(tree: &serde_json::Value, branch: &str) -> domain::Result<()> {
-    if tree["branch"] != branch {
-        return Err(Error::new(
-            Kind::InvalidTransition,
-            "The attached checkout is no longer on the session branch",
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tree_tests {
     use super::*;
 
     #[test]
-    fn a_session_runs_only_in_an_active_tree_on_its_branch() {
+    fn a_session_runs_only_in_an_active_tree() {
         let chat = serde_json::json!({"worktree_id":"w"});
         assert_eq!(session_tree(ChatKind::Session, &chat), Some("w"));
         assert_eq!(session_tree(ChatKind::Agent, &chat), None);
         let tree = serde_json::json!({"state":"active","branch":"b"});
         assert!(usable_tree(&tree, true).is_ok() && usable_tree(&tree, false).is_err());
         assert!(usable_tree(&serde_json::json!({"state":"removed"}), true).is_err());
-        assert!(still_on_branch(&tree, "b").is_ok() && still_on_branch(&tree, "c").is_err());
         let mut message = serde_json::json!({"state":"queued"});
         take_back(&mut message);
         assert_eq!(

@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::Chats;
+use super::branch::{self, Branch};
 use super::ports::{Adapters, ChatStore, Node, Records};
 use super::prompt::Composed;
 use super::send::{self, Desk, Gate, Refusal};
@@ -370,6 +371,8 @@ struct Under<'a, C> {
     info: ChatInfo,
     chat: TurnChat,
     agent: String,
+    /// Of a new turn of a session with a folder.
+    branch: Option<Branch>,
 }
 
 fn new_run(under: &TurnChat, info: &ChatInfo, agent: &str, engine: String, now: String) -> Run {
@@ -546,11 +549,24 @@ where
             Work::Begun(begun) => begun.elapsed,
         };
         let chat = self.node.turn_chat(origin);
+        let worktree = match (&work, &chat) {
+            (Work::New { .. }, TurnChat::Stored(stored))
+                if stored.info.kind == ChatKind::Session =>
+            {
+                stored.worktree_id.as_deref()
+            }
+            _ => None,
+        };
+        let branch = match worktree {
+            Some(worktree) => self.live_branch(worktree).await,
+            None => None,
+        };
         let under = Under {
             origin,
             info: chat.info(),
             chat,
             agent,
+            branch,
         };
         let engine = self.node.facts(&self.node.engine_of(place));
         let (mut run, mut message) = if let Work::Begun(begun) = &work {
@@ -578,6 +594,10 @@ where
                 TurnChat::Issue(_) => tx.new_run_id(),
                 TurnChat::Stored(chat) => chat.run_id.clone().unwrap_or_else(|| tx.new_run_id()),
             };
+            // Before the answer's row, so that the chat reads in order.
+            if let Some(branch) = &under.branch {
+                branch::tell_chat(&mut tx, &under.info, branch).await?;
+            }
             let author = json!({"kind":"agent","agent_id":under.agent});
             let message = tx.post(&under.info, author, json!([]), "streaming").await?;
             let parent = run.issue_id.as_deref().unwrap_or(&under.info.id);
@@ -750,6 +770,13 @@ where
             });
         };
         let opened = self.node.opened(&open);
+        let note = match &under.branch {
+            Some(branch) => {
+                self.branch_note(&under.info.id, &under.agent, branch)
+                    .await?
+            }
+            None => None,
+        };
         let engine = self.node.facts(&self.node.engine_of(place));
         let Composed {
             text,
@@ -763,6 +790,7 @@ where
                 identity: &identity,
                 engine_read_only: engine.read_only,
                 task,
+                note: note.as_deref(),
                 trigger,
                 opened: &opened,
             })
@@ -776,6 +804,11 @@ where
             trigger,
             folder: &folder,
         };
+        // Kept only now: a turn whose engine never opened tells it again.
+        if let (Some(branch), Some(_)) = (&under.branch, &note) {
+            self.keep_told(&under.info.id, &under.agent, &branch.now)
+                .await?;
+        }
         let reply = self.node.speak(open, origin, place, ask, writing).await?;
         Ok(Outcome {
             stop_reason: reply.stop_reason,

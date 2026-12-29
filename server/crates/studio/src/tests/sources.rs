@@ -629,14 +629,14 @@ async fn a_diff_shows_every_change_against_the_base() {
     let work = checkout(&env, json!({})).await;
     let route = format!("{}/diff", work.route);
     let base = git(&work.repo, &["rev-parse", "HEAD"]);
-    let clean = json!({"base":base,"branch_changed":false,"added":0,"removed":0,"files":[]});
+    let clean = json!({"base":base,"added":0,"removed":0,"files":[]});
     assert_eq!(get(&env, &route).await, clean);
 
     fs::write(work.path.join("old.txt"), "same\nlines\nhere\n").unwrap();
     git(&work.path, &["add", "."]);
     git(&work.path, &["commit", "-m", "old"]);
-    let set = "UPDATE entities SET data = json_set(data, '$.base_sha', ?) WHERE kind = 'worktree'";
-    sql(&env, set, &git(&work.path, &["rev-parse", "HEAD"])).await;
+    let old = git(&work.path, &["rev-parse", "HEAD"]);
+    git(&work.repo, &["update-ref", "refs/heads/main", &old]);
     git(&work.path, &["mv", "old.txt", "new.txt"]);
     fs::write(work.path.join("app.txt"), "one\n2\nthree\n").unwrap();
     fs::write(work.path.join("two words.txt"), "a\nb").unwrap();
@@ -762,12 +762,17 @@ async fn the_diff_of_a_candidate_is_the_commit_its_goal_names() {
         "The goal candidate has no committed changes yet",
     )
     .await;
+    let base = git(&work.path, &["rev-parse", "HEAD"]);
     fs::write(work.path.join("app.txt"), "one\n").unwrap();
     git(&work.path, &["commit", "-am", "less"]);
+    let sha = git(&work.path, &["rev-parse", "HEAD"]);
     let set = "UPDATE entities SET data = json_set(data, '$.candidate.sha', ?) WHERE kind = 'goal'";
-    sql(&env, set, &git(&work.path, &["rev-parse", "HEAD"])).await;
+    sql(&env, set, &sha).await;
+    // The work reached main: a goal still compares with the commit it started from.
+    git(&work.repo, &["update-ref", "refs/heads/main", &sha]);
     fs::write(work.path.join("later.txt"), "not in the commit").unwrap();
     let diff = get(&env, &route).await;
+    assert_eq!(diff["base"], base);
     assert_eq!((&diff["added"], &diff["removed"]), (&json!(0), &json!(1)));
     assert_eq!(diff["files"].as_array().unwrap().len(), 1);
     let live = get(&env, &format!("{}/diff?candidate=false", work.route)).await;

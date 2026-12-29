@@ -127,6 +127,10 @@ impl Repos for Folders {
         Ok(())
     }
 
+    async fn holds_loose_commits(&self, repo: &str, path: &str) -> Result<bool> {
+        git::holds_loose_commits(Path::new(repo), Path::new(path)).await
+    }
+
     async fn drop_branch(&self, repo: &str, branch: &str, at: &str) {
         let reference = format!("refs/heads/{branch}");
         let args = ["update-ref", "-d", &reference, at];
@@ -145,14 +149,12 @@ impl Repos for Folders {
         files::read(Path::new(dir), path).await
     }
 
-    async fn diff(
-        &self,
-        dir: &str,
-        base: &str,
-        candidate: Option<&str>,
-        branch: Option<&str>,
-    ) -> Result<Diff> {
-        files::diff(Path::new(dir), base, candidate, branch).await
+    async fn branch_point(&self, dir: &str) -> Result<String> {
+        git::branch_point(Path::new(dir)).await
+    }
+
+    async fn diff(&self, dir: &str, base: &str, candidate: Option<&str>) -> Result<Diff> {
+        files::diff(Path::new(dir), base, candidate).await
     }
 
     async fn folders(&self, path: Option<String>) -> Result<DirListing> {

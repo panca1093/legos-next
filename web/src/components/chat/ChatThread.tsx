@@ -21,7 +21,7 @@ function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory
     denied: 'Memory write denied', failed: 'Memory write failed',
   }[memory.learning || 'unavailable'];
   const scopeLabel = (scope = '') => scope.startsWith('agent:') ? 'Agent Memory' : scope.startsWith('space:') ? 'Space Memory' : 'User Memory';
-  return <details className="text-label text-[var(--ink-muted)]">
+  return <details className="mt-1 text-label text-[var(--ink-muted)]">
     <summary className="cursor-pointer">{label} · {memory.included?.length || 0} recalled</summary>
     {memory.retrieval === 'unavailable' && <p>Semantic memory retrieval unavailable</p>}
     {memory.included?.map((note) => <div key={note.note_id}>
