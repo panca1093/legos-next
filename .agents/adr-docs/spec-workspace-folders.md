@@ -1,6 +1,6 @@
 # Spec: Workspace folders and branches
 
-Status: R1 to R4, R6 and R7 approved by the owner on 2026-12-29; R5 and R8 follow the owner's notes of the same day and wait for a yes on the look · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
+Status: R1 to R9 approved by the owner on 2026-12-29 · Started 2026-12-29 · Plan: [plan-workspace-folders.md](plan-workspace-folders.md)
 
 ## Problem
 
@@ -32,6 +32,7 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | R6 | Worktrees and branches without an open chat, also those of goals, are in one group "Other branches", closed at first, with their number. The filter still finds them. What can be done with them today stays possible there |
 | R7 | The house marks only the folder of the repository itself, with the branch that is checked out there now. It is shown also without a chat |
 | R8 | A chat in the sidebar shows how long ago its last message was, in one unit: `s`, `m`, `h` or `d`. Days never become weeks or months: `40d`. It counts on by itself. Without a message it says "New". Working and needs you go before it. The number of messages is not shown |
+| R9 | In a chat, what is said and what is told about it are clearly apart: the memory line and the row with time and actions have more room above them than the paragraphs have between them, and the next message has more room above it than that row. Nothing overlaps or jumps when the row shows up on hover |
 
 A folder that is gone still refuses a message, as today.
 

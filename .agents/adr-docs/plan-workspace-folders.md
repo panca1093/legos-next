@@ -9,6 +9,7 @@ Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec
 | Spec, look and red tests | R1 to R8 | `.agents/adr-docs/`, `web/src/components/app/WorkspaceSidebar.tsx`, `server/crates/studio/src/tests/` |
 | No lock, and the switch is told | R1, R2, R3 | `infrastructure/src/chat/worktrees.rs`, `application/src/chat/` |
 | One record for a folder, live branch in the tree | R1, R4, R7 | `infrastructure/src/chat/sqlite.rs`, `application/src/chat/tree.rs` |
+| Room between a message and its details | R9 | `ChatThread.tsx` and its actions, `index.css` |
 | Sidebar | R5 to R8 | `WorkspaceSidebar.tsx`, `library.css` |
 
 ## Contract of the red tests
@@ -30,10 +31,16 @@ Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec
 
 Built in `WorkspaceSidebar.tsx` with what is there, no new component. Two choices to confirm: a branch that Studio named after a chat reads "Own branch" with the real name in its tooltip, and "Hide empty branches" left the view menu because the closed row does its work.
 
+## How the switch is told
+
+- The session keeps the branch that was last told in the chat, and the one last told to each agent of the chat, because each agent has its own memory. A session from before this change starts from the branch in its workspace record.
+- It is stored only when the engine is open, just before the words are sent, so a turn that never reached the agent tells it again.
+- The stored `branch` of a workspace stays the name it was made with, because the clean-up of a `legos/ses_...` branch needs it. What is shown is read from git, outside a database transaction.
+
 ## Progress
 
 - Way: owner review, because what a user sees changes and there are new decisions
-- [ ] 1 Prove: Open questions: none. Rules approved by the owner on 2026-12-29, R5 changed and R8 added the same day after the owner's notes on the look; the look and the red tests wait for the owner
+- [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29, with R9 added
 - [ ] 2 Build
 - [ ] 3 Review
 - [ ] 4 Learn
