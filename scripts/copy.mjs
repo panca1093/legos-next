@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-// Ctrl-C, a closed terminal, and `kill`.
-const SIGNALS = ['SIGINT', 'SIGHUP', 'SIGTERM'];
+// Ctrl-C, a closed terminal, `kill`, and Ctrl-\.
+const SIGNALS = ['SIGINT', 'SIGHUP', 'SIGTERM', 'SIGQUIT'];
 const INTERRUPTED = new Error('stopped from outside');
 
 // Starts a program in a group of its own: a signal of the terminal does not reach it, and `stop` reaches everything it started.
@@ -20,7 +20,12 @@ function start(program, args, { grace, ...options }) {
   const stop = () => {
     if (last) return;
     kill('SIGINT');
-    last = setTimeout(kill, grace, 'SIGKILL');
+    last = setTimeout(() => {
+      kill('SIGKILL');
+      // A child in a group of its own may hold the output, and `close` waits for it.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, grace);
   };
   const said = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (part) => (said[name] += part));
@@ -45,6 +50,8 @@ export async function inCopy(root, use, limit = 15 * 60_000, grace = 5_000) {
     running?.stop();
   };
   for (const signal of SIGNALS) process.on(signal, interrupt);
+  // Closed output, as after `| head -1`.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', interrupt);
   // `git` and `cp` are never stopped halfway, so that nothing is left that they cannot remove.
   const whole = (program, ...args) => start(program, args, { cwd: root }).ended;
   const git = async (...args) => {
@@ -82,10 +89,13 @@ export async function inCopy(root, use, limit = 15 * 60_000, grace = 5_000) {
     await use(copy, run);
   } finally {
     try {
-      if (added) await git('worktree', 'remove', '--force', copy);
+      await git('worktree', 'remove', '--force', copy).catch((error) => {
+        if (added) throw error;
+      });
     } finally {
       rmSync(resolve(copy, '..'), { recursive: true, force: true });
       for (const signal of SIGNALS) process.off(signal, interrupt);
+      for (const stream of [process.stdout, process.stderr]) stream.off('error', interrupt);
     }
   }
 }
