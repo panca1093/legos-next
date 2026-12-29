@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+const INTERRUPTED = new Error('stopped by Ctrl-C');
+
 // Gives `use` a throw-away copy of HEAD, ready to build, and removes it afterwards.
 export async function inCopy(root, use, limit = 15 * 60_000) {
   const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
@@ -22,6 +24,7 @@ export async function inCopy(root, use, limit = 15 * 60_000) {
   process.on('SIGINT', interrupt);
   const run = (program, ...args) =>
     new Promise((done, fail) => {
+      if (stopped) return fail(INTERRUPTED);
       // Without NODE_TEST_CONTEXT, which a test runner started by a test takes as its own.
       running = spawn(program, args, { cwd: copy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_TEST_CONTEXT: undefined, CARGO_TARGET_DIR: join(copy, 'server/target') } });
       let late = false;
@@ -34,7 +37,7 @@ export async function inCopy(root, use, limit = 15 * 60_000) {
       running.on('error', fail);
       running.on('close', (status) => {
         clearTimeout(timer);
-        if (stopped) fail(new Error('stopped by Ctrl-C'));
+        if (stopped) fail(INTERRUPTED);
         // What a program said before it was stopped is no result.
         else done(late ? { status, stdout: '', stderr: `stopped after ${limit / 1000} seconds` } : { status, ...said });
       });

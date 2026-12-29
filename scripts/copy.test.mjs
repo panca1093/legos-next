@@ -42,20 +42,31 @@ test('copy: a program that does not end is stopped with all it started, and what
   assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
 });
 
-test('copy: Ctrl-C stops what runs and removes the copy', async () => {
-  const file = join(root, 'two');
+// Runs `use` in a program of its own, sends Ctrl-C when `ready`, and gives what it said.
+async function interrupted(use, ready) {
   const code = `import { inCopy } from ${JSON.stringify(join(import.meta.dirname, 'copy.mjs'))};
-    await inCopy(${JSON.stringify(root)}, async (copy, run) => { console.log(copy); await run('sh', '-c', ${JSON.stringify(endless(file))}); console.log('went on'); });`;
+    await inCopy(${JSON.stringify(root)}, async (copy, run) => { console.log(copy); ${use}; console.log('went on'); });`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code]);
   const said = { out: '', err: '' };
   child.stdout.on('data', (part) => (said.out += part));
   child.stderr.on('data', (part) => (said.err += part));
   const ended = new Promise((done) => child.on('close', done));
-  assert.ok(await until(() => number(file)), 'it runs');
+  assert.ok(await until(() => ready(said)), 'it runs');
   child.kill('SIGINT');
   assert.equal(await ended, 1);
   assert.match(said.err, /stopped by Ctrl-C/);
   assert.doesNotMatch(said.out, /went on/);
-  assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
   assert.ok(!existsSync(said.out.trim()), 'the copy is gone');
+}
+
+test('copy: Ctrl-C stops what runs and removes the copy', async () => {
+  const file = join(root, 'two');
+  await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, () => number(file));
+  assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
+});
+
+test('copy: after Ctrl-C between two programs the next one does not start', async () => {
+  const file = join(root, 'three');
+  await interrupted(`await new Promise((done) => setTimeout(done, 1000)); await run('touch', '${file}')`, ({ out }) => out.includes('\n'));
+  assert.ok(!existsSync(file));
 });
