@@ -9,10 +9,10 @@ Read `.agents/refs/development-workflow.md` first. It holds the order and the co
 
 | Step | Do | Leave when |
 |---|---|---|
-| 1 | [Prove](steps/1-prove.md): read, decide, try, red tests | No question is open, tests are red for the right reason, and the owner approved or the work may go on directly |
-| 2 | [Build](steps/2-build.md) | Everything is green and the PR is open |
-| 3 | [Review](steps/3-review.md) | Merged, or the owner has the review page |
-| 4 | [Learn](steps/4-learn.md), for every finding, before its repair | Each finding has a lesson and a place |
+| 1 | [Prove](steps/1-prove.md): read, decide, Contract Matrix, try, red tests | No question is open, Contract Matrix and red tests are ready, and the owner approved or the work may go on directly |
+| 2 | [Build](steps/2-build.md): implement, self-audit with [audit-checklist.md](../../refs/audit-checklist.md), open PR | Mechanical checks and self-audit are green and the PR is open |
+| 3 | [Review](steps/3-review.md): Review Ledger across rounds, fix, repeat | Merged, or the owner has the review page |
+| 4 | [Learn](steps/4-learn.md): record lesson and kind before each repair | Each finding has a lesson and kind logged without widening the PR into unrelated standard edits |
 
 Read the file of a step when you reach it, not before. Read only the standards of the parts you change.
 
