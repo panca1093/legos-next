@@ -8,6 +8,7 @@ Short pages for people and agents. The rules for every change are in [AGENTS.md]
 | [directory-structure.md](directory-structure.md) | You are looking for code |
 | [tdd.md](tdd.md) | You write or change code |
 | [development-workflow.md](development-workflow.md) | You start, review or merge work |
+| [audit-checklist.md](audit-checklist.md) | You self-audit before a PR or run `pr-review` |
 | [work-records.md](work-records.md) | You write down an idea, a decision or a plan |
 
 Keep each page to about one screen or two. Details belong in the [wiki](../../docs/wiki/index.md).
