@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { kindsLines } from './kinds.mjs';
 
 const root = process.argv[2] ?? join(import.meta.dirname, '..');
 const problems = [];
@@ -22,8 +23,8 @@ const seen = new Map();
 const empty = [];
 let named = 0;
 for (const { number, body, createdAt } of prs.sort((a, b) => a.number - b.number)) {
-  const lines = [...body.replace(/[`*_#>|\r]/g, '').matchAll(/^[ \t]*(?:-|\d+\.)?[ \t]*Kinds[ \t]*:(.*)$/gim)];
-  const kinds = new Set(lines.flatMap(([, text]) => text.toLowerCase().replace(/\./g, '').split(',').map((kind) => kind.trim())));
+  const lines = kindsLines(body).map((text) => text.slice(text.indexOf(':') + 1).replace(/[`*_#>|]/g, ''));
+  const kinds = new Set(lines.flatMap((text) => text.toLowerCase().replace(/\./g, '').split(',').map((kind) => kind.trim())));
   kinds.delete('');
   if (lines.length) kinds.size ? named++ : empty.push(`#${number}`);
   for (const kind of kinds) {

@@ -3,7 +3,9 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const INTERRUPTED = new Error('stopped by Ctrl-C');
+// Ctrl-C, a closed terminal, and `kill`.
+const SIGNALS = ['SIGINT', 'SIGHUP', 'SIGTERM'];
+const INTERRUPTED = new Error('stopped from outside');
 
 // Gives `use` a throw-away copy of HEAD, ready to build, and removes it afterwards.
 export async function inCopy(root, use, limit = 15 * 60_000) {
@@ -21,7 +23,7 @@ export async function inCopy(root, use, limit = 15 * 60_000) {
     stopped = true;
     stop();
   };
-  process.on('SIGINT', interrupt);
+  for (const signal of SIGNALS) process.on(signal, interrupt);
   const run = (program, ...args) =>
     new Promise((done, fail) => {
       if (stopped) return fail(INTERRUPTED);
@@ -51,6 +53,6 @@ export async function inCopy(root, use, limit = 15 * 60_000) {
   } finally {
     git('worktree', 'remove', '--force', copy);
     rmSync(resolve(copy, '..'), { recursive: true, force: true });
-    process.off('SIGINT', interrupt);
+    for (const signal of SIGNALS) process.off(signal, interrupt);
   }
 }

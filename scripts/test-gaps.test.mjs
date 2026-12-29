@@ -250,7 +250,7 @@ test('test gaps: anything else is reported', () => {
   for (const [what, bugs, want] of [
     ['a decision without a bug', [js], /a\.rs: _ => five\(n\),\n  has no bug/],
     ['an empty list', [], /has no bug[\s\S]*has no bug/],
-    ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed decision/],
+    ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed line/],
     ['no test named', [{ ...js, test: ' ' }, rs], /needs "put" and "test"/],
     ['an empty reason', [{ file: JS, line: IF, why: ' ' }, rs], /needs "put" and "test"/],
     ['no bug in the bug', [{ ...js, put: `  ${IF}` }, rs], /line 9 can be wrong[\s\S]*line 13 can be wrong/],
