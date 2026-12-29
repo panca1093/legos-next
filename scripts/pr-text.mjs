@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 const QUICK = ['node scripts/check-docs.mjs', 'node scripts/repeats.mjs'];
 // These are not run again: the text names the commit they were right on, and what they look at has not changed since.
 const SLOW = {
-  'scripts/check.sh server': ['server', 'scripts'],
-  'scripts/check.sh web': ['web', 'api', 'scripts'],
-  'scripts/check.sh journeys': ['server', 'web', 'api'],
+  'scripts/check.sh server': ['server', 'api', 'install.sh', 'scripts/check.sh', 'scripts/check-layers.mjs', 'scripts/install.test.sh'],
+  'scripts/check.sh web': ['web', 'api', 'scripts', 'docs/design-system', '.github', 'src-tauri', 'install.sh'],
+  'scripts/check.sh journeys': ['server', 'web', 'api', 'scripts/check.sh', '.agents/skills/verify-legos/scripts'],
   'node scripts/test-gaps.mjs <bugs>': ['server', 'web/src/lib', 'scripts'],
 };
 const VERDICTS = 'APPROVE|REQUEST_CHANGES|ABSTAIN';
@@ -46,7 +46,7 @@ for (const [command, places] of Object.entries(SLOW)) {
   const from = commit ?? start;
   if (!line) problems.push(`"$ ${command}" is followed by "  ok on <the whole commit>" or "  not needed: <why>"`);
   else if (git('merge-base', '--is-ancestor', from, head).status !== 0) problems.push(`"$ ${command}" was right on ${from.slice(0, 8)}, which is not in this branch: run it again`);
-  else if (git('diff', '--quiet', from, head, '--', ...places).status !== 0) problems.push(`"$ ${command}": ${places.join(', ')} changed since ${from.slice(0, 8)}: run it again`);
+  else if (git('diff', '--quiet', from, head, '--', ...places).status !== 0) problems.push(`"$ ${command}": one of ${places.join(', ')} changed since ${from.slice(0, 8)}: run it again`);
   right += `$ ${command}\n${line ?? '  ?'}\n`;
 }
 right += '```\n';

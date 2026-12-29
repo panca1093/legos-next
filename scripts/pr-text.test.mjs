@@ -28,6 +28,7 @@ write('scripts/repeats.mjs', "console.error('race: came back');\nconsole.error('
 const main = commit('server/a.rs', '1');
 git('update-ref', 'refs/remotes/origin/main', main);
 const early = commit('server/a.rs', '2');
+const api = commit('api/openapi.yaml', '2');
 const changed = commit('web/src/lib/a.ts', '2');
 const head = commit('docs/a.md', '2');
 git('checkout', '-q', main);
@@ -74,7 +75,7 @@ $ node scripts/repeats.mjs
   and more
   exit 1
 $ scripts/check.sh server
-  ok on ${early}
+  ok on ${api}
 $ scripts/check.sh web
   ok on ${changed}
 $ scripts/check.sh journeys
@@ -131,13 +132,14 @@ test('pr text: anything else than what is true is reported', async () => {
     ...lines.flatMap((text, i) => (counts(text, i) ? [[`without: ${text}`, lines.toSpliced(i, 1).join('\n')], [`twice: ${text}`, lines.toSpliced(i, 0, text).join('\n')]] : [])),
     ['a result that is no longer true', change('race: came back\n  and more\n  exit 1', 'repeats: ok\n  exit 0'), /the part Checks is there once and says:\n\n### Checks/],
     ['a number that is no longer true', change('3 files', '2 files'), /the part Checks is there once/],
-    ['the server changed since', change(`server\n  ok on ${early}`, `server\n  ok on ${main}`), /server": server, scripts changed since/],
-    ['the library changed since', change(`web\n  ok on ${changed}`, `web\n  ok on ${early}`), /web": web, api, scripts changed since/],
+    ['the server changed since', change(`server\n  ok on ${api}`, `server\n  ok on ${main}`), /server": one of server, api, .* changed since/],
+    ['the library changed since', change(`web\n  ok on ${changed}`, `web\n  ok on ${early}`), /web": one of web, api, scripts, .* changed since/],
+    ['the contract changed since, which the server reads', change(`server\n  ok on ${api}`, `server\n  ok on ${early}`), /server": one of server, api, .* changed since/],
     ['a commit of another branch', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${elsewhere}`), /journeys" was right on .*, which is not in this branch/],
     ['no such commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${'a'.repeat(40)}`), /not in this branch/],
     ['a short commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${head.slice(0, 8)}`), /journeys" is followed by/],
-    ['not needed, but it is', change(`server\n  ok on ${early}`, 'server\n  not needed: only documents'), /server": server, scripts changed since/],
-    ['a word behind the result', change(`server\n  ok on ${early}`, `server\n  ok on ${early}, almost`), /server" is followed by/],
+    ['not needed, but it is', change(`server\n  ok on ${api}`, 'server\n  not needed: only documents'), /server": one of server, api, .* changed since/],
+    ['a word behind the result', change(`server\n  ok on ${api}`, `server\n  ok on ${api}, almost`), /server" is followed by/],
     ['words after the block', change('```\n\n### Risks', '```\n\nAll fine.\n\n### Risks'), /the part Checks is there once/],
     ['a finding without a row', change('CHANGES, 2 findings', 'CHANGES, 3 findings'), /needs a table whose rows .* up to 3/],
     ['a kind that nobody knows', change('| race |', '| speed |'), /row 1: "speed" is not a kind/],
