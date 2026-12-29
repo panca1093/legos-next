@@ -25,6 +25,7 @@ write('.gitignore', 'bin\n*.json');
 write('AGENTS.md', '| `race` | x | - |\n| `logic` | x | - |\n');
 write('scripts/check-docs.mjs', "console.log('docs: 3 files: ok');");
 write('scripts/repeats.mjs', "console.log('4 of 9 pull requests have a Kinds line');\nconsole.error('race: came back');\nconsole.error('and more');\nprocess.exitCode = 1;");
+write('scripts/test-gaps.mjs', "console.log(`2 changed decisions, 5 lines not judged${process.argv.slice(3).join(' ')}`);");
 const main = commit('server/a.rs', '1');
 git('update-ref', 'refs/remotes/origin/main', main);
 const early = commit('server/a.rs', '2');
@@ -39,13 +40,13 @@ const places = PLACES.map((file) => (git('checkout', '-q', main), [file, commit(
 git('checkout', '-q', main);
 const documents = ['a.md', 'server/a.md', 'docs/design-system/a.md'].map((file) => commit(file, 'x')).at(-1);
 git('checkout', '-q', head);
-write('bin/gh', '#!/bin/sh\n[ "$*" = "pr view 7 --json body,headRefOid" ] || { echo "asked for $*" >&2; exit 1; }\ncat "$BODY"\n');
+write('bin/gh', '#!/bin/sh\n[ "$*" = "pr view 7 --json body,headRefOid,baseRefName" ] || { echo "asked for $*" >&2; exit 1; }\ncat "$BODY"\n');
 chmodSync(join(dir, 'bin/gh'), 0o755);
 
 let runs = 0;
-async function run(body, commit = head) {
+async function run(body, commit = head, baseRefName = 'main') {
   const file = join(dir, `${++runs}.json`);
-  writeFileSync(file, JSON.stringify({ body, headRefOid: commit }));
+  writeFileSync(file, JSON.stringify({ body, headRefOid: commit, baseRefName }));
   const env = { ...process.env, BODY: file, PATH: `${join(dir, 'bin')}:${process.env.PATH}` };
   const { code, stdout, stderr } = await new Promise((done) => execFile(process.execPath, [script, '7'], { cwd: join(dir, 'scripts'), env }, (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
   assert.doesNotMatch(stderr, /node:internal/, 'the script did not finish');
@@ -79,6 +80,9 @@ $ node scripts/repeats.mjs
   race: came back
   and more
   exit 1
+$ node scripts/test-gaps.mjs --count
+  2 changed decisions, 5 lines not judged
+  exit 0
 $ scripts/check.sh server
   ok on ${changed}
 $ scripts/check.sh web
@@ -125,6 +129,8 @@ test('pr text: right before the first review, after the last, and with a commit 
     ['reviewed', good],
     ['before the review', first],
     ['line ends of Windows', good.replace(/\n/g, '\r\n')],
+    ['a review that could not decide', change('APPROVE', 'ABSTAIN')],
+    ['a table about kinds that has no findings', change('- None.', '| Kind | Before |\n|---|---|\n| `race` | x |')],
     ['repaired after the review', change(`of \`${head.slice(0, 8)}\``, `of \`${changed.slice(0, 8)}\``).replace('Kinds:', 'Not reviewed: a word was repaired\n\nKinds:')],
   ], async (what, body) => assert.equal(await run(body), '', what));
 });
@@ -137,6 +143,7 @@ test('pr text: anything else than what is true is reported', async () => {
     ...lines.flatMap((text, i) => (counts(text, i) ? [[`without: ${text}`, lines.toSpliced(i, 1).join('\n')], [`twice: ${text}`, lines.toSpliced(i, 0, text).join('\n')]] : [])),
     ['a result that is no longer true', change('race: came back\n  and more\n  exit 1', 'repeats: ok\n  exit 0'), /the part Checks is there once and says:\n\n### Checks/],
     ['a number that is no longer true', change('3 files', '2 files'), /the part Checks is there once/],
+    ['an old number of lines not judged', change('5 lines', '4 lines'), /the part Checks is there once/],
     ['a file changed since', change(`server\n  ok on ${changed}`, `server\n  ok on ${api}`), /server": web\/src\/lib\/a\.ts changed since .*: run it again/],
     ['a commit of another branch', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${elsewhere}`), /journeys" was right on .*, which is not in this branch/],
     ['no such commit', change(`journeys\n  ok on ${head}`, `journeys\n  ok on ${'a'.repeat(40)}`), /not in this branch/],
@@ -156,6 +163,10 @@ test('pr text: anything else than what is true is reported', async () => {
     ['a commit after the review', change(`of \`${head.slice(0, 8)}\``, `of \`${changed.slice(0, 8)}\``), /has no review: add a line/],
     ['reviewed and not reviewed', change('Kinds:', 'Not reviewed: later\n\nKinds:'), /the last commit is reviewed/],
     ['no reason why it is not reviewed', change('Not reviewed: the review comes next', 'Not reviewed: ', first), /has no review: add a line/],
+    ...['### Owner\u2019s comments: 1 finding', '### Second review of `12345678`: REQUEST_CHANGES, 1 finding', '## Review 2 of `12345678`: APPROVE, 0 findings', '#### Review 2', '# Comments', ' ### Re-review', '### What the reviewer said', '### Findings']
+      .map((title) => [`another title: ${title}`, change('### Risks', `${title}\n\n### Risks`), /is not read: write "### Review/]),
+    ['a table of findings outside a review', change('- None.', '| # | Kind | Finding |\n|---|---|---|\n| 1 | race | E |'), /a table with kinds and findings/],
+    ...['1. Kinds: logic', '_Kinds_: logic', '- Kinds: logic', '| Kinds: logic |', '+ Kinds: logic'].map((text) => [`a second line of kinds: ${text}`, change('Kinds: logic, race', `Kinds: logic, race\n\n${text}`), /stand on one line/]),
     ['no text', '', /the part Checks is there once/],
   ];
   const missed = [];
@@ -176,6 +187,15 @@ test('pr text: a slow check holds while only documents changed, and no longer af
     }
   }
   git('checkout', '-q', head);
+});
+
+test('pr text: a pull request on top of another one is compared with that one', async () => {
+  git('update-ref', 'refs/remotes/origin/team/below', changed);
+  const body = first.replace(/ok on [0-9a-f]{40}/g, 'not needed: only documents');
+  const above = body.replaceAll('test-gaps.mjs --count', 'test-gaps.mjs --count --base team/below').replace('not judged', 'not judged--base team/below').replace('<bugs>', '<bugs> --base team/below');
+  assert.equal(await run(above, head, 'team/below'), '');
+  assert.match(await run(above, head), /server": .*server\/a\.rs.* changed since/);
+  assert.match(await run(body, head, 'team/below'), /--count --base team\/below/);
 });
 
 test('pr text: it says so when it looks at another state, or GitHub does not answer', async () => {

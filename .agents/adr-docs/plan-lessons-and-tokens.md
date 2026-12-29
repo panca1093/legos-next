@@ -50,13 +50,52 @@ Both came back in #134. The owner chose a script for each.
 
 | | Rule | Proof |
 |---|---|---|
-| R10 | Each changed decision has a bug that a named test catches, or a reason why no test is possible. Anything else is reported | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
+| R10 | Each changed decision that the script knows has a bug that a named test catches, or a reason why no test is possible. Every other changed line, also a removed one or one in another place, counts as not judged, and their number stands in the result | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
 | R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit. The script works out the right text and compares | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
 | R12 | A throw-away copy is made in one place | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
 
 The first review of #135 found that both scripts left things out quietly: code after the first test block of a file, lines that seemed to have moved, and changes outside a list of folders. Now they leave out only what is certain. On the 11 merged pull requests from #119 to #134 that asks for more in six of them, most in #125: 230 decisions instead of 168.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
+
+## What the scripts cannot judge is shown (owner, 2026-12-29)
+
+The second review of #135 found that `test-gaps.mjs` said "ok" about lines it does not know, such as `rows.truncate(limit)`. That broke R10 for the second time, so the rule changed and not the list of words. On 11 merged pull requests a bug for each known decision is 721 bugs; one for each changed statement would be about 2,000, some six hours for #125 alone. The owner chose: the known ones need a bug, the rest is shown, and a person reads it.
+
+- `test-gaps.mjs` lists a new line that it does not know with `notJudged`. A bug for such a line is welcome, and then it is judged; a reason does not count.
+- Removed lines, and files that it does not read (screens, `src-tauri`, migrations, shell scripts, data), are counted for each file. Left out are only documents (`.md`), tests, comments and lines without a letter or digit.
+- `pr-text.mjs` runs `test-gaps.mjs --count`, so the number stands in the pull request and is always of now. It does not know the bugs, so it is the number of lines that the script does not recognise.
+- `--base <branch>` is for a pull request on top of another one. `pr-text.mjs` takes it from GitHub.
+- A test is red only when its run fails too: a test marked `todo` fails without stopping anything.
+- `pr-text.mjs` reports a title about a review, comments or findings, and a table with kinds and findings, that is not in the one right form. Both scripts read the line `Kinds:` with one reader.
+
+| Case | Start | Action | Must happen, and must not | Proof |
+|---|---|---|---|---|
+| R10.1 | A known decision | A bug that its test catches | ok | Pending |
+| R10.2 | A changed line in an unknown form, or one part of a condition over several lines | List, plant, count | Shown as not judged and counted. Never "ok" without the number | Pending |
+| R10.3 | A line that is not judged | A bug for it | Planted like the others, and not in the number of that run. With only a reason: reported | Pending |
+| R10.7 | A guard or a file is removed | List, count | Counted for its file | Pending |
+| R10.8 | A screen, a migration or a shell script changed | List, count | Counted for its file | Pending |
+| R10.4 | A test marked `todo` | A bug that makes it fail | Reported: it stays green | Pending |
+| R10.5 | `a_tests.rs`, `tests.rs`, `latest.rs` | List | Only `latest.rs` is listed | Pending |
+| R10.6 | A branch on top of another | `--base` | Only its own lines | Pending |
+| R11.1 | A pull request on top of another, only documents changed | "not needed" | ok. With code changed: reported | Pending |
+| R11.2 | The number of lines not judged is old or missing | Compare | Reported | Pending |
+| R11.3 | A review or comments under any other title, or a table of findings outside a review | Compare | Reported, never skipped | Pending |
+| R11.4 | A line that `repeats.mjs` reads as `Kinds:` | Compare | The same line counts in both scripts | Pending |
+| R11.5 | A review with the verdict ABSTAIN | Compare | ok | Pending |
+| R12.1 | A program runs in the copy | Ctrl-C, the terminal closes, or SIGTERM | The program and all it started stop, and the copy is gone | Pending |
+
+An independent read-only agent challenged the first cases. It found R10.7 and R10.8, and that the two numbers (with and without the bugs) had to be told apart.
+
+### Progress
+
+- Way: direct. The owner chose the rule in the chat on 2026-12-29; the rest repairs what R10 to R12 already say
+- [x] 1 Prove: Open questions: none. Red in "test: what the scripts cannot judge is shown"
+- [ ] 2 Build
+- [ ] 3 Review: results are in the pull request
+- [ ] 4 Learn: lessons are in the pull request
+- Next: make the red tests green
 
 ## Left
 

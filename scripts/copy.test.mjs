@@ -42,8 +42,8 @@ test('copy: a program that does not end is stopped with all it started, and what
   assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
 });
 
-// Runs `use` in a program of its own, sends Ctrl-C when `ready`, and gives what it said.
-async function interrupted(use, ready) {
+// Runs `use` in a program of its own, sends the signal when `ready`, and gives what it said.
+async function interrupted(use, ready, signal = 'SIGINT') {
   const code = `import { inCopy } from ${JSON.stringify(join(import.meta.dirname, 'copy.mjs'))};
     await inCopy(${JSON.stringify(root)}, async (copy, run) => { console.log(copy); ${use}; console.log('went on'); });`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code]);
@@ -52,18 +52,19 @@ async function interrupted(use, ready) {
   child.stderr.on('data', (part) => (said.err += part));
   const ended = new Promise((done) => child.on('close', done));
   assert.ok(await until(() => ready(said)), 'it runs');
-  child.kill('SIGINT');
+  child.kill(signal);
   assert.equal(await ended, 1);
-  assert.match(said.err, /stopped by Ctrl-C/);
+  assert.match(said.err, /stopped from outside/);
   assert.doesNotMatch(said.out, /went on/);
   assert.ok(!existsSync(said.out.trim()), 'the copy is gone');
 }
 
-test('copy: Ctrl-C stops what runs and removes the copy', async () => {
-  const file = join(root, 'two');
-  await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, () => number(file));
-  assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
-});
+for (const [what, signal] of [['Ctrl-C', 'SIGINT'], ['closing the terminal', 'SIGHUP'], ['kill', 'SIGTERM']])
+  test(`copy: ${what} stops what runs and removes the copy`, async () => {
+    const file = join(root, signal);
+    await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, () => number(file), signal);
+    assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
+  });
 
 test('copy: after Ctrl-C between two programs the next one does not start', async () => {
   const file = join(root, 'three');
