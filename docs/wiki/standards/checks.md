@@ -76,7 +76,7 @@ Ctrl-C, a closed terminal or `kill` ends the run: the program that runs gets 5 s
 `node scripts/pr-text.mjs <number>` compares the body with what is true on the last commit:
 
 - **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents; for the app build it fits when `scripts/ci-scope.mjs` says `app=false`. When a changed file of the server has code for macOS, the command reads `scripts/check.sh server # on macOS`. When the part differs, the script prints it as it should be.
-- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. A review, comments or findings under another title, in bold, in another table, as a number or as a verdict are reported: write them in the form, or use other words. The last commit is reviewed, or a line "Not reviewed:" says why not.
+- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. A review, comments or findings under another title, in bold, in another table, as a number, as a verdict or as JSON are reported: write them in the form, or use other words. So are a table row that starts with `F1` and any JSON that is not a list of planted bugs, also when they are about something else. The last commit is reviewed, or a line "Not reviewed:" says why not.
 - **Review Ledger:** the table as `pr-review` writes it, once, with one row for each finding.
 - **Kinds:** the line holds the kinds of those rows and of the ledger, and is the only line that `repeats.mjs` reads as one.
 

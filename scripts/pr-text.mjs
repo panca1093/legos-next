@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { scope } from './ci-scope.mjs';
-import { kindsLines } from './kinds.mjs';
+import { kindsLines, plain } from './kinds.mjs';
 
 // Left out, because every new pull request changes it.
 const COUNT = /^\d+ of \d+ pull requests have a Kinds line\n/m;
@@ -89,11 +89,14 @@ for (const [i, part] of reviews.entries()) {
 // The table of pr-review, section 5.
 const ledgers = parts('Review Ledger$');
 const HEAD = '| ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |';
+// The cells of a table line, where "\|" is text of a cell and not its end.
+const cut = (row) => row.split(/(?<!\\)\|/).map((cell) => cell.replaceAll('\\|', '/'));
 for (const ledger of ledgers) {
-  const [head, , ...rows] = ledger.split('\n').filter((text) => /^ *\|/.test(text));
-  const cells = rows.map((row) => row.split('|').map((cell) => cell.trim()));
+  const [head, below = '', ...lines] = ledger.split('\n').filter((text) => /^ *\|/.test(text));
+  const rows = lines.map(cut);
+  const cells = rows.map((row) => row.map((cell) => cell.trim()));
   const ids = new Set(cells.map(([, id]) => id));
-  if (ledgers.length > 1 || head !== HEAD || ids.size < rows.length || !rows.every((row) => /^\| F\d+ \|(?:[^|]+\|){3} (?:BLOCKER|FIX|TEST|NIT) \|(?:[^|]+\|){3}$/.test(row)))
+  if (ledgers.length > 1 || head !== HEAD || !/^\|(?: *:?-+:? *\|){8}$/.test(below) || ids.size < rows.length || !rows.every((row) => /^\| F\d+ \|(?:[^|]+\|){3} (?:BLOCKER|FIX|TEST|NIT) \|(?:[^|]+\|){3}$/.test(row.join('|'))))
     problems.push(`the Review Ledger is there once, with the head "${HEAD}", and each finding has one row "| F1 | ..." with all cells`);
   for (const [, id, , , , , kind] of cells) {
     if (kind !== 'none' && !known.includes(kind)) problems.push(`the Review Ledger, ${id}: "${kind}" is not a kind of AGENTS.md; a NIT has "none"`);
@@ -103,25 +106,39 @@ for (const ledger of ledgers) {
 
 // Whatever else speaks of a review is reported, because it would not be counted. Left out is only what is certain:
 // the parts that were read above, and a list of planted bugs.
-const isBugs = (text) => {
+const json = (text) => {
   try {
-    return JSON.parse(text).every(({ file, line, put, why }) => file && line && (put ?? why) !== undefined);
+    return JSON.parse(text);
   } catch {
-    return false;
+    return undefined;
   }
 };
+const isText = (value) => typeof value === 'string';
+const isBug = (bug) => Object.keys(Object(bug)).every((key) => ['file', 'line', 'put', 'test', 'in', 'why'].includes(key))
+  && [bug?.file, bug?.line].every((value) => isText(value) && value) && [bug.put, bug.why].some(isText);
+const isBugs = (value) => Array.isArray(value) && value.length > 0 && value.every(isBug);
+// A fenced block, also indented, quoted, in a list or never closed.
+const FENCE = /^[ \t>*+-]*(?:\d+[.)] +)?(```+(?=[^`\n]*$)|~~~+)(.*)\n([\s\S]*?)(?:^[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))/gm;
+const notRead = (text) => problems.push(`"${text}" is not read: write "### Review <n> of ..." or "### Owner's comments: ...", or use other words`);
 const unread = (part) => part.split('\n').slice(1).filter((text) => !/^ *\|/.test(text)).join('\n');
 const rest = [...[...reviews, ...ledgers].map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
   .reduce((text, [part, left]) => text.replace(part, () => left), body)
-  .replace(/^```json\n([\s\S]*?)\n```$/gm, (block, text) => (isBugs(text) ? '' : block))
+  .replace(FENCE, (block, ticks, info, text) => {
+    const value = json(text.replace(/^[ \t>]+/gm, ''));
+    if (!/json/i.test(info) && (info.trim() || typeof value !== 'object' || !value)) return block;
+    if (!isBugs(value)) notRead(block.split('\n', 2).join(' ').trim());
+    return '';
+  })
   .split('\n');
 const isTitle = (text, next = '') => /^[\s>*+-]*#{1,6}\s|<(?:h\d|summary|b|strong)\b|^[\W\d]*(?:\*|\b_).*[*_]\W*$/i.test(text) || /^ *(?:=+|-{2,}) *$/.test(next);
 // A line that starts with it, such as "Review 2: changes requested".
 const START = /^[\W\d_]*(?:(?:first|second|third|last)\s+)?(?:reviews?|findings?)\b[^\w\n]*(?:\w+[^\w\n]*)?:|^[\W\d_]*reviews?\W+\d/i;
 const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) findings?)\\b|\\|\\W*kinds?\\W*\\||"kind"\\s*:`, 'i');
+// A table row whose first cell starts with the number of a finding.
+const ROW = /^[\W_]*F\d+(?![A-Za-z\d])[^|]*\|/;
+const isRow = (text) => ROW.test(plain(text.replace(/<\/?t[dh]\b[^>]*>/gi, '|')));
 for (const [i, text] of rest.entries())
-  if (RESULT.test(text) || START.test(text) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text)))
-    problems.push(`"${text}" is not read: write "### Review <n> of ..." or "### Owner's comments: ...", or use other words`);
+  if (RESULT.test(text) || START.test(text) || isRow(text) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text))) notRead(text);
 
 const line = `Kinds: ${[...kinds].sort().join(', ') || 'none'}`;
 if (kindsLines(body).join('\n') !== line) problems.push(`the kinds of the rows above stand on one line: "${line}"`);

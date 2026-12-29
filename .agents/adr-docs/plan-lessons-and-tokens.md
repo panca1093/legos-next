@@ -77,7 +77,7 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R11.C4 | R11 | A review, comments or findings in any other form: heading, bold line, table, JSON, count or verdict, also behind "Not reviewed:" | new | text | Reported, never skipped | "a review in another form" |
 | R11.C7 | R11 | The Review Ledger of `pr-review` | in its form; in another form or twice | text | Read, and its kinds count; reported | "the Review Ledger is read" |
 | R11.C8 | R11 | A table row that starts with `F<number>` outside the ledger, a block of JSON that is not exactly a list of planted bugs, `Kinds:` behind a tag or a checkbox | new | text | Reported, whatever the title says | "a review in another form" |
-| R11.C9 | R11 | A ledger without the line below its head; a cell with `\\|` | new | text | Reported; read as one cell | "the Review Ledger is read" |
+| R11.C9 | R11 | A ledger without the line below its head; a cell with `\|` | new | text | Reported; read as one cell | "the Review Ledger is read" |
 | R11.C5 | R11 | A line that `repeats.mjs` reads as `Kinds:` | new | text | Both scripts read the same line | "a review in another form", `repeats.test.mjs` |
 | R11.C6 | R11 | A pull request on top of another one | only documents changed; code changed | text | Compared with its own base, and the commands name it | "on top of another one" |
 | R12.C1 | R12 | A program that never ends | over the time limit | `inCopy` | It and all it started stop; what it said is no result | `copy.test.mjs`: "a program that does not end" |
@@ -86,12 +86,12 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R12.C4 | R12 | Ctrl-C again during the clean-up | twice | terminal | The clean-up finishes, also the record | "a second Ctrl-C" |
 | R12.C5 | R12 | Ctrl-C while the copy is made, or between two programs | once | terminal | Nothing more starts, and nothing is left | "while the copy is made", "between two programs" |
 | R12.C6 | R12 | The copy cannot be made | new | `inCopy` | The first error is shown, and nothing is left | "a failed worktree add" |
-| R12.C7 | R12 | Ctrl-\\, or the output is closed (`\| head -1`) | once | terminal | As C2 | "one signal", "closed output" |
+| R12.C7 | R12 | Ctrl-\, or the output is closed (`\| head -1`) | once | terminal | As C2 | "one signal", "closed output" |
 | R12.C8 | R12 | A child in a group of its own holds the output | over the time limit, or a signal | `inCopy`, terminal | The run ends after the time to clean up; that child is out of reach and may live on | "holds the output" |
 | R12.C9 | R12 | Ctrl-C again while the program cleans up | twice | terminal | The program gets one signal and its time | "a second Ctrl-C while" |
 | R12.C10 | R12 | `git worktree add` fails after it made the record, for example in a hook | new | `inCopy` | The first error is shown, and the record is gone | "a failed worktree add" |
 
-Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. `pr-text.mjs` does not see a finding that is told in plain words.
+Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. Also a program that locks or damages its own copy, and the title of a block of tests that stands as text inside an indented raw string of Rust. `pr-text.mjs` does not see a finding that is told in plain words.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
 

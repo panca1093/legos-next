@@ -200,7 +200,7 @@ test('pr text: a review in another form is reported and never skipped', async ()
     ['inside a review', change('| 1 | race | A | B |', '| 1 | race | A | B |\n\n#### Review 2 again')],
     ['a row without a number', change('| 2 | none | C |', '| 2 | none | C |\n| F3 | logic | E |')],
     ['a row that is moved in', change('| 2 | none | C |', '| 2 | none | C |\n  | 3 | logic | E |')],
-    ...['1. Kinds: race', '_Kinds_: race', '| Kinds: race |', '+ Kinds: race'].map((text) => [text, other(text), /stand on one line/]),
+    ...['1. Kinds: race', '_Kinds_: race', '| Kinds: race |', '+ Kinds: race', '<b>Kinds:</b> race', '&nbsp;Kinds: race', '<b>Kinds</b>: race', '- [x] Kinds: race', '1. [X] Kinds: race', '- [ ] Kinds: race', '<p align="left">Kinds: race</p>', '<!-- Kinds: race -->'].map((text) => [text, other(text), /stand on one line/]),
   ];
   const missed = [];
   await each(cases, async (what, body, want = /is not read|needs a table/) => want.test(await run(body)) || missed.push(what));
@@ -212,6 +212,49 @@ test('pr text: a review in another form is reported and never skipped', async ()
   ], async (what, body) => assert.equal(await run(body), '', what));
 });
 
+const fence = (text, open = '```json', close = '```') => `${open}\n${text}\n${close}`;
+const PLANTED = '[{"file":"scripts/copy.mjs","line":12,"level":"FIX","kind":"race","why":"it hangs"}]';
+
+test('pr text: a block of JSON that is not a list of planted bugs is reported as one, in every fence', async () => {
+  const bug = '"file":"a","line":"b","put":"c"';
+  const blocks = [
+    fence(PLANTED), fence(PLANTED, '```JSON'), fence(PLANTED, '~~~json', '~~~'), fence(PLANTED, '  ```json', '  ```'), fence(PLANTED, '``` json title="x"'),
+    fence(PLANTED, '````jsonc', '````'), fence(PLANTED, '```'), fence(PLANTED, '```json', '````'), `> \`\`\`json\n> ${PLANTED}\n> \`\`\``, `- \`\`\`json\n  ${PLANTED}\n  \`\`\``, `\`\`\`json\n${PLANTED}`,
+    ...['[]', '{}', `{${bug}}`, '[null]', '[["a"]]', '[1]', `[{${bug},"id":"F1"}]`, `[{${bug},"kind":"race"}]`, `[{${bug}},{"id":"F1"}]`, '{"length":1}', '[{"file":"a","line":12,"put":"c"}]', '[{"file":"","line":"b","put":"c"}]', '[{"file":"a","line":"","put":"c"}]',
+      '[{"file":["a"],"line":"b","put":"c"}]', '[{"line":"b","put":"c"}]', '[{"file":"a","put":"c"}]', '[{"file":"a","line":"b"}]', '[{"file":"a","line":"b","put":1}]', `[{${bug}},]`, 'not JSON'].map((text) => fence(text)),
+  ];
+  const missed = [];
+  await each(blocks.map((block) => [block]), async (block) => {
+    const said = await run(other(block));
+    // One line, and it names the fence, not a line inside it.
+    if (!/^"(?:[>-] )?(?:```|~~~).*" is not read: .*\n$/.test(said)) missed.push([block, said]);
+  });
+  assert.deepEqual(missed, []);
+  await each([
+    ['a list in another fence', other(fence(`[{${bug},"test":"t","in":"x","why":"w"}]`, '~~~JSON', '~~~'))],
+    ['a list without a label', other(fence(`[{${bug}}]`, '```'))],
+    ['other code', other(fence('const a = [1];', '```js'))],
+    ['other output', other(fence('[ok] 3 files', '```'))],
+    ['a number alone', other(fence('12', '```'))],
+    ['no value', other(fence('null', '```'))],
+    ['JSON under another label', other(fence('[1]', '```js'))],
+    ['a quoted list', other(`> \`\`\`json\n> [\n> {${bug}}\n> ]\n> \`\`\``)],
+    ['closed by a longer fence', other(`${fence(`[{${bug}}]`, '```json', '````')}\n\nWords.`)],
+    ['the word in a sentence', other('```json``` is the form.\n\nWords.')],
+  ], async (what, body) => assert.equal(await run(body), '', what));
+});
+
+test('pr text: a row of a finding outside the Review Ledger is reported', async () => {
+  const rows = ['| F1 | 1 | R1 |', '| F1 score | 0.9 |', '- F1: fixed | or not', '| F1 (repaired) | x |', '| ~~F1~~ race | x |', '| **F1** | x |', '| `F1` | x |', '| [F1](http://a) | x |', '| [F1][a] | x |', '| <b>F1</b> | x |', '|F12|x|', '> | F1 | x |', 'F1 | race | x', '<tr><td>F1</td><td>race</td></tr>', '<table><tr>\n<td>F1</td>\n</tr></table>', '<tr><th>F1</th></tr>', '\t| F1 | x |', '| ~~F1~~ | x |'];
+  const missed = [];
+  await each([
+    ...['### Round 3 ledger', '### Round 3 by Codex'].map((title) => [title, other(`${title}\n\n| F1 | race |`)]),
+    ...rows.map((row) => [row, other(row)]),
+  ], async (what, body) => /is not read/.test(await run(body)) || missed.push(what));
+  assert.deepEqual(missed, []);
+  await each(['F1 and F2 are fixed.', '| Key | F1 |', '| f32 | a float |', '| F1a | x |', '| UTF8 | x |'].map((text) => [text]), async (text) => assert.equal(await run(other(text)), '', text));
+});
+
 const LEDGER = `### Review Ledger
 
 | ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |
@@ -219,11 +262,23 @@ const LEDGER = `### Review Ledger
 | F1 | 1 | R1 | Pass C: D4 | BLOCKER | race | FIXED (abc, a test) | 2 findings in one, blocker |
 | F2 | 1 | DELTA | Pass A | NIT | none | DEFERRED | x |`;
 
+const SEP = '|---|---|---|---|---|---|---|---|';
+
 test('pr text: the Review Ledger is read in the form of pr-review, and its kinds count', async () => {
   const text = other(LEDGER);
   const missed = [];
   await each([
     ['as it should be', text, /^$/],
+    ['escaped pipes in a cell', text.replace(' | x |', ' | a \\|\\| b |'), /^$/],
+    ['an aligned line below the head', text.replace(SEP, `| :--- | ---: ${SEP.slice(8)}`), /^$/],
+    ['no line below the head', text.replace(`${SEP}\n`, ''), /Review Ledger/],
+    ['a row in place of that line', text.replace(SEP, '| F9 | 1 | R1 | a | NIT | speed | b | c |'), /Review Ledger/],
+    ['a line with too few cells', text.replace(SEP, SEP.slice(4)), /Review Ledger/],
+    ['a line with too many cells', text.replace(SEP, `|---${SEP}`), /Review Ledger/],
+    ['a head without a line', other(LEDGER.split('\n').slice(0, 3).join('\n')), /Review Ledger/],
+    ['a kind behind an escaped pipe', text.replace('Pass C: D4 | BLOCKER | race', 'Pass C \\| D4 | BLOCKER | speed'), /F1: "speed" is not a kind/],
+    ['an empty cell', text.replace(' | x |', ' ||'), /Review Ledger/],
+    ['a row without its pipe', text.replace('| F2 |', 'F2 |'), /is not read/],
     ['a kind that is only in the ledger', text.replace('Kinds: logic, race', 'Kinds: logic').replace('| 1 | race | A | B |', '| 1 | none | A | B |'), /stand on one line: "Kinds: logic, race"/],
     ['a kind that nobody knows', text.replace('BLOCKER | race', 'BLOCKER | speed'), /"speed" is not a kind/],
     ['a level that nobody knows', text.replace('| BLOCKER |', '| BAD |'), /Review Ledger/],

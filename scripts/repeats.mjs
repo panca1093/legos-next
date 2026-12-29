@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { kindsLines } from './kinds.mjs';
+import { kindsLines, plain } from './kinds.mjs';
 
 const root = process.argv[2] ?? join(import.meta.dirname, '..');
 const problems = [];
@@ -23,7 +23,7 @@ const seen = new Map();
 const empty = [];
 let named = 0;
 for (const { number, body, createdAt } of prs.sort((a, b) => a.number - b.number)) {
-  const lines = kindsLines(body).map((line) => line.slice(line.indexOf(':') + 1).replace(/[`*_#>|]/g, ''));
+  const lines = kindsLines(body).map(plain).map((line) => line.slice(line.indexOf(':') + 1).replace(/[`*_#>|]/g, ''));
   const kinds = new Set(lines.flatMap((text) => text.toLowerCase().replace(/\./g, '').split(',').map((kind) => kind.trim())));
   kinds.delete('');
   if (lines.length) kinds.size ? named++ : empty.push(`#${number}`);
