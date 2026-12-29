@@ -67,7 +67,7 @@ if (checks.length !== 1 || checks[0].trimEnd() !== right.trimEnd()) problems.pus
 const known = [...readFileSync('AGENTS.md', 'utf8').matchAll(/^\| `([a-z-]+)` \|/gm)].map(([, kind]) => kind);
 const kinds = new Set();
 let reviewed = '';
-const reviews = [...parts('Review '), ...parts("Owner's comments")];
+const reviews = [...parts('Review (?!Ledger$)'), ...parts("Owner's comments")];
 for (const [i, part] of reviews.entries()) {
   const [title] = part.split('\n');
   const [ok, number, commit, found] = title.match(new RegExp(`^### (?:Review (\\d+) of \`([0-9a-f]{8})\`: (?:${VERDICTS}), |Owner's comments: )(\\d+) findings?$`)) ?? [];
@@ -86,6 +86,21 @@ for (const [i, part] of reviews.entries()) {
   }
 }
 
+// The table of pr-review, section 5.
+const ledgers = parts('Review Ledger$');
+const HEAD = '| ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |';
+for (const ledger of ledgers) {
+  const [head, , ...rows] = ledger.split('\n').filter((text) => /^ *\|/.test(text));
+  const cells = rows.map((row) => row.split('|').map((cell) => cell.trim()));
+  const ids = new Set(cells.map(([, id]) => id));
+  if (ledgers.length > 1 || head !== HEAD || ids.size < rows.length || !rows.every((row) => /^\| F\d+ \|(?:[^|]+\|){3} (?:BLOCKER|FIX|TEST|NIT) \|(?:[^|]+\|){3}$/.test(row)))
+    problems.push(`the Review Ledger is there once, with the head "${HEAD}", and each finding has one row "| F1 | ..." with all cells`);
+  for (const [, id, , , , , kind] of cells) {
+    if (kind !== 'none' && !known.includes(kind)) problems.push(`the Review Ledger, ${id}: "${kind}" is not a kind of AGENTS.md; a NIT has "none"`);
+    else if (kind !== 'none') kinds.add(kind);
+  }
+}
+
 // Whatever else speaks of a review is reported, because it would not be counted. Left out is only what is certain:
 // the parts that were read above, and a list of planted bugs.
 const isBugs = (text) => {
@@ -96,7 +111,7 @@ const isBugs = (text) => {
   }
 };
 const unread = (part) => part.split('\n').slice(1).filter((text) => !/^ *\|/.test(text)).join('\n');
-const rest = [...reviews.map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
+const rest = [...[...reviews, ...ledgers].map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
   .reduce((text, [part, left]) => text.replace(part, () => left), body)
   .replace(/^```json\n([\s\S]*?)\n```$/gm, (block, text) => (isBugs(text) ? '' : block))
   .split('\n');

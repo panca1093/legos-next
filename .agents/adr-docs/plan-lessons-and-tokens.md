@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 4,163 with the Learn step, the two checks, and the ledger and audit list of #137 | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 4,173 with the Learn step, the two checks, and the ledger and audit list of #137 | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -73,6 +73,7 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R11.C2 | R11 | The app build | `ci-scope.mjs` says `app=true`; says `app=false` | text | "not needed" is reported; "not needed" is ok | "the app build" |
 | R11.C3 | R11 | A changed server file with code for macOS | new, removed | text | The server check says that it ran on macOS | "code for macOS" |
 | R11.C4 | R11 | A review, comments or findings in any other form: heading, bold line, table, JSON, count or verdict, also behind "Not reviewed:" | new | text | Reported, never skipped | "a review in another form" |
+| R11.C7 | R11 | The Review Ledger of `pr-review` | in its form; in another form or twice | text | Read, and its kinds count; reported | "the Review Ledger is read" |
 | R11.C5 | R11 | A line that `repeats.mjs` reads as `Kinds:` | new | text | Both scripts read the same line | "a review in another form", `repeats.test.mjs` |
 | R11.C6 | R11 | A pull request on top of another one | only documents changed; code changed | text | Compared with its own base, and the commands name it | "on top of another one" |
 | R12.C1 | R12 | A program that never ends | over the time limit | `inCopy` | It and all it started stop; what it said is no result | `copy.test.mjs`: "a program that does not end" |

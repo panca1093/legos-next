@@ -212,6 +212,31 @@ test('pr text: a review in another form is reported and never skipped', async ()
   ], async (what, body) => assert.equal(await run(body), '', what));
 });
 
+const LEDGER = `### Review Ledger
+
+| ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |
+|---|---|---|---|---|---|---|---|
+| F1 | 1 | R1 | Pass C: D4 | BLOCKER | race | FIXED (abc, a test) | 2 findings in one, blocker |
+| F2 | 1 | DELTA | Pass A | NIT | none | DEFERRED | x |`;
+
+test('pr text: the Review Ledger is read in the form of pr-review, and its kinds count', async () => {
+  const text = other(LEDGER);
+  const missed = [];
+  await each([
+    ['as it should be', text, /^$/],
+    ['a kind that is only in the ledger', text.replace('Kinds: logic, race', 'Kinds: logic').replace('| 1 | race | A | B |', '| 1 | none | A | B |'), /stand on one line: "Kinds: logic, race"/],
+    ['a kind that nobody knows', text.replace('BLOCKER | race', 'BLOCKER | speed'), /"speed" is not a kind/],
+    ['a level that nobody knows', text.replace('| BLOCKER |', '| BAD |'), /Review Ledger/],
+    ['another head', text.replace('| Origin ', ''), /Review Ledger/],
+    ['a row that is too short', text.replace(' | x |', ' |'), /Review Ledger/],
+    ['a finding twice', text.replace('| F2 |', '| F1 |'), /Review Ledger/],
+    ['two ledgers', other(`${LEDGER}\n\n${LEDGER}`), /Review Ledger/],
+    ['no rows', other(LEDGER.split('\n').slice(0, 4).join('\n')), /^$/],
+    ['another title', text.replace('Review Ledger', 'The Review Ledger'), /is not read/],
+  ], async (what, body, want) => want.test(await run(body)) || missed.push(what));
+  assert.deepEqual(missed, []);
+});
+
 test('pr text: the app build is needed when ci-scope.mjs says so', async () => {
   const app = places.find(([file]) => file.startsWith('src-tauri/'))[1];
   const body = first.replace(/ok on [0-9a-f]{40}/g, `ok on ${app}`);

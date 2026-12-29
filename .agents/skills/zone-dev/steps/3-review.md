@@ -19,7 +19,7 @@ Start when the mechanical checks, self-audit and PR body are complete and `node 
    - Add both **positive and negative** tests for every repaired rule or pattern (prove what must match and what must not).
    - **Branch check on the repair diff:** verify that negating or disabling every newly added or changed condition/branch actually turns a test red.
    - **Dogfood on this branch:** when repairing a script, linter or check tool, run it against this branch's own diff to catch false positives before review.
-   - Re-run the mechanical gate and Pass A/B/C on the repair diff, rebase if `main` moved, and push. What an earlier approval still covers is in the workflow ("When findings keep coming").
+   - Rebase if `main` moved, then re-run the mechanical gate and Pass A/B/C on the repair diff, and push: a result from before a rebase no longer counts. What an earlier approval still covers is in the workflow ("When findings keep coming").
 5. Wait for CI on the last commit. Rerun a failed job once only if the failure is unrelated to the change, and name it in the PR.
 
 Not approved after Round 2: stop, show the Review Ledger (including any `REOPENED`, `CONFLICT_WITH_R1`, or `MISSED_IN_R1` rows), and ask the owner how to proceed.
