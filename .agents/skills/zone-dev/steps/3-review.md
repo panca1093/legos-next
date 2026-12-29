@@ -1,18 +1,30 @@
 # Step 3: Review
 
-Goal: a PR that can be merged, and the right one to merge it.
+Goal: a PR that converges cleanly across rounds and engines, and the right one to merge it.
 
-Start when the checks are green and `node scripts/pr-text.mjs <n>` says ok. Run it again after every push and every change of the body, and right before the merge. Two reviews at most, one full and one of the repairs:
+Start when the mechanical checks, self-audit and PR body are complete and `node scripts/pr-text.mjs <n>` says ok. Run it again after every push and every change of the body, and right before the merge. Two reviews at most (full Round 1, then Round 2 closure + delta); Round 3 runs only after an explicit owner decision.
 
-1. A **fresh** agent runs the `pr-review` skill on the PR. Give it only the PR number, the paths of the spec and plan and, after the first round, the last reviewed commit; not your own opinion.
-2. Before you repair, compare each finding with the earlier ones. Two that break the same rule: stop, and follow "When findings keep coming" in the workflow.
-3. For every finding: do [step 4](4-learn.md), then repair it, or show with a concrete reason why it is wrong. A finding about behaviour gets a red test first. Update the documents that the repair changes.
-4. Run the checks again, then rebase if `main` moved, and push. What an earlier approval still covers is in the workflow ("When findings keep coming").
-5. Wait for CI on the last commit. Rerun a failed job once only if the failure is not related to the change, and name it in the PR.
+1. A **fresh** agent runs the `pr-review` skill on the PR.
+   - **Round 1:** give it the PR number and the paths of the spec and plan (no builder opinion).
+   - **Round 2:** give it the PR number, the spec and plan paths, `<last_reviewed_commit>`, and the **Round 1 Review Ledger** so it closes every prior finding (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`) instead of starting blind.
+2. Before you repair, update the **Review Ledger** in the PR body and check the stop conditions ("When findings keep coming" in [development-workflow.md](../../../refs/development-workflow.md)):
+   - Any `CONFLICT_WITH_R1` (Round 2 contradicts Round 1's direction): **stop and ask the owner**.
+   - Two findings that break the same rule, or a `CONTRACT_GAP` / `MISSED_IN_R1` that exposes a design flaw: **stop and ask the owner**.
+3. For every open finding (`BLOCKER`, `FIX`, `TEST`):
+   - Do [step 4](4-learn.md) to record the lesson and kind in the PR body (without widening a feature PR into unrelated repo-wide standard edits).
+   - If the finding is a `CONTRACT_GAP`, add the missing `C#` row to the Contract Matrix first.
+   - Add a red test before repairing behaviour, then repair the root cause, or give a concrete proof why the finding is wrong.
+   - Mark each repaired row `FIXED (<commit>, <test>)` or disputed row `DISPUTED (<reason>)` in the Review Ledger (unfixed `NIT` rows stay `DEFERRED`).
+4. **Repair Gate (before pushing for the next round):**
+   - Add both **positive and negative** tests for every repaired rule or pattern (prove what must match and what must not).
+   - **Branch check on the repair diff:** verify that negating or disabling every newly added or changed condition/branch actually turns a test red.
+   - **Dogfood on this branch:** when repairing a script, linter or check tool, run it against this branch's own diff to catch false positives before review.
+   - Re-run the mechanical gate and Pass A/B/C on the repair diff, rebase if `main` moved, and push. What an earlier approval still covers is in the workflow ("When findings keep coming").
+5. Wait for CI on the last commit. Rerun a failed job once only if the failure is unrelated to the change, and name it in the PR.
 
-Not approved after the second: tell the owner what is stuck and what you suggest.
+Not approved after Round 2: stop, show the Review Ledger (including any `REOPENED`, `CONFLICT_WITH_R1`, or `MISSED_IN_R1` rows), and ask the owner how to proceed.
 
-When the review approves and CI is green:
+When `pr-review` says `APPROVE` and CI is green:
 
 6. Go through "Who merges?" in the workflow, point by point, and write the result in the PR.
    - **Agent:** merge as `docs/wiki/standards/review-and-merge.md#merging` says.

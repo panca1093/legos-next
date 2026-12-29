@@ -48,17 +48,19 @@ Writing the test before the code shows early that a spec is vague: what cannot b
 
 One agent builds, step by step, with a commit for each. Other agents work in parallel only on different files and after the interfaces are fixed.
 
-There is **no review in this step**, only proof: does it do what the spec says? A table lists each acceptance point with its result. Looking for bugs and risks needs fresh eyes and comes next.
+Before opening the PR, the builder runs the same [audit checklist](../../../.agents/refs/audit-checklist.md) that `pr-review` uses: mechanical checks, Contract Matrix proof (Pass A), caller grep closure (Pass B), and triggered domain checks (Pass C). Builder and reviewer grade against one rubric instead of two different lists.
 
 ## Step 3: Review
 
-A fresh agent that did not build it runs `pr-review`. Whoever wrote the code tends to see what was meant, not what is there. After a fix, the checks run again, because a fix can break something. When the second review does not approve, the owner is told: more rounds usually mean that the plan is wrong, not the code.
+A fresh agent that did not build it runs `pr-review` using the same [audit checklist](../../../.agents/refs/audit-checklist.md). Whoever wrote the code tends to see what was meant, not what is there. Every triggered checkpoint requires an explicit `OK` or `FINDING` answer so different engines walk the same checkpoints instead of sampling different corners of the diff.
 
-**Why one full review, and a stop when two findings break the same rule.** PR 127 (76 files) had eight full reviews on 2026-12-28. Each reviewer read everything again and found another case of the same rule, "a blocked task can go on", which was written nowhere; two repairs made a new case themselves. A test that only asks for a button would have hidden the rest: some buttons did nothing. So the rule is a red test before the code, it tests the effect, and a second finding that breaks the same rule stops the repairs until the design is right.
+Rounds carry state through a **Review Ledger** (`F1`, `F2`, ...). Round 2 verifies each Round 1 finding (`VERIFIED` / `REOPENED`), audits the repair delta, and flags any reversal of Round 1's direction as `CONFLICT_WITH_R1` instead of ping-ponging. Out-of-delta bugs are still reported at full severity as `MISSED_IN_R1`, never hidden. Before pushing a repair, the builder runs a **Repair Gate** (positive and negative tests, verifying each newly added branch fails when negated, and dogfooding changed scripts on the branch's own diff) so repair commits do not introduce fresh delta bugs. When Round 2 does not approve, the owner decides: more rounds usually mean the contract or design is wrong.
+
+**Why one full review, and a stop when two findings break the same rule.** PR 127 (76 files) had eight full reviews on 2026-12-28. Each reviewer read everything again and found another case of the same rule, "a blocked task can go on", which was written nowhere; two repairs made a new case themselves. A test that only asks for a button would have hidden the rest: some buttons did nothing. So the rule is expanded into an atomic Contract Matrix with red tests before the code, it tests the effect, and a second finding that breaks the same rule stops the repairs until the design is right.
 
 ## Step 4: Learn
 
-A repair helps one case. The question "what let it through?" helps the next feature: a missing rule goes into a standard, a missing state into a test, and what a script can see into a check. PR 127 left its lessons in documents, which nothing enforces. PR 130 put its lesson in the design: the server decides and the screens only show it. The second kind lasts, so a problem that comes back must become a check before the next feature (owner, 2026-12-29). A script counts, so that a feature without repeats costs no extra tokens.
+A repair helps one case. The question "what let it through?" helps the next feature: a missing case goes into the Contract Matrix and tests immediately, while shared standard or check changes go into a dedicated PR (flagged by `repeats.mjs`) so a feature PR's review surface does not shift mid-round. PR 127 left its lessons in documents, which nothing enforces. PR 130 put its lesson in the design: the server decides and the screens only show it. The second kind lasts, so a problem that comes back must become a check before the next feature (owner, 2026-12-29). A script counts, so that a feature without repeats costs no extra tokens.
 
 **Why sessions are split.** In five days of Claude sessions on this repo, the 35 main sessions had a median of 177 calls with about 250,000 tokens of context each, roughly four fifths of the cost. The 110 reviews were about 15%. All skills, refs and standards together are about 24,000 tokens. So shorter sessions save more than shorter documents.
 
@@ -72,6 +74,7 @@ A repair helps one case. The question "what let it through?" helps the next feat
 | 2026-12-24 | The owner defined the steps and when an agent may go on or merge[^owner] | |
 | 2026-12-29 | Two engines reviewed the same commit of PR 127 and found no bug in common | A review for bugs is a sample. What must hold is listed as numbered rules and checked one by one |
 | 2026-12-29 | Understand and Prove became one step | They ran in one session and only Prove had an approval. The order inside stays strict: questions are answered before the first test. Parallel work saves time, and subagents cost tokens, so it is for large work |
+| 2026-12-29 | Review rounds and engines still diverged on PRs #132, #134 and #135 | Prose rules, open-ended bug hunting, missing builder self-audit and stateless Round 2 caused drift. Added Contract Matrix, shared forced-answer `audit-checklist.md`, cumulative Review Ledger, deterministic `BLOCKER`/`FIX`/`TEST`/`NIT` verdict rules, and kept shared standard edits out of mid-review feature PRs |
 
 [^pr-74]: Task list of its workflow run.
 [^pr-75]: Review and test results of its workflow run.

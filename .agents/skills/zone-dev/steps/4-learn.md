@@ -1,21 +1,24 @@
 # Step 4: Learn
 
-Goal: the next feature starts with what this one taught, whoever builds it.
+Goal: every real finding teaches the next feature, without mutating shared standards mid-review and creating moving targets inside a feature PR.
 
-Do this for every real finding: from a review, from the owner's comments, or a bug found after the merge. Do it **before** the repair, so that the lesson is in the same PR and the second review sees it. No findings: write `Kinds: none`, and this step is done.
+Do this for every real finding (`BLOCKER`, `FIX`, `TEST`): from a review, from the owner's comments, or a bug found after the merge. Log it **before** the repair so the lesson and `Kinds:` line stay up to date in the PR body. No findings: write `Kinds: none`, and this step is done.
 
 1. **What let it through?** Take the first that is true:
 
-   | Let through by | Because | The lesson goes to |
+   | Let through by | Because | Where the lesson belongs |
    |---|---|---|
-   | Rule | Nobody had written what must hold | The standard that the next feature reads in step 1: `app-rules.md`, `rust-style.md`, `ui-style.md`, `tdd.md` |
-   | Test | The rule was there, and no test covered this state, history or way in | A test over all of them; `tdd.md` when the way of testing was missing |
-   | Check | A script could have seen it | The lint or script, here when it is small, else in its own PR |
-   | Code | A slip; everything else was right | The repair and its test |
+   | Rule | Nobody wrote what must hold, or the Contract Matrix missed a case (`CONTRACT_GAP`) | Feature's Contract Matrix now; repo-wide standards (`app-rules.md`, `rust-style.md`, `ui-style.md`, `tdd.md`, `audit-checklist.md`) in a follow-up standards PR |
+   | Test | The rule was there, and no test covered this state, history or way in | A test over all of them in this PR; `tdd.md` update in a follow-up PR if a testing method was missing |
+   | Check | A script could have seen it | A follow-up check PR (or this PR only if this PR *is* that check) |
+   | Code | A slip; everything else was right | The repair and its test in this PR |
 
-2. **What is the lesson for any feature?** One sentence without the names of this feature. None: write "only this case". Do not invent one.
-3. **Write it where the table says.** Look for a sentence that already says it, and sharpen that one before you add another. A sentence that a check now holds can go.
-4. **In the PR body,** a part for each review and one for the owner's comments, one row per finding, and the kinds (`AGENTS.md`, "Kinds of problems"). `scripts/pr-text.mjs` reads this form:
+2. **What is the lesson for any feature?** One sentence without the names of this feature. None: write `only this case`. Do not invent one.
+3. **Keep feature PR scope stable:**
+   - Inside a feature PR, add the missing **Contract Matrix row** and **regression test** right here.
+   - Do **not** edit shared repo standards (`AGENTS.md`, `app-rules.md`, `tdd.md`, `work-records.md`, `audit-checklist.md`) or unrelated scripts mid-review inside a feature PR; instead add a one-line entry to `.agents/adr-docs/backlog.md` (or let `repeats.mjs` trigger a dedicated check/standards PR).
+   - If the PR itself *is* a standards or check PR, apply the standard/check update directly in the PR.
+4. **In the PR body,** keep a part for each review and one for the owner's comments, one row per finding, and the `Kinds:` line (`AGENTS.md`, "Kinds of problems"). `scripts/pr-text.mjs` reads this form:
 
    ```markdown
    ### Review 1 of `<8 signs of the commit>`: REQUEST_CHANGES, 2 findings
@@ -32,6 +35,6 @@ Do this for every real finding: from a review, from the owner's comments, or a b
    Kinds: race
    ```
 
-A lesson that did not help shows up as a kind that comes back: `node scripts/repeats.mjs` names it before the next feature, and then it must become a check (workflow, "Learn").
+A kind that comes back across two PRs is flagged by `node scripts/repeats.mjs` before the next feature, and then becomes a check in its own PR (workflow, "Learn").
 
 Then go back to step 3 and repair.

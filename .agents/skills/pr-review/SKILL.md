@@ -1,80 +1,92 @@
 ---
 name: pr-review
-description: "Read-only review of a Legos Studio PR or branch: every rule of the spec checked, then a hunt for bugs, seven verification checks, verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
+description: "Read-only review of a Legos Studio PR or branch using the shared audit checklist and Review Ledger: Contract Matrix, caller closure, forced-answer domain checks, seven verification checks, deterministic verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
 ---
 
 # PR review
 
 Observe and report. No edits, no commits, no PR comments. `git status` must be unchanged at the end.
 
-## 1. Scope and intent
+Follow the exact passes and severity rules in [audit-checklist.md](../../refs/audit-checklist.md) so every reviewer and engine checks the same list in the same order.
+
+## 1. Scope, round mode, and intent
 - PR: `gh pr view <n> --json title,body,headRefOid,files`, `gh pr diff <n>`. Branch: `git worktree add --detach ../legos-review origin/<branch>`, diff `origin/main...HEAD` there, `git worktree remove ../legos-review` at the end. Nothing named: current branch vs `origin/main`, else uncommitted changes.
-- **A later round** (you were given the last reviewed commit): review `git diff <commit>...<head>`, every caller and state it reaches, and whether each old finding is repaired at its cause. The checks of section 4 still run on the head. What you see outside that part is reported too, at its true level.
-- State the intent in one sentence from the PR body and commits. If it is unclear or the diff contradicts it, ask first.
+- **Round 1 (Full Audit):** no prior reviewed commit given. Verify the Mechanical Gate (using green GitHub `ci` on head SHA when available, else running locally) and run Pass A, Pass B, Pass C and Section 4 on the full branch diff. Produce the initial Review Ledger (`F1..Fk`).
+- **Round 2 (Ledger Closure + Delta Audit):** you are given the Round 1 Review Ledger and `<last_reviewed_commit>`. Run in three explicit parts:
+  1. **Ledger Closure:** verify every non-`NIT` finding in `OPEN`, `FIXED`, `REOPENED`, or `DISPUTED` on `<head>` as `VERIFIED`, `REOPENED` (with failing input/line), or `CONFLICT_WITH_R1`. Unfixed `NIT` rows remain informational (`DEFERRED`) and never reopen. **Never silently reverse a Round 1 fix direction.** If the Round 1 direction itself looks wrong, mark `CONFLICT_WITH_R1` and stop for owner decision.
+  2. **Delta Audit:** run Pass A, Pass B and Pass C on `git diff <last_reviewed_commit>...<head>` and every caller/state it reaches.
+  3. **Out-of-delta discovery (`MISSED_IN_R1`):** if you spot a real bug outside the delta, still report it at its true level (never hide it), tag it `MISSED_IN_R1 (checkpoint: <Pass/Item>)` and note why Round 1 missed it.
+- **Round 3 (Owner-Gated Closure):** runs only after an explicit owner decision following a non-approved Round 2 or escalation (`CONFLICT_WITH_R1`, `CONTRACT_GAP`, `MISSED_IN_R1`, `REOPENED`, or `DELTA`); verify only the owner-settled items and their delta.
+- State the intent in one sentence from the PR body and commits. If unclear or contradicted by the diff, ask first.
 
 ## 2. Read
-Read each hunk's surrounding code, callers and tests. When a signature, route, event or schema changes, grep every caller in `server/`, `web/`, `api/openapi.yaml`. Assumed load: one user's daemon running several engines at once.
+Read each hunk's surrounding code, callers and tests. Read only the standards of the parts that changed. Assumed load: one user's daemon running several engines at once. Do not repeat by hand what a green mechanical check proves.
 
-Read only the standards of the parts that changed. Do not repeat by hand what a green check proves.
+## 3. Audit passes (strict order, forced-answer)
+Execute all three passes from [audit-checklist.md](../../refs/audit-checklist.md) in order. Every triggered item must appear in the output (`OK`, `N/A`, or `FINDING`) — silent skips are forbidden.
 
-## 3. Rules, then hunt
-**Rules first.** List every numbered rule for this phase, from the spec, or from the plan when there is no spec; without numbers, number the acceptance points in their order. For each, look for the code and the test that would fail without it, over its states, histories (new, run again, restarted) and ways in (screen, API, agent). Result: held, broken or not proven. Two reviewers must get the same list.
+1. **Pass A — Contract Matrix:** check every numbered rule (`R#`) and atomic case (`C#`) from the spec or plan (when no Contract Matrix exists yet, expand every numbered rule into atomic cases in your output first and report missing matrix coverage as `CONTRACT_GAP` without editing files). Mark each `HELD`, `DEFERRED`, `BROKEN`, or `UNPROVEN`.
+2. **Pass B — Caller and boundary closure:** list every changed signature, route, event, schema, DB column, CLI flag or doc format, grep all callers across `server/`, `web/`, `src-tauri/`, `api/openapi.yaml`, `scripts/`, `.agents/`, `docs/`, `AGENTS.md`, `CLAUDE.md`, and `README.md`, and record `found / inspected`.
+3. **Pass C — Domain trigger checklists:** run every triggered section (`D1`..`D5`) from [audit-checklist.md](../../refs/audit-checklist.md) with forced-answer lines.
 
-**Then hunt**, in this order:
-1. **Bug:** wrong result, crash, edge case (empty, last item, reconnect, cancel mid-turn), broken caller, fix applied in one caller only.
-2. **Risk:** unchecked input from client or engine, tokens or stream tickets logged, swallowed error, write without transaction, state lost on restart.
-3. **Scale:** check-then-write race, unbounded growth, query per item, child process or task never reaped.
-4. **Tests:** changed behaviour no test pins.
-5. **Lean:** dead code, unused existing helper (name its path), dependency for a few lines, one-user abstraction.
+Every finding needs a concrete case: this input or state gives this wrong result. Re-read the lines to confirm it. No style taste. One root cause is one finding, however many cases it has.
 
-Every finding needs a concrete case: this input or state gives this wrong result. No case, no finding. Re-read the lines to confirm it. No style taste.
+## 4. Verification checks (run each one on head SHA)
+1. **Checks:**
+   - *The text:* `node scripts/pr-text.mjs <n>`, in a clean checkout of the head. What it reports is a `pr-proof` finding. It does not see whether a sentence is true or a finding was left out.
+   - *GitHub:* `gh pr checks <n>`. `ci` must pass (which satisfies the `scripts/check.sh` portion of the Mechanical Gate). No PR or no result: run the scoped Mechanical Gate (`scripts/check.sh docs` for docs-only diffs per `scripts/ci-scope.mjs`, else `scripts/check.sh`) locally in the review worktree. Fakeengine only, never real engines.
+   - *This computer:* PR body shows `scripts/check.sh journeys` when anything but documents (`.md`) changed (else run it); `scripts/check.sh server` on macOS when changed `server/` uses `target_os = "macos"`; `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true`. What this system cannot check is ➖ with "not on `<system>`", never ABSTAIN.
+2. **Spec:** read the feature's `spec-` and `plan-` in `.agents/adr-docs/`. Every `R#`/`C#` in Pass A is `HELD` or `DEFERRED` (openly left for later in the plan), nothing outside the plan was added, and no red test was weakened.
+3. **Repo rules** (`AGENTS.md` and standards): OpenAPI changed in same PR; engine env drops `gh` tokens; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to artifact.
+4. **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match code (or PR states why not needed); no spec decision changed without owner; open points in `.agents/adr-docs/backlog.md`; `verify-legos` feature entry; PR body has real check output.
+5. **Missing tests:** read the planted bugs in the PR body: a crash is not a bug, a reason has to hold, and a line with two decisions needs two. Do not plant them again; plant others where you doubt. Each `TEST` finding names the test file, input and assertion.
+6. **UI** (only if `web/` changed): matches Pass C `D5` in [audit-checklist.md](../../refs/audit-checklist.md).
+7. **Security** (only if any Pass C `D3` path changed): matches Pass C `D3` in [audit-checklist.md](../../refs/audit-checklist.md).
 
-## 4. Checks (run each one)
-- **Checks:** three parts, all on the head SHA.
-  - *The text:* `node scripts/pr-text.mjs <n>`, in a clean checkout of the head. What it reports is a `pr-proof` finding. It does not see whether a sentence is true or a finding was left out.
-  - *GitHub:* `gh pr checks <n>`. `ci` must pass. No result: run `scripts/check.sh` in the review worktree. Fakeengine only, never real engines.
-  - *This computer:* GitHub does not test Keychain code or build the app on a PR. The PR body must show the result of `scripts/check.sh journeys` when anything but documents (`.md`) changed; if not, run it. Run `scripts/check.sh server` when `server/` uses `target_os = "macos"` in a changed file, and `scripts/check.sh app` when `node scripts/ci-scope.mjs` says `app=true` for the changed files. What this system cannot check is ➖ with "not on <system>", never a reason for ABSTAIN; the release checks it.
-- **Spec:** read the feature's `spec-` and `plan-` files in `.agents/adr-docs/`. Every rule of section 3 is held or openly left for later in the plan, nothing beyond the plan was added, and no test was weakened since the red tests. No spec (a small fix): compare with the plan.
-- **Repo rules** (`AGENTS.md` and the standards it names): openapi changed in the same PR; engine env drops gh tokens; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to the artifact.
-- **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match the code, or the PR says why not needed; no decision in a spec changed without the owner; open points are in `.agents/adr-docs/backlog.md`; verify-legos `features/` entry; PR body has real Verify output.
-- **Missing tests:** read the planted bugs in the PR body: a crash is not a bug, a reason has to hold, and a line with two decisions needs two. Do not plant them again; plant others where you doubt. Each TEST finding names the test file, the input and what it asserts.
-- **UI** (only if `web/` changed): `ui-inventory.mjs` shows no new hand-built components; light and dark screenshots, before and after; a new look was shown to the owner before the rest was built (the PR body says so). Contrast passes when `npm run lint` passes and no new colour token or text/background pair was added; otherwise measure 4.5:1. New clickable elements are buttons or links (keyboard reachable).
-- **Security** (only if in `server/crates/`: `studio/src/{http/,lib.rs,node.rs,hub.rs}`, `{infrastructure,application}/src/spaces/terminals.rs`, `api/src/spaces/stream.rs`, `domain/src/network.rs`, any `security/` or `security.rs`, `engines/`, `{access,permission,mcp_proxy,exec,pty,process}.rs`, or engine env changed): every new route checks the token; no path escapes the space, worktree or agent folder; no argument or shell injection into `git`/`gh`/terminal; no token or stream ticket in logs or URLs; no gh token in engine env; engines stay within the chat's access level.
-
-A check that could not run is not a pass. A rule you cannot quote is a NIT.
+A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `NIT`.
 
 ## 5. Output
-**Intent:** one sentence, and whether the diff matches it.
 
-**Walkthrough**, never in file order: *Core logic* (why each change, how files connect; tag at most a few hunks **Subtle / Breaking / Race / Perf**), then *Wiring* one line per file, then *Mechanical* as a path list with `+/-`. A later round leaves it out.
+**Intent:** one sentence, whether the diff matches it, and `Round: 1 (Full) | 2 (Closure + Delta from <sha>) | 3 (Owner-gated)`.
 
-**Rules:** one row each: number, held / broken / not proven, the test or line that shows it.
+**Walkthrough** (Round 1 only, never in file order): *Core logic* (tag at most a few hunks **Subtle / Breaking / Race / Perf**), *Wiring* (one line/file), *Mechanical* (`path +/-`).
 
-**Findings**, one fenced `json` array ordered by level, `[]` when none. Plain sentences, one or two each; `fix` may take more:
+**Pass A — Contract Matrix:** table `Case | Rule | Result (HELD/DEFERRED/BROKEN/UNPROVEN/CONTRACT_GAP) | Proof (test or file:line)`.
 
+**Pass B — Caller & Boundary Closure:** table `Target | Callers found | Inspected | Result`.
+
+**Pass C — Domain Checklists:** compact forced-answer list for each triggered section (`D1..D5`), one line per bullet (`OK <path:line>`, `N/A`, or `FINDING <F#>`).
+
+**Review Ledger** (cumulative across rounds; Round 2+ starts with all prior rows and appends new ones):
+```markdown
+| ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |
+|---|---|---|---|---|---|---|---|
+```
+- `Origin`: `R1`, `DELTA`, `MISSED_IN_R1`, or `CONTRACT_GAP`
+- `Status`:
+  - Reviewer-set: `OPEN`, `VERIFIED`, `REOPENED`, `CONFLICT_WITH_R1`, or `DEFERRED` (for owner-deferred items or unfixed `NIT`s)
+  - Builder-set (between rounds, verified by next reviewer): `FIXED (<commit>, <test>)` or `DISPUTED (<reason>)`
+
+**Findings** (new or `REOPENED` items for this round, ordered `BLOCKER` -> `FIX` -> `TEST` -> `NIT`, `[]` when none):
 ```json
 {
-  "id": "<number>",
-  "level & conf": "<LEVEL> - <1-10>",
-  "kind": "<from 'Kinds of problems' in AGENTS.md; `new: <name>` if none fits; none for a NIT>",
+  "id": "F1",
+  "origin": "R1 | DELTA | MISSED_IN_R1 | CONTRACT_GAP",
+  "checkpoint": "Pass A: C3 | Pass B: callers | Pass C: D4",
+  "level & conf": "<BLOCKER|FIX|TEST|NIT> - <1-10>",
+  "kind": "<from 'Kinds of problems' in AGENTS.md; `new: <name>` if none fits; none for NIT>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",
-  "fix": "<the cause, how to repair it, and every place it reaches>"
+  "fix": "<root cause, how to repair it, and every place it reaches or 'only here'>"
 }
 ```
-`fix` repairs the cause, not only the case in `detail`. Ask why the case is possible, and search for every other place with the same cause. Name the cause, where the change belongs, and the other places by path, or "only here". One cause is one finding, however many cases it has. Repair the behaviour; removing it is the last resort, and then say why. No clean-up beside it.
+Apply the deterministic severity table in [audit-checklist.md](../../refs/audit-checklist.md). `fix` repairs the root cause, not only the example.
 
-Levels:
-- **BLOCKER** users hit a wrong result, security hole, data loss, or a broken repo rule.
-- **FIX** a real bug or risk with small impact: rare input, easy workaround, no data lost.
-- **TEST** changed behaviour no test pins, or a missing doc or verify entry.
-- **NIT** lean, duplication, small speed-ups, anything uncitable.
+**Verification**, a table `Check | Result | Evidence` for all seven checks of Section 4 in order. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A (<= 4 words). Evidence is command/file/link (<= 6 words); cite findings as `F#`.
 
-**Verification**, a table `Check | Result | Evidence` with one row for each of the seven checks of section 4, in that order. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A, then at most four words. Evidence is the command, file or link that proved it, at most six words. Details live in the findings, cited by `id` as `#N`.
+**Verdict**, the first rule that is true:
+1. `❌ REQUEST_CHANGES: fix <F# list>` (or `escalate <F# list>` when triggered by `CONFLICT_WITH_R1`) — any non-`NIT` row in `OPEN`, `REOPENED`, or `CONFLICT_WITH_R1`, OR any ❌ Verification row.
+2. `⚠️ ABSTAIN: <check> could not run` — no blocking finding, and at least one ⚠️ Verification row OR GitHub CI is still running/unfinished.
+3. `✅ APPROVE` — zero blocking findings, no `CONFLICT_WITH_R1`, every Verification row is ✅ or ➖, and CI (or the local Mechanical Gate when reviewing a branch without a PR) is green on head SHA.
 
-**Verdict**, the first that is true:
-1. `❌ REQUEST_CHANGES: fix <ids>`: a BLOCKER or TEST, or a broken row, also while a check is still running.
-2. `⚠️ ABSTAIN: <check> could not run`: a ⚠️ row, or CI is not finished.
-3. `✅ APPROVE`: every row is ✅ or ➖.
-
-A broken rule is a BLOCKER. One that a test could prove now is a TEST; one that the plan openly leaves for later does not block, and the owner confirms the merge. Then always `Not checked:` with the files and states you did not read, or "nothing".
+Then always `Not checked:` with files/states not read, or `nothing`.

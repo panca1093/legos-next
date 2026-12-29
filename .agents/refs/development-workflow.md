@@ -5,10 +5,10 @@ How work goes from an idea to `main`. Agents run it with the [`zone-dev`](../ski
 ```
 architecture (big ideas only, discussed outside this workflow)
       |
-1. Prove        read > decide > try > red tests            -> owner review, or go
-2. Build        green step by step, full checks, app tried -> pull request
-3. Review       pr-review by a fresh agent, fix, repeat    -> merge
-4. Learn        each finding: what let it through?         -> a test, a check or a standard
+1. Prove        read > decide > Contract Matrix > try > red tests -> owner review, or go
+2. Build        green step by step, self-audit, app tried         -> pull request
+3. Review       pr-review with Review Ledger, fix, repeat         -> merge
+4. Learn        each finding: log lesson & kind, keep PR focused  -> Contract Matrix/test now, standards/checks in own PR
 ```
 
 - **Step 1 has an order:** no test before every question is answered, because a test on a guess proves the guess. Parts can run in parallel inside it ([step 1](../skills/zone-dev/steps/1-prove.md)).
@@ -43,9 +43,10 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review,** then one of the repairs: what changed since the reviewed commit, what that reaches, and the old findings. Still not approved: stop and ask the owner.
+- **One full review (Round 1),** then one of the repairs (Round 2): Round 2 receives the **Review Ledger** and `<last_reviewed_commit>`, closes every Round 1 finding (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`), and runs the shared [audit-checklist.md](audit-checklist.md) on the repair delta and its callers. Still not approved: stop and ask the owner.
+- **Any `CONFLICT_WITH_R1` (Round 2 reverses Round 1's direction): stop.** Do not ping-pong between reviewers; escalate to the owner.
 - **Two findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 1, part B, and ask the owner.
-- **Nothing gets smaller.** These rules limit the work, not the findings: a problem seen outside the changed part is still reported at its true level. What is not repaired goes to the backlog and the PR, and the owner decides.
+- **Nothing gets smaller.** These rules limit drift, not the findings: a real problem seen outside the delta is still reported at its true level and tagged `MISSED_IN_R1 (checkpoint: ...)`. What is not repaired goes to the backlog and the PR, and the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
 
 **What an approval still covers** when a commit comes after it:
@@ -60,7 +61,7 @@ architecture (big ideas only, discussed outside this workflow)
 
 A lesson in a document can be forgotten; a check cannot.
 
-1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 4](../skills/zone-dev/steps/4-learn.md)).
+1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 4](../skills/zone-dev/steps/4-learn.md)). Missing Contract Matrix cases and regression tests go in the same PR; shared repo standards and new checks go in their own PR so review targets do not shift mid-PR.
 2. **The PR body** gets those answers and the line `Kinds: ...` (`AGENTS.md`, "Kinds of problems").
 3. **Before a new feature:** `node scripts/repeats.mjs`. It is the safety net: red names a kind that came back, so its lesson did not help. Its check comes first, in a small PR of its own.
 4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
