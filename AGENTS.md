@@ -14,7 +14,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 |---|---|
 | `server/` | `docs/wiki/standards/rust-style.md`, and `rust-testing.md` beside it for tests |
 | `web/`, `src-tauri/` | `docs/wiki/standards/ui-style.md` |
-| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and "Design changes" in `ui-style.md` |
+| How something looks, or `docs/design-system/` | Also `docs/design-system/README.md`, and `docs/wiki/standards/ui-style.md`, "Design changes" |
 | A check, CI or the app build | `docs/wiki/standards/checks.md` |
 
 ## State of the code
@@ -37,7 +37,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 - **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
 - Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and `.agents/adr-docs/backlog.md` for what stays open. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
-- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition under "Who merges?" in `.agents/refs/development-workflow.md` is met; otherwise the owner merges. Releases and tags are always the owner's.
+- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition of `.agents/refs/development-workflow.md`, "Who merges?", is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
 - Checks before a PR: `scripts/check.sh`; `scripts/check.sh journeys` when the server or the app changed; `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
 - Tests that call real engines spend real tokens: run them only when the plan or the owner asks. Use the fakeengine otherwise.

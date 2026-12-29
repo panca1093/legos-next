@@ -1,5 +1,7 @@
 # Plan: Agent manager
 
+Status: built and released in v0.4.0
+
 Behaviour and decisions: [spec-agent-manager.md](spec-agent-manager.md)
 
 ## Status (2026-12-18)

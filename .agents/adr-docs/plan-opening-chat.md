@@ -1,5 +1,7 @@
 # Plan: Opening chat
 
+Status: built and released in v0.3.0
+
 Behaviour and decisions: [spec-opening-chat.md](spec-opening-chat.md)
 
 **Handoff for implementation, written before the build.** The result is under *Built*. Start from merged G4 (#51, `5dfba67`). One branch `codex/g5-opening-chat`, one draft PR. This file is a plan only. Read `AGENTS.md`, row G5, ADR D27/D28/D37 and spec §5. D37 updates the entry choices. Keep G4 pairing, identity, model selection and existing permission rules intact.

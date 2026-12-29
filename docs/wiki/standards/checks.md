@@ -31,9 +31,11 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a `#heading` link to a heading that does not exist;
 - a wiki page without a header that has a `type`;
 - a wiki page that the `index.md` of its folder does not link to;
-- a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`; the title in full, in quotes or slanted, right after the file;
-- a number that is twice in the "Sub-features" list of a verify-legos entry;
-- a plan whose status says "in review", because after the merge that is no longer true.
+- a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`, or a file that it cannot find or tell apart;
+- a number that is twice in the "Sub-features" list of a verify-legos entry, an item there without a number in backticks, and an entry without that list;
+- a plan without a line that starts with `Status:`, or one whose status says "in review", because after the merge that is no longer true.
+
+Name a section with its full title, after its file and on the same line: in quotes, or slanted without a comma before it. In another order it is not checked. A text that is wholly inside one piece of code is not read as a name.
 
 Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered. A sentence that describes old behaviour is not found either; the review looks for it.
 
@@ -41,7 +43,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Problems that came back
 
-`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table "Kinds of problems" in `AGENTS.md`. It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
+`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table in `AGENTS.md`, "Kinds of problems". It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
 
 ## Browser journeys
 

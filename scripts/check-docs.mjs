@@ -8,7 +8,7 @@ const PLACES = ['.agents', 'docs', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
 const LINK = /\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 const DEFINITION = /^ {0,3}\[[^\]^][^\]]*\]:\s*(<[^>]*>|\S+)/g;
 // A file and the section it names: `x.md` "Section", x.md, "Section", [x](x.md) *Section*.
-const SECTION = /(?:\]\(([^)\s#]+\.md)\)|([\w./-]+\.md)`?),? \(?(?:"([^"]+)"|\*([^*]+)\*(?!\*))/g;
+const SECTION = /(?:\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)|(?<![\w./:-])([\w./-]+\.md)`?)(?:,? \(?["“]([^"“”]+)["”]| \(?\*([^*]+)\*(?!\*))/g;
 const CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
@@ -123,24 +123,53 @@ function named(file, name) {
   return fits.length === 1 ? fits[0] : undefined;
 }
 
+// What these checks cannot read is a problem too: a form that is skipped looks the same as a document that is right.
 for (const file of files) {
-  const verify = file.startsWith('.agents/skills/verify-legos/features/');
-  const plan = /^\.agents\/adr-docs\/plan-[^/]*$/.test(file);
-  const numbers = new Map();
-  let section = '';
-  for (const [i, line] of prose(file).entries()) {
-    const at = `${file}:${i + 1}`;
-    for (const [, link, path, quoted, slanted] of line.matchAll(SECTION)) {
-      const target = named(file, link ?? path);
+  const lines = prose(file);
+  for (const [i, line] of lines.entries()) {
+    const code = [...line.matchAll(CODE)].map(({ 0: text, index }) => [index, index + text.length]);
+    for (const { 0: text, 1: link, 2: path, 3: quoted, 4: slanted, index } of line.matchAll(SECTION)) {
+      if (code.some(([from, to]) => from <= index && index + text.length <= to)) continue;
+      // The links are checked above.
+      const target = link ? resolve(file, link)?.target : named(file, path);
+      if (link && !targets.has(target)) continue;
       const title = quoted ?? slanted;
-      if (target && !headings(target).has(slug(title.replace(/[.,]$/, '')))) problems.push(`${at}: no section "${title}" in ${target}: name the section and file where it is now`);
+      if (!target) problems.push(`${file}:${i + 1}: "${title}" is looked for in ${path}, which is no file here or fits several: write its path from the top of the repository`);
+      else if (!headings(target).has(slug(title))) problems.push(`${file}:${i + 1}: no section "${title}" in ${target}: name the section and file where it is now`);
     }
-    section = line.match(/^##\s+(.*?)\s*$/)?.[1] ?? section;
-    const number = verify && section === 'Sub-features' && line.match(/^- `([A-Z]+-\d+)`/)?.[1];
-    if (number && numbers.has(number)) problems.push(`${at}: ${number} is already used on line ${numbers.get(number)}: give this one the next free number`);
-    else if (number) numbers.set(number, i + 1);
-    if (plan && /^Status:.*\bin review\b/i.test(line)) problems.push(`${at}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"`);
   }
+  if (/^\.agents\/skills\/verify-legos\/features\/(?!README)/.test(file)) numbers(file, lines);
+  if (/^\.agents\/adr-docs\/plan-[^/]*$/.test(file)) status(file, lines);
+}
+
+function numbers(file, lines) {
+  const seen = new Map();
+  let section = '';
+  let items = 0;
+  for (const [i, line] of lines.entries()) {
+    section = line.match(/^##\s+(.*?)\s*$/)?.[1] ?? section;
+    const [, indent, text] = line.match(/^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/) ?? [];
+    if (section !== 'Sub-features' || text === undefined) continue;
+    items++;
+    const [own] = line.match(/^\s*- `[A-Z]+-\d+`(?:(?:, | and )`[A-Z]+-\d+`)*/) ?? [];
+    if (!own && indent.length < 2) problems.push(`${file}:${i + 1}: start the item with its number, such as - \`ABC-1\`; write what is no feature as a paragraph`);
+    for (const [number] of own?.matchAll(/[A-Z]+-\d+/g) ?? []) {
+      if (seen.has(number)) problems.push(`${file}:${i + 1}: ${number} is already used on line ${seen.get(number)}: give this one the next free number`);
+      else seen.set(number, i + 1);
+    }
+  }
+  if (!items) problems.push(`${file}:1: no list under "## Sub-features": the numbers cannot be checked`);
+}
+
+function status(file, lines) {
+  let inside = '';
+  for (const [i, line] of lines.entries()) {
+    const heading = /^#/.test(line);
+    if (heading || (inside === 'line' && !line.trim())) inside = '';
+    if (/^\W*status\b/i.test(line)) inside = heading ? 'section' : inside || 'line';
+    if (inside && /\bin review\b/i.test(line)) problems.push(`${file}:${i + 1}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"`);
+  }
+  if (!lines.some((line) => /^Status:\s*\S/.test(line))) problems.push(`${file}:1: no line that starts with "Status:" and says how far the plan is`);
 }
 
 if (problems.length) {

@@ -1,5 +1,7 @@
 # Plan: MCP and skills manager
 
+Status: built and released in v0.4.0
+
 Behaviour and decisions: [spec-skills-and-mcp.md](spec-skills-and-mcp.md)
 
 ## Status (2026-12-19)

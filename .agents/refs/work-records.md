@@ -29,7 +29,7 @@ small work:  plan -> wiki, only if the way it works or a standard changed
 ## Writing them
 
 - **Names:** the feature in plain words, such as `spec-auto-memory.md`. No code numbers.
-- **Start of a spec or plan:** status, start date and PR links.
+- **Start of a spec or plan:** status, start date and PR links. A plan has a line that starts with `Status:`, written as it will be true after the merge.
 - **Spec:** problem, decisions, behaviour, acceptance. Each acceptance point has a number (`R1`, `R2`) that tests, plan and review use. Without a spec, the plan numbers them.
 - **A rule that depends on something that changes** lists the states, histories and ways in it covers, and says what happens in all others, also when what it needs is missing.
 - **Plan:** steps, each with its rule numbers, files and check; results; what is left.
