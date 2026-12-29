@@ -33,7 +33,7 @@ test('copy: a program that does not end is stopped with all it started, and what
   let copy;
   await inCopy(root, async (path, run) => {
     copy = path;
-    assert.deepEqual(await run('sh', '-c', 'echo out; echo err >&2; exit 3'), { status: 3, stdout: 'out\n', stderr: 'err\n' });
+    assert.deepEqual(await run('sh', '-c', 'touch new; echo out; echo err >&2; exit 3'), { status: 3, stdout: 'out\n', stderr: 'err\n' });
     assert.deepEqual(await run('sh', '-c', endless(file)), { status: null, stdout: '', stderr: 'stopped after 1 seconds' });
     await assert.rejects(run('no-such-program'), /ENOENT/);
     assert.equal((await run('sh', '-c', `sleep 600 >/dev/null 2>&1 & echo $! > '${file}-after'`)).status, 0);
