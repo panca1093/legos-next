@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { age, branchLabel, repoTree } from './repoTree.ts';
+import { age, branchLabel, chatStart, repoTree } from './repoTree.ts';
 
 type Repo = Parameters<typeof repoTree>[0];
 const chat = (id: string, in_history = false) => ({ id, title: id, in_history });
@@ -39,4 +39,22 @@ test('the age of the last message has one unit, and days never become months', (
   for (const [seconds, want] of [
     [-5, '0s'], [0, '0s'], [59, '59s'], [m, '1m'], [h - 1, '59m'], [h, '1h'], [d - 1, '23h'], [d, '1d'], [31 * d, '31d'], [40 * d, '40d'], [400 * d, '400d'],
   ] as const) assert.equal(age(new Date(at).toISOString(), at + seconds * 1000), want);
+});
+
+test('a new chat runs in the repository folder unless it was started from another place', () => {
+  const found = (current_branch: string) => ({ current_branch, items: [
+    { name: 'main' }, { name: 'feat/a' }, { name: 'held', worktree_id: 'wt_held' }, { name: 'away', checked_out_elsewhere: true },
+  ] });
+  for (const [what, got, want] of [
+    ['no repository', chatStart('', {}), { mode: 'none' }],
+    ['the repository', chatStart('src', {}, found('feat/a')), { mode: 'checkout', branch: 'feat/a' }],
+    ['no branch in the repository', chatStart('src', {}, found('')), { mode: 'checkout', branch: undefined }],
+    ['the branches are not known yet', chatStart('src', {}), undefined],
+    ['from a worktree', chatStart('src', { worktreeId: 'wt_1', branch: 'feat/a' }), { mode: 'reuse', worktreeId: 'wt_1' }],
+    ['from the checked-out branch', chatStart('src', { branch: 'main' }, found('main')), { mode: 'checkout', branch: 'main' }],
+    ['from a branch with a folder of Studio', chatStart('src', { branch: 'held' }, found('main')), { mode: 'reuse', worktreeId: 'wt_held' }],
+    ['from a free branch', chatStart('src', { branch: 'feat/a' }, found('main')), { mode: 'existing', branch: 'feat/a' }],
+    ['from a branch that is in use elsewhere', chatStart('src', { branch: 'away' }, found('main')), { refused: 'away is checked out in another folder, so a chat cannot start on it here.' }],
+    ['from a branch that is gone', chatStart('src', { branch: 'old' }, found('main')), { refused: 'This branch is no longer available. Reopen it from the workspace tree.' }],
+  ] as const) assert.deepEqual(got, want, what);
 });

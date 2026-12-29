@@ -37,3 +37,19 @@ export function repoTree(repo: Repo, catalog?: BranchList) {
     ],
   };
 }
+
+type ChatStart = { mode: 'none' | 'checkout' | 'reuse' | 'existing'; branch?: string; worktreeId?: string } | { refused: string };
+
+/** Where a new chat runs, given where it was started from. Nothing while the branches of the repository are not known. */
+export function chatStart(sourceId: string, from: { worktreeId?: string; branch?: string }, catalog?: BranchList): ChatStart | undefined {
+  if (!sourceId) return { mode: 'none' };
+  if (from.worktreeId) return { mode: 'reuse', worktreeId: from.worktreeId };
+  if (!catalog) return undefined;
+  const current = catalog.current_branch || undefined;
+  if (!from.branch || from.branch === current) return { mode: 'checkout', branch: current };
+  const found = catalog.items?.find(({ name }) => name === from.branch);
+  if (!found) return { refused: 'This branch is no longer available. Reopen it from the workspace tree.' };
+  if (found.worktree_id) return { mode: 'reuse', worktreeId: found.worktree_id };
+  if (found.checked_out_elsewhere) return { refused: `${from.branch} is checked out in another folder, so a chat cannot start on it here.` };
+  return { mode: 'existing', branch: from.branch };
+}

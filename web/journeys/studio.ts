@@ -138,14 +138,14 @@ export class Studio {
     await page.getByRole('button', { name: 'Sessions & code' }).click();
   }
 
-  /** Starts a session in its own worktree, as a user does, and returns that folder. */
+  /** Starts a session for the repository, as a user does, and returns the folder it works in: the repository itself. */
   async startSession(page: Page, message: string): Promise<{ id: string; folder: string }> {
     await page.getByRole('button', { name: 'New session', exact: true }).first().click();
     await page.getByLabel('First message').fill(message);
     await page.getByRole('button', { name: 'Start session' }).click();
     await expect(page.locator('.user-message').getByText(message, { exact: true })).toBeVisible();
     const [session] = (await this.api(`/spaces/${this.space}/sessions`)).items;
-    return { id: session.id, folder: this.worktrees()[0] };
+    return { id: session.id, folder: join(this.dir, 'repo') };
   }
 
   /** How many issues wait for money. No route tells it. */

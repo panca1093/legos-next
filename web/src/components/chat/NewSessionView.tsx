@@ -1,15 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FolderPlus } from 'lucide-react';
+import { FolderPlus, Home } from 'lucide-react';
 import { ChatAgentPicker, ChatEffortPicker, leadOptions } from './ChatAgentPicker';
 import { Button, ComposerMenu, Icon } from 'virtual:legos-design-system';
 import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type FileSelection } from './ComposerAttachments';
 import { accessLabel } from '../../lib/accessLevels';
 import { lastEffort } from '../../lib/effort';
+import { branchLabel, chatStart } from '../../lib/repoTree';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../../lib/conversations';
 import { sessionTab, type Tree } from '../app/WorkspaceSidebar';
-
-type Mode = 'new' | 'direct';
 
 export function NewSessionView({ api, trees, sessions, agents, engines, target, visible, onTerminalTarget, onAddSpace, onClose, onCreated }: {
   api: Client; trees: Tree[]; sessions: Schema['SessionSummary'][]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
@@ -17,10 +16,10 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
   const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
-  const [worktreeId, setWorktreeId] = useState(target.worktreeId || '');
+  // The worktree or branch the chat was started from; nothing means the repository folder.
+  const [from, setFrom] = useState({ worktreeId: target.worktreeId, branch: target.sourceId ? target.branch : undefined });
   const [catalog, setCatalog] = useState<BranchList>();
-  const [mode, setMode] = useState<Mode>('new');
-  const [branch, setBranch] = useState('');
+  const [reload, setReload] = useState(0);
   const [leadId, setLeadId] = useState(target.agentId || '');
   const [effort, setEffort] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -42,27 +41,22 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
   useEffect(() => setEffort(''), [lead]);
   const refusedEffort = `legos.effort-refused.${lead}`;
   const remembered = lastEffort(sessions, leads.find((agent) => agent.id === lead), localStorage.getItem(refusedEffort));
-  const branches = catalog?.items || [];
-  const selectedBranch = branches.find((item) => item.name === branch);
   const repository = repos.find(({ source }) => source?.id === sourceId);
   const repo = repository?.source;
   const repoWorktrees = repository?.worktrees || [];
-  const pinned = worktreeId ? repoWorktrees.find((item) => item.id === worktreeId) : undefined;
-  const pinnedGone = !!worktreeId && !pinned;
-  const apiMode = pinned ? 'reuse' : mode === 'new' ? 'branch'
-    : selectedBranch?.worktree_id ? 'reuse'
-      : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
-        : 'existing';
-  const submitDisabled = saving || (!created && (!lead || pinnedGone || (!!sourceId && !pinned && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
-  const directBranch = mode === 'direct' ? branch : !catalog && sourceId === target.sourceId ? target.branch : undefined;
-  const terminalWorktreeId = worktreeId || (directBranch
-    ? selectedBranch?.worktree_id || repoWorktrees.find((item) => item.branch === directBranch && item.state === 'active'
-      && (!item.external || directBranch === catalog?.current_branch))?.id
-    : undefined);
-  const missingCheckout = !!directBranch && !terminalWorktreeId && directBranch !== catalog?.current_branch;
+  const pinned = from.worktreeId ? repoWorktrees.find((item) => item.id === from.worktreeId) : undefined;
+  const pinnedGone = !!from.worktreeId && !pinned;
+  const start = chatStart(sourceId, from, catalog);
+  const ready = start && !('refused' in start) ? start : undefined;
+  const refused = start && 'refused' in start ? start.refused : '';
+  const submitDisabled = saving || (!created && (!lead || pinnedGone || !ready));
+  const inRepository = ready?.mode === 'checkout';
+  const terminalWorktreeId = inRepository ? repoWorktrees.find((item) => item.external && item.state === 'active')?.id : ready?.worktreeId;
+  // A branch without a folder yet has nowhere to open a terminal.
+  const noFolder = ready?.mode === 'existing' || !!refused || (!start && !!from.branch);
   useLayoutEffect(() => {
-    if (visible) onTerminalTarget(missingCheckout ? null : { spaceId, sourceId, worktreeId: terminalWorktreeId });
-  }, [visible, onTerminalTarget, missingCheckout, spaceId, sourceId, terminalWorktreeId]);
+    if (visible) onTerminalTarget(noFolder ? null : { spaceId, sourceId, worktreeId: terminalWorktreeId });
+  }, [visible, onTerminalTarget, noFolder, spaceId, sourceId, terminalWorktreeId]);
 
   const repoWorktreeIds = repoWorktrees.map((wt) => wt.id).join(',');
   const spaceOptions = trees.flatMap(({ space }) => space?.id ? [{ id: space.id, label: space.name || '' }] : []);
@@ -76,43 +70,18 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
     let running = true;
     api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
       if (!running) return;
-      const preset = sourceId === target.sourceId && !target.worktreeId ? target.branch : undefined;
-      const selected = (data.items || []).find((item) => item.name === preset);
-      if (preset && !selected) {
-        setError('This branch is no longer available. Reopen it from the workspace tree.');
-        return;
-      }
       setCatalog(data);
-      setBranch((current) => {
-        if (current && (data.items || []).some((item) => item.name === current)) return current;
-        return selected?.name || data.current_branch || data.items?.[0]?.name || '';
-      });
-      setMode((current) => {
-        if (catalog) return current;
-        return selected && !selected.checked_out_elsewhere ? 'direct' : 'new';
-      });
+      // The checked-out branch means the repository folder, also after a later switch.
+      setFrom((current) => current.branch && current.branch === data.current_branch ? { ...current, branch: undefined } : current);
     }).catch((error) => { if (running) setError(errorText(error)); });
     return () => { running = false; };
-  }, [api, sourceId, target.branch, target.sourceId, repoWorktreeIds]);
+  }, [api, sourceId, repoWorktreeIds, reload]);
 
   function switchSource(id: string) {
-    setWorktreeId('');
+    setFrom({ worktreeId: undefined, branch: undefined });
     setSourceId(id);
     setCatalog(undefined);
-    setBranch('');
-    setMode('new');
     setError('');
-  }
-
-  function switchMode(next: Mode) {
-    setMode(next);
-    if (next === 'direct' && (!selectedBranch || selectedBranch.checked_out_elsewhere)) {
-      const preferred = branches.find((item) => item.name === catalog?.current_branch && !item.checked_out_elsewhere)
-        || branches.find((item) => !item.checked_out_elsewhere);
-      setBranch(preferred?.name || '');
-    } else if (next === 'new' && !branch) {
-      setBranch(catalog?.current_branch || branches[0]?.name || '');
-    }
   }
 
   async function submit(first = prompt) {
@@ -125,13 +94,9 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
       const attachments = await encodeAttachments(files);
       let tab = created;
       if (!tab) {
-        const resolvedMode = sourceId ? apiMode : 'none';
         const { data } = await api.request<Schema['Session']>(`/spaces/${spaceId}/sessions`, 'POST', {
           title: text.length > 42 ? `${text.slice(0, 42).trim()}…` : text, lead_agent_id: lead,
-          mode: resolvedMode, source_id: sourceId || undefined,
-          branch: resolvedMode === 'checkout' || resolvedMode === 'existing' ? branch : undefined,
-          from_branch: resolvedMode === 'branch' ? branch : undefined,
-          worktree_id: resolvedMode === 'reuse' ? worktreeId || selectedBranch?.worktree_id || undefined : undefined,
+          mode: ready?.mode, source_id: sourceId || undefined, branch: ready?.branch, worktree_id: ready?.worktreeId,
         });
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
@@ -152,7 +117,11 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
         await api.request(`/sessions/${tab.id}/messages`, 'POST', { ...(text ? { text } : {}), ...(attachments.length ? { attachments } : {}) }, { 'Idempotency-Key': sentPrompt.current.key });
       }
       onCreated(tab);
-    } catch (error) { setError(errorText(error)); }
+    } catch (error) {
+      setError(errorText(error));
+      // The repository may be on another branch by now.
+      if (error instanceof ApiError && error.status === 409) setReload((count) => count + 1);
+    }
     finally { inFlight.current = false; setSaving(false); }
   }
 
@@ -164,27 +133,18 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
 
   const locked = saving || !!created;
   const spaceName = tree?.space?.name || '';
-  const modes = [
-    { id: 'new' as const, label: 'New worktree', note: 'Fresh isolated branch', disabled: false },
-    { id: 'direct' as const, label: 'On branch', note: 'Reuse worktree or local checkout', disabled: !branches.some((item) => !item.checked_out_elsewhere) },
-  ];
-  const branchOptions = branches.map((item) => ({
-    id: item.name || '',
-    label: item.name || '',
-    disabled: mode === 'direct' && Boolean(item.checked_out_elsewhere),
-    note: mode === 'direct'
-      ? (item.worktree_id ? 'reuse worktree' : item.name === catalog?.current_branch ? 'local checkout' : item.checked_out_elsewhere ? 'other worktree' : 'new worktree')
-      : (item.name === catalog?.current_branch ? 'local' : undefined),
-  }));
   const leadAgent = leads.find((agent) => agent.id === lead);
   const agentStart = !!target.agentId && !sourceId;
   const accessTitle = leadAgent?.access_level ? `Chat access · ${accessLabel(leadAgent.access_level)}` : 'Chat access · Default';
 
+  const branch = from.worktreeId ? pinned?.branch : from.branch || catalog?.current_branch;
+  const onBranch = branch && branchLabel(branch) !== branch ? 'its own branch' : branch;
+
   const scopeDescription = repo
-    ? pinned ? `Continue in the selected ${pinned.branch || 'detached'} worktree.`
-      : !catalog ? '' : mode === 'new' ? `Start in an isolated worktree from ${branch}.`
-        : apiMode === 'checkout' ? `Continue on ${branch} in the current checkout.`
-          : `Continue on ${branch} in an existing branch or worktree.`
+    ? !ready ? ''
+      : inRepository ? branch ? `Works in your repository folder, on ${onBranch}.` : 'Works in your repository folder, which is on no branch.'
+        : ready.mode === 'existing' ? `Works on ${onBranch}, in a folder of its own.`
+          : branch ? `Continues in the folder of ${onBranch}.` : 'Continues in a folder that is on no branch.'
     : agentStart ? `Start a private session with ${leadAgent?.name || 'the lead agent'}.`
       : 'Use workspace memory without a repository.';
 
@@ -209,19 +169,12 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
             <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository" label={repo?.name || 'No repository'} disabled={locked}
               value={sourceId} options={repoOptions}
               onChange={(nextSourceId) => {
-                if (nextSourceId === sourceId) { setWorktreeId(''); return; }
+                if (nextSourceId === sourceId) { setFrom({ worktreeId: undefined, branch: undefined }); return; }
                 switchSource(nextSourceId);
               }} />
-            {sourceId && catalog && !worktreeId && <>
-              <ComposerMenu icon="branch" title="Worktree mode" label={modes.find((item) => item.id === mode)?.label || ''} disabled={locked}
-                value={mode} options={modes} onChange={(id) => switchMode(id as Mode)} />
-              <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'}
-                label={<span className="new-session-branch">{branch}</span>}
-                disabled={locked} value={branch} options={branchOptions} onChange={setBranch} />
-            </>}
-            {pinned && <span className="new-session-pinned" title={pinned.branch || 'Detached worktree'}>
-              <Icon name="branch" size={14} />
-              <span className="new-session-branch">{pinned.branch || 'Detached worktree'}</span>
+            {repo && (catalog || pinned) && <span className="new-session-pinned" title={branch || 'No branch'}>
+              {inRepository ? <Home size={14} aria-label="Repository folder" /> : <Icon name="branch" size={14} />}
+              <span className="new-session-branch">{branchLabel(branch || '')}</span>
             </span>}
           </div>
           <p className="new-session-sub">{scopeDescription}</p>
@@ -269,8 +222,8 @@ export function NewSessionView({ api, trees, sessions, agents, engines, target, 
 
         {!locked && leadAgent && !members.includes(lead) && <p className="new-session-sub">{leadAgent.name} will be added to {spaceName}.</p>}
 
-        {(error || pinnedGone) && <p role="alert" className="form-error new-session-error">
-          {error || 'This worktree is no longer available. Pick the repository again or reopen it from the workspace tree.'}
+        {(error || refused || pinnedGone) && <p role="alert" className="form-error new-session-error">
+          {error || refused || 'This folder is no longer available. Pick the repository again or reopen it from the workspace tree.'}
         </p>}
         {created && <div className="new-session-retry"><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}
 
