@@ -49,14 +49,14 @@ test('size of all', () => { assert.equal(size(1), 1); assert.equal(size(-1), -2)
 test('red already', () => assert.ok(false));
 if (sign(1) === 5) throw new Error();
 `);
-write(RS, 'pub fn yes(n: i32) -> bool {\n    n > 0 && n != 5\n}\n\n#[cfg(test)]\nmod tests {\n    if true && true {}\n}\n');
+write(RS, 'pub fn yes(n: i32) -> bool {\n    match n {\n        _ => five(n),\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    if true && true {}\n}\n');
 write('server/crates/studio/src/tests/b.rs', 'if test {}\n');
 write('docs/a.md', 'if words\n');
-// A cargo that finds the test "yes" only in the crate domain, builds nothing with "broken" and is red without "n != 5".
+// A cargo that finds the test "yes" only in the crate domain, builds nothing with "broken" and is red without "five(n)".
 write('bin/cargo', `#!/bin/sh
 case "$*" in *"-p domain --lib -- yes"*) ;; *) exit 0 ;; esac
 grep -q broken ${RS} && { echo "error: broken" >&2; exit 101; }
-grep -q 'n != 5' ${RS} && echo "test tests::yes ... ok" || { echo "test tests::yes ... FAILED"; exit 101; }
+grep -q 'five(n)' ${RS} && echo "test tests::yes ... ok" || { echo "test tests::yes ... FAILED"; exit 101; }
 `);
 chmodSync(join(dir, 'bin/cargo'), 0o755);
 git('add', '-A');
@@ -75,7 +75,7 @@ function plant(...bugs) {
 
 const IF = 'if (n < 0) return -sum;';
 const js = { file: JS, line: IF, put: '  if (n < -5) return -sum;', test: 'size of all' };
-const rs = { file: RS, line: 'n > 0 && n != 5', put: '    n > 0', test: 'yes', in: 'domain --lib' };
+const rs = { file: RS, line: '_ => five(n),', put: '        _ => four(n),', test: 'yes', in: 'domain --lib' };
 
 test('test gaps: the list has each changed decision once, without tests, comments, documents and old code', () => {
   assert.deepEqual(run().trim().split('\n').map((line) => JSON.parse(line)), [{ file: JS, line: IF }, { file: RS, line: rs.line }]);
@@ -90,7 +90,7 @@ test('test gaps: a bug in each decision that its test catches is right, and so i
 
 test('test gaps: anything else is reported', () => {
   for (const [what, bugs, want] of [
-    ['a decision without a bug', [js], /a\.rs: n > 0 && n != 5\n  has no bug/],
+    ['a decision without a bug', [js], /a\.rs: _ => five\(n\),\n  has no bug/],
     ['an empty list', [], /has no bug[\s\S]*has no bug/],
     ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed decision/],
     ['no test named', [{ ...js, test: ' ' }, rs], /needs "put" and "test"/],
@@ -102,9 +102,9 @@ test('test gaps: anything else is reported', () => {
     ['a test that does not exist', [{ ...js, test: 'no such test' }, rs], /"no such test" does not run/],
     ['a test that is red already', [{ ...js, test: 'red already' }, rs], /fails without the bug/],
     ['a line that does not parse', [{ ...js, put: 'if (((' }, rs], /line 9 does not build/],
-    ['Rust that does not build', [js, { ...rs, put: 'broken' }], /line 2 does not build/],
+    ['Rust that does not build', [js, { ...rs, put: 'broken' }], /line 3 does not build/],
     ['a test of another crate', [js, { ...rs, in: undefined }], /"yes" does not run/],
-    ['Rust that its test does not hold', [js, { ...rs, put: '    n != 5' }], /line 2 can be wrong/],
+    ['Rust that its test does not hold', [js, { ...rs, put: '        _ => five(n), // 4' }], /line 3 can be wrong/],
     ['a second bug that is not caught', [js, { ...js, put: IF }, rs], /line 9 can be wrong/],
   ]) assert.match(plant(...bugs), want, what);
   write('docs/a.md', 'more');
