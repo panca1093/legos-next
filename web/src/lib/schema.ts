@@ -6563,7 +6563,7 @@ export interface operations {
             query?: {
                 /** @description Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate. */
                 candidate?: boolean;
-                /** @description Compare with the commit this session started on, or the last one the checked-out branch has in common with it. The session must work in this folder. Without a stored start the base of the worktree counts. */
+                /** @description Compare with the last commit that the checked-out branch had when this session started. The session must work in this folder. Without a stored start the base of the worktree counts. */
                 session_id?: string;
             };
             header?: never;

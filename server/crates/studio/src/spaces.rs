@@ -240,7 +240,7 @@ impl Host for ActivityLog {
     ) -> Result<(String, Option<String>)> {
         let (session, _) = store::get(db, "session", session).await?;
         let (tree, _) = store::get(db, "worktree", field(&session, "worktree_id")).await?;
-        let start = session["commit_start"].as_str().map(str::to_owned);
+        let start = session["started_at"].as_str().map(str::to_owned);
         Ok((field(&tree, "path").to_owned(), start))
     }
 

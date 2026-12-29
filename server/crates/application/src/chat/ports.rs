@@ -207,8 +207,6 @@ pub trait Git: Send + Sync {
     fn discard(&self, repo: &Repo, prepared: &PreparedWorktree) -> impl Future<Output = ()> + Send;
     /// What is checked out in a folder, empty for a detached HEAD. `None` when git cannot say.
     fn branch(&self, path: &str) -> impl Future<Output = Option<String>> + Send;
-    /// The commit a folder is on. `None` when git cannot say.
-    fn head(&self, path: &str) -> impl Future<Output = Option<String>> + Send;
 }
 
 /// The running node: its engines and turns.

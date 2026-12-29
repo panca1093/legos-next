@@ -65,10 +65,6 @@ impl application::chat::ports::Git for Worktrees {
             .await
             .ok()
     }
-
-    async fn head(&self, path: &str) -> Option<String> {
-        git(Path::new(path), &["rev-parse", "HEAD"]).await.ok()
-    }
 }
 
 fn required_text<'a>(value: Option<&'a str>, key: &str, max: usize) -> Result<&'a str> {

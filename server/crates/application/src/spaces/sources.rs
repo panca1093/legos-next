@@ -381,9 +381,8 @@ impl<A: Adapters> Spaces<A> {
                 return Err(Error::new(Kind::OutsideSpace, words));
             }
             if let Some(start) = start {
-                let base = self.repos.common_commit(&tree.path, &start).await;
-                let base = base.as_deref().unwrap_or("HEAD");
-                let data = self.repos.diff(&tree.path, base, None, None).await?;
+                let base = self.repos.branch_at(&tree.path, &start).await?;
+                let data = self.repos.diff(&tree.path, &base, None, None).await?;
                 return Ok(Snapshot { data, head });
             }
         }

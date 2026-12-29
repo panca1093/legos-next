@@ -165,22 +165,20 @@ impl<A: Adapters> Chats<A> {
             ),
             None => None,
         };
-        // What a switch of branch and the changes of this chat are measured from.
+        // What a switch is measured from until one is told.
         let start = match &prepared {
             Some(PreparedWorktree::Reuse(_)) => match &reused {
-                Some((path, _)) => Some((self.git.branch(path).await, self.git.head(path).await)),
+                Some((path, _)) => self.git.branch(path).await,
                 None => None,
             },
             Some(
                 PreparedWorktree::Checkout(tree)
                 | PreparedWorktree::Branch(tree)
                 | PreparedWorktree::Existing(tree),
-            ) => Some((Some(tree.branch.clone()), Some(tree.base_sha.clone()))),
+            ) => Some(tree.branch.clone()),
             None => None,
         };
-        let extra = start.map(|(branch, commit)| {
-            serde_json::json!({"branch_start":branch,"commit_start":commit}).to_string()
-        });
+        let extra = start.map(|branch| serde_json::json!({"branch_start":branch}).to_string());
         let result = {
             let _paths = self.node.hold_paths().await;
             let repo = source.as_ref();

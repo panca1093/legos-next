@@ -129,7 +129,7 @@ pub trait Neighbours: Send {
         &mut self,
         worktree: &str,
     ) -> impl Future<Output = Result<Vec<(String, bool)>>> + Send;
-    /// The folder of a session and the commit it started on, which an older session does not know.
+    /// The folder of a session and when it started, which an older session does not know.
     fn session_start(
         &mut self,
         session: &str,
@@ -268,8 +268,8 @@ pub trait Repos: Send + Sync {
         path: &str,
         filter: &str,
     ) -> impl Future<Output = Result<Vec<Entry>>> + Send;
-    /// The last commit that a folder has in common with `since`. `None` when there is none.
-    fn common_commit(&self, dir: &str, since: &str) -> impl Future<Output = Option<String>> + Send;
+    /// What the checked-out branch had at this time: its last commit from before, or an empty tree.
+    fn branch_at(&self, dir: &str, time: &str) -> impl Future<Output = Result<String>> + Send;
     /// The text of a file and its extension.
     fn read(&self, dir: &str, path: &str) -> impl Future<Output = Result<(String, String)>> + Send;
     fn diff(

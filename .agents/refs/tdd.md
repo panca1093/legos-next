@@ -39,7 +39,7 @@ When behaviour depends on several states, examples leave gaps: PR 127 needed eig
 
 1. Write the rule in one sentence, and a table of what it covers: each **state**, its **history** (new, run again, restarted) and each **way in** (screen, API, agent). Take them from the code, not from memory.
 2. Make it a red test over all of them, on the real server where it can be.
-   When a change replaces what identifies a thing, every place that still hands over the old one is a way in. When a list or screen is written again, every action it had is a state to keep.
+   When a change replaces what identifies a thing, every place that still hands over the old one is a way in. When a list or screen is written again, every action it had is a state to keep. For git, a history where every branch moved on before the start is a state too.
 3. Test the effect, not the sign of it. "A blocked task has a button" passes with a button that does nothing. "Pressing it moves the work on" does not.
 4. A state that breaks the rule is a finding. An exception stands in the test with its reason, and in the backlog. Never narrow the rule to get green.
 5. One place decides, and the others show what it decided. Do not test two copies of a rule against each other when one can go.
