@@ -417,8 +417,9 @@ async fn changed_files_are_what_a_pull_request_would_hold() {
         (
             "the default branch of the remote has another name",
             |d| {
-                git(d, &["push", "origin", "main:trunk"]);
+                git(d, &["push", "origin", "origin/main:refs/heads/trunk"]);
                 git(d, &["remote", "set-head", "origin", "trunk"]);
+                git(d, &["rebase", "origin/trunk"]);
                 git(d, &["update-ref", "-d", "refs/remotes/origin/main"]);
             },
             "mine.txt",

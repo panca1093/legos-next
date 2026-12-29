@@ -69,7 +69,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | A goal still makes its own `goal/...` branch, and is pushed under that name also when its agent renamed the branch | yes |
 | For a repository folder with two records from an older version, Session history filtered by worktree shows the chats of one of them | yes |
 | The sidebar's list of branches asks git once for each worktree of Studio, every five seconds; one `git worktree list` already has them all | yes |
-| Changes of a branch over 1 MiB show no Changed files card and no reason; the Explorer says it | no |
+| Changes of a branch over 1 MiB show no Changed files card and no reason; only an open file tab says it | yes |
 | A worktree on a new branch without any commit cannot be removed in Studio, because git cannot tell what it holds | yes |
 | Goals from the old Goals chat get no status messages, and their rows stay in the database | no |
 
