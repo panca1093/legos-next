@@ -38,11 +38,17 @@ Built in `WorkspaceSidebar.tsx` with what is there, no new component. Two choice
 - It is stored only when the engine is open, just before the words are sent, so a turn that never reached the agent tells it again.
 - The stored `branch` of a workspace stays the name it was made with, because the clean-up of a `legos/ses_...` branch needs it. What is shown is read from git, outside a database transaction.
 
+## Results
+
+- The red tests are green without a change of what they ask. Two of them got the script line of the fake engine that they lacked; without it the engine stops whatever the server does.
+- Two old assertions changed with the decision: a handoff's worktree has no branch, and the test of the old clean-up now names its `legos/ses_...` branch itself.
+- A poll of the sidebar that finds a new branch loads the tree again, so the open chat shows it as well, within five seconds.
+
 ## Progress
 
 - Way: owner review, because what a user sees changes and there are new decisions
-- [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29, with R9 added
-- [ ] 2 Build
-- [ ] 3 Review
-- [ ] 4 Learn
-- Next: after the owner's yes, build R1 to R4 in the server until `cargo test -p studio --lib branches` is green. `still_on_branch` and its test go away. Then the journeys, `verify-legos` entry `sessions-and-chat.md` (`SES-9` still says that there is no row for other branches), `api/openapi.yaml` where it speaks of `branch`, and the pull request
+- [x] 1 Prove: Open questions: none. Rules, look and red tests approved by the owner on 2026-12-29; R9 to R12 added on the owner's word during the build
+- [x] 2 Build: in the pull request
+- [ ] 3 Review: results and merge are in the PR
+- [ ] 4 Learn: lessons are in the PR
+- Next: a worktree by itself for a second chat that edits, the branch of a goal, and time limits that do not count the wait for the owner, each with a pull request of its own

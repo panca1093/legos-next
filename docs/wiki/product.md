@@ -39,6 +39,7 @@ The words of the screens are in the [design system](../design-system/README.md#p
 |---|---|
 | **Node** | One running server, with its own data. Also called daemon |
 | **Source** | Something a space knows: a repo, folder, document or link |
+| **Workspace folder** | Where a chat works: the folder of the repository, or a git worktree. Its branch is what git has there now |
 | **Candidate** | A goal's worktree, with the exact commit that was checked |
 | **Check** | One condition for "done": a command, a web address, or a review |
 | **Issue, sub-issue** | A piece of work for one agent: `edit`, `review` or `read` |
