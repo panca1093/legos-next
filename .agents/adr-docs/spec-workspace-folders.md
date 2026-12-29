@@ -37,7 +37,7 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | R10 | A new chat for a repository runs in the repository folder, on what is checked out there, also without a branch. The form has no choice of worktree or base branch. Started from a worktree or from one of the other branches, it runs there |
 | R11 | When Studio needs a folder of its own for a chat, as for a handoff, it makes the worktree without a branch. A branch that the caller names is still made or used |
 | R12 | A worktree without a branch that holds commits which no branch or tag has is not removed; the refusal says why. A clean one without such commits is removed as before |
-| R13 | Changed files are what a pull request would hold if everything were committed now: all that differs between the folder and the point where its branch left the default branch of `origin`, committed or not. Every chat of a folder sees the same. Without a remote, the local `main` or `master` counts; without that, only what is not committed. A goal keeps the base it started from |
+| R13 | Changed files are what a pull request would hold if everything were committed now: all that differs between the folder and the point where its branch left the default branch of `origin`, committed or not. Every chat of a folder sees the same. Without a remote, the local `main` or `master` counts; without that, only what is not committed. That also happens when git does not know the default branch of `origin` and it is neither `main` nor `master`, until a fetch or `git remote set-head origin -a` tells it. A goal keeps the base it started from |
 
 A folder that is gone still refuses a message, as today.
 
