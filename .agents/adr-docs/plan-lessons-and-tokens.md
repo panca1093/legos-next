@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 3,282 with the Learn step | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 3,271 with the Learn step | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -31,5 +31,6 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 
 ## Left
 
+- `check-docs.mjs` sees a broken link, but not a text that names a section that moved.
 - Try it on one feature, with Claude and Codex on the same commit. Compare reviews per PR, blockers in the first review, kinds that came back, and tokens. PR 127 needed eight reviews.
 - Older pull requests have no `Kinds:` line, so counting starts at zero. `stale-doc` and `pr-proof` are known to come back often; the owner decides whether their checks come first.

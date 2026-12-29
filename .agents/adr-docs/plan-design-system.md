@@ -2,7 +2,7 @@
 
 Status: everything below is built. Open points are in the [backlog](backlog.md). · Moved from the v0.3.0 plan on 2026-12-24
 
-The rules are in [AGENTS.md](../../AGENTS.md), the system itself in [docs/design-system](../../docs/design-system/README.md).
+The rules are in [ui-style.md](../../docs/wiki/standards/ui-style.md), the system itself in [docs/design-system](../../docs/design-system/README.md).
 
 ## Built
 
@@ -16,7 +16,7 @@ v0.3.0 screens are in `prototype/` (`?onboarding=v0.3`, or the account menu): Cr
 
 **Status:** built and released in v0.2.5 ([#34](https://github.com/panca1093/legos-next/pull/34))
 
-`npm run lint` in `web/` and `prototype/` runs `scripts/check-ds.mjs`: type, spacing, radius, colour, shadow and weight only from the tokens, filled buttons and text inputs through the design-system components. `web/` imports all 22 design-system components; both `tokens.css` files come from one generator. Rules and replacements in [AGENTS.md](../../AGENTS.md) *Design-system enforcement*. **Merged**
+`npm run lint` in `web/` and `prototype/` runs `scripts/check-ds.mjs`: type, spacing, radius, colour, shadow and weight only from the tokens, filled buttons and text inputs through the design-system components. `web/` imports all 22 design-system components; both `tokens.css` files come from one generator. Rules and replacements in [ui-style.md](../../docs/wiki/standards/ui-style.md) *Design-system enforcement*. **Merged**
 
 ### UI audit tooling
 
