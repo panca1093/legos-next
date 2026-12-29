@@ -134,7 +134,7 @@ for (const file of files) {
       const target = link ? resolve(file, link)?.target : named(file, path);
       if (link && !targets.has(target)) continue;
       const title = quoted ?? slanted;
-      if (!target) problems.push(`${file}:${i + 1}: "${title}" is looked for in ${path}, which is no file here or fits several: write its path from the top of the repository`);
+      if (!target) problems.push(`${file}:${i + 1}: "${title}" is looked for in ${path}, which is no file here or fits several: write its path from the top of the repository, or put the whole text in code when it names no section`);
       else if (!headings(target).has(slug(title))) problems.push(`${file}:${i + 1}: no section "${title}" in ${target}: name the section and file where it is now`);
     }
   }
@@ -142,33 +142,31 @@ for (const file of files) {
   if (/^\.agents\/adr-docs\/plan-[^/]*$/.test(file)) status(file, lines);
 }
 
+// The numbers of an item are all those before its first word.
 function numbers(file, lines) {
   const seen = new Map();
   let section = '';
   let items = 0;
   for (const [i, line] of lines.entries()) {
     section = line.match(/^##\s+(.*?)\s*$/)?.[1] ?? section;
-    const [, indent, text] = line.match(/^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/) ?? [];
-    if (section !== 'Sub-features' || text === undefined) continue;
+    if (section !== 'Sub-features' || !/^ ?([-*+]|\d+[.)])\s/.test(line)) continue;
     items++;
-    const [own] = line.match(/^\s*- `[A-Z]+-\d+`(?:(?:, | and )`[A-Z]+-\d+`)*/) ?? [];
-    if (!own && indent.length < 2) problems.push(`${file}:${i + 1}: start the item with its number, such as - \`ABC-1\`; write what is no feature as a paragraph`);
-    for (const [number] of own?.matchAll(/[A-Z]+-\d+/g) ?? []) {
-      if (seen.has(number)) problems.push(`${file}:${i + 1}: ${number} is already used on line ${seen.get(number)}: give this one the next free number`);
-      else seen.set(number, i + 1);
-    }
+    const at = `${file}:${i + 1}`;
+    const [start] = line.match(/^- `[A-Z]+-\d+`(?:`[A-Z]+-\d+`|(?:and|or|to)\b|\W)*/) ?? [];
+    if (!start) problems.push(`${at}: start the item with its number, such as - \`ABC-1\`; write what is no feature as a paragraph`);
+    else if (/` *(?:to|[-–—]) *`/.test(start) || /^[A-Z]+-\d/.test(line.slice(start.length))) problems.push(`${at}: write each number of the item in backticks, not a range`);
+    else
+      for (const [number] of start.matchAll(/[A-Z]+-\d+/g)) {
+        if (seen.has(number)) problems.push(`${at}: ${number} is already used on line ${seen.get(number)}: give this one the next free number`);
+        else seen.set(number, i + 1);
+      }
   }
   if (!items) problems.push(`${file}:1: no list under "## Sub-features": the numbers cannot be checked`);
 }
 
 function status(file, lines) {
-  let inside = '';
-  for (const [i, line] of lines.entries()) {
-    const heading = /^#/.test(line);
-    if (heading || (inside === 'line' && !line.trim())) inside = '';
-    if (/^\W*status\b/i.test(line)) inside = heading ? 'section' : inside || 'line';
-    if (inside && /\bin review\b/i.test(line)) problems.push(`${file}:${i + 1}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"`);
-  }
+  for (const [i, line] of lines.entries())
+    if (/\bin[ -]review\b/i.test(line.replace(CODE, '').replace(/["“][^"“”]*["”]/g, ''))) problems.push(`${file}:${i + 1}: a plan is written as it will be true after the merge: say what is built and what is left, not "in review"; a text about something else puts the words in quotes`);
   if (!lines.some((line) => /^Status:\s*\S/.test(line))) problems.push(`${file}:1: no line that starts with "Status:" and says how far the plan is`);
 }
 

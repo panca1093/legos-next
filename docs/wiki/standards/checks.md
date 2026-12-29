@@ -32,8 +32,8 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a wiki page without a header that has a `type`;
 - a wiki page that the `index.md` of its folder does not link to;
 - a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`, or a file that it cannot find or tell apart;
-- a number that is twice in the "Sub-features" list of a verify-legos entry, an item there without a number in backticks, and an entry without that list;
-- a plan without a line that starts with `Status:`, or one whose status says "in review", because after the merge that is no longer true.
+- a number that is twice in the "Sub-features" list of a verify-legos entry, an item there that does not start with one, and an entry without that list. The numbers of an item are all those in backticks before its first word, each written out and not as a range; indented details are not read;
+- a plan without a line that starts with `Status:`, or one that says "in review" anywhere, because after the merge that is no longer true. The words in quotes or code are about something else.
 
 Name a section with its full title, after its file and on the same line: in quotes, or slanted without a comma before it. In another order it is not checked. A text that is wholly inside one piece of code is not read as a name.
 
