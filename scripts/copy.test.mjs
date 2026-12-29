@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -36,33 +36,78 @@ test('copy: a program that does not end is stopped with all it started, and what
     assert.deepEqual(await run('sh', '-c', 'echo out; echo err >&2; exit 3'), { status: 3, stdout: 'out\n', stderr: 'err\n' });
     assert.deepEqual(await run('sh', '-c', endless(file)), { status: null, stdout: '', stderr: 'stopped after 1 seconds' });
     await assert.rejects(run('no-such-program'), /ENOENT/);
-  }, 1000);
+    assert.equal((await run('sh', '-c', `sleep 600 >/dev/null 2>&1 & echo $! > '${file}-after'`)).status, 0);
+    assert.ok(await until(() => gone(number(`${file}-after`))), 'what a program leaves when it ends is stopped');
+  }, 1000, 500);
   assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
   assert.ok(!existsSync(copy), 'the copy is gone');
   assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
 });
 
-// Runs `use` in a program of its own, sends Ctrl-C when `ready`, and gives what it said.
-async function interrupted(use, ready) {
+// A git that takes its time for one part of the work, and writes down when that starts.
+const slowGit = (part) => {
+  const bin = mkdtempSync(join(root, 'bin-'));
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nif [ "$2" = ${part} ]; then touch '${bin}/slow'; sleep 1; fi\nexec '${real}' "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  return bin;
+};
+
+// Runs `use` in a program of its own, sends the signals to all of its group as a terminal does, each when it is `ready`, and gives what it said.
+async function interrupted(use, ready, { signal = 'SIGINT', bin = root } = {}) {
   const code = `import { inCopy } from ${JSON.stringify(join(import.meta.dirname, 'copy.mjs'))};
-    await inCopy(${JSON.stringify(root)}, async (copy, run) => { console.log(copy); ${use}; console.log('went on'); });`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code]);
+    await inCopy(${JSON.stringify(root)}, async (copy, run) => { console.log(copy); ${use}; console.log('went on'); }, 60_000, 1000);`;
+  const temp = mkdtempSync(join(root, 'temp-'));
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { detached: true, env: { ...process.env, TMPDIR: temp, PATH: `${bin}:${process.env.PATH}` } });
   const said = { out: '', err: '' };
   child.stdout.on('data', (part) => (said.out += part));
   child.stderr.on('data', (part) => (said.err += part));
   const ended = new Promise((done) => child.on('close', done));
-  assert.ok(await until(() => ready(said)), 'it runs');
-  child.kill('SIGINT');
+  for (const when of [ready].flat()) {
+    assert.ok(await until(() => when(said)), `it runs: ${said.err}`);
+    process.kill(-child.pid, signal);
+  }
   assert.equal(await ended, 1);
-  assert.match(said.err, /stopped by Ctrl-C/);
+  assert.match(said.err, /stopped from outside/);
   assert.doesNotMatch(said.out, /went on/);
-  assert.ok(!existsSync(said.out.trim()), 'the copy is gone');
+  assert.deepEqual(readdirSync(temp), [], 'the copy is gone');
+  assert.ok(!git('worktree', 'list', '--porcelain').includes(temp), 'its record is gone');
+  return said;
 }
 
-test('copy: Ctrl-C stops what runs and removes the copy', async () => {
-  const file = join(root, 'two');
-  await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, () => number(file));
-  assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
+for (const signal of ['SIGINT', 'SIGHUP', 'SIGTERM'])
+  test(`copy: one signal, ${signal}, stops what runs and removes the copy`, async () => {
+    const file = join(root, signal);
+    await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, () => number(file), { signal });
+    assert.ok(await until(() => gone(number(file))), 'the program it started is stopped');
+  });
+
+test('copy: a program with a browser in a group of its own gets time to clean up', async () => {
+  const file = join(root, 'browser');
+  const program = `const browser = require('node:child_process').spawn('sleep', ['600'], { detached: true, stdio: 'ignore' });
+    process.on('SIGINT', () => setTimeout(() => { browser.kill(); process.exit(1); }, 300));
+    require('node:fs').writeFileSync(${JSON.stringify(file)}, String(browser.pid));
+    setInterval(() => {}, 1000);`;
+  await interrupted(`await run(process.execPath, '-e', ${JSON.stringify(program)})`, () => number(file));
+  assert.ok(await until(() => gone(number(file))), 'the browser is closed');
+});
+
+test('copy: what a stopped program leaves in its group is stopped too', async () => {
+  const file = join(root, 'left');
+  await interrupted(`await run('sh', '-c', ${JSON.stringify(`trap 'exit 1' INT; sleep 600 >/dev/null 2>&1 & echo $! > '${file}'; wait`)})`, () => number(file));
+  assert.ok(await until(() => gone(number(file))));
+});
+
+test('copy: a second Ctrl-C lets the clean-up finish', async () => {
+  const file = join(root, 'twice');
+  const bin = slowGit('remove');
+  await interrupted(`await run('sh', '-c', ${JSON.stringify(endless(file))})`, [() => number(file), () => existsSync(join(bin, 'slow'))], { bin });
+});
+
+test('copy: after Ctrl-C while the copy is made nothing starts', async () => {
+  const bin = slowGit('add');
+  const { out } = await interrupted('', () => existsSync(join(bin, 'slow')), { bin });
+  assert.equal(out, '');
 });
 
 test('copy: after Ctrl-C between two programs the next one does not start', async () => {
@@ -93,8 +138,7 @@ test('copy: a failed worktree add keeps its original error and cleans up dir and
     await assert.rejects(
       inCopy(notGit, async () => {}),
       (err) => {
-        const msg = `${err.message} ${err.stderr ?? ''}`;
-        assert.doesNotMatch(msg, /is not a working tree/, 'must not mask original error with worktree remove error');
+        assert.match(err.message, /worktree add/, 'the first error, not one of the clean-up');
         return true;
       },
     );

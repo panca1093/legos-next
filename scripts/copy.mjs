@@ -1,70 +1,91 @@
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const INTERRUPTED = new Error('stopped by Ctrl-C');
+// Ctrl-C, a closed terminal, and `kill`.
+const SIGNALS = ['SIGINT', 'SIGHUP', 'SIGTERM'];
+const INTERRUPTED = new Error('stopped from outside');
 
-// Gives `use` a throw-away copy of HEAD, ready to build, and removes it afterwards.
-export async function inCopy(root, use, limit = 15 * 60_000) {
-  const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
-  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
-  let running;
-  let stopped = false;
-  // A group of its own, so that a program that hangs is stopped with everything it started.
-  const stop = () => {
-    if (!running?.pid) return;
+// Starts a program in a group of its own: a signal of the terminal does not reach it, and `stop` reaches everything it started.
+function start(program, args, { grace, ...options }) {
+  const child = spawn(program, args, { ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const kill = (signal) => {
     try {
-      process.kill(-running.pid, 'SIGKILL');
+      process.kill(-child.pid, signal);
     } catch {}
   };
+  let last;
+  // First as Ctrl-C does, because only the program itself can close a browser that has its own group.
+  const stop = () => {
+    if (last) return;
+    kill('SIGINT');
+    last = setTimeout(kill, grace, 'SIGKILL');
+  };
+  const said = { stdout: '', stderr: '' };
+  for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (part) => (said[name] += part));
+  const ended = new Promise((done, fail) => {
+    child.on('error', fail);
+    child.on('close', (status) => {
+      clearTimeout(last);
+      kill('SIGKILL');
+      done({ status, ...said });
+    });
+  });
+  return { stop, ended };
+}
+
+// Gives `use` a throw-away copy of HEAD, ready to build, and removes it afterwards.
+export async function inCopy(root, use, limit = 15 * 60_000, grace = 5_000) {
+  const copy = join(mkdtempSync(join(tmpdir(), 'legos-faults-')), 'repo');
+  let running;
+  let stopped = false;
   const interrupt = () => {
     stopped = true;
-    stop();
+    running?.stop();
   };
-  process.on('SIGINT', interrupt);
-  const run = (program, ...args) =>
-    new Promise((done, fail) => {
-      if (stopped) return fail(INTERRUPTED);
-      // Without NODE_TEST_CONTEXT, which a test runner started by a test takes as its own.
-      const child = spawn(program, args, { cwd: copy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_TEST_CONTEXT: undefined, CARGO_TARGET_DIR: join(copy, 'server/target') } });
-      running = child;
-      let late = false;
-      const timer = setTimeout(() => {
-        late = true;
-        stop();
-      }, limit);
-      const finish = () => {
-        clearTimeout(timer);
-        if (running === child) running = undefined;
-      };
-      const said = { stdout: '', stderr: '' };
-      for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (part) => (said[name] += part));
-      child.on('error', (err) => {
-        finish();
-        fail(err);
-      });
-      child.on('close', (status) => {
-        finish();
-        if (stopped) fail(INTERRUPTED);
-        // What a program said before it was stopped is no result.
-        else done(late ? { status, stdout: '', stderr: `stopped after ${limit / 1000} seconds` } : { status, ...said });
-      });
-    });
+  for (const signal of SIGNALS) process.on(signal, interrupt);
+  // `git` and `cp` are never stopped halfway, so that nothing is left that they cannot remove.
+  const whole = (program, ...args) => start(program, args, { cwd: root }).ended;
+  const git = async (...args) => {
+    const { status, stderr } = await whole('git', ...args);
+    if (status !== 0) throw new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`);
+  };
+  const run = async (program, ...args) => {
+    if (stopped) throw INTERRUPTED;
+    // Without NODE_TEST_CONTEXT, which a test runner started by a test takes as its own.
+    const env = { ...process.env, NODE_TEST_CONTEXT: undefined, CARGO_TARGET_DIR: join(copy, 'server/target') };
+    const mine = (running = start(program, args, { cwd: copy, env, grace }));
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      mine.stop();
+    }, limit);
+    try {
+      const result = await mine.ended;
+      if (stopped) throw INTERRUPTED;
+      // What a program said before it was stopped is no result.
+      return late ? { status: null, stdout: '', stderr: `stopped after ${limit / 1000} seconds` } : result;
+    } finally {
+      clearTimeout(timer);
+      running = undefined;
+    }
+  };
   let added = false;
   try {
-    git('worktree', 'add', '--detach', copy, 'HEAD');
+    await git('worktree', 'add', '--detach', copy, 'HEAD');
     added = true;
     // On a Mac this copy takes no space and saves building the packages again; elsewhere it fails and they are built.
-    if (existsSync(join(root, 'server/target'))) spawnSync('cp', ['-cR', join(root, 'server/target'), join(copy, 'server/target')]);
+    if (existsSync(join(root, 'server/target'))) await whole('cp', '-cR', join(root, 'server/target'), join(copy, 'server/target'));
     if (existsSync(join(root, 'web/node_modules'))) symlinkSync(join(root, 'web/node_modules'), join(copy, 'web/node_modules'));
+    if (stopped) throw INTERRUPTED;
     await use(copy, run);
   } finally {
     try {
-      if (added) git('worktree', 'remove', '--force', copy);
+      if (added) await git('worktree', 'remove', '--force', copy);
     } finally {
       rmSync(resolve(copy, '..'), { recursive: true, force: true });
-      process.off('SIGINT', interrupt);
+      for (const signal of SIGNALS) process.off(signal, interrupt);
     }
   }
 }
