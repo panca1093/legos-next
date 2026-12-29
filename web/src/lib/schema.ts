@@ -1015,6 +1015,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** @description Refused with 409 when a detached HEAD of the worktree holds commits that no branch, remote branch or tag has. */
         delete: operations["removeWorktree"];
         options?: never;
         head?: never;
@@ -3208,7 +3209,7 @@ export interface components {
             kind?: "candidate" | "session" | "check" | "review";
             goal_id?: string | null;
             session_id?: string | null;
-            /** @description null for detached check/review checkouts */
+            /** @description What git has checked out in the folder now; empty for a detached HEAD, null for detached check/review checkouts */
             branch?: string | null;
             /** @description Under the daemon data directory or at the attached repository path for an external checkout */
             path?: string;
@@ -6443,7 +6444,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Local Git branches with a worktree ID when the checkout can be reused by a session */
+            /** @description Local Git branches with a worktree ID when the checkout can be reused by a session, matched by what each worktree has checked out now */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6640,12 +6641,12 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description existing creates a worktree on an existing local branch that has none and is not checked out (the branch is kept when the worktree goes); checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo
+                     * @description existing creates a worktree on an existing local branch that has none and is not checked out (the branch is kept when the worktree goes); checkout uses the attached repository directly, on what is checked out there (also a detached HEAD), and allows edits; branch creates a new worktree, detached unless branch names one to create; reuse uses an existing Legos worktree; none starts without a repo
                      * @enum {string}
                      */
                     mode: "branch" | "existing" | "reuse" | "checkout" | "none";
                     source_id?: string;
-                    /** @description Required checked-out branch in checkout mode and existing local branch in existing mode. Optional new branch name in branch mode. */
+                    /** @description Required existing local branch in existing mode. Optional in checkout mode, where it must be the one checked out. Optional name of a branch to create in branch mode; without it no branch is made. */
                     branch?: string;
                     /** @description Local base branch in branch mode. Defaults to the source base branch. When that was deleted it is the default branch of origin or else the checked-out one. */
                     from_branch?: string;

@@ -246,6 +246,12 @@ pub trait Repos: Send + Sync {
         path: &str,
         force: bool,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// Whether the HEAD of a worktree holds commits that no branch or tag has. Fails when git cannot tell.
+    fn holds_loose_commits(
+        &self,
+        repo: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
     /// Deletes a branch only while it is still at this commit.
     fn drop_branch(&self, repo: &str, branch: &str, at: &str) -> impl Future<Output = ()> + Send;
 

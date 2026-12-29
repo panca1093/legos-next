@@ -428,7 +428,16 @@ where
             "worktree_id":source["worktree_id"],"participants":source["participants"],"goal_id":null,"updated_at":now,
             "title":title,"derived_title":false,"in_history":false});
         // Named one by one: a link to other work on the source, such as a handoff, must not follow the copy.
-        for key in ["source_id", "model", "effort", "access"] {
+        // The copy keeps the history, so it also keeps what that history already says about branches.
+        for key in [
+            "source_id",
+            "model",
+            "effort",
+            "access",
+            "branch_start",
+            "branch_told",
+            "branches_told",
+        ] {
             if !source[key].is_null() {
                 data[key] = source[key].clone();
             }
@@ -497,7 +506,7 @@ where
                 for row in all(self.conn(), "worktree", Some(source)).await? {
                     let item: Value = parse(&row)?;
                     if item["external"] == true
-                        && item["branch"] == tree.branch.as_str()
+                        && item["path"] == tree.path.as_str()
                         && item["state"] == "active"
                     {
                         return Ok((field(&item, "id").into(), source.into()));
@@ -806,6 +815,11 @@ where
     async fn repository(&mut self, space: &str, source: &str) -> Result<Repo> {
         let source = repository_of(&mut self.conn, space, source).await?;
         Ok(super::repo(&source))
+    }
+
+    async fn tree_at(&mut self, id: &str) -> Result<(String, String)> {
+        let (tree, _) = tree(&mut self.conn, id).await?;
+        Ok((field(&tree, "path").into(), field(&tree, "branch").into()))
     }
 
     async fn worktree_live(&mut self, id: &str) -> bool {

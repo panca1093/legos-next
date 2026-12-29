@@ -722,7 +722,10 @@ where
     let mut repos = vec![];
     for repo in found.repos {
         let mut worktrees = vec![];
-        for (mut worktree, sessions) in repo.worktrees {
+        for (mut worktree, branch, sessions) in repo.worktrees {
+            if let Some(branch) = branch {
+                worktree["branch"] = json!(branch);
+            }
             worktree["sessions"] = json!(listed(&sessions)?);
             worktrees.push(worktree);
         }

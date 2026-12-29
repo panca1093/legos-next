@@ -145,6 +145,7 @@ async fn a_folder_that_is_gone_still_refuses_a_message() {
 #[tokio::test]
 async fn a_folder_has_one_workspace_on_whatever_branch_it_is_opened() {
     let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
     let (space, kai, _, _) = setup_proposal_session(&env).await;
     let folder = repo();
     let source = attach(&env, &space, "app", folder.path()).await;
@@ -202,4 +203,72 @@ async fn chats_that_share_a_folder_are_each_told_about_a_switch() {
         }
     }
     assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// R11 and R12: Studio's own folder for a chat has no branch until somebody makes one, and work in it is not lost.
+#[tokio::test]
+async fn a_worktree_of_studio_makes_no_branch_and_is_not_removed_with_work_only_it_has() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    let branches = || {
+        git(
+            folder.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        )
+    };
+    let made = async || {
+        let body =
+            json!({"mode": "branch", "source_id": source, "lead_agent_id": kai, "title": "Work"});
+        let made = open(&env, &space, body).await;
+        let tree = store::field(&made, "worktree_id").to_owned();
+        let shown = trees(&env, &space, &source).await;
+        let shown = shown.iter().find(|row| row["id"] == tree.as_str()).unwrap();
+        assert_eq!(shown["branch"], "");
+        let path = PathBuf::from(shown["path"].as_str().unwrap());
+        let close = Some(json!({"in_history": true}));
+        let id = format!("/sessions/{}", store::field(&made, "id"));
+        env.call(Method::PATCH, &id, close, 200).await;
+        (format!("/worktrees/{tree}"), path)
+    };
+    let work = |path: &Path| git(path, &["commit", "--allow-empty", "-m", "only here"]);
+
+    let (tree, _) = made().await;
+    assert_eq!(branches(), "refs/heads/main");
+    env.call(Method::DELETE, &tree, None, 204).await;
+
+    let (tree, path) = made().await;
+    work(&path);
+    let refused = env.call(Method::DELETE, &tree, None, 409).await;
+    assert_eq!(
+        refused["detail"],
+        "This worktree has commits that are on no branch"
+    );
+    assert!(path.is_dir());
+    git(&path, &["switch", "-c", "feat/kept"]);
+    env.call(Method::DELETE, &tree, None, 204).await;
+    assert_eq!(branches(), "refs/heads/feat/kept\nrefs/heads/main");
+}
+
+/// R10: the repository folder as it is, without naming a branch.
+#[tokio::test]
+async fn a_chat_in_the_repository_folder_takes_what_is_checked_out() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let folder = repo();
+    let source = attach(&env, &space, "app", folder.path()).await;
+    for (args, now) in [
+        (vec!["switch", "-c", "feat/a"], "feat/a"),
+        (vec!["switch", "--detach"], ""),
+    ] {
+        git(folder.path(), &args);
+        let body = json!({"mode": "checkout", "source_id": source, "lead_agent_id": kai});
+        let made = open(&env, &space, body).await;
+        assert_eq!(trees(&env, &space, &source).await[0]["branch"], now);
+        let (state, error) = ask(&env, store::field(&made, "id"), &kai, "go").await;
+        assert_eq!(state, "completed", "{error}");
+    }
+    assert_eq!(trees(&env, &space, &source).await.len(), 1);
 }

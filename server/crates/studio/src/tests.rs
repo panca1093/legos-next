@@ -5493,18 +5493,18 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
         .await;
     let source_id = source["id"].as_str().unwrap();
 
-    // 1. Create a Studio worktree session on an auto-generated legos/ses_* branch.
+    // 1. A worktree session on a legos/ses_* branch, as older versions named them by themselves.
     let session = env
         .call(
             Method::POST,
             &format!("/spaces/{space_id}/sessions"),
-            Some(json!({"mode": "branch", "source_id": source_id, "from_branch": "main", "lead_agent_id": agent_id})),
+            Some(json!({"mode": "branch", "source_id": source_id, "branch": "legos/ses_older", "from_branch": "main", "lead_agent_id": agent_id})),
             201,
         )
         .await;
     let session_id = session["id"].as_str().unwrap();
     let wt_id = session["worktree_id"].as_str().unwrap();
-    let branch_name = format!("legos/{session_id}");
+    let branch_name = "legos/ses_older".to_owned();
 
     // 2. /branches reports live Studio worktree_id and checked_out_elsewhere accurately.
     let branches = env

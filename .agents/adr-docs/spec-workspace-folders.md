@@ -19,6 +19,7 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | Sidebar | Chats first, and each branch once. What has no chat is folded away. The bordered card around a branch with chats stays, as chosen on 2026-12-22. New is one row for the other branches, which that choice had removed |
 | Several chats in a folder | They share its files and its branch, so a switch in one is a switch for all |
 | Several folders in a space | Stays as it is |
+| Branches of Studio | Studio makes no branch for a chat (owner, 2026-12-29: "legos harusnya gak buat branch sendiri"). The agent or the owner makes one when the work needs it. A goal keeps its `goal/...` branch for now, because its pull request needs one |
 
 ## Behaviour
 
@@ -33,6 +34,9 @@ Studio stores the name of a branch and treats it as the identity of a workspace.
 | R7 | The house marks only the folder of the repository itself, with the branch that is checked out there now. It is shown also without a chat |
 | R8 | A chat in the sidebar shows how long ago its last message was, in one unit: `s`, `m`, `h` or `d`. Days never become weeks or months: `40d`. It counts on by itself. Without a message it says "New". Working and needs you go before it. The number of messages is not shown |
 | R9 | In a chat, what is said and what is told about it are clearly apart: the memory line and the row with time and actions have more room above them than the paragraphs have between them, and the next message has more room above it than that row. Nothing overlaps or jumps when the row shows up on hover |
+| R10 | A new chat for a repository runs in the repository folder, on what is checked out there, also without a branch. The form has no choice of worktree or base branch. Started from a worktree or from one of the other branches, it runs there |
+| R11 | When Studio needs a folder of its own for a chat, as for a handoff, it makes the worktree without a branch. A branch that the caller names is still made or used |
+| R12 | A worktree without a branch that holds commits which no branch or tag has is not removed; the refusal says why. A clean one without such commits is removed as before |
 
 A folder that is gone still refuses a message, as today.
 
@@ -40,4 +44,4 @@ A folder that is gone still refuses a message, as today.
 
 Two chats in one folder can still edit at the same time. Nothing prevents that today, and this work does not change it.
 
-Agreed in direction, with a pull request of their own: a new chat without a choice of worktree, worktrees that the app makes by itself, the branch name used when a goal is accepted, and time limits that do not count the wait for the owner.
+Agreed in direction, with a pull request of their own: a worktree that the app makes by itself when a second chat starts to edit a busy folder, the branch name used when a goal is accepted, and time limits that do not count the wait for the owner.

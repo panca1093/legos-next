@@ -289,6 +289,13 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
     };
   }, [api, sourceId, open, visible, worktreeIds, refreshTick]);
 
+  // Git says something new, so the branches in the tree, which the open chat shows too, are old.
+  const seenCatalog = useRef<BranchList>(undefined);
+  useEffect(() => {
+    if (seenCatalog.current && seenCatalog.current !== catalog) onRefresh?.();
+    seenCatalog.current = catalog;
+  }, [catalog, onRefresh]);
+
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const wholeRepo = wholeSpace || matches(repo.source?.name);
   const { folders, others } = repoTree(repo, catalog);

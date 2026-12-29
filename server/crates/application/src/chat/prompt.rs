@@ -19,6 +19,8 @@ pub struct Wanted<'a, C> {
     pub identity: &'a Identity,
     pub engine_read_only: bool,
     pub task: &'a str,
+    /// News that goes with the task, not with the standing words.
+    pub note: Option<&'a str>,
     /// The message the turn answers, which is not told again as history.
     pub trigger: &'a str,
     pub opened: &'a Opened,
@@ -50,6 +52,7 @@ where
             identity,
             engine_read_only,
             task: asked,
+            note,
             trigger,
             opened,
         } = wanted;
@@ -136,6 +139,10 @@ where
                     }
                 }
             }
+        }
+        if let Some(note) = note {
+            text.push_str(note);
+            text.push_str("\n\n");
         }
         text.push_str(&task(asked));
         Ok(Composed {

@@ -190,15 +190,20 @@ impl<A: Adapters> Spaces<A> {
                 HashSet::new()
             }
         };
+        let mut reusable = vec![];
+        for tree in &trees {
+            if !tree.external && tree.active && self.repos.is_dir(&tree.path) {
+                let now = self.repos.current_branch(&tree.path).await;
+                reusable.push((now.unwrap_or_else(|_| tree.branch.clone()), tree));
+            }
+        }
         let items = names
             .into_iter()
             .map(|name| {
-                let tree = trees.iter().find(|tree| {
-                    tree.branch == name
-                        && !tree.external
-                        && tree.active
-                        && self.repos.is_dir(&tree.path)
-                });
+                let tree = reusable
+                    .iter()
+                    .find(|(branch, _)| *branch == name)
+                    .map(|(_, tree)| tree);
                 Branch {
                     current: name == current,
                     worktree_id: tree.map(|tree| tree.id.clone()),
@@ -271,12 +276,26 @@ impl<A: Adapters> Spaces<A> {
         force: bool,
     ) -> Result<()> {
         if !tree.external {
+            // Also when forced: nothing but this folder's HEAD keeps such commits.
+            if self
+                .repos
+                .holds_loose_commits(&source.path, &tree.path)
+                .await?
+            {
+                return Err(conflict("This worktree has commits that are on no branch"));
+            }
             self.repos
                 .remove_worktree(&source.path, &tree.path, force)
                 .await?;
             if tree.created_branch
                 && tree.branch.starts_with("legos/ses_")
                 && !tree.base_sha.is_empty()
+                // The worktree may have moved on, and the branch be checked out elsewhere.
+                && self
+                    .repos
+                    .checked_out(&source.path)
+                    .await
+                    .is_ok_and(|busy| !busy.contains(&tree.branch))
             {
                 self.repos
                     .drop_branch(&source.path, &tree.branch, &tree.base_sha)

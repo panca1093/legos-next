@@ -110,7 +110,12 @@ pub async fn diff(
     if let Some(branch) = switched {
         let reference = format!("refs/heads/{branch}\n");
         let head = exec::run("git", &["symbolic-ref", "--quiet", "HEAD"], dir, 20, false).await;
-        if !head.ok || head.stdout != reference.as_bytes() {
+        // An empty name is a checkout that was taken without a branch.
+        let same = match branch {
+            "" => !head.ok,
+            _ => head.ok && head.stdout == reference.as_bytes(),
+        };
+        if !same {
             base = "HEAD";
             branch_changed = true;
         }

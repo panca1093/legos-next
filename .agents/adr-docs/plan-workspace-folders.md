@@ -10,6 +10,7 @@ Status: building · Started 2026-12-29 · Spec: [spec-workspace-folders.md](spec
 | No lock, and the switch is told | R1, R2, R3 | `infrastructure/src/chat/worktrees.rs`, `application/src/chat/` |
 | One record for a folder, live branch in the tree | R1, R4, R7 | `infrastructure/src/chat/sqlite.rs`, `application/src/chat/tree.rs` |
 | Room between a message and its details | R9 | `ChatThread.tsx` and its actions, `index.css` |
+| No branch of Studio's own | R10, R11, R12 | `NewSessionView.tsx`, `infrastructure/src/chat/worktrees.rs`, `application/src/spaces/sources.rs` |
 | Sidebar | R5 to R8 | `WorkspaceSidebar.tsx`, `library.css` |
 
 ## Contract of the red tests

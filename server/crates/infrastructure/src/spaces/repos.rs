@@ -127,6 +127,10 @@ impl Repos for Folders {
         Ok(())
     }
 
+    async fn holds_loose_commits(&self, repo: &str, path: &str) -> Result<bool> {
+        git::holds_loose_commits(Path::new(repo), Path::new(path)).await
+    }
+
     async fn drop_branch(&self, repo: &str, branch: &str, at: &str) {
         let reference = format!("refs/heads/{branch}");
         let args = ["update-ref", "-d", &reference, at];

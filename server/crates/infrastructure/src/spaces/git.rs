@@ -508,6 +508,38 @@ pub fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// A folder that is gone still has its HEAD in what git remembers of it.
+pub async fn holds_loose_commits(repo: &Path, path: &Path) -> Result<bool> {
+    let (dir, head) = if path.is_dir() {
+        (path, "HEAD".to_owned())
+    } else {
+        let trees = git(repo, &["worktree", "list", "--porcelain"]).await?;
+        // By name, because git spells the path with links resolved and the folder cannot be.
+        let detached = trees.split("\n\n").find_map(|stanza| {
+            let mut lines = stanza.lines();
+            let listed = Path::new(lines.next()?.strip_prefix("worktree ")?);
+            let head = lines.next()?.strip_prefix("HEAD ")?;
+            (listed.file_name() == path.file_name() && lines.any(|line| line == "detached"))
+                .then(|| head.to_owned())
+        });
+        match detached {
+            Some(head) => (repo, head),
+            None => return Ok(false),
+        }
+    };
+    let args = [
+        "rev-list",
+        "-n",
+        "1",
+        &head,
+        "--not",
+        "--branches",
+        "--remotes",
+        "--tags",
+    ];
+    Ok(!git(dir, &args).await?.is_empty())
+}
+
 /// Removes only the single git worktree admin entry matching `wt_path` (never runs repo-wide prune).
 pub async fn remove_stale_studio_worktree_entry(repo: &Path, wt_path: &Path) {
     let Some(common) = common_dir(repo).await else {
@@ -659,5 +691,36 @@ mod committed_tests {
         assert_eq!(committed(&dir, "main", "a", 5).await.unwrap().1, "12345");
         assert!(committed(&dir, "main", "a", 4).await.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_deleted_folder_still_counts_the_commits_only_it_had() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tree) = (dir.path().join("repo"), dir.path().join("wt_gone"));
+        std::fs::create_dir_all(&repo).unwrap();
+        let path = tree.to_str().unwrap();
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ];
+        git(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        git(&repo, &commit).await.unwrap();
+        git(&repo, &["worktree", "add", "-q", "--detach", path])
+            .await
+            .unwrap();
+        assert!(!holds_loose_commits(&repo, &tree).await.unwrap());
+        git(&tree, &commit).await.unwrap();
+        assert!(holds_loose_commits(&repo, &tree).await.unwrap());
+        std::fs::remove_dir_all(&tree).unwrap();
+        assert!(holds_loose_commits(&repo, &tree).await.unwrap());
     }
 }
