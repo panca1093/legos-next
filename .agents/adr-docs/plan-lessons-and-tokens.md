@@ -40,7 +40,7 @@ After #131 and #132, `repeats.mjs` named four kinds. The reviews gave them 24 fi
 | `rule-gap` | 13 | A standard in `work-records.md`. A script can see that a list is there, not that it is complete: #132 had a test over 17 git histories, and the review found one more | - |
 | `logic` | 3 | A standard in `tdd.md`. It is the group for everything else, so no check fits it | - |
 
-What the script cannot read, it reports: a form that is skipped looks the same as a document that is right (owner, after the first review of #134). So each check has one rule without a list of accepted forms; the rules are in [checks](../../docs/wiki/standards/checks.md#what-the-document-check-finds).
+Verify items and plans have one right way each, and the script reports everything else. A list of wrong ways always misses one, as the first three reviews of #134 showed. A section is read when its title stands right after its file; other orders are not read. The rules are in [checks](../../docs/wiki/standards/checks.md#what-the-document-check-finds).
 
 Not built: a type that keeps a new chat from getting a branch where it needs the folder. It prevents one finding, which has a test.
 

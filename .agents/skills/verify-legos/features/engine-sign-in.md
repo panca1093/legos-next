@@ -6,7 +6,7 @@ Studio checks whether Claude Code, Codex and Antigravity are signed in (real hom
 
 - `LGN-1` `GET /engines/{id}/login` reports `signed_in`, `signed_out`, `unknown` (timeout, network error, no recipe) or `in_progress`, with `account` when known.
 - `LGN-2` `POST .../login` returns `200` when already signed in (no `force`), else `202 {state:"starting", kind}`; `force:true` is "Use a different account".
-- `LGN-3` `engine.login` events on the `node` topic carry `starting`, `waiting` (`url`, `code`), `finishing`, `signed_in`, `failed` (`cause`) or `cancelled`; `POST .../login/code` feeds a pasted code (`kind` browser_code only).
+- `LGN-3` The `engine.login` events on the `node` topic carry `starting`, `waiting` (`url`, `code`), `finishing`, `signed_in`, `failed` (`cause`) or `cancelled`; `POST .../login/code` feeds a pasted code (`kind` browser_code only).
 - `LGN-4` A new start cancels the old PTY; `DELETE .../login` cancels; a login ends after 15 minutes (`cause: timeout`).
 - `LGN-5` The login PTY never appears in `GET /terminals`, never emits `terminal.*`, and provider output never reaches the event stream or log, and the sign-in `url`/`code` reach live `node` subscribers and `GET /engines/{id}/login` only: the `events` table holds the `waiting` event without them.
 

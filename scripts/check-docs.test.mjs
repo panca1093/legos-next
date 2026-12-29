@@ -199,3 +199,19 @@ test('docs: a plan says "in review" nowhere, except in quotes or code', () => {
   for (const text of ['A goal moves to "in review".', 'It shows `in review`.', 'Built in reviewed parts.', 'We begin review soon.', 'Checked in, review follows.', 'In reviews of others.', 'Within review time.'])
     assert.equal(plan(`Status: built\n\n${text}`), '', text);
 });
+
+test('docs: a section named right after its file is there, or it is reported', () => {
+  const docs = (text) => check({ 'AGENTS.md': '# A\n## Here\n## The `api_key` & more', 'docs/x/one.md': '# One', 'docs/a.md': text });
+  const files = [
+    'AGENTS.md', '`AGENTS.md`', '**AGENTS.md**', '**`AGENTS.md`**', '(AGENTS.md)', '[r](../AGENTS.md)', '[r](../AGENTS.md#here)', '[r](<../AGENTS.md>)', '[r]( ../AGENTS.md )', '[r](../AGENTS.md "t")',
+    '[`AGENTS.md`](../AGENTS.md)', '/AGENTS.md', '../AGENTS.md', 'AGENTS.md#here', './x/one.md', 'x/one.md', 'one.md', 'gone.md',
+  ];
+  const titles = ['"Gone"', '“Gone”', "'Gone'", '‘Gone’', '("Gone")', '*Gone*', '_Gone_', '(*Gone*)', '*"Gone"*', '"`Gone`"', '"*Gone*"'];
+  const marks = [' ', '  ', ', ', ' section ', ', section ', ' § ', ' > ', ' → '];
+  for (const text of [...files.map((file) => `${file} "Gone"`), ...titles.map((title) => `AGENTS.md ${title}`), ...marks.map((mark) => `AGENTS.md${mark}"Gone"`)])
+    assert.match(docs(text), /^docs\/a\.md:1: .*"[`*]?Gone[`*]?" (in|is looked for)/, text);
+  for (const text of [
+    'AGENTS.md "Here"', 'AGENTS.md, section "The `api_key` & more"', '[r](../AGENTS.md "a title of the link")', 'run `rg AGENTS.md "x"`', 'AGENTS.md. "Gone"', 'AGENTS.md; "Gone"', 'AGENTS.md: "a quote"', 'AGENTS.md says "Gone"',
+    'read AGENTS.md, *then* stop', '| AGENTS.md | "Gone" |', '"see AGENTS.md" and "more"', "AGENTS.md's rules and one.md's", 'https://a.b/c.md "Gone"', '[web](https://a.b/c.md) "Gone"', 'AGENTS.md **Gone**', 'AGENTS.md `Gone`',
+  ]) assert.equal(docs(text), '', text);
+});

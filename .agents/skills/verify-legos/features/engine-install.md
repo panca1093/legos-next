@@ -9,7 +9,7 @@ Choosing an engine that is not installed makes Studio install it invisibly: `POS
 - `INS-3` With nothing installed, Codex ends with `codex-acp` under `~/.legos/engines/codex/node_modules/.bin`, Antigravity with `agy` under `~/.legos/engines/antigravity`; nothing else is written outside `~/.legos`.
 - `INS-4` A checksum mismatch on the Antigravity tarball is refused with cause `checksum_mismatch` and leaves no files (`cargo test checksum_mismatch_leaves_no_files`).
 - `INS-5` An engine already on `PATH` is used as is; no install runs.
-- `INS-6` `studio doctor` prints a `node` line and a warning per missing npm engine when Node or npm is absent or older than the engine's minimum (Claude 22, Pi 20, Codex 16).
+- `INS-6` The command `studio doctor` prints a `node` line and a warning per missing npm engine when Node or npm is absent or older than the engine's minimum (Claude 22, Pi 20, Codex 16).
 
 ## How to get to it (user POV)
 
