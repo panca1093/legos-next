@@ -24,11 +24,20 @@ async fn told(env: &Env, from: usize) -> Vec<String> {
 
 fn named(events: &[&str], names: &[(&str, &str)]) -> Vec<String> {
     let fill = |event: &&str| {
-        names
-            .iter()
-            .fold(event.to_string(), |text, (name, id)| text.replace(name, id))
+        let (who, what) = event.split_once(' ').unwrap();
+        let known = names.iter().find(|(name, _)| *name == who);
+        format!("{} {what}", known.map_or(who, |(_, id)| id))
     };
     events.iter().map(fill).collect()
+}
+
+#[test]
+fn an_id_that_holds_the_letters_of_a_name_stays_whole() {
+    let names = [("GOL", "goal:gol_7SPCB"), ("SPC", "space:spc_1")];
+    assert_eq!(
+        named(&["GOL done", "SPC done", "node idle"], &names),
+        ["goal:gol_7SPCB done", "space:spc_1 done", "node idle"]
+    );
 }
 
 /// A session of Kai that Tess handed off, with its first turn held open by a file.
