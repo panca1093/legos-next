@@ -408,7 +408,10 @@ async fn changed_files_are_what_a_pull_request_would_hold() {
         ),
         (
             "git does not know the default branch of the remote",
-            |d| drop(git(d, &["remote", "set-head", "origin", "--delete"])),
+            |d| {
+                git(d, &["remote", "set-head", "origin", "--delete"]);
+                git(d, &["rebase", "origin/main"]);
+            },
             "mine.txt",
         ),
         (
