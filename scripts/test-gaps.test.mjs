@@ -50,6 +50,7 @@ test('size of a (small) number', () => assert.equal(size(1), 1));
 test('size of all', () => { assert.equal(size(1), 1); assert.equal(size(-1), -2); assert.equal(sign(-1), -2); });
 test('red already', () => assert.ok(false));
 test('skipped', { skip: true }, () => {});
+test('to do', { todo: true }, () => assert.equal(size(-1), -2));
 `);
 // A test that only starts the file, so that it is also red when the file does not parse.
 write('scripts/start.test.mjs', `import assert from 'node:assert/strict';
@@ -85,6 +86,21 @@ function plant(...bugs) {
   return run('../bugs.json'.replace('..', dir));
 }
 
+const lines = (...args) => run(...args).trim().split('\n').map((line) => JSON.parse(line));
+const decisions = (...args) => lines(...args).filter((line) => !line.notJudged);
+// Runs `check` on a branch of its own from main, with these files.
+function onBranch(name, files, check) {
+  git('checkout', '-q', '-b', name, 'origin/main');
+  for (const [file, text] of Object.entries(files)) write(file, text);
+  git('add', '-A');
+  git('commit', '-qm', name);
+  try {
+    return check();
+  } finally {
+    git('checkout', '-q', 'main');
+  }
+}
+
 const IF = 'if (n < 0) return -sum;';
 const MOVED = 'if (old(0) === 9) throw 0;';
 const moved = { file: JS, line: MOVED, why: 'moved' };
@@ -92,7 +108,7 @@ const js = { file: JS, line: IF, put: '  if (n < -5) return -sum;', test: 'size 
 const rs = { file: RS, line: '_ => five(n),', put: '        _ => four(n),', test: 'yes', in: 'domain --lib' };
 
 test('test gaps: the list has each changed decision once, without tests, comments, other places and old code', () => {
-  assert.deepEqual(run().trim().split('\n').map((line) => JSON.parse(line)), [{ file: JS, line: MOVED }, { file: JS, line: IF }, { file: RS, line: rs.line }]);
+  assert.deepEqual(decisions(), [{ file: JS, line: MOVED }, { file: JS, line: IF }, { file: RS, line: rs.line }]);
 });
 
 test('test gaps: each kind of decision is listed, and nothing else', () => {
@@ -106,7 +122,7 @@ test('test gaps: each kind of decision is listed, and nothing else', () => {
   write('web/src/lib/w.tsx', 'if a {');
   git('add', '-A');
   git('commit', '-qm', 'words');
-  const got = run().trim().split('\n').map((line) => JSON.parse(line));
+  const got = decisions();
   git('checkout', '-q', 'main');
   for (const [file, want] of [['server/crates/domain/src/w.rs', [...yes, ...sql, 'A => b']], ['web/src/lib/w.ts', yes], ['scripts/w.mjs', yes], ['web/src/lib/w.tsx', []]])
     assert.deepEqual(got.filter((decision) => decision.file === file).map(({ line }) => line), want, file);
@@ -150,7 +166,7 @@ if last {
 `);
   git('add', '-A');
   git('commit', '-qm', 'parts');
-  const got = run().trim().split('\n').map((line) => JSON.parse(line)).filter((decision) => decision.file === file);
+  const got = decisions().filter((decision) => decision.file === file);
   git('checkout', '-q', 'main');
   assert.deepEqual(got.map(({ line }) => line), ['if first {', 'if second {', 'if third {', 'if in_a_function {', '*held = if fourth {', '++ if fifth {', '/* a */ if sixth /* b */', 'if last {']);
 });
@@ -160,10 +176,10 @@ test('test gaps: a line that moved is listed, also when the same line is taken o
   write(JS, 'if (old(0) === 9) throw 0;\nexport const old = (n) => (n > 1 ? 1 : 0);\n');
   git('add', '-A');
   git('commit', '-qm', 'moved');
-  const got = run();
+  const got = decisions();
   git('checkout', '-q', 'main');
-  assert.equal(got.trim().split('\n').length, 1);
-  assert.match(got, /old/);
+  assert.equal(got.length, 1);
+  assert.match(got[0].line, /old/);
 });
 
 test('test gaps: a test of the app finds the packages of web', () => {
@@ -175,12 +191,12 @@ test('test gaps: a test of the app finds the packages of web', () => {
   git('commit', '-qm', 'app');
   const got = plant({ file, line: 'export const c = (n) => (n > 1 ? 1 : 0);', put: 'export const c = (n) => (n > 2 ? 1 : 0);', test: 'c' });
   git('checkout', '-q', 'main');
-  assert.equal(got, 'test gaps: 1 changed decisions, 1 bugs caught, 0 without a test; not judged: 0 lines, 0 files: ok\n');
+  assert.equal(got, 'test gaps: 1 changed decisions, 1 bugs caught, 0 without a test; not judged: 0 lines in 0 files: ok\n');
 });
 
 test('test gaps: a bug in each decision that its test catches is right, and so is a reason', () => {
-  assert.equal(plant(moved, js, rs), 'test gaps: 3 changed decisions, 2 bugs caught, 1 without a test; not judged: 6 lines, 4 files (docs/a.mjs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
-  assert.equal(plant(moved, js, { file: RS, line: rs.line, why: 'only on a Mac' }), 'test gaps: 3 changed decisions, 1 bugs caught, 2 without a test; not judged: 6 lines, 4 files (docs/a.mjs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
+  assert.equal(plant(moved, js, rs), 'test gaps: 3 changed decisions, 2 bugs caught, 1 without a test; not judged: 12 lines in 6 files (docs/a.mjs, scripts/a.mjs, server/crates/domain/src/a.rs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
+  assert.equal(plant(moved, js, { file: RS, line: rs.line, why: 'only on a Mac' }), 'test gaps: 3 changed decisions, 1 bugs caught, 2 without a test; not judged: 12 lines in 6 files (docs/a.mjs, scripts/a.mjs, server/crates/domain/src/a.rs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
   assert.match(plant(moved, { ...js, test: 'size of' }, rs), /2 bugs caught/, 'one of two tests with that name turns red');
   assert.equal(git('worktree', 'list').split('\n').length, 1, 'the copy is gone');
   assert.equal(git('status', '--porcelain'), '');
@@ -190,7 +206,7 @@ test('test gaps: anything else is reported', () => {
   for (const [what, bugs, want] of [
     ['a decision without a bug', [js], /a\.rs: _ => five\(n\),\n  has no bug/],
     ['an empty list', [], /has no bug[\s\S]*has no bug/],
-    ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed decision/],
+    ['a line that did not change', [js, rs, { ...js, line: 'export const old = (n) => (n > 1 ? 1 : 0);' }], /is not a changed line/],
     ['no test named', [{ ...js, test: ' ' }, rs], /needs "put" and "test"/],
     ['an empty reason', [{ file: JS, line: IF, why: ' ' }, rs], /needs "put" and "test"/],
     ['no bug in the bug', [{ ...js, put: `  ${IF}` }, rs], /line 9 can be wrong[\s\S]*line 13 can be wrong/],
@@ -199,6 +215,7 @@ test('test gaps: anything else is reported', () => {
     ['a test that looks at something else', [{ ...js, test: 'size of a (small) number' }, rs], /line 9 can be wrong[\s\S]*line 13 can be wrong/],
     ['a test that is skipped', [{ ...js, test: 'skipped' }, rs], /"skipped" does not run/],
     ['a test that does not exist', [{ ...js, test: 'no such test' }, rs], /"no such test" does not run/],
+    ['a test marked todo', [{ ...js, test: 'to do' }, rs], /line 13 can be wrong and "to do" stays green/],
     ['a test that is red already', [{ ...js, test: 'red already' }, rs], /fails without the bug/],
     ['a line that does not parse', [{ ...js, put: 'if (((' }, rs], /line 9 does not build with the bug, or its test does not end/],
     ['a line that does not parse, and a test that only sees an error', [{ ...js, put: 'if (((', test: 'it starts', in: 'scripts/start.test.mjs' }, rs], /line 9 does not build with the bug, or its test does not end/],
@@ -215,60 +232,93 @@ test('test gaps: anything else is reported', () => {
   git('checkout', '-q', '.');
 });
 
-test('test gaps: additional decision methods, multi-line decisions, and explicit unjudged reporting', () => {
-  git('checkout', '-q', '-b', 'extra-decisions', 'origin/main');
-  try {
-    const file = 'server/crates/domain/src/extra.rs';
-    const jsFile = 'scripts/extra.mjs';
-    write(file, `pub fn pick<T>(xs: &mut Vec<i32>, opt: Option<i32>) -> Result<i32, &'static str>
-where
-    T: Clone,
-{
-    xs.truncate(3);
-    let top = xs.iter().copied().max_by(order);
-    let val = opt.ok_or("missing")?;
-    let next = val.saturating_sub(1);
-    let flag = val == 1
-        || next == 0;
-    let body = match top {
-        Some(v)
-            => v,
-        Some(0) =>
-            compute_val(0),
-        None => 0,
-    };
-    let plain = 42;
-    Ok(if flag { body } else { plain })
+test('test gaps: a condition over several lines is listed line by line, and brackets never', () => {
+  const rust = `let flag = a
+    || b;
+let both = a &&
+    // why
+
+    c;
+let one = if
+    d;
+let two = e ||
+    f;
+match g {
+    Some(1)
+    | Some(2) =>
+        h(),
+    _ => i(),
 }
-`);
-    write(jsFile, `export const run = () =>
-  compute();
-export const chosen = (ready) => ready
-  ? computeA()
-  : computeB();
-export const gated = (ready) => ready &&
-  proceed();
-`);
-    write('web/src/components/view.tsx', 'export const x = (n: number) => (n > 0 ? 1 : 0);\n');
-    git('add', '-A');
-    git('commit', '-qm', 'extra');
-    const items = run().trim().split('\n').map((line) => JSON.parse(line));
-    const listed = items.map(({ line }) => line);
-    for (const want of [
-      'xs.truncate(3);',
-      'let top = xs.iter().copied().max_by(order);',
-      'let val = opt.ok_or("missing")?;',
-      'let next = val.saturating_sub(1);',
-      '|| next == 0;',
-      '=> v,',
-      'compute_val(0),',
-      '? computeA()',
-      'proceed();',
-    ]) assert.ok(listed.includes(want), `missing decision: ${want}`);
-    for (const avoid of ['T: Clone,', 'compute();'])
-      assert.ok(!listed.includes(avoid), `should not be listed as a decision: ${avoid}`);
-    const summary = plant(...items.map(({ file: f, line }) => ({ file: f, line, why: 'checked in test' })));
-    assert.equal(summary, 'test gaps: 15 changed decisions, 0 bugs caught, 15 without a test; not judged: 9 lines, 1 files (web/src/components/view.tsx): ok\n');
+helper(|| {
+    go()?
+})
+let v = open()?
+    .read();
+`;
+  const js = `const x = ready &&
+  a();
+const y = ready
+  ? b()
+  : c();
+const z = ready ?
+  d() :
+  e();
+if (
+  f
+) g();
+export const run = () =>
+  h();
+const w = i ??
+  j;
+`;
+  onBranch('several', { 'server/crates/domain/src/s.rs': rust, 'scripts/s.mjs': js }, () => {
+    const got = lines();
+    const of = (file, judged) => got.filter((line) => line.file.endsWith(file) && !line.notJudged === judged).map(({ line }) => line);
+    assert.deepEqual(of('s.rs', true), ['|| b;', 'let both = a &&', 'c;', 'let one = if', 'd;', 'let two = e ||', 'f;', 'match g {', '| Some(2) =>', 'h(),', '_ => i(),', 'helper(|| {']);
+    assert.deepEqual(of('s.rs', false), ['let flag = a', 'Some(1)', 'go()?', 'let v = open()?', '.read();']);
+    assert.deepEqual(of('s.mjs', true), ['const x = ready &&', 'a();', '? b()', 'const z = ready ?', 'd() :', 'if (', 'const w = i ??', 'j;']);
+    assert.deepEqual(of('s.mjs', false), ['const y = ready', ': c();', 'e();', 'f', ') g();', 'export const run = () =>', 'h();']);
+  });
+});
+
+test('test gaps: what it does not know is counted and shown, wherever it is', () => {
+  const rust = '#[cfg(unix)]\npub fn only_unix() {}\n#[serde(default)]\npub struct A;\nuse a::b;\n{\n}\n// words\na.eq_ignore_ascii_case(b)\n';
+  const files = { 'server/crates/domain/src/u.rs': rust, 'scripts/u.mjs': "import('./x.mjs').finally(done);\nuse(first, second);\nxs.sort(byName);\nxs.sort(byName);\n", 'server/crates/domain/src/a.rs': 'pub fn yes(n: i32) -> bool {\n}\n' };
+  const others = ['web/src/index.css', 'server/Cargo.toml', '.github/workflows/ci.yml', 'scripts/run.sh', 'scripts/run', 'scripts/a.py', 'server/crates/infrastructure/migrations/1.sql', 'web/index.html', 'web/src/lib/a.tsx', 'web/package.json'];
+  for (const file of others) files[file] = 'a\n\nb\n';
+  files['docs/a.md'] = files['server/crates/studio/src/tests/b.rs'] = files['web/src/a.test.ts'] = 'a\n';
+  files['web/icon.png'] = '\0\u0001';
+  onBranch('unknown', files, () => {
+    rmSync(join(dir, 'scripts/b.mjs'));
+    git('commit', '-qam', 'removed');
+    const got = lines().filter((line) => line.notJudged !== undefined);
+    const known = (file, ...all) => all.map((line) => ({ file, line, notJudged: line.includes('byName') ? 2 : 1 }));
+    assert.deepEqual(got.filter(({ line }) => line), [
+      ...known('scripts/u.mjs', "import('./x.mjs').finally(done);", 'use(first, second);', 'xs.sort(byName);'),
+      ...known('server/crates/domain/src/u.rs', '#[cfg(unix)]', 'pub fn only_unix() {}', '#[serde(default)]', 'pub struct A;', 'use a::b;', 'a.eq_ignore_ascii_case(b)'),
+    ]);
+    assert.deepEqual(Object.fromEntries(got.filter(({ line }) => !line).map(({ file, notJudged }) => [file, notJudged])),
+      { ...Object.fromEntries(others.map((file) => [file, 2])), 'scripts/b.mjs': 1, [RS]: 2, 'web/icon.png': 0 });
+    assert.equal(run('--count'), '0 changed decisions; not judged: 33 lines in 15 files\n');
+    assert.match(plant({ file: 'scripts/u.mjs', line: 'xs.sort(byName);', why: 'no' }), /needs "put" and "test"/);
+  });
+});
+
+test('test gaps: a line that is not judged can have a bug too, and then it does not count', () => {
+  const sum = { file: JS, line: 'const sum = 1 + 1;', put: 'const sum = 1 + 2;', test: 'size of all' };
+  assert.equal(plant(moved, js, rs, sum), 'test gaps: 3 changed decisions, 3 bugs caught, 1 without a test; not judged: 11 lines in 6 files (docs/a.mjs, scripts/a.mjs, server/crates/domain/src/a.rs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
+  assert.match(plant(moved, js, rs, { ...sum, test: 'size of a (small) number' }), /line 6 can be wrong/);
+});
+
+test('test gaps: a branch on top of another one has only its own lines', () => {
+  git('checkout', '-q', '-b', 'on-top', 'main');
+  write('scripts/top.mjs', 'if (top) go();\n');
+  git('add', '-A');
+  git('commit', '-qm', 'top');
+  git('update-ref', 'refs/remotes/origin/below', 'main');
+  try {
+    assert.deepEqual(lines('--base', 'below'), [{ file: 'scripts/top.mjs', line: 'if (top) go();' }]);
+    assert.ok(lines().length > 3);
   } finally {
     git('checkout', '-q', 'main');
   }
