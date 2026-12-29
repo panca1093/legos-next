@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 3,506 with the Learn step and the two checks | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 4,163 with the Learn step, the two checks, and the ledger and audit list of #137 | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -50,11 +50,39 @@ Both came back in #134. The owner chose a script for each.
 
 | | Rule | Proof |
 |---|---|---|
-| R10 | Each changed decision has a bug that a named test catches, or a reason why no test is possible. Anything else is reported | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
-| R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit. The script works out the right text and compares | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
-| R12 | A throw-away copy is made in one place | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
+| R10 | Every changed line that is not certainly harmless is either a decision, with a bug that a named test catches or a reason why no test is possible, or it is counted as not judged, with its file. Certainly harmless: documents, test files, whole blocks of tests, comments, and lines of only brackets | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
+| R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit, each in one form. Anything that looks like one of them in another form is reported | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
+| R12 | A throw-away copy is made in one place. However it ends, the programs it started, the copy and its worktree record are gone | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
 
-The first review of #135 found that both scripts left things out quietly: code after the first test block of a file, lines that seemed to have moved, and changes outside a list of folders. Now they leave out only what is certain. On the 11 merged pull requests from #119 to #134 that asks for more in six of them, most in #125: 230 decisions instead of 168.
+Four reviews of #135 found the same: a script left something out quietly, because it knew a list of forms. So the owner decided on 2026-12-30 to keep both scripts and repair the rule, not the examples: the list of words only decides what needs a bug, and everything it does not know is counted.
+
+### Contract Matrix
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| R10.C1 | R10 | A decision that the script knows, also inside one condition over several lines | new, or only moved | list, plant | Listed; without a bug or a reason it is reported | `test-gaps.test.mjs`: "each kind of decision", "a line that moved", "a condition over several lines" |
+| R10.C2 | R10 | Any other added line: a call, an attribute such as `#[cfg(unix)]`, an import | new | list, count, plant | Counted as not judged, and the list shows it | "what it does not know" |
+| R10.C3 | R10 | A removed line, a deleted file, a file that is not text | removed | list, count, plant | Counted for its file, or the file is named | "what it does not know" |
+| R10.C4 | R10 | A file outside the three folders, or of another type: `.css`, `.toml`, `.yml`, `.sh`, `.sql`, `.py` | new, removed | list, count, plant | Counted for its file | "what it does not know" |
+| R10.C5 | R10 | A line of only brackets, also after a Rust line that ends with `?` | new | list, count | Neither listed nor counted | "a condition over several lines" |
+| R10.C6 | R10 | A document, a test file, a block of tests, a comment | new | list, count | Neither listed nor counted | "the list has each changed decision once", "only a whole block of tests" |
+| R10.C7 | R10 | A bug that its test does not catch, also when that test is marked `todo` | plant | plant | Reported: it stays green | "anything else is reported" |
+| R10.C8 | R10 | A test that is missing, skipped, or red without the bug; a bug that does not build; a fake engine that does not build | plant | plant | Reported with the cause | "anything else is reported", "failing build-fakeengine.sh" |
+| R10.C9 | R10 | A branch on top of another one | new | `--base` | Only its own lines | "a branch on top of another one" |
+| R11.C1 | R11 | A result of a quick command, or a slow one on an older commit | only `.md` changed since; anything else changed | text | ok; reported | `pr-text.test.mjs`: "a slow check holds", "anything else than what is true" |
+| R11.C2 | R11 | The app build | `ci-scope.mjs` says `app=true`; says `app=false` | text | "not needed" is reported; "not needed" is ok | "the app build" |
+| R11.C3 | R11 | A changed server file with code for macOS | new, removed | text | The server check says that it ran on macOS | "code for macOS" |
+| R11.C4 | R11 | A review, comments or findings in any other form: heading, bold line, table, JSON, count or verdict, also behind "Not reviewed:" | new | text | Reported, never skipped | "a review in another form" |
+| R11.C5 | R11 | A line that `repeats.mjs` reads as `Kinds:` | new | text | Both scripts read the same line | "a review in another form", `repeats.test.mjs` |
+| R11.C6 | R11 | A pull request on top of another one | only documents changed; code changed | text | Compared with its own base, and the commands name it | "on top of another one" |
+| R12.C1 | R12 | A program that never ends | over the time limit | `inCopy` | It and all it started stop; what it said is no result | `copy.test.mjs`: "a program that does not end" |
+| R12.C2 | R12 | Ctrl-C, a closed terminal or `kill` while a program runs | once | terminal | As C1, and the copy and its record are gone | "one signal" |
+| R12.C3 | R12 | A program that closes a browser of its own when it is stopped | once | terminal | It gets the time to do so | "gets time to clean up" |
+| R12.C4 | R12 | Ctrl-C again during the clean-up | twice | terminal | The clean-up finishes, also the record | "a second Ctrl-C" |
+| R12.C5 | R12 | Ctrl-C while the copy is made, or between two programs | once | terminal | Nothing more starts, and nothing is left | "while the copy is made", "between two programs" |
+| R12.C6 | R12 | The copy cannot be made | new | `inCopy` | The first error is shown, and nothing is left | "a failed worktree add" |
+
+Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. `pr-text.mjs` does not see a finding that is told in plain words.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
 
