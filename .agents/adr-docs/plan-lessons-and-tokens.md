@@ -1,6 +1,6 @@
 # Plan: Lessons become checks, with fewer tokens
 
-Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131)
+Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131), [#134](https://github.com/panca1093/legos-next/pull/134)
 
 ## Why
 
