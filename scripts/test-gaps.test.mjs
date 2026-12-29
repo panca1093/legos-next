@@ -21,6 +21,7 @@ write('.gitignore', 'bin\nbugs.json');
 write(JS, 'export const old = (n) => (n > 1 ? 1 : 0);\nif (old(0) === 9) throw 0;\n');
 write('scripts/b.mjs', 'if (1 > 2) throw 1;\n');
 write('server/scripts/build-fakeengine.sh', '');
+write(RS, 'pub fn yes(n: i32) -> bool {\n    match n {\n        _ => four(n),\n    }\n}\n');
 git('add', '-A');
 git('commit', '-qm', 'main');
 git('update-ref', 'refs/remotes/origin/main', 'HEAD');
