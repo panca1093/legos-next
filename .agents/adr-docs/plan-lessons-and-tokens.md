@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 3,508 with the Learn step and the two checks | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 3,506 with the Learn step and the two checks | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -52,7 +52,9 @@ Both came back in #134. The owner chose a script for each.
 |---|---|---|
 | R10 | Each changed decision has a bug that a named test catches, or a reason why no test is possible. Anything else is reported | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
 | R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit. The script works out the right text and compares | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
-| R12 | A throw-away copy is made in one place | `scripts/copy.mjs`, also used by `planted-faults.mjs` |
+| R12 | A throw-away copy is made in one place | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
+
+The first review of #135 found that both scripts left things out quietly: code after the first test block of a file, lines that seemed to have moved, and changes outside a list of folders. Now they leave out only what is certain. On the 11 merged pull requests from #119 to #134 that asks for more in six of them, most in #125: 230 decisions instead of 168.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
 

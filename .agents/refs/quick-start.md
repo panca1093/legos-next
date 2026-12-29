@@ -51,7 +51,7 @@ scripts/check.sh app
 
 Which check runs where: [checks](../../docs/wiki/standards/checks.md).
 
-If the server or the app changed, also the browser journeys in `web/journeys/`, under a minute on a Mac when everything is built:
+If anything but documents (`.md`) changed, also the browser journeys in `web/journeys/`, under a minute on a Mac when everything is built:
 
 ```bash
 scripts/check.sh journeys         # all nine; add a name, such as chat, for one

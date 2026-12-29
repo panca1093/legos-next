@@ -39,7 +39,7 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 - Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and `.agents/adr-docs/backlog.md` for what stays open. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
 - Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition of `.agents/refs/development-workflow.md`, "Who merges?", is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
-- Checks before a PR: `scripts/check.sh`; `scripts/check.sh journeys` when the server or the app changed; `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
+- Checks before a PR: `scripts/check.sh`; `scripts/check.sh journeys` when anything but documents (`.md`) changed; `scripts/check.sh app` when `src-tauri/`, the packages of `web/` or the app build changed.
 - Tests that call real engines spend real tokens: run them only when the plan or the owner asks. Use the fakeengine otherwise.
 
 ## Code layout and no redundancy
