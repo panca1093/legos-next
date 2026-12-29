@@ -61,9 +61,9 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 `node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer.
 
-Left out are only test files, whole blocks `#[cfg(test)] mod x { }` and lines that are only a comment. A line that only moved is listed too: its reason is "moved".
+Left out are only test files, whole blocks `#[cfg(test)] mod x { }` and non-executable lines (comments, blank lines, braces, pure imports/attributes). A line that only moved is listed too: its reason is "moved".
 
-It does not see a second decision on the same line, a decision that was only removed, a crash that stands in for a bug, a wrong number or text, or other places: screens and their hooks in `web/src`, `src-tauri`, migrations and shell scripts.
+Everything executable that the script could not judge is never skipped quietly: the summary line prints the count of unjudged executable lines and lists every changed non-test code file outside `server/crates`, `web/src/lib` and `scripts` (such as `web/src/components`, `src-tauri`, migrations and shell scripts). It still does not see a second decision on the same line, a decision that was only removed, a crash that stands in for a bug, or a wrong number or text.
 
 ## The text of a pull request
 

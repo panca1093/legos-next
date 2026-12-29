@@ -175,12 +175,12 @@ test('test gaps: a test of the app finds the packages of web', () => {
   git('commit', '-qm', 'app');
   const got = plant({ file, line: 'export const c = (n) => (n > 1 ? 1 : 0);', put: 'export const c = (n) => (n > 2 ? 1 : 0);', test: 'c' });
   git('checkout', '-q', 'main');
-  assert.equal(got, 'test gaps: 1 changed decisions, 1 bugs caught, 0 without a test: ok\n');
+  assert.equal(got, 'test gaps: 1 changed decisions, 1 bugs caught, 0 without a test; not judged: 0 lines, 0 files: ok\n');
 });
 
 test('test gaps: a bug in each decision that its test catches is right, and so is a reason', () => {
-  assert.equal(plant(moved, js, rs), 'test gaps: 3 changed decisions, 2 bugs caught, 1 without a test: ok\n');
-  assert.equal(plant(moved, js, { file: RS, line: rs.line, why: 'only on a Mac' }), 'test gaps: 3 changed decisions, 1 bugs caught, 2 without a test: ok\n');
+  assert.equal(plant(moved, js, rs), 'test gaps: 3 changed decisions, 2 bugs caught, 1 without a test; not judged: 6 lines, 4 files (docs/a.mjs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
+  assert.equal(plant(moved, js, { file: RS, line: rs.line, why: 'only on a Mac' }), 'test gaps: 3 changed decisions, 1 bugs caught, 2 without a test; not judged: 6 lines, 4 files (docs/a.mjs, src-tauri/src/a.rs, web/journeys/a.ts, web/src/components/a.ts): ok\n');
   assert.match(plant(moved, { ...js, test: 'size of' }, rs), /2 bugs caught/, 'one of two tests with that name turns red');
   assert.equal(git('worktree', 'list').split('\n').length, 1, 'the copy is gone');
   assert.equal(git('status', '--porcelain'), '');
@@ -213,4 +213,57 @@ test('test gaps: anything else is reported', () => {
   write('docs/a.md', 'more');
   assert.match(plant(moved, js, rs), /^commit first/);
   git('checkout', '-q', '.');
+});
+
+test('test gaps: additional decision methods, multi-line decisions, and explicit unjudged reporting', () => {
+  git('checkout', '-q', '-b', 'extra-decisions', 'origin/main');
+  try {
+    const file = 'server/crates/domain/src/extra.rs';
+    write(file, `pub fn pick(xs: &mut Vec<i32>, opt: Option<i32>) -> Result<i32, &'static str> {
+    xs.truncate(3);
+    let top = xs.iter().copied().max_by(order);
+    let val = opt.ok_or("missing")?;
+    let next = val.saturating_sub(1);
+    let flag = val == 1
+        || next == 0;
+    let body = match top {
+        Some(v)
+            => v,
+        None => 0,
+    };
+    let plain = 42;
+    Ok(if flag { body } else { plain })
+}
+`);
+    write('web/src/components/view.tsx', 'export const x = (n: number) => (n > 0 ? 1 : 0);\n');
+    git('add', '-A');
+    git('commit', '-qm', 'extra');
+    const listed = run().trim().split('\n').map((line) => JSON.parse(line)).map(({ line }) => line);
+    for (const want of [
+      'xs.truncate(3);',
+      'let top = xs.iter().copied().max_by(order);',
+      'let val = opt.ok_or("missing")?;',
+      'let next = val.saturating_sub(1);',
+      '|| next == 0;',
+      '=> v,',
+    ]) assert.ok(listed.includes(want), `missing decision: ${want}`);
+    const summary = plant(...listed.map((line) => ({ file, line, why: 'checked in test' })));
+    assert.match(summary, /not judged: \d+ lines, 1 files \(web\/src\/components\/view\.tsx\): ok/);
+  } finally {
+    git('checkout', '-q', 'main');
+  }
+});
+
+test('test gaps: failing build-fakeengine.sh stops and reports the build error', () => {
+  git('checkout', '-q', '-b', 'broken-fakeengine');
+  try {
+    write('server/scripts/build-fakeengine.sh', 'echo fakeengine broken >&2; exit 2\n');
+    git('add', '-A');
+    git('commit', '-qm', 'broken fakeengine');
+    const got = plant(moved, js, rs);
+    assert.match(got, /build-fakeengine\.sh failed \(exit 2\)/);
+    assert.match(got, /fakeengine broken/);
+  } finally {
+    git('checkout', '-q', 'main');
+  }
 });

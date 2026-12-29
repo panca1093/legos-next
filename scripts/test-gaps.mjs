@@ -10,43 +10,61 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inCopy } from './copy.mjs';
 
-// shortcut: words and signs, not a parser; a decision written in another way is not listed.
-const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |(?:^|[\s(&|=,[])![\w(]|\.is_\w+\(|\.take\([^)]|\.(?:filter|filter_map|find|find_map|findIndex|findLast|indexOf|position|any|all|some|every|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|then|then_some|and_then|or|or_else|min|max|clamp|cmp|sort_by|sort_by_key|partition|strip_prefix|strip_suffix|skip|nth|take_while|skip_while|retain|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
+// shortcut: words and signs, not a parser; anything executable that does not match is counted as not judged.
+const DECISION = /\b(?:if|else|match|switch|case|for|while|loop|catch)\b|&&|\|\||\?\?|\s\? |(?:^|[\s(&|=,[])![\w(]|\.is_\w+\(|\.take\([^)]|\.(?:filter|filter_map|find|find_map|findIndex|findLast|indexOf|position|any|all|some|every|map_or|map_or_else|unwrap_or|unwrap_or_else|unwrap_or_default|ok_or|ok_or_else|or_insert|or_insert_with|or_insert_with_key|or_default|then|then_some|and_then|or|or_else|min|max|min_by|min_by_key|max_by|max_by_key|clamp|cmp|sort_by|sort_by_key|partition|strip_prefix|strip_suffix|skip|nth|take_while|skip_while|take_if|retain|truncate|drain|entry|try_fold|saturating_add|saturating_sub|saturating_mul|checked_add|checked_sub|checked_mul|split_once|rsplit_once|slice|splice|test|match|matchAll|replace|includes|contains|starts_with|startsWith|ends_with|endsWith)\(|\bmatches!|[!=]==?|[<>]=|\s[<>]\s/;
 // In SQL.
 const QUERY = /\b(?:WHERE|AND|OR|NOT|JOIN|CASE|WHEN|HAVING|LIMIT|ORDER BY|GROUP BY|DISTINCT|EXISTS|COALESCE|ON CONFLICT)\b/;
-// In Rust `=>` is a choice of a match; elsewhere it only starts a function.
-const CHOICE = /=>/;
+// In Rust `=>` is a choice of a match, and a leading `|` continues a match OR-pattern.
+const CHOICE = /=>|^\|\s/;
+// Multi-line continuation of a decision condition or branch operator.
+const CONTINUES = /(?:&&|\|\||\?|=>|\b(?:if|else|match|while|where))$/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
-// Only what is certainly no code of the app is left out: test files, whole blocks of tests, and lines that are only a comment.
+const CODE_EXT = /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|sh|sql)$/;
+// Only what is certainly no code of the app is left out: test files, whole blocks of tests, and non-executable lines.
 const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
 const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n[\s\S]*?^\1\}$/gm;
 const COMMENT = /^(?:\/\/|\/\*(?:(?!\*\/).)*\*\/$)/;
+const NON_EXEC = /^(?:[{}()[\],;]+|#\[.*\]|(?:import|export\s+\{|use|mod)\b.*)$/;
 
 const isRust = (file) => file.endsWith('.rs');
+const inPlaces = (file) => PLACES.some((place) => file === place || file.startsWith(`${place}/`));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
 const root = git('rev-parse', '--show-toplevel').trim();
 process.chdir(root);
 
-function decisions() {
+function scan() {
   const found = new Map();
+  const unjudgedFiles = [];
+  let unjudgedLines = 0;
   const changed = (...args) => git('diff', '--no-renames', '--no-ext-diff', '--no-color', '--diff-filter=d', ...args);
-  for (const file of changed('--name-only', '-z', 'origin/main...HEAD', '--', ...PLACES).split('\0')) {
-    if (!/\.(?:rs|ts|mjs)$/.test(file) || TEST.test(file)) continue;
+  for (const file of changed('--name-only', '-z', 'origin/main...HEAD').split('\0')) {
+    if (!file || TEST.test(file) || !CODE_EXT.test(file)) continue;
+    if (!inPlaces(file) || !/\.(?:rs|ts|mjs)$/.test(file)) {
+      unjudgedFiles.push(file);
+      continue;
+    }
     const text = git('show', `HEAD:${file}`);
     const lines = (isRust(file) ? text.replace(TESTS, (block) => block.replace(/.+/g, '')) : text).split('\n');
     for (const [, from, count = 1] of changed('-U0', 'origin/main...HEAD', '--', file).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
       for (let at = Number(from); at < Number(from) + Number(count); at++) {
         const line = lines[at - 1].trim();
-        if (COMMENT.test(line) || !(DECISION.test(line) || (isRust(file) && (CHOICE.test(line) || QUERY.test(line))))) continue;
+        if (!line || COMMENT.test(line)) continue;
+        const prev = at > 1 ? lines[at - 2].trim() : '';
+        const continued = prev && !COMMENT.test(prev) && CONTINUES.test(prev);
+        const isDecision = DECISION.test(line) || continued || (isRust(file) && (CHOICE.test(line) || QUERY.test(line)));
+        if (!isDecision) {
+          if (!NON_EXEC.test(line)) unjudgedLines++;
+          continue;
+        }
         const key = `${file}\n${line}`;
         found.set(key, { file, line, at: [...(found.get(key)?.at ?? []), at] });
       }
   }
-  return found;
+  return { found, unjudgedLines, unjudgedFiles };
 }
 
 const [list] = process.argv.slice(2);
-const needed = decisions();
+const { found: needed, unjudgedLines, unjudgedFiles } = scan();
 if (!list) {
   for (const { file, line } of needed.values()) console.log(JSON.stringify({ file, line }));
   process.exit();
@@ -78,7 +96,13 @@ if (!problems.length && planted.length)
       const all = [...lines].map(([, word]) => word === 'ok');
       return !all.length ? 'none' : all.every(Boolean) ? 'green' : 'red';
     };
-    if (planted.some(({ file }) => isRust(file))) await run('sh', 'server/scripts/build-fakeengine.sh');
+    if (planted.some(({ file }) => isRust(file))) {
+      const built = await run('sh', 'server/scripts/build-fakeengine.sh');
+      if (built.status !== 0) {
+        problems.push(`server/scripts/build-fakeengine.sh failed (exit ${built.status}):\n${`${built.stdout}${built.stderr}`.trim()}`);
+        return;
+      }
+    }
     const before = new Map();
     for (const bug of planted) {
       const name = `${isRust(bug.file)}\n${bug.in ?? (isRust(bug.file) ? '' : bug.file)}\n${bug.test}`;
@@ -104,4 +128,8 @@ if (!problems.length && planted.length)
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exitCode = 1;
-} else console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${given.size - new Set(planted.map(({ file, line }) => file + line.trim())).size} without a test: ok`);
+} else {
+  const without = given.size - new Set(planted.map(({ file, line }) => file + line.trim())).size;
+  const filesNote = unjudgedFiles.length ? ` (${unjudgedFiles.join(', ')})` : '';
+  console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${without} without a test; not judged: ${unjudgedLines} lines, ${unjudgedFiles.length} files${filesNote}: ok`);
+}

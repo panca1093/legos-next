@@ -70,3 +70,36 @@ test('copy: after Ctrl-C between two programs the next one does not start', asyn
   await interrupted(`await new Promise((done) => setTimeout(done, 1000)); await run('touch', '${file}')`, ({ out }) => out.includes('\n'));
   assert.ok(!existsSync(file));
 });
+
+test('copy: a missing program clears its timeout timer so Node exits at once', async () => {
+  const code = `import { inCopy } from ${JSON.stringify(join(import.meta.dirname, 'copy.mjs'))};
+    await inCopy(${JSON.stringify(root)}, async (_copy, run) => {
+      try { await run('no-such-program-for-timer-test'); } catch {}
+    }, 60_000);`;
+  const start = Date.now();
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code]);
+  const ended = new Promise((done) => child.on('close', done));
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+  const status = await ended;
+  clearTimeout(timer);
+  assert.equal(status, 0);
+  assert.ok(Date.now() - start < 4000, 'should exit immediately instead of waiting for the 60s timeout');
+});
+
+test('copy: a failed worktree add keeps its original error and cleans up dir and SIGINT listener', async () => {
+  const notGit = mkdtempSync(join(tmpdir(), 'copy-not-git-'));
+  const before = process.listenerCount('SIGINT');
+  try {
+    await assert.rejects(
+      inCopy(notGit, async () => {}),
+      (err) => {
+        const msg = `${err.message} ${err.stderr ?? ''}`;
+        assert.doesNotMatch(msg, /is not a working tree/, 'must not mask original error with worktree remove error');
+        return true;
+      },
+    );
+    assert.equal(process.listenerCount('SIGINT'), before, 'SIGINT listener must be removed');
+  } finally {
+    rmSync(notGit, { recursive: true, force: true });
+  }
+});
