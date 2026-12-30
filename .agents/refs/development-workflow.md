@@ -63,7 +63,7 @@ architecture (big ideas only, discussed outside this workflow)
 
 A lesson in a document can be forgotten; a check cannot.
 
-1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 4](../skills/zone-dev/steps/4-learn.md)). Missing Contract Matrix cases and regression tests go in the same PR; shared repo standards and new checks go in their own PR so review targets do not shift mid-PR.
+1. **Every real finding** gets an answer to three questions before it is repaired: what let it through, what is the lesson for any feature, and where is it kept ([step 4](../skills/zone-dev/steps/4-learn.md)). Missing Contract Matrix cases and regression tests go in the same PR; shared repo standards and new checks go in their own PR so review targets do not shift mid-PR. The cases and tests of a `BACKLOG` finding that is not repaired wait in its backlog line.
 2. **The PR body** gets those answers and the line `Kinds: ...` (`AGENTS.md`, "Kinds of problems").
 3. **Before a new feature:** `node scripts/repeats.mjs`. It is the safety net: red names a kind that came back, so its lesson did not help. Its check comes first, in a small PR of its own.
 4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.

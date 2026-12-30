@@ -13,9 +13,11 @@ Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the sta
    | Check | A script could have seen it | A follow-up check PR (or this PR only if this PR *is* that check) |
    | Code | A slip; everything else was right | The repair and its test in this PR |
 
+   For a `BACKLOG` finding that is not repaired in this PR, the row, test or repair waits in its backlog line.
+
 2. **What is the lesson for any feature?** One sentence without the names of this feature. None: write `only this case`. Do not invent one.
 3. **Keep feature PR scope stable:**
-   - Inside a feature PR, add the missing **Contract Matrix row** and **regression test** right here.
+   - Inside a feature PR, add the missing **Contract Matrix row** and **regression test** right here. For a `BACKLOG` finding that is not repaired in this PR, both wait in its backlog line.
    - Do **not** edit shared repo standards (`AGENTS.md`, `app-rules.md`, `tdd.md`, `work-records.md`, `audit-checklist.md`) or unrelated scripts mid-review inside a feature PR; instead add a one-line entry to `.agents/adr-docs/backlog.md` (or let `repeats.mjs` trigger a dedicated check/standards PR).
    - If the PR itself *is* a standards or check PR, apply the standard/check update directly in the PR.
 4. **In the PR body,** keep one row per finding and the `Kinds:` line (`AGENTS.md`, "Kinds of problems"):
@@ -29,4 +31,4 @@ Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the sta
 
 A kind that comes back across two PRs is flagged by `node scripts/repeats.mjs` before the next feature, and then becomes a check in its own PR (workflow, "Learn").
 
-Then go back to step 3. Repair what blocks. A `BACKLOG` row goes to `.agents/adr-docs/backlog.md`, unless its repair is small and in a file that the PR already changes; then repair it too.
+Then go back to step 3, which says what is repaired and what goes to the backlog.

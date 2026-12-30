@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 4,233 with the Learn step, the ledger and audit list of #137, which findings block, and the planted bugs | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 4,307 with the Learn step, the ledger and audit list of #137, which findings block, and the planted bugs | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -50,7 +50,7 @@ Both came back (#132, #134, #136 and #131, #134). #135 built a script for each. 
 
 | Kind | Held by | Why not the script |
 |---|---|---|
-| `weak-test` | `tdd.md`, "Bugs that the reviewer plants" | It asked for a bug in 200 decisions of #127 (`295caa80`) and 302 of #130 (`651b888f`), and left 2,395 and 2,940 lines to a person |
+| `weak-test` | `tdd.md`, "Bugs that the reviewer plants" | It asked for a bug in 200 decisions of #127 (`295caa80`) and 135 of #130 (`651b888f`, counted against #127, on which it is stacked), and left 2,395 and 702 lines to a person |
 | `pr-proof` | `review-and-merge.md`, "Results in the pull request" | It had to know every way to write about a review, and that list has no end |
 
 What this gives up: a weak test outside the 3 to 5 planted bugs, or an old result that nobody compares, can get through. If a kind comes back after 2026-12-30, `repeats.mjs` names it again.

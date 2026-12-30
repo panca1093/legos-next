@@ -24,7 +24,7 @@ Check every atomic case `C1..Cn` in the spec or plan (`State / Input | History |
 - `UNPROVEN` — code exists, not openly deferred, and no test pins it (`TEST`)
 - `CONTRACT_GAP` — a case that the matrix does not have, see below
 
-If a valid state, history (`new`, `repeat`, `restart`, `reconnect`) or entry point (`screen`, `API`, `agent`, `CLI`) is missing from the matrix, report it as `CONTRACT_GAP` at its true level; whether it blocks is in "Deterministic severity rules". Reviewers record the missing row in Pass A output and the Review Ledger (read-only); builders add the row to the spec/plan before repairing so later rounds lock the same list.
+If a valid state, history (`new`, `repeat`, `restart`, `reconnect`) or entry point (`screen`, `API`, `agent`, `CLI`) is missing from the matrix, report it as `CONTRACT_GAP` at its true level; whether it blocks is in "Deterministic severity rules". Reviewers record the missing row in Pass A output and the Review Ledger (read-only); builders add the row to the spec/plan before repairing so later rounds lock the same list. For one that stays `BACKLOG`, the row waits in its backlog line.
 
 ## Pass B — Caller and boundary closure
 
