@@ -2491,9 +2491,25 @@ async fn files_of_a_written_goal_reach_the_agent_also_after_the_plan_changed() {
     let (_, _, etag) = env.call_raw(Method::GET, &goal, None, &[]).await;
     let headers = [("If-Match", etag.as_deref().unwrap())];
     let (status, changed, _) = env
-        .call_raw(Method::PATCH, &goal, Some(plan), &headers)
+        .call_raw(Method::PATCH, &goal, Some(plan.clone()), &headers)
         .await;
     assert_eq!((status, &changed["files"]), (200, &kept));
+    // Attachments over the default 2 MiB body limit still pass up to 8 MiB, like chat messages.
+    let large = |name: &str, len: usize| json!([{"name":name,"kind":"file","files":[{"path":name,"data":"A".repeat(len)}]}]);
+    let mut big = plan.clone();
+    big["attachments"] = large("big.bin", 3_000_000);
+    let made_big = env.call(Method::POST, path, Some(big.clone()), 201).await;
+    let big_path = format!("/goals/{}", store::field(&made_big, "id"));
+    let (_, _, big_etag) = env.call_raw(Method::GET, &big_path, None, &[]).await;
+    let big_headers = [("If-Match", big_etag.as_deref().unwrap())];
+    assert_eq!(
+        env.call_raw(Method::PATCH, &big_path, Some(big.clone()), &big_headers)
+            .await
+            .0,
+        200
+    );
+    big["attachments"] = large("huge.bin", 11_200_000);
+    env.call(Method::POST, path, Some(big), 400).await;
     env.call(Method::POST, &format!("{goal}/start"), None, 202)
         .await;
     at_rest(&env, store::field(&made, "id")).await;

@@ -152,6 +152,25 @@ test('goal: a new title or another space does not change what a task may do', as
   const [moved] = (await studio.api(`/spaces/${other}/routines`)).items;
   expect([moved.title, moved.enabled]).toEqual(['Nightly look', false]);
   expect((await studio.api(`/spaces/${studio.space}/routines`)).items).toEqual([]);
+
+  // Moving and renaming a multi-job task saves in one PATCH.
+  const multi = await studio.api('/goals', {
+    title: 'Two jobs', space_id: studio.space, checks: [],
+    issues: [
+      { key: 'one', agent_id: kai.id, kind: 'read', title: 'First', brief: 'First.' },
+      { key: 'two', agent_id: kai.id, kind: 'read', title: 'Second', brief: 'Second.' },
+    ],
+  });
+  let patches = 0;
+  page.on('request', (req) => { if (req.method() === 'PATCH' && req.url().endsWith(`/goals/${multi.id}`)) patches++; });
+  await page.getByRole('button', { name: /Two jobs/ }).first().hover();
+  await page.getByRole('button', { name: 'Edit Two jobs' }).click();
+  await editor.getByLabel('Title').fill('Two jobs moved');
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await save();
+  const multiAfter = await studio.api(`/goals/${multi.id}`);
+  expect([patches, multiAfter.space_id, multiAfter.title]).toEqual([1, other, 'Two jobs moved']);
 });
 
 test('goal: every check stays when a task is edited or moved', async ({ page, studio }) => {

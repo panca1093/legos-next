@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is in review: [PR 127](https://github.com/panca1093/legos-next/pull/127) · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes and steps 2 to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -61,6 +61,23 @@ It says so on the screen instead of pretending.
 | Rhea reports by herself | The result card in the chat, as today |
 | Findings become tasks | Only when an agent proposes them |
 | "Friday at 09:00", once | Repeating schedules only; they can be changed, and their runs read and do not edit |
+
+### Contract Matrix (step 1)
+
+| Case | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|
+| C1 | Written task with agent and space | New, then started | `POST /goals`, `Tasks` | Waits as `proposed`; starts; job messages readable at `GET /issues/{id}/messages` | `goals.rs` `a_goal_that_the_user_writes_...`, journey `goal` |
+| C2 | Unfinished task missing space or agent, or invalid limits/checks | New, edited, started | `POST /goals`, `PATCH /goals/{id}`, `POST /goals/{id}/start` | Saves without agent/space; start refused (`422`) until filled; limits/check kinds validated | `goals.rs` `a_written_goal_may_wait_...`, `an_unfinished_plan_...`, journey `goal` |
+| C3 | Written task with file attachments (up to 8 MiB, incl. >2 MiB body) | Created, edited, files added/removed, started | `POST /goals`, `PATCH /goals/{id}`, `TaskDrawer` | Rejects traversal/`>8 MiB` (`400`), accepts up to 8 MiB (`201`/`200`), stable indices, delivered to every job | `goals.rs` `files_of_a_written_goal_...`, `a_written_goal_may_wait_...` |
+| C4 | Moving a waiting task to another space | Written task vs chat task | `PATCH /goals/{id}`, `TasksView`, `TaskDrawer` | User-written moves (`200`); chat goal refused (`409`) | `goals.rs` `a_written_goal_moves_...`, journey `goal` |
+| C5 | Pausing and resuming a running task | Active turn, review, daemon restart | `POST /goals/{id}/pause`, `/resume`, `TaskPage` | Finishes active turn, starts nothing new, survives restart, clears on review, resumes cleanly | `goals.rs` `a_paused_goal_...`, `a_pause_during_...`, journey `goal` |
+| C6 | Blocked job or reviewer asks higher up | First block, second block, lead cannot answer (incl. finished worker) | `issue_report`, `a2a_send`, *Needs you*, `TaskPage` | Asks manager/planner/lead once; owner answers via task page when lead cannot; task stands under *Needs you* once | `goals.rs` `a_blocked_job_...`, `a_blocked_reviewer_...`, `the_user_answers_...`, journey `goal` |
+| C7 | Reviewer selection on user-written task | Lead, peer, worker alone, Pi-only space | `drive.rs` `reviewer_of` | Picks lead or peer over worker, worker only when alone, never non-review engine; blocks with reason if none | `goals.rs` `nobody_reviews_their_own_work_...`, `an_agent_that_cannot_review_...` |
+| C8 | Editing a pending handoff offer | Pending, accepted, edited during checkout, non-string `source_id` | `PATCH /handoffs/{id}`, `POST /handoffs/{id}/accept` | Pending edits (`200`), non-string `source_id` (`400`), taken (`409`), concurrent edit during checkout (`409` + discards worktree) | `handoff.rs` `a_waiting_offer_...`, `changing_a_pending_offer_...` |
+| C9 | Blocked task recovery actions | Check exhausted, limit reached, blocked job, restart | `POST /goals/{id}/resume`, `/limits`, `TaskPage`, `GoalCard` | Offers *Continue* / limit increase matching server rules; 4 remaining causes deferred to follow-up PR | `goals.rs` `a_goal_that_is_blocked_...`, `goals.test.ts`, journey `goal` |
+| C10 | Editing/moving waiting task, multi-job task, schedule, or offer | Single edit, multi-job move+rename, stale form/schedule | `TaskDrawer`, `TasksView` | Keeps job kind, checks, limits, `enabled`; multi-job move+rename is one `PATCH`; stale edits refused | `web/journeys/goal.journey.ts` |
+| C11 | Progress graph dependencies & handoff Activity paging | Ordinary & generated-looking keys with `blocked_by`; >50 handoff messages | `TaskGraph`, `TaskPage` | Declared `blocked_by` wins over generated-key inference; Activity loads newest 200 handoff messages | `tasks.test.ts`, `handoff.journey.ts` |
+| C12 | Activity actor attribution on written and edited goals | User write, user edit, agent revise | `GET /activity` | Logs `"you"` for user write/edit and `"agent:<id>"` for agent revision | `goals.rs` `an_edit_is_logged_...`, `nobody_reviews_their_own_work_...` |
 
 ### Checks of step 1
 

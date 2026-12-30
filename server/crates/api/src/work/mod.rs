@@ -13,6 +13,7 @@ use axum::extract::Path as Params;
 use axum::http::StatusCode;
 use domain::work::packet;
 use domain::{Error, Kind, Result};
+use laravel::http::middleware::LimitBody;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Request, Router};
 use serde_json::{Value, json};
@@ -630,7 +631,9 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/issues/{id}/runs", issue_runs::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);
-    route.patch("/goals/{id}", edit_goal::<A>);
+    route
+        .patch("/goals/{id}", edit_goal::<A>)
+        .middleware(LimitBody::megabytes(12));
     route.post("/goals/{id}/accept", accept::<A>);
     route.post("/goals/{id}/publish", publish::<A>);
     route.post("/goals/{id}/start", start::<A>);
@@ -644,7 +647,9 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/checks/{id}/rerun", rerun::<A>);
     route.post("/issues/{id}/cancel", cancel_issue::<A>);
     route.get("/goals", goals::<A>);
-    route.post("/goals", write_goal::<A>);
+    route
+        .post("/goals", write_goal::<A>)
+        .middleware(LimitBody::megabytes(12));
     route.get("/spaces/{id}/goals", space_goals::<A>);
     route.get("/goals/{id}", goal::<A>);
     route.get("/spaces/{id}/issues", space_issues::<A>);

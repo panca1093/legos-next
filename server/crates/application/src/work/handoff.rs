@@ -720,8 +720,12 @@ impl<A: Adapters> Work<A> {
             }
         }
         if let Some(source) = input.get("source_id") {
-            if let Some(source) = source.as_str() {
-                tx.repository(text(&handoff, "space_id"), source).await?;
+            match source {
+                Value::Null => {}
+                Value::String(id) => {
+                    tx.repository(text(&handoff, "space_id"), id).await?;
+                }
+                _ => return Err(invalid("source_id must be a string or null")),
             }
             handoff["source_id"] = source.clone();
         }

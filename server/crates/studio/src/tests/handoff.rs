@@ -416,6 +416,9 @@ async fn a_waiting_offer_goes_to_another_agent_and_a_taken_one_stays() {
             &second["id"]
         )
     );
+    env.call(Method::PATCH, &path, Some(json!({"source_id": 123})), 400)
+        .await;
+    assert_eq!(handoff(&env, &pending).await["source_id"], json!(source));
     env.call(
         Method::PATCH,
         &path,

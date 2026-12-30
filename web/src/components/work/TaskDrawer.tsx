@@ -8,7 +8,7 @@ import { ComposerEditor } from '../chat/ComposerEditor';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import { isVisibleAgent } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
-import { cronOf, repeatOf, taskOf, titleOf, WEEK, whenOf, type Job, type Task } from '../../lib/tasks';
+import { cronOf, repeatOf, titleOf, WEEK, whenOf, type Job, type Task } from '../../lib/tasks';
 
 type Agent = Schema['Agent'];
 type Handoff = Schema['Handoff'];
@@ -79,7 +79,7 @@ function checksFor(checks: NonNullable<Goal['checks']>, edits: boolean, tree: Tr
 }
 
 /** Puts a whole task into another space or repository. Agents that are not there make room for the lead. */
-export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], agents: Agent[]) {
+export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], agents: Agent[], more: Partial<Plan> = {}) {
   const [spaceId, repo] = to.split('/');
   const tree = trees.find(({ space }) => space?.id === spaceId);
   const here = new Set(agentsOf(tree, agents).map(({ id }) => id));
@@ -95,6 +95,7 @@ export function moveGoal(api: Client, task: Task, to: string, trees: Tree[], age
     space_id: spaceId,
     ...(edits !== edited ? { type: edits ? 'code' : 'research' } : {}),
     checks: checksFor(task.goal?.checks || [], edits, tree, agents),
+    ...more,
   });
 }
 
@@ -215,8 +216,9 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     const words = brief.trim() || name;
     if (whole && task) {
       const to = placeId(spaceId, source?.id);
-      const moved = to === old.place ? task : taskOf(await moveGoal(api, task, to, trees, agents));
-      onGoal(await changeGoal(api, moved, () => ({}), { title: name }));
+      onGoal(to === old.place
+        ? await changeGoal(api, task, () => ({}), { title: name })
+        : await moveGoal(api, task, to, trees, agents, { title: name }));
       return task.id;
     }
     if (part && task) {
