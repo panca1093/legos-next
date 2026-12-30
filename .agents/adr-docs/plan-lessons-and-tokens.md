@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 4,173 with the Learn step, the two checks, and the ledger and audit list of #137 | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 4,397 with the Learn step, the two checks, the ledger and audit list of #137, and which findings block | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -50,11 +50,12 @@ Both came back in #134. The owner chose a script for each.
 
 | | Rule | Proof |
 |---|---|---|
-| R10 | Every changed line that is not certainly harmless is either a decision, with a bug that a named test catches or a reason why no test is possible, or it is counted as not judged, with its file. Certainly harmless: documents, test files, whole blocks of tests, comments, and lines of only brackets | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
-| R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit, each in one form. Anything that looks like one of them in another form is reported | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
-| R12 | A throw-away copy is made in one place. However it ends, the programs it started, the copy and its worktree record are gone | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
+| R10 | Every changed line is a decision, with a bug that a named test catches or a reason why no test is possible, or it is counted as not judged, with its file. Left out, and only these: documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, and lines of only brackets | `scripts/test-gaps.test.mjs`. It finds both gaps of #134 in `fdf96383`; the fork bug of #132 left all 464 server tests green in `6c74b92d` |
+| R11 | The parts Checks, reviews and kinds of a pull request say what is true on its last commit, each in one form. Tables of the text come from a fixed list and every other table is reported; every block that is JSON or starts like JSON is a list of planted bugs or is reported; headings, bold lines, counts and verdicts about reviews are reported. Findings in plain sentences are not seen | `scripts/pr-text.test.mjs`. The two real mistakes, rows that are missing (#131) and an old result (#134), are red |
+| R12 | A throw-away copy is made in one place. The programs it started, the copy and its worktree record are gone when the run ends in one of these ways: the program ends, its time limit, SIGINT, SIGHUP, SIGTERM, SIGQUIT, closed output, a failure while the copy is made. Not covered: `kill -9`, a program that locks or damages its own copy, a child that left the group (it may live on, but the run ends) | `scripts/copy.mjs`, also used by `planted-faults.mjs`; `scripts/copy.test.mjs` |
+| R13 | A review ends: only what is agreed, reachable here today, or a hole in security or data blocks | [audit-checklist.md](../refs/audit-checklist.md#deterministic-severity-rules) and `pr-review` |
 
-Four reviews of #135 found the same: a script left something out quietly, because it knew a list of forms. So the owner decided on 2026-12-30 to keep both scripts and repair the rule, not the examples: the list of words only decides what needs a bug, and everything it does not know is counted.
+Four reviews of #135 found the same: a script left something out quietly, because it knew a list of forms. So the owner decided on 2026-12-30 to keep both scripts and repair the rule, not the examples: the list of words only decides what needs a bug, and everything it does not know is counted. Later reviews still found rarer cases, because every finding blocked and R11 and R12 had no end ("any", "however"). So on the same day R10 to R12 were written with what they cover, and R13 says which findings block.
 
 ### Contract Matrix
 
@@ -69,14 +70,14 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R10.C7 | R10 | A bug that its test does not catch, also when that test is marked `todo` | plant | plant | Reported: it stays green | "anything else is reported" |
 | R10.C8 | R10 | A test that is missing, skipped, or red without the bug; a bug that does not build; a fake engine that does not build | plant | plant | Reported with the cause | "anything else is reported", "failing build-fakeengine.sh" |
 | R10.C9 | R10 | A branch on top of another one | new | `--base` | Only its own lines | "a branch on top of another one" |
-| R10.C10 | R10 | A block of tests whose last line has a comment, `} // tests`, or anything else behind the bracket | new, removed | list, count | With a comment the block is left out and the code after it is not; with anything else nothing is left out | "only a whole block of tests" |
+| R10.C10 | R10 | A block of tests whose last line has a comment, `} // tests`, or anything else behind the bracket; a raw string in the block with lines at the margin; the title of a test block inside a string or a comment | new, removed | list, count | With a comment the block is left out and the code after it is not; with anything else nothing is left out. The raw string does not end the block early. A title in a string or a comment is no block | "only a whole block of tests", "ends at its own" |
 | R10.C11 | R10 | The same line, once as a decision and once as a line that is not judged | new | plant | The place without a bug still counts | "the same line in two roles" |
 | R11.C1 | R11 | A result of a quick command, or a slow one on an older commit | only `.md` changed since; anything else changed | text | ok; reported | `pr-text.test.mjs`: "a slow check holds", "anything else than what is true" |
 | R11.C2 | R11 | The app build | `ci-scope.mjs` says `app=true`; says `app=false` | text | "not needed" is reported; "not needed" is ok | "the app build" |
 | R11.C3 | R11 | A changed server file with code for macOS | new, removed | text | The server check says that it ran on macOS | "code for macOS" |
-| R11.C4 | R11 | A review, comments or findings in any other form: heading, bold line, table, JSON, count or verdict, also behind "Not reviewed:" | new | text | Reported, never skipped | "a review in another form" |
+| R11.C4 | R11 | A review, comments or findings in another form: a heading, bold line, table, count or verdict, also behind "Not reviewed:" | new | text | Reported | "a review in another form", "a table that is not on the list", "a block of JSON" |
 | R11.C7 | R11 | The Review Ledger of `pr-review` | in its form; in another form or twice | text | Read, and its kinds count; reported | "the Review Ledger is read" |
-| R11.C8 | R11 | A table row that starts with `F<number>` outside the ledger, a block of JSON that is not exactly a list of planted bugs, `Kinds:` behind a tag or a checkbox | new | text | Reported, whatever the title says | "a review in another form" |
+| R11.C8 | R11 | A table that is not on the list, a table row that starts with `F<number>` outside the ledger, a block that is JSON or starts like it and is not a list of planted bugs, `Kinds:` behind a tag or a checkbox | new | text | Reported, whatever the title says | "a review in another form", "a table that is not on the list", "a block of JSON" |
 | R11.C9 | R11 | A ledger without the line below its head; a cell with `\|` | new | text | Reported; read as one cell | "the Review Ledger is read" |
 | R11.C5 | R11 | A line that `repeats.mjs` reads as `Kinds:` | new | text | Both scripts read the same line | "a review in another form", `repeats.test.mjs` |
 | R11.C6 | R11 | A pull request on top of another one | only documents changed; code changed | text | Compared with its own base, and the commands name it | "on top of another one" |
@@ -90,8 +91,9 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R12.C8 | R12 | A child in a group of its own holds the output | over the time limit, or a signal | `inCopy`, terminal | The run ends after the time to clean up; that child is out of reach and may live on | "holds the output" |
 | R12.C9 | R12 | Ctrl-C again while the program cleans up | twice | terminal | The program gets one signal and its time | "a second Ctrl-C while" |
 | R12.C10 | R12 | `git worktree add` fails after it made the record, for example in a hook | new | `inCopy` | The first error is shown, and the record is gone | "a failed worktree add" |
+| R12.C11 | R12 | A git hook starts a program that holds the output, or itself never ends, while the copy is made | new | `inCopy`, terminal | The run ends after the time to clean up, on its own or on Ctrl-C | "a hook that" |
 
-Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. Also a program that locks or damages its own copy, and the title of a block of tests that stands as text inside an indented raw string of Rust. `pr-text.mjs` does not see a finding that is told in plain words.
+Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. Also a program that locks or damages its own copy. `pr-text.mjs` does not see a finding that is told in plain words.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
 

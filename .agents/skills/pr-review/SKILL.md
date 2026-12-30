@@ -13,7 +13,7 @@ Follow the exact passes and severity rules in [audit-checklist.md](../../refs/au
 - PR: `gh pr view <n> --json title,body,headRefOid,files`, `gh pr diff <n>`. Branch: `git worktree add --detach ../legos-review origin/<branch>`, diff `origin/main...HEAD` there, `git worktree remove ../legos-review` at the end. Nothing named: current branch vs `origin/main`, else uncommitted changes.
 - **Round 1 (Full Audit):** no prior reviewed commit given. Verify the Mechanical Gate (using green GitHub `ci` on head SHA when available, else running locally) and run Pass A, Pass B, Pass C and Section 4 on the full branch diff. Produce the initial Review Ledger (`F1..Fk`).
 - **Round 2 (Ledger Closure + Delta Audit):** you are given the Round 1 Review Ledger and `<last_reviewed_commit>`. Run in three explicit parts:
-  1. **Ledger Closure:** verify every non-`NIT` finding in `OPEN`, `FIXED`, `REOPENED`, or `DISPUTED` on `<head>` as `VERIFIED`, `REOPENED` (with failing input/line), or `CONFLICT_WITH_R1`. Unfixed `NIT` rows remain informational (`DEFERRED`) and never reopen. **Never silently reverse a Round 1 fix direction.** If the Round 1 direction itself looks wrong, mark `CONFLICT_WITH_R1` and stop for owner decision.
+  1. **Ledger Closure:** verify every non-`NIT` finding in `OPEN`, `FIXED`, `REOPENED`, or `DISPUTED` on `<head>` as `VERIFIED`, `REOPENED` (with failing input/line), or `CONFLICT_WITH_R1`. `BACKLOG` rows are not checked again. Unfixed `NIT` rows remain informational (`DEFERRED`) and never reopen. **Never silently reverse a Round 1 fix direction.** If the Round 1 direction itself looks wrong, mark `CONFLICT_WITH_R1` and stop for owner decision.
   2. **Delta Audit:** run Pass A, Pass B and Pass C on `git diff <last_reviewed_commit>...<head>` and every caller/state it reaches.
   3. **Out-of-delta discovery (`MISSED_IN_R1`):** if you spot a real bug outside the delta, still report it at its true level (never hide it), tag it `MISSED_IN_R1 (checkpoint: <Pass/Item>)` and note why Round 1 missed it.
 - **Round 3 (Owner-Gated Closure):** runs only after an explicit owner decision following a non-approved Round 2 or escalation (`CONFLICT_WITH_R1`, `CONTRACT_GAP`, `MISSED_IN_R1`, `REOPENED`, or `DELTA`); verify only the owner-settled items and their delta.
@@ -64,7 +64,7 @@ A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `
 ```
 - `Origin`: `R1`, `DELTA`, `MISSED_IN_R1`, or `CONTRACT_GAP`
 - `Status`:
-  - Reviewer-set: `OPEN`, `VERIFIED`, `REOPENED`, `CONFLICT_WITH_R1`, or `DEFERRED` (for owner-deferred items or unfixed `NIT`s)
+  - Reviewer-set: `OPEN`, `VERIFIED`, `REOPENED`, `CONFLICT_WITH_R1`, `BACKLOG` (a finding that does not block, see "Deterministic severity rules" in [audit-checklist.md](../../refs/audit-checklist.md)), or `DEFERRED` (for owner-deferred items or unfixed `NIT`s)
   - Builder-set (between rounds, verified by next reviewer): `FIXED (<commit>, <test>)` or `DISPUTED (<reason>)`
 
 **Findings** (new or `REOPENED` items for this round, ordered `BLOCKER` -> `FIX` -> `TEST` -> `NIT`, `[]` when none):
@@ -74,19 +74,20 @@ A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `
   "origin": "R1 | DELTA | MISSED_IN_R1 | CONTRACT_GAP",
   "checkpoint": "Pass A: C3 | Pass B: callers | Pass C: D4",
   "level & conf": "<BLOCKER|FIX|TEST|NIT> - <1-10>",
+  "reach": "<1 case C#/rule | 2 how it happens here today | 3 security/data | none: BACKLOG>",
   "kind": "<from 'Kinds of problems' in AGENTS.md; `new: <name>` if none fits; none for NIT>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",
   "fix": "<root cause, how to repair it, and every place it reaches or 'only here'>"
 }
 ```
-Apply the deterministic severity table in [audit-checklist.md](../../refs/audit-checklist.md). `fix` repairs the root cause, not only the example.
+Apply "Deterministic severity rules" in [audit-checklist.md](../../refs/audit-checklist.md): the level, then whether it blocks. A *blocking* finding below is one that does; `reach` of a `NIT` is `none`, and its status is not `BACKLOG`. `fix` repairs the root cause, not only the example.
 
-**Verification**, a table `Check | Result | Evidence` for all seven checks of Section 4 in order. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A (<= 4 words). Evidence is command/file/link (<= 6 words); cite findings as `F#`.
+**Verification**, a table `Check | Result | Evidence` for all seven checks of Section 4 in order. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A (<= 4 words). Evidence is command/file/link (<= 6 words); cite findings as `F#`. ❌ is only for a blocking finding or a red check; a check whose findings are all `BACKLOG` or `NIT` is ✅ and cites them.
 
 **Verdict**, the first rule that is true:
-1. `❌ REQUEST_CHANGES: fix <F# list>` (or `escalate <F# list>` when triggered by `CONFLICT_WITH_R1`) — any non-`NIT` row in `OPEN`, `REOPENED`, or `CONFLICT_WITH_R1`, OR any ❌ Verification row.
+1. `❌ REQUEST_CHANGES: fix <F# list>` (or `escalate <F# list>` when triggered by `CONFLICT_WITH_R1`) — any blocking row in `OPEN` or `REOPENED`, any row in `CONFLICT_WITH_R1`, OR any ❌ Verification row.
 2. `⚠️ ABSTAIN: <check> could not run` — no blocking finding, and at least one ⚠️ Verification row OR GitHub CI is still running/unfinished.
-3. `✅ APPROVE` — zero blocking findings, no `CONFLICT_WITH_R1`, every Verification row is ✅ or ➖, and CI (or the local Mechanical Gate when reviewing a branch without a PR) is green on head SHA.
+3. `✅ APPROVE` — zero blocking findings, no `CONFLICT_WITH_R1`, every Verification row is ✅ or ➖, and CI (or the local Mechanical Gate when reviewing a branch without a PR) is green on head SHA. `BACKLOG` rows do not stop it; list them after the verdict (`backlog: F2, F5`), so the builder adds them to `.agents/adr-docs/backlog.md`.
 
 Then always `Not checked:` with files/states not read, or `nothing`.

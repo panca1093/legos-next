@@ -20,10 +20,11 @@ Check every atomic case `C1..Cn` in the spec or plan (`State / Input | History |
 
 - `HELD` — code enforces it and a named test fails without it (or documented verification passes for docs-only PRs per `zone-dev` step 1)
 - `DEFERRED` — openly deferred in the plan; does not create a blocking `TEST` finding, and the owner confirms the merge (`development-workflow.md`, "Who merges?")
-- `BROKEN` — reachable input/state produces a wrong result (`BLOCKER`)
+- `BROKEN` — the case's input or state is reachable and gives a wrong result (`BLOCKER`)
 - `UNPROVEN` — code exists, not openly deferred, and no test pins it (`TEST`)
+- `CONTRACT_GAP` — a case that the matrix does not have, see below
 
-If a valid state, history (`new`, `repeat`, `restart`, `reconnect`) or entry point (`screen`, `API`, `agent`, `CLI`) is missing from the matrix, report it as `CONTRACT_GAP` at its true severity. Reviewers record the missing row in Pass A output and the Review Ledger (read-only); builders add the row to the spec/plan before repairing so later rounds lock the same list.
+If a valid state, history (`new`, `repeat`, `restart`, `reconnect`) or entry point (`screen`, `API`, `agent`, `CLI`) is missing from the matrix, report it as `CONTRACT_GAP` at its true level; whether it blocks is in "Deterministic severity rules". Reviewers record the missing row in Pass A output and the Review Ledger (read-only); builders add the row to the spec/plan before repairing so later rounds lock the same list.
 
 ## Pass B — Caller and boundary closure
 
@@ -69,7 +70,17 @@ Assign the first level that matches:
 
 | Level | Rule | Blocks merge? |
 |---|---|---|
-| `BLOCKER` | Wrong result on reachable input/state, crash/hang/leak, security/auth/path/token/access-level hole, data loss/corruption, broken numbered rule (`R#`/`C#`), broken repo rule (`AGENTS.md`, `app-rules.md`), or a check script that silently passes broken input | Yes |
-| `FIX` | Real bug or edge-case risk with narrow impact (rare input, workaround exists, no data/security loss), or an incomplete repair of a prior finding | Yes |
-| `TEST` | Changed behaviour or non-deferred contract row (`C#`) not pinned by a test that fails without it (excluding docs-only PRs where verification is documented); or missing required doc, `verify-legos` entry or PR proof | Yes |
+| `BLOCKER` | Wrong result on reachable input/state, crash/hang/leak, security/auth/path/token/access-level hole, data loss/corruption, broken numbered rule (`R#`/`C#`), broken repo rule (`AGENTS.md`, `app-rules.md`), or a check script that silently passes broken input | If it reaches, see below |
+| `FIX` | Real bug or edge-case risk with narrow impact (rare input, workaround exists, no data/security loss), or an incomplete repair of a prior finding | If it reaches, see below |
+| `TEST` | Changed behaviour or non-deferred contract row (`C#`) not pinned by a test that fails without it (excluding docs-only PRs where verification is documented); or missing required doc, `verify-legos` entry or PR proof | If it reaches, see below |
 | `NIT` | Lean, naming, minor duplication or uncitable style preference | No |
+
+The level says how bad a finding is. Whether it blocks is a second question. A finding of level `BLOCKER`, `FIX` or `TEST` blocks only when at least one is true, and the finding says which:
+
+1. It breaks a case (`C#`) of the Contract Matrix as it was agreed before the build, or a repo rule (`AGENTS.md`, `app-rules.md`).
+2. It can happen in this repo today, and the finding shows how: who does what, with which file, setting or command that exists now.
+3. It is a security hole or loses data.
+
+Everything else keeps its true level, gets the status `BACKLOG`, goes to `.agents/adr-docs/backlog.md` with one line, and does not block. A case that a review adds counts from the next change on, not for this one. The same holds in every round.
+
+For point 1, an agreed case without its proof counts as broken. The reviewer sets `BACKLOG`; the builder writes the backlog line.

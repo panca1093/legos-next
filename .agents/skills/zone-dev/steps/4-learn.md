@@ -2,7 +2,7 @@
 
 Goal: every real finding teaches the next feature, without mutating shared standards mid-review and creating moving targets inside a feature PR.
 
-Do this for every real finding (`BLOCKER`, `FIX`, `TEST`): from a review, from the owner's comments, or a bug found after the merge. Log it **before** the repair so the lesson and `Kinds:` line stay up to date in the PR body. No findings: write `Kinds: none`, and this step is done.
+Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the status `BACKLOG`: from a review, from the owner's comments, or a bug found after the merge. Log it **before** the repair so the lesson and `Kinds:` line stay up to date in the PR body. No findings: write `Kinds: none`, and this step is done.
 
 1. **What let it through?** Take the first that is true:
 
@@ -37,4 +37,4 @@ Do this for every real finding (`BLOCKER`, `FIX`, `TEST`): from a review, from t
 
 A kind that comes back across two PRs is flagged by `node scripts/repeats.mjs` before the next feature, and then becomes a check in its own PR (workflow, "Learn").
 
-Then go back to step 3 and repair.
+Then go back to step 3. Repair what blocks. A `BACKLOG` row goes to `.agents/adr-docs/backlog.md`, unless its repair is small and in a file that the PR already changes; then repair it too.

@@ -61,7 +61,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 `node scripts/test-gaps.mjs <file>` plants them one by one in a throw-away copy of the last commit. Each has to build, and its test has to be green without the bug and red with it. A program that runs longer than 15 minutes is stopped. A Rust bug takes about half a minute, so run a long list in the background. Keep the file outside the repo and put its content in the PR, folded, for the reviewer. GitHub takes at most 65,536 signs in a PR; a longer list goes into a comment.
 
-Left out is only what is certainly harmless: documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, and lines of only brackets. A line that only moved is listed too: its reason is "moved".
+Left out is only what is certainly harmless: documents (`.md`), test files, whole blocks `#[cfg(test)] mod x { }`, lines that are only a comment, and lines of only brackets. The end of such a block is found without strings and comments. A line that only moved is listed too: its reason is "moved".
 
 The script knows decisions by their words and signs. **Everything else counts as not judged and is never skipped quietly:** other changed lines, removed lines, and files that are not Rust, `.ts` or `.mjs` in those three folders, such as screens, `src-tauri`, migrations, styles and settings. The list shows them with `notJudged`, the result names their files, and the number stands in the text of the pull request. They need no bug but can have one, and then they no longer count. The reviewer reads them.
 
@@ -69,14 +69,14 @@ A branch on top of another one: add `--base <that branch>`.
 
 It does not see a second decision on the same line, or a crash that stands in for a bug.
 
-Ctrl-C, a closed terminal or `kill` ends the run: the program that runs gets 5 seconds to clean up, for example to close a browser, and then the copy is removed. This also holds for `scripts/planted-faults.mjs`.
+Ctrl-C, Ctrl-\, a closed terminal, `kill` and closed output, such as `| head -1`, end the run: the program that runs gets 5 seconds to clean up, for example to close a browser, and then the copy is removed. This also holds for `scripts/planted-faults.mjs`.
 
 ## The text of a pull request
 
 `node scripts/pr-text.mjs <number>` compares the body with what is true on the last commit:
 
 - **Checks:** it runs the quick commands again, and the text has to hold their output of now. For a slow one the text names the commit it was right on, and only documents (`.md`) have changed since. "not needed" fits a pull request that changes only documents; for the app build it fits when `scripts/ci-scope.mjs` says `app=false`. When a changed file of the server has code for macOS, the command reads `scripts/check.sh server # on macOS`. When the part differs, the script prints it as it should be.
-- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. A review, comments or findings under another title, in bold, in another table, as a number, as a verdict or as JSON are reported: write them in the form, or use other words. So are a table row that starts with `F1` and any JSON that is not a list of planted bugs, also when they are about something else. The last commit is reviewed, or a line "Not reviewed:" says why not.
+- **Reviews:** a part with n findings has the rows 1 to n, each with a kind. A review, comments or findings under another title, in bold, as a number or as a verdict are reported: write them in the form, or use other words. The text uses only the tables on the list in `scripts/pr-text.mjs`; every other table is reported, and so is every block that is JSON or starts like it and is not a list of planted bugs. So is a table row that starts with `F1`. This holds also when they are about something else. The last commit is reviewed, or a line "Not reviewed:" says why not.
 - **Review Ledger:** the table as `pr-review` writes it, once, with one row for each finding.
 - **Kinds:** the line holds the kinds of those rows and of the ledger, and is the only line that `repeats.mjs` reads as one.
 

@@ -51,6 +51,8 @@ Rules:
 
 ### Template
 
+The text of a pull request uses only tables whose head is on the list in `scripts/pr-text.mjs`; [every other table is reported](checks.md#the-text-of-a-pull-request).
+
 ````markdown
 ## <Feature>, phase <n>: <what the user gets, in one sentence>
 
