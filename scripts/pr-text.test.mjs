@@ -66,7 +66,7 @@ const good = `## Title
 
 Some words, and a table:
 
-| a | b |
+| Before | Now |
 |---|---|
 | 1 | 2 |
 
@@ -118,7 +118,9 @@ Kinds: logic, race
 
 **Merge:** the owner.
 
-| 1 | a table after all that |
+| Case | Rule | Result | Proof |
+|---|---|---|---|
+| 1 | a table after all that | x | y |
 `;
 const first = good.replace(/### Review 1[\s\S]*$/, 'Not reviewed: the review comes next\n\nKinds: none\n');
 const change = (from, to, text = good) => {
@@ -203,7 +205,7 @@ test('pr text: a review in another form is reported and never skipped', async ()
     ...['1. Kinds: race', '_Kinds_: race', '| Kinds: race |', '+ Kinds: race', '<b>Kinds:</b> race', '&nbsp;Kinds: race', '<b>Kinds</b>: race', '- [x] Kinds: race', '1. [X] Kinds: race', '- [ ] Kinds: race', '<p align="left">Kinds: race</p>', '<!-- Kinds: race -->'].map((text) => [text, other(text), /stand on one line/]),
   ];
   const missed = [];
-  await each(cases, async (what, body, want = /is not read|needs a table/) => want.test(await run(body)) || missed.push(what));
+  await each(cases, async (what, body, want = /is not read|is not a table|needs a table/) => want.test(await run(body)) || missed.push(what));
   assert.deepEqual(missed, []);
   await each([
     ['other words', other('### Limits\n\nThe reviewer reads the preview. **A comment** in the code says why.\n\nA review page and its _words_: fine.\n\n---\n\n**Merge:** after the review.')],
@@ -223,6 +225,11 @@ test('pr text: a block of JSON that is not a list of planted bugs is reported as
     ...['[]', '{}', `{${bug}}`, '[null]', '[["a"]]', '[1]', `[{${bug},"id":"F1"}]`, `[{${bug},"kind":"race"}]`, `[{${bug}},{"id":"F1"}]`, '{"length":1}', '[{"file":"a","line":12,"put":"c"}]', '[{"file":"","line":"b","put":"c"}]', '[{"file":"a","line":"","put":"c"}]',
       '[{"file":["a"],"line":"b","put":"c"}]', '[{"line":"b","put":"c"}]', '[{"file":"a","put":"c"}]', '[{"file":"a","line":"b"}]', '[{"file":"a","line":"b","put":1}]', `[{${bug}},]`, 'not JSON'].map((text) => fence(text)),
   ];
+  const one = '{"id": "F21", "detail": "hangs"}';
+  blocks.push(
+    ...['```text', '```js', '```', '~~~'].map((open) => fence(one, open, open.startsWith('~') ? '~~~' : '```')),
+    ...['[1]', '[\n  1\n]', `${one}\n${one}`, `[${one},]`, '{\n  "id": "F21",', '[\n  {\n    id: 1', '[ [1,', "{'id': 'F21'}"].map((text) => fence(text, '```text')),
+  );
   const missed = [];
   await each(blocks.map((block) => [block]), async (block) => {
     const said = await run(other(block));
@@ -237,7 +244,11 @@ test('pr text: a block of JSON that is not a list of planted bugs is reported as
     ['other output', other(fence('[ok] 3 files', '```'))],
     ['a number alone', other(fence('12', '```'))],
     ['no value', other(fence('null', '```'))],
-    ['JSON under another label', other(fence('[1]', '```js'))],
+    ['a list under another label', other(fence(`[{${bug}}]`, '```text'))],
+    ['code that opens with brackets', other(fence('[]string{"a"}\n{ return }', '```go'))],
+    ['a diagram', other(fence('flowchart LR\n  A{"x"} -->|yes| B', '```mermaid'))],
+    ['a link that starts with a quote', other('["quoted" words](http://a): fine.')],
+    ['a quote in a sentence', other('The key "id": is a word here.')],
     ['a quoted list', other(`> \`\`\`json\n> [\n> {${bug}}\n> ]\n> \`\`\``)],
     ['closed by a longer fence', other(`${fence(`[{${bug}}]`, '```json', '````')}\n\nWords.`)],
     ['the word in a sentence', other('```json``` is the form.\n\nWords.')],
@@ -245,14 +256,14 @@ test('pr text: a block of JSON that is not a list of planted bugs is reported as
 });
 
 test('pr text: a row of a finding outside the Review Ledger is reported', async () => {
-  const rows = ['| F1 | 1 | R1 |', '| F1 score | 0.9 |', '- F1: fixed | or not', '| F1 (repaired) | x |', '| ~~F1~~ race | x |', '| **F1** | x |', '| `F1` | x |', '| [F1](http://a) | x |', '| [F1][a] | x |', '| <b>F1</b> | x |', '|F12|x|', '> | F1 | x |', 'F1 | race | x', '<tr><td>F1</td><td>race</td></tr>', '<table><tr>\n<td>F1</td>\n</tr></table>', '<tr><th>F1</th></tr>', '\t| F1 | x |', '| ~~F1~~ | x |'];
+  const rows = ['| F1 | 1 | R1 |', '| F1 score | 0.9 |', '- F1: fixed | or not', '| F1 (repaired) | x |', '| ~~F1~~ race | x |', '| **F1** | x |', '| `F1` | x |', '| [F1](http://a) | x |', '| [F1][a] | x |', '| <b>F1</b> | x |', '|F12|x|', '> | F1 | x |', 'F1 | race | x', '<tr><td>F1</td><td>race</td></tr>', '<table><tr>\n<td>F1</td>\n</tr></table>', '<tr><th>F1</th></tr>', '\t| F1 | x |', '| ~~F1~~ | x |', '<b>F1</b> | x', '- [x] F1 | x'];
   const missed = [];
   await each([
     ...['### Round 3 ledger', '### Round 3 by Codex'].map((title) => [title, other(`${title}\n\n| F1 | race |`)]),
     ...rows.map((row) => [row, other(row)]),
-  ], async (what, body) => /is not read/.test(await run(body)) || missed.push(what));
+  ], async (what, body) => (/^[\t> ]*\||<t[drh]/.test(what) || what.startsWith('###') ? /is not a table/ : /is not read/).test(await run(body)) || missed.push(what));
   assert.deepEqual(missed, []);
-  await each(['F1 and F2 are fixed.', '| Key | F1 |', '| f32 | a float |', '| F1a | x |', '| UTF8 | x |'].map((text) => [text]), async (text) => assert.equal(await run(other(text)), '', text));
+  await each(['F1 and F2 are fixed.', ...['| Key | F1 |', '| f32 | a float |', '| F1a | x |', '| UTF8 | x |'].map((row) => `| Now | Later |\n|---|---|\n${row}`)].map((text) => [text]), async (text) => assert.equal(await run(other(text)), '', text));
 });
 
 const LEDGER = `### Review Ledger
@@ -287,7 +298,7 @@ test('pr text: the Review Ledger is read in the form of pr-review, and its kinds
     ['a finding twice', text.replace('| F2 |', '| F1 |'), /Review Ledger/],
     ['two ledgers', other(`${LEDGER}\n\n${LEDGER}`), /Review Ledger/],
     ['no rows', other(LEDGER.split('\n').slice(0, 4).join('\n')), /^$/],
-    ['another title', text.replace('Review Ledger', 'The Review Ledger'), /is not read/],
+    ['another title', text.replace('Review Ledger', 'The Review Ledger'), /is not a table/],
   ], async (what, body, want) => want.test(await run(body)) || missed.push(what));
   assert.deepEqual(missed, []);
 });
@@ -322,6 +333,72 @@ test('pr text: a pull request on top of another one is compared with that one', 
   assert.equal(await run(body, head, 'below'), '');
   assert.match(await run(body, head), /server": .* changed since/);
   assert.match(await run(body, head, 'gone'), /origin\/gone is not here: run git fetch/);
+});
+
+const HEADS = ['Now | Later', 'Before | Now', 'Problem | Before | Now', 'Promise | Proof', 'Rule | Proof', 'Case | Rule | Result | Proof', 'Case | Rule | State / Input | History | Entry | Expected | Proof', 'Target | Callers found | Inspected | Result', 'Risk | What limits it', 'Light | Dark'];
+const table = (head, row = 'x') => `| ${head} |\n|${head.split(' | ').map(() => '---').join('|')}|\n| ${row} |`;
+
+test('pr text: a table that is not on the list is reported once, by its first line', async () => {
+  const use = `is not a table of this text: use one of ${HEADS.join(' · ')}, or a list\n`;
+  const tables = [
+    '### Round 3 by Codex\n\n| # | Level | Problem |\n|---|---|---|\n| 1 | FIX | copy.mjs hangs |',
+    '| ID | Level | Status | Summary |\n|---|---|---|---|\n| R3-1 | FIX | OPEN | hangs |',
+    '| Target | Callers | Read | Result |\n|---|---|---|---|\n| a | b | c | d |',
+    '| Now | Later | More |\n|---|---|---|', '| Now | Later |\n| a | b |', '| Now | Later |\n|---|', '| Now | Later |\n|---|---|---|', '| Now | Later |\n| - | x |',
+    '| Now | Later\n|---|---|', 'x | Now | Later |\n|---|---|', '|x|', '> | a | b |', '- | a |', '* | a |', '+ | a |', '12. | a |', '3) | a |', '  | a |', '> - | a |',
+    '> | Now | Later |\n> |---|---|', 'Now | Later\n---|---\n1 | 2', 'a | b\n:-- | --:', '> a | b\n> --- | ---\n> c | d', '- a | b\n  ---|---', 'a |\n---|',
+    '<table>\n<tr>\n<td>1</td>\n</tr>\n</table>', '<TABLE border="1">', 'Words <td>1</td>', '<th scope="col">', '</tr>',
+    '| # | Level |\n|---|---|\n| F1 | APPROVE |',
+  ];
+  const missed = [];
+  await each(tables.map((text) => [text]), async (text) => {
+    const lines = text.split('\n');
+    const first = lines[0].startsWith('###') ? lines[2] : lines[0];
+    const said = await run(other(text));
+    if (said !== `"${first.trim()}" ${use}`) missed.push([text, said]);
+  });
+  assert.deepEqual(missed, []);
+  await each([
+    ...HEADS.map((head) => [table(head)]),
+    ['|Now|  Later |\n| :--- | ---: |\n|a|b'],
+    ['  | Now | Later |\n  |---|---|\n  | a \\| b | c |'],
+    ['Run `ls | wc -l` and then a || b.\n\n---'],
+    ['Words with a | pipe.\n---'],
+    ['A line.\n|---|'.split('\n')[0]],
+    ['The `<table>` and `<td>` tags.'],
+    ['- [ ] a task\n- [x] [a link](http://a) ![image](a.png)'],
+    [fence('ls \\\n  | sort\n<table>\na | b\n---+---', '```sh')],
+    [fence(' id | name\n----+------\n  1 | a', '```')],
+    [fence('let f = |a| a + 1;\n| b', '```rust')],
+    [fence('graph TD\n  A -->|yes| B', '```mermaid')],
+  ], async (text) => assert.equal(await run(other(text)), '', text));
+  const inside = [table('Now | Later', 'F1 | x'), table('Now | Later', '2 findings | x'), table('Before | Now', 'APPROVE | x'), table('Light | Dark', 'Review 2: | x'), `${table('Now | Later')}\n| F2 | y |`];
+  await each(inside.map((text) => [text]), async (text) => assert.match(await run(other(text)), /^"\| .*" is not read: .*\n$/, text));
+  // In a block any head counts, one of the list too, because no table there is read.
+  const review = '| # | Level | Problem |\n|---|---|---|\n| 1 | FIX | copy.mjs hangs |';
+  const hidden = [
+    fence(review, '```text'), fence(review, '```markdown'), fence(review, '~~~', '~~~'), fence(table('Now | Later'), '```sh'), fence('| a |\n|---|', '```'),
+    fence(`Words\n\n${review}`, '```text'), fence('a | b\n--- | ---', '```text'), fence('> | a |\n> |---|', '```text'),
+  ];
+  await each(hidden.map((text) => [text]), async (text) => {
+    const head = text.split('\n').find((row, i, rows) => row.includes('|') && /^[> |:-]+$/.test(rows[i + 1] ?? ''));
+    assert.equal(await run(other(text)), `"${head.trim()}" ${use}`, text);
+  });
+  // What is wrongly taken for a fence hides no table. The fixture's own table after it is then in a block too.
+  await each([`<!--\n\`\`\`\n-->\n\n${review}`, `    \`\`\`\n\n${review}`].map((text) => [text]), async (text) => {
+    assert.ok((await run(other(text))).startsWith(`"| # | Level | Problem |" ${use}`), text);
+  });
+  // The last line of all has none below it.
+  assert.equal(await run(`${first.trimEnd()}\n\n| Now | Later |`), `"| Now | Later |" ${use}`);
+  assert.equal(await run(other('Words\n|---|')), `"|---|" ${use}`);
+  assert.equal(await run(other('| a |\n\n| b |')), `"| a |" ${use}"| b |" ${use}`);
+});
+
+test('pr text: a line that starts like JSON is reported', async () => {
+  const lines = ['{"id": "F21", "detail": "hangs"}', '[{"a": 1}]', '"key": value', '  "key" : 1,', '- {"a": 1}', '> [ {"a": 1}', '2. {"a": 1}', '[\n  {\n    "id": "F21",\n  }\n]'];
+  const missed = [];
+  await each(lines.map((text) => [text]), async (text) => /^".*" is not read: /.test(await run(other(text))) || missed.push(text));
+  assert.deepEqual(missed, []);
 });
 
 test('pr text: it says so when it looks at another state, or GitHub does not answer', async () => {

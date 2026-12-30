@@ -104,8 +104,9 @@ for (const ledger of ledgers) {
   }
 }
 
-// Whatever else speaks of a review is reported, because it would not be counted. Left out is only what is certain:
-// the parts that were read above, and a list of planted bugs.
+// Whatever else speaks of a review, and every other table, is reported, because it would not be counted. Left out is only
+// what is certain: the parts that were read above, a list of planted bugs, and a table with a head of this list.
+const TABLES = ['Now | Later', 'Before | Now', 'Problem | Before | Now', 'Promise | Proof', 'Rule | Proof', 'Case | Rule | Result | Proof', 'Case | Rule | State / Input | History | Entry | Expected | Proof', 'Target | Callers found | Inspected | Result', 'Risk | What limits it', 'Light | Dark'];
 const json = (text) => {
   try {
     return JSON.parse(text);
@@ -121,24 +122,46 @@ const isBugs = (value) => Array.isArray(value) && value.length > 0 && value.ever
 const FENCE = /^[ \t>*+-]*(?:\d+[.)] +)?(```+(?=[^`\n]*$)|~~~+)(.*)\n([\s\S]*?)(?:^[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))/gm;
 const notRead = (text) => problems.push(`"${text}" is not read: write "### Review <n> of ..." or "### Owner's comments: ...", or use other words`);
 const unread = (part) => part.split('\n').slice(1).filter((text) => !/^ *\|/.test(text)).join('\n');
-const rest = [...[...reviews, ...ledgers].map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
-  .reduce((text, [part, left]) => text.replace(part, () => left), body)
+const left = [...[...reviews, ...ledgers].map((part) => [part, unread(part)]), ...checks.map((part) => [part, ''])]
+  .reduce((text, [part, kept]) => text.replace(part, () => kept), body)
   .replace(FENCE, (block, ticks, info, text) => {
-    const value = json(text.replace(/^[ \t>]+/gm, ''));
-    if (!/json/i.test(info) && (info.trim() || typeof value !== 'object' || !value)) return block;
+    const content = text.replace(/^[ \t>]+/gm, '');
+    const value = json(content);
+    // What does not parse counts by its first signs.
+    const like = value === undefined ? /^\s*[[{]\s*["'[{]/.test(content) : value instanceof Object;
+    if (!/json/i.test(info) && !like) return block;
     if (!isBugs(value)) notRead(block.split('\n', 2).join(' ').trim());
     return '';
-  })
-  .split('\n');
+  });
+const rest = left.split('\n');
+// The same lines with every block empty, because pipes and tags in a block are code.
+const shown = left.replace(FENCE, (block) => block.replace(/[^\n]/g, '')).split('\n');
+const cells = (text) => text.trim().match(/^\|(.*)\|$/)?.[1].split('|').map((cell) => cell.trim()) ?? [];
+const isHead = (text, below) => TABLES.includes(cells(text).join(' | ')) && cells(below).length === cells(text).length && cells(below).every((cell) => /^:?-+:?$/.test(cell));
+// A head and the line that splits it off are a table also in a block, where none is read.
+const isSplit = (text, below) => text.includes('|') && /^(?=.*-)(?=.*\|)[ \t>*+\d.)|:-]+$/.test(below);
+const isTable = (text) => /^[ \t>*+\d.)-]*\|/.test(text) || /<\/?(?:table|tr|td|th)\b/i.test(text.replace(/`[^`]*`/g, ''));
+const JSON_LINE = /^[\s>*+-]*(?:\d+[.)] +)?(?:[[{]\s*)*"[^"]*"\s*:/;
 const isTitle = (text, next = '') => /^[\s>*+-]*#{1,6}\s|<(?:h\d|summary|b|strong)\b|^[\W\d]*(?:\*|\b_).*[*_]\W*$/i.test(text) || /^ *(?:=+|-{2,}) *$/.test(next);
 // A line that starts with it, such as "Review 2: changes requested".
 const START = /^[\W\d_]*(?:(?:first|second|third|last)\s+)?(?:reviews?|findings?)\b[^\w\n]*(?:\w+[^\w\n]*)?:|^[\W\d_]*reviews?\W+\d/i;
-const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) findings?)\\b|\\|\\W*kinds?\\W*\\||"kind"\\s*:`, 'i');
+const RESULT = new RegExp(`\\b(?:${VERDICTS}|blockers?|(?:\\d+|no|zero|one|two|three|four|five) findings?)\\b`, 'i');
 // A table row whose first cell starts with the number of a finding.
 const ROW = /^[\W_]*F\d+(?![A-Za-z\d])[^|]*\|/;
-const isRow = (text) => ROW.test(plain(text.replace(/<\/?t[dh]\b[^>]*>/gi, '|')));
-for (const [i, text] of rest.entries())
-  if (RESULT.test(text) || START.test(text) || isRow(text) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text))) notRead(text);
+let allowed = false;
+let told = false;
+for (const [i, text] of rest.entries()) {
+  const prose = shown[i];
+  const below = rest[i + 1] ?? '';
+  allowed = (allowed && /^\s*\|/.test(prose)) || isHead(prose, below);
+  if (!text.trim()) told = false;
+  // A table is reported by its first line; what follows it up to an empty line belongs to it.
+  else if (!told && !allowed && (isTable(prose) || isSplit(text, below))) {
+    told = true;
+    problems.push(`"${text.trim()}" is not a table of this text: use one of ${TABLES.join(' · ')}, or a list`);
+  }
+  if (!told && (JSON_LINE.test(prose) || RESULT.test(text) || START.test(text) || ROW.test(plain(text)) || (isTitle(text, rest[i + 1]) && /review|comment|finding/i.test(text)))) notRead(text);
+}
 
 const line = `Kinds: ${[...kinds].sort().join(', ') || 'none'}`;
 if (kindsLines(body).join('\n') !== line) problems.push(`the kinds of the rows above stand on one line: "${line}"`);
