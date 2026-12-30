@@ -257,12 +257,13 @@ function Write({ api, goal, task, startJob, choice, onChoice, agents, onGoal, on
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
-  const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, title: blocker.text, state: 'needs', blocker }));
-  const open: { id: string; agentId?: string; title: string; state: string }[] = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
+  const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, who: whose(goal, blocker, agents), title: blocker.text, state: 'needs', blocker }));
+  const open: { id: string; agentId?: string; who?: string; title: string; state: string }[] = blocked.length ? blocked : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working') : [];
   const initial = blocked.length ? blocked.find(({ blocker }) => blocker.issue_id === startJob) : open.find(({ id }) => id === startJob);
   const target = open.find(({ id }) => id === choice) || initial || open.find(({ state }) => state === 'working') || open[0];
   if (!review && !target) return null;
-  const name = target?.agentId ? nameOf(agents, target.agentId) : 'the agent';
+  const whoOf = (item: { agentId?: string; who?: string }) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
+  const name = (target && whoOf(target)) || 'the agent';
 
   async function send(words: string) {
     if (busy) return;
@@ -279,7 +280,7 @@ function Write({ api, goal, task, startJob, choice, onChoice, agents, onGoal, on
     <Composer studio value={text} onChange={setText} onSend={(words: string) => void send(words)} disabled={busy} onAttach={null}
       ariaLabel={review ? 'Request changes' : blocked.length ? `Answer ${name}` : `Note for ${name}`}
       placeholder={review ? 'Request changes…' : blocked.length ? `Answer ${name}…` : `Leave a note for ${name}…`} />
-    <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={onChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: item.agentId && nameOf(agents, item.agentId) }))} />}
+    <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={onChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
       <p>{review ? 'The work goes on with this, and the checks run again.' : blocked.length ? 'The job runs again with your answer.' : `${name} reads it when the next turn of this job starts.`}</p></div>
   </div>;
 }

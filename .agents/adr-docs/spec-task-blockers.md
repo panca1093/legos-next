@@ -1,6 +1,6 @@
 # Spec: Why a task stands still, and what helps
 
-Status: built, in review · Started 2026-12-29 · Part of [Tasks](spec-tasks.md) · Plan: [plan-task-blockers.md](plan-task-blockers.md)
+Status: built · Started 2026-12-29 · Part of [Tasks](spec-tasks.md) · Plan: [plan-task-blockers.md](plan-task-blockers.md)
 
 ## Problem
 

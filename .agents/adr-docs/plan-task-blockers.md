@@ -1,6 +1,6 @@
 # Plan: Why a task stands still, and what helps
 
-Status: built, in review · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-blockers.md) · Base: the branch of [PR 127](https://github.com/panca1093/legos-next/pull/127)
+Status: built · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-blockers.md) · Base: `main`
 
 ## Progress
 
@@ -80,3 +80,25 @@ Proof with fakeengine. All 10 blocker tests passed, including eight rerun histor
 The owner requested the follow-up repair. Opening a job in Progress selects that job even after a manual For selection. The draft stays in the composer. Red in the goal journey on 0ef23f0b. After opening Iris, choosing Kai and reopening Iris through Progress, Answer Iris was missing. The isolated browser submitted the draft and only Kai's brief gained “The red door”.
 
 TaskPage clears the manual selection every time a graph node opens, including reopening the same job. Write retains the draft. The Tasks and Progress journeys check both job briefs. Chrome with fakeengine also verified the reverse direction from the task title. Only Kai received “The brass key”. The isolated checks preserved desktop light, dark and phone screenshots and cleaned up all instances. GOL-13 now covers this navigation. No change to the spec, API, refs or wiki.
+
+## Contract Matrix
+
+| Case | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|
+| C1 | Any of the 11 blocker causes | New, daemon restart | `GET /goals/{id}` | Lists exact cause, text and allowed actions; unchanged after restart; all 11 causes covered | `blockers.rs` `a_goal_that_stands_still_...`, `blocker.rs` |
+| C2 | All 42 job histories (asked × target × end × tokens) | Direct, lead, restart | `GET /goals/{id}` | Own stop cause and open question reported independently without hiding each other | `blockers.rs` `whatever_happened_to_a_job_every_reason_is_said` |
+| C3 | Listed action pressed across all 42 job histories | Unpaused, paused | `POST /goals/{id}/unblock` | Work moves on; only `answer` closes an awaiting question packet | `blockers.rs` `whatever_happened_to_a_job_every_action_helps_...` |
+| C4 | Listed action pressed across all 17 stopped cases | Single & multi-blocker, paused & unpaused | `POST /goals/{id}/unblock` | Returns `200`, removes its blocker and starts job/check | `blockers.rs` `every_listed_action_moves_the_work_on` |
+| C5 | Unlisted action, unknown blocker id, or `/resume` while blocked | Blocked goal | `POST /goals/{id}/unblock`, `/resume` | Refused with `409` and zero state mutation | `blockers.rs` `an_action_that_is_not_listed_is_refused` |
+| C6 | `no_reviewer` check rerun, then reviewer agent joins | Blocked by `no_reviewer`, live event | `POST /checks/{id}/rerun`, `POST /goals/{id}/unblock`, `TaskPage` | `/rerun` returns `409` while no reviewer; adding agent surfaces `continue` without reload | `blockers.rs` `a_review_goes_on_...`, journey `goal` |
+| C7 | Open human question packet | Direct, lead cannot answer, worker finished | `/questions`, `GET /goals/{id}`, *Needs you* | Blocker carries `packet_id`; deduplicated under *Needs you* by `packet_id`; cleared on answer | `blockers.rs` `an_open_question_is_carried_...`, `Workbench.tsx` |
+| C8 | Pre-cause blocked goal from older data | Legacy DB row | `GET /goals/{id}` | Infers `question`, `failed`, or `unexpected` from issue report/status | `blockers.rs` `a_goal_from_before_the_causes_...` |
+| C9 | Lead answering escalation cut off by restart | Daemon restart | `GET /goals/{id}`, `POST /goals/{id}/unblock` | Lead marked `failed` (`retry`); retry re-asks lead and delivers answer to worker | `blockers.rs` `a_lead_that_was_cut_off_is_asked_again` |
+| C10 | Job rerun (`retry` or `raise_job_tokens`) asks again | Direct/lead, paused/unpaused | `POST /goals/{id}/unblock` | Prior open question packets remain independent and answerable | `blockers.rs` `a_rerun_keeps_each_open_question` |
+| C11 | Broken turn vs unactionable stop (`cancelled` / `waits`) | Blocked goal | `TaskPage`, `GoalCard` | Broken turn offers *Try again* with no answer box; empty actions show *Blocked. It cannot go on* + *Stop* | Journey `goal` |
+| C12 | Client action selection & payload | All blocked states | `web/src/lib/goals.ts` | No screen reads `reason`/`phase`; `wayOn`/`looseQuestions` removed; `unblock` sends no amounts | `goals.test.ts` |
+| C13 | Multi-blocker disambiguation for one agent's multiple jobs | Tasks, Progress, `For` menu | `TaskPage`, `GoalCard` | `Now`, `Ways`, `For` menu and composer label each job by title when one agent has several; answer reaches only the chosen job | `goals.test.ts`, journey `goal` |
+
+## Rebase onto `main` and follow-up repair (2026-12-30)
+
+Rebased onto `main` after PR #127 merged. Repaired `TaskPage.tsx` `Write` so `For` options and the composer label reuse `whose(goal, blocker, agents)` when one agent has several asking jobs, red first in `web/journeys/goal.journey.ts` (`Compare old prices` vs `Compare new prices` both asking `Which currency?`), then green. Updated `plan-task-blockers.md`, `spec-task-blockers.md`, `README.md`, `plan-tasks.md` (`C9`), and `GOL-13` for the rebased `main` target and Contract Matrix.

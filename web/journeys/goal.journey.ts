@@ -522,3 +522,35 @@ for (const via of ['Tasks', 'Progress']) test(`goal: opening the second asking j
   await expect.poll(async () => (await jobs())[1].brief).toContain('The red door');
   expect((await jobs())[0].brief).not.toContain('The red door');
 });
+
+test('goal: two asking jobs of the same agent are distinguished in For and only the chosen job receives the answer', async ({ page, studio }) => {
+  const [lead] = (await studio.api('/agents')).items;
+  const path = `/agents/${lead.id}`;
+  const match = (await studio.request(path)).headers.get('etag')!;
+  expect((await studio.request(path, { method: 'PATCH', match, body: { can_receive: false } })).ok).toBe(true);
+  const kai = await studio.agent('Kai', 'Builder');
+  const ask = { mcp: 'issue_report', args: { status: 'blocked', reason: 'Which currency?' } };
+  studio.script([[ask], [ask], [report]], 'Kai');
+  const issues = [
+    { key: 'old', agent_id: kai.id, kind: 'read', title: 'Compare old prices', brief: 'Read old.' },
+    { key: 'new', agent_id: kai.id, kind: 'read', title: 'Compare new prices', brief: 'Read new.' },
+  ];
+  const { id } = await studio.api('/goals', { title: 'Compare prices', space_id: studio.space, checks: [], issues });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Jobs of Compare prices' }).click();
+  await page.getByRole('button', { name: 'Compare old prices' }).click();
+  await expect(page.getByRole('textbox', { name: 'Answer Compare old prices' })).toBeVisible();
+  await page.getByRole('button', { name: /^For ·/ }).click();
+  await expect(page.getByRole('menuitemradio', { name: /Which currency\?.*Compare old prices/ })).toBeVisible();
+  await page.getByRole('menuitemradio', { name: /Which currency\?.*Compare new prices/ }).click();
+  const box = page.getByRole('textbox', { name: 'Answer Compare new prices' });
+  await expect(box).toBeVisible();
+  await box.fill('Rupiah');
+  await box.press('Enter');
+  const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
+  await expect.poll(async () => (await jobs())[1].brief).toContain('Rupiah');
+  expect((await jobs())[0].brief).not.toContain('Rupiah');
+});
