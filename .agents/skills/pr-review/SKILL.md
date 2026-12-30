@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: "Read-only review of a Legos Studio PR or branch using the shared audit checklist and Review Ledger: Contract Matrix, caller closure, forced-answer domain checks, seven verification checks, deterministic verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
+description: "Read-only review of a Legos Studio PR or branch using the shared audit checklist and Review Ledger: Contract Matrix, caller closure, forced-answer domain checks, seven verification checks, deterministic verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never changes the reviewed branch, never posts."
 ---
 
 # PR review
@@ -38,7 +38,7 @@ Every finding needs a concrete case: this input or state gives this wrong result
 2. **Spec:** read the feature's `spec-` and `plan-` in `.agents/adr-docs/`. Every `R#`/`C#` in Pass A is `HELD` or `DEFERRED` (openly left for later in the plan), nothing outside the plan was added, and no red test was weakened.
 3. **Repo rules** (`AGENTS.md` and standards): OpenAPI changed in same PR; engine env drops `gh` tokens; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to artifact.
 4. **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match code (or PR states why not needed); no spec decision changed without owner; open points in `.agents/adr-docs/backlog.md`; `verify-legos` feature entry; PR body has real check output as `docs/wiki/standards/review-and-merge.md`, "Results in the pull request" says.
-5. **Missing tests:** in Round 1, plant 3 to 5 bugs as `tdd.md`, "Bugs that the reviewer plants" says, in a detached worktree of the head, and list each with the test that caught it. Later rounds: only in the repairs. No code changed: ➖. Each `TEST` finding names the test file, input and assertion.
+5. **Missing tests:** in Round 1, plant 3 to 5 bugs as `tdd.md`, "Bugs that the reviewer plants" says, in a detached worktree of the head that you remove at the end, and list each with the test that caught it. Later rounds: only in the repairs. No code changed: ➖. Each `TEST` finding names the test file, input and assertion.
 6. **UI** (only if `web/` changed): matches Pass C `D5` in [audit-checklist.md](../../refs/audit-checklist.md).
 7. **Security** (only if any Pass C `D3` path changed): matches Pass C `D3` in [audit-checklist.md](../../refs/audit-checklist.md).
 
@@ -73,7 +73,7 @@ A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `
   "origin": "R1 | DELTA | MISSED_IN_R1 | CONTRACT_GAP",
   "checkpoint": "Pass A: C3 | Pass B: callers | Pass C: D4",
   "level & conf": "<BLOCKER|FIX|TEST|NIT> - <1-10>",
-  "reach": "<1 case C#/rule | 2 how it happens here today | 3 security/data | none: BACKLOG>",
+  "reach": "<1 agreed case or repo rule | 2 how it happens here today | 3 security/data | none: BACKLOG; for a weak test, of the bug it lets through>",
   "kind": "<from 'Kinds of problems' in AGENTS.md; `new: <name>` if none fits; none for NIT>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",

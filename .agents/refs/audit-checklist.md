@@ -83,4 +83,11 @@ The level says how bad a finding is. Whether it blocks is a second question. A f
 
 Everything else keeps its true level, gets the status `BACKLOG`, goes to `.agents/adr-docs/backlog.md` with one line, and does not block. A case that a review adds counts from the next change on, not for this one. The same holds in every round.
 
-For point 1, an agreed case without its proof counts as broken. The reviewer sets `BACKLOG`; the builder writes the backlog line.
+**For point 1:**
+
+- An agreed case without its proof counts as broken.
+- No Contract Matrix: the numbered rules (`R#`) of the spec and plan count, as they are written there. No numbered rules either: the acceptance points. A case that the reviewer works out from them counts only when the rule or point names it.
+
+**A missing or weak test outside the agreed cases** is judged by the bug it lets through, as if that bug were in the code. It blocks when the bug itself would meet point 1, 2 or 3. So a planted bug that opens an access check blocks, and one that nobody can meet in this repo today is `BACKLOG`.
+
+The reviewer sets `BACKLOG`; the builder writes the backlog line.

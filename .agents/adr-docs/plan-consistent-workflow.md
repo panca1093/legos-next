@@ -37,9 +37,12 @@ Review rounds (`R1 -> R2 -> R3`) shifted expectations and different engines (Cla
 | C1 | R1 | Builder finishes implementation | New PR | `zone-dev` step 2 | Runs Mechanical Gate + Pass A/B/C from `audit-checklist.md` before opening PR | `2-build.md` + `audit-checklist.md` |
 | C2 | R2 | Spec has multi-state rules | Step 1B | `zone-dev` step 1 | Plan/spec contains Boundary Map and atomic `C1..Cm` table before red tests | `1-prove.md` |
 | C3 | R3 | Review has a blocking `FIX` finding or running CI | Any round | `pr-review` | `FIX` -> `REQUEST_CHANGES`; running CI with 0 blocking findings -> `ABSTAIN` (no contradiction) | `pr-review/SKILL.md`, `audit-checklist.md` |
-| C4 | R4 | Reviewer audits repair commit | Round 2+ | `pr-review` | Closes every prior `F#` (`VERIFIED`/`REOPENED`/`CONFLICT_WITH_R1`), audits delta, tags outside bugs `MISSED_IN_R1` | `pr-review/SKILL.md`, `3-review.md`, local PR #135 trial |
+| C4 | R4 | Reviewer audits repair commit | Round 2+ | `pr-review` | Closes every earlier `F#` that is not `BACKLOG` or `NIT` (`VERIFIED`/`REOPENED`/`CONFLICT_WITH_R1`), audits delta, tags outside bugs `MISSED_IN_R1` | `pr-review/SKILL.md`, `3-review.md`, local PR #135 trial |
 | C5 | R5 | Real finding logged in feature PR | Round 1 repair | `zone-dev` step 4 | Adds Contract Matrix row + test + PR `Kinds:` row; defers repo-wide standard edits to follow-up PR | `4-learn.md` |
 | C6 | R6 | Builder prepares repair commit | Round 2+ repair | `zone-dev` step 3 | Runs Repair Gate (positive/negative tests, branch check, dogfood on branch) before push | `3-review.md` |
+| C7 | R3 | `APPROVE` with `BACKLOG` rows, then a commit with only their lines in `backlog.md` | After the approval | `zone-dev` step 3 | The approval holds with green CI, no new review. With anything else in the commit, the other rows of the table decide | `development-workflow.md`, "When findings keep coming" |
+| C8 | R3 | A weak or missing test outside the agreed cases | Any round | `pr-review` | Blocks when the bug it lets through would itself block, else `BACKLOG` | `audit-checklist.md`, `tdd.md` |
+| C9 | R3 | The plan has no Contract Matrix | Any round | `pr-review` | The numbered rules count as agreed, without them the acceptance points; a case that they do not name does not | `audit-checklist.md` |
 
 ## Trial results (local PR #135 replay)
 
