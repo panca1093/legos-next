@@ -2,9 +2,9 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import { morphed, type Schema } from '../../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayOn, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayLabel, ways, whose, type Goal, type Unblock } from '../../lib/goals';
 
-export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits' | 'pause' | 'resume';
+export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'pause' | 'resume' | Unblock;
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
 type DsGoalCardProps = ComponentProps<typeof DSGoalCard>;
 type DsRole = NonNullable<NonNullable<DsGoalCardProps['jobs']>[number]['role']>;
@@ -16,6 +16,15 @@ export function StageBar({ goal }: { goal: Goal }) {
   return <div className="goal-stage" role="img" aria-label={`Progress: ${label}`} title={label}>
     {[1, 2, 3, 4].map((n) => <span key={n} data-on={n <= stage(goal)} />)}
   </div>;
+}
+
+/** The buttons that the server lists for a blocked goal. With several, each says whose job it is for. */
+export function Ways({ goal, agents, busy, onAction }: { goal: Goal; agents: Schema['Agent'][]; busy: boolean; onAction: (action: Unblock) => void }) {
+  const all = ways(goal);
+  return all.map((way, index) => {
+    const name = all.length > 1 && whose(goal, way.blocker, agents);
+    return <Button key={index} variant="accent" size="sm" icon={way.action.kind === 'retry' ? 'refresh' : 'play'} disabled={busy} onClick={() => onAction(way)}>{wayLabel(goal, way)}{name && ` · ${name}`}</Button>;
+  });
 }
 
 /** Renders a goal_proposal or goal_result card using the design system's GoalCard. */
@@ -98,9 +107,8 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onO
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'decline'} disabled={Boolean(pending) && pending !== 'decline'} onClick={() => act('decline')}>Discard</Button>
     </>;
   } else if (goal.status === 'running') {
-    const on = wayOn(goal);
     actions = <>
-      {on && <Button variant="accent" size="sm" icon="play" busy={pending === on.action} disabled={Boolean(pending) && pending !== on.action} onClick={() => act(on.action)}>{on.label}</Button>}
+      {goal.phase === 'blocked' && <Ways goal={goal} agents={agents} busy={Boolean(pending)} onAction={act} />}
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
     </>;
   } else if (goal.status === 'review' && result) {

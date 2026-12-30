@@ -292,7 +292,10 @@ fn the_end_of_a_turn_decides_the_issue() {
                 report: "done",
                 ..quiet
             },
-            End::Blocked("Packet token budget exceeded (101 of 100 tokens)".into()),
+            End::Blocked(
+                Cause::JobTokens,
+                "Packet token budget exceeded (101 of 100 tokens)".into(),
+            ),
         ),
         (
             Turn {
@@ -300,7 +303,7 @@ fn the_end_of_a_turn_decides_the_issue() {
                 report: "done",
                 ..quiet
             },
-            End::Blocked("boom".into()),
+            End::Blocked(Cause::Failed, "boom".into()),
         ),
         (
             Turn {
@@ -316,14 +319,14 @@ fn the_end_of_a_turn_decides_the_issue() {
                 escalation: Some("?"),
                 ..quiet
             },
-            End::Blocked("No key".into()),
+            End::Blocked(Cause::Question, "No key".into()),
         ),
         (
             Turn {
                 escalation: Some("May I?"),
                 ..quiet
             },
-            End::Blocked("May I?".into()),
+            End::Blocked(Cause::Question, "May I?".into()),
         ),
         (quiet, End::Silent),
     ];

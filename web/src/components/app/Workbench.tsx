@@ -37,7 +37,7 @@ import { chooseFolder, Client, errorText, type PairedNode, type Schema } from '.
 import { endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, topic, type Tab } from '../../lib/conversations';
 import { folderTarget } from '../../lib/repoTree';
 import { FileOpener } from '../ui/Markdown';
-import { column, looseQuestions, needsText, upsert, type Goal } from '../../lib/goals';
+import { column, needsText, upsert, type Goal } from '../../lib/goals';
 import { taskOf, tasksOf, unready, type Task } from '../../lib/tasks';
 import { isPhone, usePhone } from '../../lib/pwa';
 import { useWorkspace } from './useWorkspace';
@@ -198,7 +198,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const needs = (permissions || []).filter((item) => item.state === 'pending');
   const pendingHandoffs = handoffs.filter((item) => item.state === 'pending');
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
-  const questions = looseQuestions(packetQuestions, goals);
+  const questions = packetQuestions.filter(({ packet_id }) => !goals.some(({ blockers }) => blockers?.some((blocker) => blocker.packet_id === packet_id)));
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + questions.length + pendingHandoffs.length;
   const openNeeds = () => {
     settingsTrigger.current = null;

@@ -1,36 +1,46 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import type { Schema } from './client.ts';
-import { looseQuestions, wayOn, type Goal } from './goals.ts';
+import type { Client, Schema } from './client.ts';
+import { answers, unblock, wayLabel, ways, whose, type Goal } from './goals.ts';
 
-const goal = (more: Partial<Goal> = {}, ...states: Schema['Issue']['status'][]): Goal => ({
-  id: 'gol_1', status: 'running', phase: 'blocked', reason: 'auto-fix rounds used up', limits: { tokens: 80_000, minutes: 30, max_parallel: 1 }, used: { tokens: 10, minutes: 1 },
-  issues: states.map((status) => ({ id: `iss_${status}`, agent_id: 'agt_kai', status })), ...more });
+const blocker = (id: string, more: Partial<Schema['Blocker']>, ...actions: Schema['BlockerAction'][]): Schema['Blocker'] => ({ id, cause: 'question', text: 'Why', actions, ...more });
+const goal = (...blockers: Schema['Blocker'][]): Goal => ({
+  id: 'gol_1', status: 'running', phase: 'blocked', limits: { tokens: 80_000, minutes: 30, max_parallel: 1 },
+  issues: [{ id: 'iss_1', title: 'Old prices', token_budget: 10_000 }, { id: 'iss_2', title: 'New prices' }], blockers });
 
-it('offers a blocked goal only what the server accepts', () => {
-  const cases: [string, Goal, string | undefined, object?][] = [
-    ['its check failed', goal({}, 'done'), 'Continue'],
-    ['stopped before the first job', goal({}, 'todo'), 'Continue'],
-    ['a job asks', goal({}, 'done', 'blocked'), undefined],
-    ['a job still runs', goal({}, 'in_progress'), undefined],
-    ['time used up, with another reason', goal({ used: { tokens: 10, minutes: 30.4 } }, 'done'), 'Continue (+30 minutes)', { minutes: 61 }],
-    ['time used up, and a job asks', goal({ used: { tokens: 10, minutes: 30 } }, 'blocked'), 'Continue (+30 minutes)', { minutes: 60 }],
-    ['tokens used up', goal({ used: { tokens: 80_000, minutes: 1 } }, 'done'), `Continue (+${(80_000).toLocaleString()} tokens)`, { tokens: 160_000 }],
-    ['both used up', goal({ used: { tokens: 81_000, minutes: 30 } }, 'done'), `Continue (+${(80_000).toLocaleString()} tokens, +30 minutes)`, { tokens: 170_000, minutes: 60 }],
-    ['no more time to give', goal({ limits: { tokens: 80_000, minutes: 1440, max_parallel: 1 }, used: { tokens: 10, minutes: 1440 } }, 'done'), undefined],
-    ['a limit in the words only', goal({ reason: 'Time limit reached (30 of 30 minutes)' }, 'done'), 'Continue'],
-    ['working', goal({ phase: 'working' }, 'todo'), undefined],
-    ['ready', goal({ status: 'review', phase: null }, 'done'), undefined],
+it('names each button by what the server lists', () => {
+  const n = (value: number) => value.toLocaleString();
+  const cases: [Schema['BlockerAction'], string][] = [
+    [{ kind: 'retry' }, 'Try again'],
+    [{ kind: 'raise_job_tokens', tokens: 90_000 }, `Continue (+${n(80_000)} tokens)`],
+    [{ kind: 'raise_limits', minutes: 61 }, 'Continue (+31 minutes)'],
+    [{ kind: 'raise_limits', tokens: 170_000, minutes: 60 }, `Continue (+${n(90_000)} tokens, +30 minutes)`],
+    [{ kind: 'continue' }, 'Continue'],
   ];
-  for (const [name, value, label, body] of cases) assert.deepEqual([wayOn(value)?.label, wayOn(value)?.body], [label, body], name);
+  for (const [action, label] of cases) {
+    const value = goal(blocker('b', { issue_id: 'iss_1' }, action));
+    assert.equal(wayLabel(value, ways(value)[0]), label);
+  }
 });
 
-it('keeps a question apart unless its blocked goal answers it', () => {
-  const question = (agent_id: string) => ({ id: 'pkt_1', goal_id: 'gol_1', from: { kind: 'agent', agent_id } }) as Schema['PacketQuestion'];
-  const left = (value: Goal, by = 'agt_kai') => looseQuestions([question(by)], [value]).length;
-  assert.equal(left(goal({}, 'blocked')), 0);
-  assert.equal(left(goal({}, 'blocked'), 'agt_iris'), 1, 'another agent asks');
-  assert.equal(left(goal({}, 'in_progress')), 1, 'its job still runs, so the task has no answer box');
-  assert.equal(left(goal({ phase: 'working' }, 'blocked')), 1, 'the task is not under Needs you');
-  assert.equal(left(goal({ id: 'gol_2' }, 'blocked')), 1, 'the question of another task');
+it('keeps answers apart from buttons, and offers nothing for a blocker without actions', () => {
+  const value = goal(blocker('asks', {}, { kind: 'answer' }), blocker('gone', { cause: 'cancelled' }), blocker('broke', { cause: 'failed' }, { kind: 'retry' }));
+  assert.deepEqual([answers(value).map(({ id }) => id), ways(value).map((way) => way.blocker.id)], [['asks'], ['broke']]);
+});
+
+it('sends which blocker and which action, and no amounts', async () => {
+  const sent: unknown[] = [];
+  const api = { request: async (...args: unknown[]) => { sent.push(args); return { data: goal() }; } } as unknown as Client;
+  await unblock(api, 'gol_1', { blocker: blocker('limits', { cause: 'limits' }), action: { kind: 'raise_limits', minutes: 61 } });
+  await unblock(api, 'gol_1', { blocker: blocker('pkt_1', {}), action: { kind: 'answer' } }, 'Blue');
+  assert.deepEqual(sent, [
+    ['/goals/gol_1/unblock', 'POST', { blocker: 'limits', action: 'raise_limits', answer: undefined }],
+    ['/goals/gol_1/unblock', 'POST', { blocker: 'pkt_1', action: 'answer', answer: 'Blue' }],
+  ]);
+});
+
+it('names the job when one agent has several reasons', () => {
+  const agents = [{ id: 'agt_kai', name: 'Kai' }, { id: 'agt_iris', name: 'Iris' }] as Schema['Agent'][];
+  const value = goal(blocker('a', { agent_id: 'agt_kai', issue_id: 'iss_1' }), blocker('b', { agent_id: 'agt_kai', issue_id: 'iss_2' }), blocker('c', { agent_id: 'agt_iris' }));
+  assert.deepEqual(value.blockers!.map((item) => whose(value, item, agents)), ['Old prices', 'New prices', 'Iris']);
 });

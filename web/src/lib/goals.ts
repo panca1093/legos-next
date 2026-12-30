@@ -1,8 +1,9 @@
 import { AlertCircle, CheckCircle2, Clock, Loader2 } from 'lucide-react';
-import type { Schema } from './client';
+import type { Client, Schema } from './client';
 
 export type Goal = Schema['Goal'];
 export type GoalType = Schema['GoalType'];
+export type Unblock = { blocker: Schema['Blocker']; action: Schema['BlockerAction'] };
 export type Column = 'planned' | 'working' | 'needs' | 'done';
 
 export const COLUMNS: Column[] = ['planned', 'working', 'needs', 'done'];
@@ -35,36 +36,33 @@ export function detail(goal: Goal) {
 
 export function needsText(goal: Goal) {
   if (goal.status === 'review') return goal.delivery?.state === 'failed' ? `Delivery failed: ${goal.delivery.error}` : 'Checks passed and waiting for your accept';
-  return goal.phase === 'blocked' ? goal.reason || 'Blocked' : undefined;
+  return goal.phase === 'blocked' ? goal.blockers?.map(({ text }) => text).join(' · ') || goal.reason || 'Blocked' : undefined;
 }
 
-const CHUNK = { tokens: 80_000, minutes: 30 };
+/** What the owner answers in words; every other action is a button. */
+export const answers = (goal: Goal) => (goal.blockers || []).filter(({ actions }) => actions.some(({ kind }) => kind === 'answer'));
 
-/** How a blocked goal goes on, by the numbers and states that the server decides by: its reason is only words. */
-export function wayOn(goal: Goal): { action: 'limits' | 'resume'; label: string; body?: { tokens?: number; minutes?: number } } | undefined {
-  if (goal.status !== 'running' || goal.phase !== 'blocked') return undefined;
-  const { tokens, minutes } = goal.limits || {};
-  const used = { tokens: goal.used?.tokens || 0, minutes: goal.used?.minutes || 0 };
-  const noTokens = tokens !== undefined && used.tokens >= tokens;
-  const noTime = minutes !== undefined && used.minutes >= minutes;
-  if (noTokens || noTime) {
-    const next = {
-      ...(noTokens && { tokens: Math.min(Math.ceil((used.tokens + CHUNK.tokens) / 10_000) * 10_000, 10_000_000) }),
-      ...(noTime && { minutes: Math.min(Math.ceil(used.minutes + CHUNK.minutes), 24 * 60) }),
-    };
-    if ((next.tokens ?? Infinity) <= used.tokens || (next.minutes ?? Infinity) <= used.minutes) return undefined;
-    const added = [noTokens && `+${CHUNK.tokens.toLocaleString()} tokens`, noTime && `+${CHUNK.minutes} minutes`].filter(Boolean);
-    return { action: 'limits', label: `Continue (${added.join(', ')})`, body: next };
-  }
-  if (goal.issues?.some(({ status }) => ['blocked', 'in_progress', 'in_review'].includes(status || ''))) return undefined;
-  return { action: 'resume', label: 'Continue' };
+/** The buttons that let a blocked goal go on, as the server lists them. */
+export const ways = (goal: Goal): Unblock[] => (goal.blockers || []).flatMap((blocker) => blocker.actions.filter(({ kind }) => kind !== 'answer').map((action) => ({ blocker, action })));
+
+export function wayLabel(goal: Goal, { blocker, action }: Unblock) {
+  const more = (total: number | undefined, had: number | null | undefined, unit: string) => total ? `+${(total - (had || 0)).toLocaleString()} ${unit}` : '';
+  if (action.kind === 'retry') return 'Try again';
+  if (action.kind === 'raise_job_tokens') return `Continue (${more(action.tokens, goal.issues?.find(({ id }) => id === blocker.issue_id)?.token_budget, 'tokens')})`;
+  const added = action.kind === 'raise_limits' ? [more(action.tokens, goal.limits?.tokens, 'tokens'), more(action.minutes, goal.limits?.minutes, 'minutes')].filter(Boolean) : [];
+  return added.length ? `Continue (${added.join(', ')})` : 'Continue';
 }
 
-/** The questions to the user without those that a blocked goal shows and answers itself. */
-export function looseQuestions(questions: Schema['PacketQuestion'][], goals: Goal[]) {
-  return questions.filter(({ goal_id, from }) => !goals.some((goal) => goal.id === goal_id && goal.status === 'running' && goal.phase === 'blocked'
-    && goal.issues?.some((issue) => issue.status === 'blocked' && issue.agent_id === from.agent_id)));
+/** Whose reason it is: the agent, or the job when the agent has several. */
+export function whose(goal: Goal, blocker: Schema['Blocker'], agents: Schema['Agent'][]) {
+  const same = goal.blockers?.filter(({ agent_id }) => agent_id && agent_id === blocker.agent_id) || [];
+  const job = same.length > 1 && goal.issues?.find(({ id }) => id === blocker.issue_id)?.title;
+  return job || agents.find(({ id }) => id === blocker.agent_id)?.name;
 }
+
+/** Every action goes through one door, which knows the amounts. */
+export const unblock = async (api: Client, goalId: string, { blocker, action }: Unblock, answer?: string) =>
+  (await api.request<Goal>(`/goals/${goalId}/unblock`, 'POST', { blocker: blocker.id, action: action.kind, answer })).data;
 
 export function upsert(goals: Goal[], goal: Goal) {
   return goals.some((item) => item.id === goal.id) ? goals.map((item) => item.id === goal.id ? goal : item) : [...goals, goal];

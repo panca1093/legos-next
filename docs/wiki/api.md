@@ -24,6 +24,7 @@ Routes, fields and errors are in [openapi.yaml](../../api/openapi.yaml), and onl
 | Editing at the same time | `GET` returns an `ETag`, `PATCH` sends it back as `If-Match`. `412` means that someone was faster |
 | Position | `X-Event-Seq` on a `GET` is the newest event already inside the answer. The stream continues from there |
 | Actions | A verb below the thing: `POST /goals/{id}/start` |
+| A goal that stands still | `blockers` has every cause with the actions that help. Send one back to `POST /goals/{id}/unblock`; anything else is `409`. Never read `reason` to decide ([spec](../../.agents/adr-docs/spec-task-blockers.md)) |
 
 ## The stream
 

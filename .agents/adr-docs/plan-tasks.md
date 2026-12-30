@@ -74,7 +74,7 @@ It says so on the screen instead of pretending.
 | C6 | Blocked job or reviewer asks higher up | First block, second block, lead cannot answer (incl. finished worker) | `issue_report`, `a2a_send`, *Needs you*, `TaskPage` | Asks manager/planner/lead once; owner answers via task page when lead cannot; task stands under *Needs you* once | `goals.rs` `a_blocked_job_...`, `a_blocked_reviewer_...`, `the_user_answers_...`, journey `goal` |
 | C7 | Reviewer selection on user-written task | Lead, peer, worker alone, Pi-only space | `drive.rs` `reviewer_of` | Picks lead or peer over worker, worker only when alone, never non-review engine; blocks with reason if none | `goals.rs` `nobody_reviews_their_own_work_...`, `an_agent_that_cannot_review_...` |
 | C8 | Editing a pending handoff offer | Pending, accepted, edited during checkout, non-string `source_id` | `PATCH /handoffs/{id}`, `POST /handoffs/{id}/accept` | Pending edits (`200`), non-string `source_id` (`400`), taken (`409`), concurrent edit during checkout (`409` + discards worktree) | `handoff.rs` `a_waiting_offer_...`, `changing_a_pending_offer_...` |
-| C9 | Blocked task recovery actions | Check exhausted, limit reached, blocked job, restart | `POST /goals/{id}/resume`, `/limits`, `TaskPage`, `GoalCard` | Offers *Continue* / limit increase matching server rules; 4 remaining causes deferred to follow-up PR | `goals.rs` `a_goal_that_is_blocked_...`, `goals.test.ts`, journey `goal` |
+| C9 | Blocked task recovery actions | All 11 causes, multi-blocker, paused, restart | `POST /goals/{id}/unblock`, pause-only `/resume`, `TaskPage`, `GoalCard` | Server lists `goal.blockers` with allowed actions; `unblock` executes listed actions and refuses all else (`409`); see [plan-task-blockers.md](plan-task-blockers.md) | `blockers.rs`, `goals.test.ts`, journey `goal` |
 | C10 | Editing/moving waiting task, multi-job task, schedule, or offer | Single edit, multi-job move+rename, stale form/schedule | `TaskDrawer`, `TasksView` | Keeps job kind, checks, limits, `enabled`; multi-job move+rename is one `PATCH`; stale edits refused | `web/journeys/goal.journey.ts` |
 | C11 | Progress graph dependencies & handoff Activity paging | Ordinary & generated-looking keys with `blocked_by`; >50 handoff messages | `TaskGraph`, `TaskPage` | Declared `blocked_by` wins over generated-key inference; Activity loads newest 200 handoff messages | `tasks.test.ts`, `handoff.journey.ts` |
 | C12 | Activity actor attribution on written and edited goals | User write, user edit, agent revise | `GET /activity` | Logs `"you"` for user write/edit and `"agent:<id>"` for agent revision | `goals.rs` `an_edit_is_logged_...`, `nobody_reviews_their_own_work_...` |
@@ -307,7 +307,7 @@ The seventh review found two more, both red in a journey or a browser run first.
 
 The eighth review found that this repair had made a dead end: a job that asked, reported done, and whose lead could not answer had its question under *Needs you* but no answer box on the page. The box now takes that question too, red in the journey first.
 
-**Why a task is blocked comes next, before step 2 and before a release.** The server knows why a task stopped, stores only a sentence, and the app guesses the way on. Read from the code, not run yet:
+**Why a task stands still** is repaired in [plan-task-blockers.md](plan-task-blockers.md), a pull request of its own. Before it, the server stored only a sentence and the app guessed the way on:
 
 | The task is blocked because | The app offers | What happens |
 |---|---|---|
@@ -315,6 +315,4 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 | A job was cancelled, or a job waits for one that cannot finish | *Continue* | It blocks again with the same reason |
 | The engine failed, or the server restarted | *Answer Kai* | Nobody asked; it only has to be tried again |
 | Nobody in the space can review | *Continue* | It blocks again until an agent is added |
-
-The design (owner, 2026-12-29): the server stores the cause as data and lists the actions it accepts, from the rules it accepts them by; every screen only shows them; a cause without an action says so, an unknown one is shown as an error. The test runs over every cause on the real server, presses each action and expects the work to move on. It is a pull request of its own whose base is the branch of PR 127.
 

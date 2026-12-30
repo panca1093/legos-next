@@ -1,6 +1,7 @@
 //! Goals, issues, checks, packets and routines. Their records pass through as the stored JSON.
 
 pub mod actions;
+pub mod blockers;
 pub mod create;
 pub mod deliver;
 pub mod drafts;
@@ -75,6 +76,7 @@ pub async fn view(tx: &mut impl Records, mut goal: Value) -> Result<Value> {
     let checks = in_order(tx.list(Table::Check, Some(&id)).await?);
     goal["checks"] = json!(checks.into_iter().map(public).collect::<Vec<_>>());
     goal["issues"] = json!(issues.into_iter().map(public).collect::<Vec<_>>());
+    goal["blockers"] = json!(blockers::of(tx, &goal).await?);
     Ok(goal)
 }
 

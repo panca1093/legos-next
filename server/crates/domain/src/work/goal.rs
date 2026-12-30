@@ -1,5 +1,6 @@
 //! The states of goals and issues, limits, and how work on an issue ends.
 
+use super::blocker::Cause;
 use crate::{Error, Kind, Result};
 
 const GOAL: &[(&str, &[&str])] = &[
@@ -252,24 +253,25 @@ pub struct Turn<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
     Done,
-    Blocked(String),
+    Blocked(Cause, String),
     /// Nothing was reported, which is fine only for an engine that cannot call Studio's tools.
     Silent,
 }
 
 pub fn end_of_issue(turn: &Turn) -> End {
     if let Some((used, budget)) = turn.over_budget {
-        End::Blocked(format!(
-            "Packet token budget exceeded ({used} of {budget} tokens)"
-        ))
+        End::Blocked(
+            Cause::JobTokens,
+            format!("Packet token budget exceeded ({used} of {budget} tokens)"),
+        )
     } else if turn.state != "completed" {
-        End::Blocked(turn.error.to_owned())
+        End::Blocked(Cause::Failed, turn.error.to_owned())
     } else if turn.report == "done" {
         End::Done
     } else if turn.report == "blocked" {
-        End::Blocked(turn.reason.to_owned())
+        End::Blocked(Cause::Question, turn.reason.to_owned())
     } else if let Some(question) = turn.escalation {
-        End::Blocked(question.to_owned())
+        End::Blocked(Cause::Question, question.to_owned())
     } else {
         End::Silent
     }

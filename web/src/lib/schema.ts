@@ -1405,7 +1405,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/goals/{goal_id}/limits": {
+    "/goals/{goal_id}/unblock": {
         parameters: {
             query?: never;
             header?: never;
@@ -1416,7 +1416,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["extendLimits"];
+        /** @description The one door for a goal that stands still. Takes a blocker of the goal and one of its actions, as listed now, with the amounts of the list. Anything else is 409 */
+        post: operations["unblockGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1601,24 +1602,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["cancelIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/issues/{issue_id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                issue_id: components["parameters"]["IssueId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["retryIssue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3600,6 +3583,8 @@ export interface components {
             blocked_by?: string[];
             /** @description The delegating issue, for sub-issues created with issue_create */
             parent_id?: string | null;
+            /** @description What a lead lets this job use */
+            token_budget?: number | null;
             /** @description The blocked issue this issue asks a lead to resolve */
             escalates?: string | null;
             /** @description What the agent of `escalates` asked */
@@ -3623,6 +3608,32 @@ export interface components {
                 /** @enum {string} */
                 state?: "open" | "fix" | "accepted";
             }[];
+        };
+        /** @description One reason why a goal stands still. Several can hold at once */
+        Blocker: {
+            /** @description Names this blocker to POST /goals/{goal_id}/unblock */
+            id: string;
+            /** @enum {string} */
+            cause: "question" | "failed" | "job_tokens" | "limits" | "checks" | "no_fixer" | "no_reviewer" | "cancelled" | "waits" | "interrupted" | "unexpected";
+            /** @description The question or the reason, to read */
+            text: string;
+            /** @description The job it is about */
+            issue_id?: string;
+            /** @description The agent of that job */
+            agent_id?: string;
+            /** @description The entry of /questions that this blocker answers */
+            packet_id?: string;
+            /** @description What moves the work on, and exactly what the server accepts. Empty when nothing can be done here but stop the goal */
+            actions: components["schemas"]["BlockerAction"][];
+        };
+        /** @enum {string} */
+        BlockerActionKind: "answer" | "retry" | "raise_job_tokens" | "raise_limits" | "continue";
+        BlockerAction: {
+            kind: components["schemas"]["BlockerActionKind"];
+            /** @description The new total */
+            tokens?: number;
+            /** @description The new total */
+            minutes?: number;
         };
         Goal: {
             id?: string;
@@ -3680,6 +3691,8 @@ export interface components {
             fix_rounds?: number;
             /** @description Why phase is blocked: the failed issue, limit or check */
             reason?: string | null;
+            /** @description Why phase is blocked and what can be done; empty in every other phase */
+            blockers?: components["schemas"]["Blocker"][];
             /** Format: date-time */
             started_at?: string | null;
             /** Format: date-time */
@@ -7296,7 +7309,7 @@ export interface operations {
             409: components["responses"]["Problem"];
         };
     };
-    extendLimits: {
+    unblockGoal: {
         parameters: {
             query?: never;
             header?: never;
@@ -7307,11 +7320,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Limits"];
+                "application/json": {
+                    /** @description The id of the blocker */
+                    blocker: string;
+                    action: components["schemas"]["BlockerActionKind"];
+                    /** @description For the action answer */
+                    answer?: string;
+                };
             };
         };
         responses: {
-            /** @description OK */
+            /** @description Goes on */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7320,6 +7339,8 @@ export interface operations {
                     "application/json": components["schemas"]["Goal"];
                 };
             };
+            400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     resolveReviewNote: {
@@ -7591,34 +7612,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Cancelling */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: components["responses"]["Problem"];
-        };
-    };
-    retryIssue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                issue_id: components["parameters"]["IssueId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": {
-                    /** @description For blocked issues: appended to the brief */
-                    answer?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Queued */
             202: {
                 headers: {
                     [name: string]: unknown;

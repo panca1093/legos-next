@@ -15,6 +15,7 @@ use crate::{
 };
 use application::chat::run::IssueChat;
 use application::work::ports::{Admission, Records};
+use domain::work::blocker::Cause;
 
 pub mod handoff;
 mod plan;
@@ -29,7 +30,9 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
         loop {
             let cases = work_area::cases(daemon.clone());
             if let Err(error) = cases.drive(&id).await {
-                let _ = cases.block(&id, &error.to_string()).await;
+                let _ = cases
+                    .block(&id, Cause::Unexpected, &error.to_string())
+                    .await;
             }
             if !driver.again() {
                 return;

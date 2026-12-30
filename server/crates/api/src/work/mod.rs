@@ -2,7 +2,6 @@
 
 pub mod tools;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use application::chat::send::Refusal;
@@ -248,20 +247,23 @@ async fn resume<A: Adapters>(
     Ok(json_response(StatusCode::OK, work.pause(&id, false).await?))
 }
 
-async fn limits<A: Adapters>(
+async fn unblock<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
     req: Request,
 ) -> Answer {
     let input = body(&req)?;
-    let wanted: BTreeMap<_, _> = ["minutes", "tokens"]
-        .into_iter()
-        .filter_map(|key| Some((key, input[key].as_i64()?)))
-        .collect();
-    Ok(json_response(
-        StatusCode::OK,
-        work.limits(&id, &wanted).await?,
-    ))
+    let answer = Some(input["answer"].as_str().unwrap_or_default().trim())
+        .filter(|answer| !answer.is_empty());
+    let goal = work
+        .unblock(
+            &id,
+            required(&input, "blocker", 200)?,
+            required(&input, "action", 40)?,
+            answer,
+        )
+        .await?;
+    Ok(json_response(StatusCode::OK, goal))
 }
 
 async fn reopen<A: Adapters>(
@@ -481,20 +483,6 @@ async fn questions<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
     Ok(listed(work.questions(session.as_deref()).await?))
 }
 
-async fn retry_issue<A: Adapters>(
-    work: Inject<Work<A>>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Answer {
-    let input = body(&req).unwrap_or_default();
-    let answer = Some(input["answer"].as_str().unwrap_or_default().trim())
-        .filter(|answer| !answer.is_empty());
-    Ok(json_response(
-        StatusCode::ACCEPTED,
-        work.retry_issue(&id, answer).await?,
-    ))
-}
-
 async fn home<A: Adapters>(work: Inject<Work<A>>, _req: Request) -> Answer {
     Ok(json_response(StatusCode::OK, work.home().await?))
 }
@@ -624,7 +612,6 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/home", home::<A>);
     route.put("/home/name", set_name::<A>);
     route.post("/home/entry", entry::<A>);
-    route.post("/issues/{id}/retry", retry_issue::<A>);
     route.get("/questions", questions::<A>);
     route.post("/drafts/{id}/revise", revise_draft::<A>);
     route.post("/handoffs/{id}/accept", accept_handoff::<A>);
@@ -641,7 +628,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/goals/{id}/cancel", cancel::<A>);
     route.post("/goals/{id}/pause", pause::<A>);
     route.post("/goals/{id}/resume", resume::<A>);
-    route.post("/goals/{id}/limits", limits::<A>);
+    route.post("/goals/{id}/unblock", unblock::<A>);
     route.post("/goals/{id}/reopen", reopen::<A>);
     route.post("/goals/{id}/review-notes/{note}/resolve", resolve_note::<A>);
     route.post("/checks/{id}/rerun", rerun::<A>);

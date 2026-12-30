@@ -3,20 +3,22 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use domain::work::blocker::Cause;
 use domain::work::goal::{self as rules, MAX_FIX_ROUNDS, MAX_TRANSIENT_RETRIES};
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::actions::last_editor;
 use super::deliver::check_name;
-use super::escalate::{allowed, on_issue_done, on_issue_started};
+use super::escalate::{on_issue_done, on_issue_started};
 use super::plan::{agent_for, strings};
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
-    change_check, change_issue, drive_state, limit_reached, tell_changes, tell_chat, tell_parts,
+    change_check, change_issue, drive_state, limit_reached, stand_still, tell_changes, tell_chat,
+    tell_parts,
 };
-use super::{Work, comments_of, issues_of, open_space, publish, text, view};
+use super::{Work, blockers, comments_of, issues_of, open_space, publish, text, view};
 use crate::chat::Part;
 use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
@@ -24,12 +26,11 @@ use crate::ops::ports::Limits;
 use crate::ops::reconcile;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use domain::ops::{Waiting, Whose};
-use domain::work::plan::can_review;
 
 enum Next {
     Retry,
     Review,
-    Blocked(String),
+    Blocked(Cause, String),
     Stop,
 }
 
@@ -50,11 +51,11 @@ async fn keep_review(
 
 impl<A: Adapters> Work<A> {
     /// Stops the driving of a goal until somebody acts.
-    pub async fn block(&self, id: &str, reason: &str) -> Result<()> {
+    pub async fn block(&self, id: &str, cause: Cause, reason: &str) -> Result<()> {
         let goal = self
             .change_goal(id, None, |goal| {
                 if goal["status"] == "running" {
-                    drive_state(goal, Some("blocked"), Some(reason));
+                    stand_still(goal, cause, reason);
                 }
             })
             .await?;
@@ -96,7 +97,7 @@ impl<A: Adapters> Work<A> {
                 return Ok(());
             }
             if let Some(reason) = limit_reached(&goal) {
-                return self.block(id, &reason).await;
+                return self.block(id, Cause::Limits, &reason).await;
             }
             let issues = goal["issues"].as_array().cloned().unwrap_or_default();
             if issues
@@ -120,7 +121,7 @@ impl<A: Adapters> Work<A> {
             if !runnable.is_empty() {
                 if goal["phase"] != "working" {
                     self.change_goal(id, None, |goal| {
-                        drive_state(goal, Some("working"), None);
+                        drive_state(goal, Some("working"));
                     })
                     .await?;
                 }
@@ -160,6 +161,7 @@ impl<A: Adapters> Work<A> {
                 return self
                     .block(
                         id,
+                        Cause::Cancelled,
                         &format!("Sub-issue \"{}\" was cancelled", text(issue, "title")),
                     )
                     .await;
@@ -185,17 +187,25 @@ impl<A: Adapters> Work<A> {
                     "" => format!("Issue {} is {}", text(issue, "key"), text(issue, "status")),
                     reason => reason.to_owned(),
                 };
-                return self.block(id, &reason).await;
+                let cause = match text(issue, "status") {
+                    "cancelled" => Cause::Cancelled,
+                    _ => blockers::cause_of(issue),
+                };
+                return self.block(id, cause, &reason).await;
             }
             if issues.iter().any(|issue| issue["status"] == "todo") {
                 return self
-                    .block(id, "Issues wait on dependencies that cannot finish")
+                    .block(
+                        id,
+                        Cause::Waits,
+                        "Issues wait on dependencies that cannot finish",
+                    )
                     .await;
             }
             match self.check_all(&goal).await? {
                 Next::Retry => {}
                 Next::Stop => return Ok(()),
-                Next::Blocked(reason) => return self.block(id, &reason).await,
+                Next::Blocked(cause, reason) => return self.block(id, cause, &reason).await,
                 Next::Review => {
                     let moved = {
                         let mut tx = self.db.begin().await?;
@@ -227,7 +237,7 @@ impl<A: Adapters> Work<A> {
                             if after["paused"] == true {
                                 after["paused"] = json!(false);
                             }
-                            drive_state(&mut after, None, None);
+                            drive_state(&mut after, None);
                             tx.save(&after).await?;
                             tell_changes(&mut tx, &before, &after).await?;
                             let words = format!("Ready for review: {}", text(&after, "title"));
@@ -340,6 +350,7 @@ impl<A: Adapters> Work<A> {
         {
             self.change_issue(&id, "blocked", |item| {
                 item["reason"] = json!(format!("Packet token budget reached ({limit} tokens)"));
+                item["cause"] = json!(Cause::JobTokens.name());
             })
             .await?;
             return Ok(true);
@@ -403,6 +414,13 @@ impl<A: Adapters> Work<A> {
             match self.node.admit_issue(&mut tx, &chat, &agent).await {
                 Ok(turn) => {
                     let started_issue = change_issue(&mut tx, &id, active, |issue| {
+                        // A lead still needs the incoming chain to deliver its answer.
+                        if issue["escalates"].is_null() {
+                            issue["chain_id"] = Value::Null;
+                        }
+                        issue["escalation"] = Value::Null;
+                        issue["human_packet_id"] = Value::Null;
+                        issue["escalation_requested"] = Value::Null;
                         issue["run_id"] = json!(run);
                         issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
                         issue["reason"] = Value::Null;
@@ -575,23 +593,28 @@ impl<A: Adapters> Work<A> {
                 .await?
                 .lacks_mcp(text(&agent, "engine_id"))
                 .await?;
-        let (to, reason) = match end {
-            rules::End::Done => ("done", None),
-            rules::End::Blocked(reason) => ("blocked", Some(reason)),
-            rules::End::Silent if silent_is_done => ("done", None),
-            rules::End::Silent => ("blocked", Some("no issue_report".to_owned())),
+        let stop = match end {
+            rules::End::Done => None,
+            rules::End::Blocked(cause, reason) => Some((cause, reason)),
+            rules::End::Silent if silent_is_done => None,
+            rules::End::Silent => Some((Cause::Failed, "no issue_report".to_owned())),
         };
         // A lead whose turn broke has not answered: the user needs the question, not the error.
-        let reason = match latest["question"].as_str() {
-            Some(question) if to == "blocked" && report["status"] != "blocked" => {
-                Some(question.to_owned())
+        let stop = stop.map(|stop| match latest["question"].as_str() {
+            Some(question) if report["status"] != "blocked" => {
+                (Cause::Question, question.to_owned())
             }
-            _ => reason,
-        };
+            _ => stop,
+        });
+        let to = if stop.is_some() { "blocked" } else { "done" };
+        let (cause, reason) = stop.unzip();
         let ended = {
             let mut tx = self.db.begin().await?;
-            let ended =
-                change_issue(&mut tx, &id, to, |issue| issue["reason"] = json!(reason)).await?;
+            let ended = change_issue(&mut tx, &id, to, |issue| {
+                issue["reason"] = json!(reason);
+                issue["cause"] = json!(cause.map(Cause::name));
+            })
+            .await?;
             if to == "done" {
                 on_issue_done(&mut tx, &ended).await?;
             }
@@ -615,7 +638,7 @@ impl<A: Adapters> Work<A> {
         };
         let goal = self
             .change_goal(id, None, |goal| {
-                drive_state(goal, Some("checking"), None);
+                drive_state(goal, Some("checking"));
             })
             .await?;
         let cwd = if has_candidate {
@@ -690,7 +713,7 @@ impl<A: Adapters> Work<A> {
                     Some(reviewer) => reviewer,
                     None => {
                         let reason = "Nobody in this space can review. Add an agent that can, then continue.";
-                        return Ok(Next::Blocked(reason.into()));
+                        return Ok(Next::Blocked(Cause::NoReviewer, reason.into()));
                     }
                 },
                 name => {
@@ -728,7 +751,7 @@ impl<A: Adapters> Work<A> {
                         return Ok(Next::Stop);
                     }
                     if let Some(reason) = limit_reached(&latest_goal) {
-                        return Ok(Next::Blocked(reason));
+                        return Ok(Next::Blocked(Cause::Limits, reason));
                     }
                     let issue_id = text(&issue, "id");
                     let (latest, _) = self.db.read().await?.get(Table::Issue, issue_id).await?;
@@ -759,7 +782,7 @@ impl<A: Adapters> Work<A> {
                 return Ok(if stuck {
                     Next::Retry
                 } else {
-                    Next::Blocked(reason)
+                    Next::Blocked(blockers::cause_of(&ended), reason)
                 });
             }
             let notes: Vec<String> = ended["review_notes"]
@@ -797,48 +820,28 @@ impl<A: Adapters> Work<A> {
         Ok(Next::Review)
     }
 
-    /// Who reviews when the check names nobody: the lead that planned the goal. On one that the user
-    /// wrote, the lead of the space or somebody else there, and who did the work only when alone.
     async fn reviewer_of(&self, goal: &str) -> Result<Option<String>> {
         let goal = self.current(goal).await?;
-        if goal["origin"]["by"] != "user" {
-            return Ok(Some(text(&goal, "proposed_by").to_owned()));
-        }
-        let mut tx = self.db.read().await?;
-        let space = open_space(&mut tx, text(&goal, "space_id")).await?;
-        let worked: Vec<&Value> = goal["issues"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|issue| issue["kind"] != "review" && issue["escalates"].is_null())
-            .map(|issue| &issue["agent_id"])
-            .collect();
-        let agents = Records::list(&mut tx, Table::Agent, None).await?;
-        Ok(agents
-            .iter()
-            .filter(|agent| allowed(&space, agent) && can_review(text(agent, "engine_id")))
-            .min_by_key(|agent| {
-                (
-                    worked.contains(&&agent["id"]),
-                    agent["id"] != space["lead_agent_id"],
-                )
-            })
-            .map(|agent| text(agent, "id").to_owned()))
+        blockers::reviewer_of(&mut self.db.read().await?, &goal).await
     }
 
     async fn autofix(&self, goal: &Value, name: &str, evidence: &str) -> Result<Next> {
         let rounds = goal["fix_rounds"].as_i64().unwrap_or(0);
         if rounds >= MAX_FIX_ROUNDS {
-            return Ok(Next::Blocked("auto-fix rounds used up".into()));
+            return Ok(Next::Blocked(
+                Cause::Checks,
+                "auto-fix rounds used up".into(),
+            ));
         }
         let Some(agent) = last_editor(&self.current(text(goal, "id")).await?) else {
             return Ok(Next::Blocked(
+                Cause::NoFixer,
                 "no editing agent to fix the failed check".into(),
             ));
         };
         self.change_goal(text(goal, "id"), None, |goal| {
             goal["fix_rounds"] = json!(rounds + 1);
-            drive_state(goal, Some("working"), None);
+            drive_state(goal, Some("working"));
         })
         .await?;
         self.add_issue(

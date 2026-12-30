@@ -438,3 +438,119 @@ test('goal: the card in the chat goes on with a task that its check blocked', as
   await card.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Accept and open PR' })).toBeVisible({ timeout: 20_000 });
 });
+
+test('goal: a turn that broke offers to try again, and asks for no answer', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([[{ text: 'Hm.' }], [report]], 'Kai');
+  await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /^Answer/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+});
+
+test('goal: a task that cannot go on says so and offers nothing that does not help', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const { issues: [job] } = await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.api(`/issues/${job.id}/cancel`, {});
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It cannot go on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Continue/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+});
+
+test('goal: a review that nobody could do goes on when an agent joins, without a reload', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  const small = (await studio.api('/spaces', { name: 'Small' })).id;
+  const reader = (name: string) => studio.api('/agents', { name, role: 'Reader', engine_id: 'eng_codex', character: 'maker', space_ids: [small] });
+  const kai = await reader('Kai');
+  studio.script([[{ wait_for: go }, report]], 'Kai');
+  studio.script([[report]], 'Nova');
+  const { id } = await studio.api('/goals', { title: 'Read the shop', space_id: small, checks: [{ kind: 'review', spec: {} }], issues: [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the shop', brief: 'Read it.' }] });
+  await studio.api(`/goals/${id}/start`, {});
+  const etag = (await studio.request(`/agents/${kai.id}`)).headers.get('etag')!;
+  await studio.request(`/agents/${kai.id}`, { method: 'PATCH', match: etag, body: { space_ids: [studio.space] } });
+  writeFileSync(go, '');
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).first().click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It cannot go on' })).toBeVisible();
+  await expect(page.getByText('Nobody in this space can review')).toBeVisible();
+  await reader('Nova');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+});
+
+for (const via of ['Tasks', 'Progress']) test(`goal: opening the second asking job from ${via} sends the answer only to that job`, async ({ page, studio }) => {
+  const [lead] = (await studio.api('/agents')).items;
+  const path = `/agents/${lead.id}`;
+  const match = (await studio.request(path)).headers.get('etag')!;
+  expect((await studio.request(path, { method: 'PATCH', match, body: { can_receive: false } })).ok).toBe(true);
+  const issues = [];
+  for (const [name, item] of [['Kai', 'key'], ['Iris', 'door']]) {
+    const agent = await studio.agent(name, 'Builder');
+    studio.script([[{ mcp: 'issue_report', args: { status: 'blocked', reason: `Which ${item}?` } }], [report]], name);
+    issues.push({ key: item, agent_id: agent.id, kind: 'read', title: `Choose a ${item}`, brief: 'Choose one.' });
+  }
+  const { id } = await studio.api('/goals', { title: 'Get inside', space_id: studio.space, checks: [], issues });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Jobs of Get inside' }).click();
+  await page.getByRole('button', { name: 'Choose a door' }).click();
+  const iris = page.getByRole('textbox', { name: 'Answer Iris' });
+  await iris.fill('The red door');
+  if (via === 'Progress') {
+    await page.getByRole('button', { name: /^For ·/ }).click();
+    await page.getByRole('menuitemradio', { name: /Which key/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Answer Kai' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Progress' }).click();
+    await page.getByRole('button', { name: /Choose a door/ }).click();
+    await expect(iris).toHaveValue('The red door');
+  }
+  await iris.press('Enter');
+  const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
+  await expect.poll(async () => (await jobs())[1].brief).toContain('The red door');
+  expect((await jobs())[0].brief).not.toContain('The red door');
+});
+
+test('goal: two asking jobs of the same agent are distinguished in For and only the chosen job receives the answer', async ({ page, studio }) => {
+  const [lead] = (await studio.api('/agents')).items;
+  const path = `/agents/${lead.id}`;
+  const match = (await studio.request(path)).headers.get('etag')!;
+  expect((await studio.request(path, { method: 'PATCH', match, body: { can_receive: false } })).ok).toBe(true);
+  const kai = await studio.agent('Kai', 'Builder');
+  const ask = { mcp: 'issue_report', args: { status: 'blocked', reason: 'Which currency?' } };
+  studio.script([[ask], [ask], [report]], 'Kai');
+  const issues = [
+    { key: 'old', agent_id: kai.id, kind: 'read', title: 'Compare old prices', brief: 'Read old.' },
+    { key: 'new', agent_id: kai.id, kind: 'read', title: 'Compare new prices', brief: 'Read new.' },
+  ];
+  const { id } = await studio.api('/goals', { title: 'Compare prices', space_id: studio.space, checks: [], issues });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Jobs of Compare prices' }).click();
+  await page.getByRole('button', { name: 'Compare old prices' }).click();
+  await expect(page.getByRole('textbox', { name: 'Answer Compare old prices' })).toBeVisible();
+  await page.getByRole('button', { name: /^For ·/ }).click();
+  await expect(page.getByRole('menuitemradio', { name: /Which currency\?.*Compare old prices/ })).toBeVisible();
+  await page.getByRole('menuitemradio', { name: /Which currency\?.*Compare new prices/ }).click();
+  const box = page.getByRole('textbox', { name: 'Answer Compare new prices' });
+  await expect(box).toBeVisible();
+  await box.fill('Rupiah');
+  await box.press('Enter');
+  const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
+  await expect.poll(async () => (await jobs())[1].brief).toContain('Rupiah');
+  expect((await jobs())[0].brief).not.toContain('Rupiah');
+});

@@ -75,7 +75,7 @@ impl<A: Adapters> Work<A> {
             after["status"] = json!("done");
             after["outcome"] = json!("accepted");
             after["closed_at"] = json!(tx.now());
-            drive_state(&mut after, None, None);
+            drive_state(&mut after, None);
             let words = format!("Accepted: {}", text(&after, "title"));
             tell_chat(&mut tx, &after, &words).await?;
             packets::settle(&mut tx, id).await?;
@@ -181,7 +181,7 @@ impl<A: Adapters> Work<A> {
                 goal["outcome"] = json!(if opened { "pr_opened" } else { "branch_ready" });
                 goal["closed_at"] = json!(closed_at);
                 goal["delivery"] = delivery;
-                drive_state(goal, None, None);
+                drive_state(goal, None);
             })
             .await?;
         self.tell_and_commit(&goal, &message).await?;

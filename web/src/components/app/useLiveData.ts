@@ -248,6 +248,8 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       if (frame.seq > workspaceFloor && (['worktree.updated', 'goal.status_changed', 'goal.delivery_updated', 'chat.model_changed'].includes(frame.type)
         || /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type))) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
+        // A new agent may be able to review what waits for a reviewer.
+        if (/^(agent|space)\./.test(frame.type)) for (const { id, blockers } of goalsRef.current) if (id && blockers?.some(({ cause }) => cause === 'no_reviewer')) refreshGoal(id);
       }
       if (frame.topic === 'node' && /^(mcp_server|skill|workspace)\./.test(frame.type)) {
         setSettingsRevision((value) => value + 1);

@@ -1,6 +1,7 @@
 //! How a goal, an issue and a check change, and what is told about it.
 
 use domain::chat::{ChatInfo, ChatKind};
+use domain::work::blocker::Cause;
 use domain::work::goal as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
@@ -49,9 +50,20 @@ pub async fn tell_changes(
     Ok(())
 }
 
-pub fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
+pub fn drive_state(goal: &mut Value, phase: Option<&str>) {
+    if goal["phase"] == "blocked" && phase == Some("working") {
+        goal["paused"] = json!(false);
+    }
     goal["phase"] = json!(phase);
+    goal["reason"] = Value::Null;
+    goal["cause"] = Value::Null;
+}
+
+/// Stands a goal still. The reason is only to read; what can be done follows from the cause.
+pub fn stand_still(goal: &mut Value, cause: Cause, reason: &str) {
+    goal["phase"] = json!("blocked");
     goal["reason"] = json!(reason);
+    goal["cause"] = json!(cause.name());
 }
 
 /// Why a goal may not spend more, if it may not.
@@ -100,6 +112,7 @@ pub async fn change_issue(
     rules::issue_step(text(&issue, "status"), to)?;
     let from = text(&issue, "status").to_owned();
     issue["status"] = json!(to);
+    issue["cause"] = Value::Null;
     change(&mut issue);
     issue["updated_at"] = json!(tx.now());
     tx.save(&issue).await?;
@@ -189,7 +202,7 @@ pub async fn begin_step(
     let before = goal.clone();
     goal["status"] = json!("running");
     goal["started_at"] = json!(tx.now());
-    drive_state(&mut goal, Some("working"), None);
+    drive_state(&mut goal, Some("working"));
     tx.save(&goal).await?;
     tell_changes(tx, &before, &goal).await?;
     let title = text(&goal, "title").to_owned();

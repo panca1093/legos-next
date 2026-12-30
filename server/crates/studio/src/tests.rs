@@ -5236,6 +5236,7 @@ mod access;
 mod agents;
 mod api_contract;
 mod askmode;
+mod blockers;
 mod branches;
 mod chat;
 mod connections;
