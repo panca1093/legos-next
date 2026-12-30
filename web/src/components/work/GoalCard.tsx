@@ -2,9 +2,9 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import { morphed, type Schema } from '../../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, continueLimit, stage, type Goal } from '../../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayOn, type Goal } from '../../lib/goals';
 
-export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits';
+export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits' | 'pause' | 'resume';
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
 type DsGoalCardProps = ComponentProps<typeof DSGoalCard>;
 type DsRole = NonNullable<NonNullable<DsGoalCardProps['jobs']>[number]['role']>;
@@ -19,9 +19,10 @@ export function StageBar({ goal }: { goal: Goal }) {
 }
 
 /** Renders a goal_proposal or goal_result card using the design system's GoalCard. */
-export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onRevise }: {
+export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onOpen, onRevise }: {
   goal?: Goal; agents: Schema['Agent'][]; result?: boolean; criteria?: string[]; onAction: (id: string, action: GoalAction) => Promise<void>;
   onDiff: (goal: Goal) => void;
+  onOpen?: (id: string) => void;
   onRevise?: (goal: Goal) => void;
 }) {
   const [pending, setPending] = useState<GoalAction>();
@@ -39,9 +40,10 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
   const needs = goal.status === 'proposed' || (goal.status === 'review' && Boolean(result)) || goal.phase === 'blocked';
 
   const statusMeta = (): { state: DsRunState; label: string } => {
-    if (goal.status === 'proposed') return { state: 'needs', label: 'Proposed goal' };
+    if (goal.status === 'proposed') return { state: 'needs', label: 'Proposed task' };
     if (goal.status === 'running') {
       if (goal.phase === 'blocked') return { state: 'needs', label: 'Blocked' };
+      if (goal.paused) return { state: 'queued', label: 'Paused' };
       return { state: 'working', label: goal.phase === 'checking' ? 'Checking' : 'Working' };
     }
     if (goal.status === 'review') return { state: 'needs', label: result ? 'Result · Needs you' : 'Waiting on you' };
@@ -85,20 +87,20 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
   const showNeed = Boolean(need && (result || goal.status !== 'review'));
   const summary = showNeed
     ? `${TYPE_NAME[type]} · ${need}`
-    : `${result ? 'Result' : 'Goal'} · ${TYPE_NAME[type]}`;
+    : `${result ? 'Result' : 'Task'} · ${TYPE_NAME[type]}`;
 
   let actions: React.ReactNode = null;
   if (goal.status === 'proposed') {
     actions = <>
-      <Button variant="accent" size="sm" icon="play" busy={pending === 'start'} disabled={Boolean(pending) && pending !== 'start'} onClick={() => act('start')}>Start goal</Button>
+      <Button variant="accent" size="sm" icon="play" busy={pending === 'start'} disabled={Boolean(pending) && pending !== 'start'} onClick={() => act('start')}>Start task</Button>
       {onRevise && <Button variant="quiet" size="sm" icon="refresh" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</Button>}
       <span className="lx-muted text-body-sm">or reply “go”</span>
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'decline'} disabled={Boolean(pending) && pending !== 'decline'} onClick={() => act('decline')}>Discard</Button>
     </>;
   } else if (goal.status === 'running') {
-    const more = continueLimit(goal);
+    const on = wayOn(goal);
     actions = <>
-      {more && <Button variant="accent" size="sm" icon="play" busy={pending === 'limits'} disabled={Boolean(pending) && pending !== 'limits'} onClick={() => act('limits')}>Continue ({more.label})</Button>}
+      {on && <Button variant="accent" size="sm" icon="play" busy={pending === on.action} disabled={Boolean(pending) && pending !== on.action} onClick={() => act(on.action)}>{on.label}</Button>}
       <Button className="ml-auto" size="sm" icon="x" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
     </>;
   } else if (goal.status === 'review' && result) {
@@ -121,14 +123,14 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
   return <section aria-label={goal.title} data-status={goal.status}>
     {showNeed && <p className="sr-only" role="status">{need}</p>}
     <DSGoalCard
-      title={goal.title || 'Goal'}
+      title={goal.title || 'Task'}
       needs={needs}
       state={state}
       stateLabel={stateLabel}
       summary={summary}
       checks={doneWhen}
       jobs={jobs}
-      actions={actions}
+      actions={onOpen && goal.status !== 'proposed' ? <>{actions}<Button variant="ghost" size="sm" trailing="arrowRight" onClick={() => onOpen(id)}>Open task</Button></> : actions}
     />
   </section>;
 }

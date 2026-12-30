@@ -3,11 +3,13 @@
 use std::ops::DerefMut;
 
 use application::work::ports::{Event, PacketFilter, Records, Table};
+use domain::chat::Attachment;
 use domain::ops::Waiting;
 use domain::{Error, Result};
 use laravel::db::sqlx::{self, SqliteConnection};
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::chat::attachments;
 use crate::db::{Session, all, internal, new_id, one};
 use crate::events::Stored;
 
@@ -144,6 +146,37 @@ where
         Ok(())
     }
 
+    async fn move_goal(&mut self, goal: &str, space: &str) -> Result<()> {
+        sqlx::query("UPDATE entities SET parent=? WHERE kind='goal' AND id=?")
+            .bind(space)
+            .bind(goal)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn keep_files(&mut self, goal: &str, first: usize, files: Vec<Attachment>) -> Result<()> {
+        let message = json!({"id":goal,"chat_id":goal,"author":{"kind":"user"},"state":"completed","parts":[]});
+        sqlx::query("INSERT OR IGNORE INTO messages(id,chat_id,data) VALUES (?1,?1,?2)")
+            .bind(goal)
+            .bind(message.to_string())
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        attachments::save(self.conn(), goal, first, files).await
+    }
+
+    async fn drop_file(&mut self, goal: &str, index: i64) -> Result<()> {
+        sqlx::query("DELETE FROM attachments WHERE message_id=? AND group_index=?")
+            .bind(goal)
+            .bind(index)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     async fn has_messages(&mut self, chat: &str) -> Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
             .bind(chat)
@@ -190,7 +223,7 @@ where
         .execute(self.conn())
         .await
         .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
+        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
         .execute(self.conn())
         .await
         .map_err(internal)?;

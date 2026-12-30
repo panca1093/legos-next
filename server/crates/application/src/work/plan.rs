@@ -1,6 +1,6 @@
 //! Plans of goals: checked, proposed by an agent, edited by the user, and the report of an issue.
 
-use domain::chat::{ChatInfo, ChatKind};
+use domain::chat::{Attachment, ChatInfo, ChatKind};
 use domain::work::plan as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
@@ -52,6 +52,15 @@ pub async fn agent_for(
     Ok(rules::agent(&members(&roster, space), name, needs_mcp)?.to_owned())
 }
 
+fn asked_check(check: &Value) -> rules::Check<'_> {
+    rules::Check {
+        kind: text(check, "kind"),
+        run: text(&check["spec"], "run"),
+        url: text(&check["spec"], "url"),
+        agent: text(&check["spec"], "agent"),
+    }
+}
+
 /// What an agent or a draft asks for, checked, with names turned into ids.
 pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
     let space = open_space(tx, space_id).await?;
@@ -64,14 +73,7 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         minutes: input["limits"]["minutes"].as_i64().unwrap_or(30),
         tokens: input["limits"]["tokens"].as_i64().unwrap_or(80_000),
         kind: text(input, "type"),
-        checks: listed("checks")
-            .map(|check| rules::Check {
-                kind: text(check, "kind"),
-                run: text(&check["spec"], "run"),
-                url: text(&check["spec"], "url"),
-                agent: text(&check["spec"], "agent"),
-            })
-            .collect(),
+        checks: listed("checks").map(asked_check).collect(),
         issues: listed("issues")
             .map(|issue| rules::Issue {
                 key: text(issue, "key").trim(),
@@ -111,6 +113,76 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         "checks":checks,"issues":issues}))
 }
 
+/// What a client is told of files that a goal carries. `index` names one of them for good.
+fn listed(first: usize, files: &[Attachment]) -> Vec<Value> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| {
+            let info = file.info();
+            json!({"index":first + at,"name":info.name,"kind":info.kind,"size":info.size})
+        })
+        .collect()
+}
+
+/// Whether a goal still misses who does it or where.
+pub(super) fn unfinished(space_id: &str, plan: &Value) -> bool {
+    let nobody = |issue: &Value| first(issue, &["agent", "agent_id"]).is_empty();
+    space_id.is_empty() || plan["issues"].as_array().into_iter().flatten().any(nobody)
+}
+
+/// A plan of the user, who may leave open who does it and where until the start.
+async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
+    if !unfinished(space_id, input) {
+        return normalize(tx, space_id, input).await;
+    }
+    let title = input["title"].as_str().unwrap_or_default().trim();
+    let issues = input["issues"].as_array().map_or(&[][..], Vec::as_slice);
+    let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
+    let (minutes, tokens) = (limit("minutes", 30), limit("tokens", 80_000));
+    rules::check_size(title, issues.len(), minutes, tokens)?;
+    for check in input["checks"].as_array().into_iter().flatten() {
+        rules::check_kind(&asked_check(check))?;
+    }
+    if !space_id.is_empty() {
+        open_space(tx, space_id).await?;
+    }
+    let mut kept = vec![];
+    for issue in issues {
+        let agent = text(issue, "agent_id");
+        if !agent.is_empty() {
+            tx.get(Table::Agent, agent).await?;
+        }
+        let source = text(issue, "source_id");
+        if !source.is_empty() && tx.get(Table::Source, source).await?.0["space_id"] != space_id {
+            return Err(Error::new(
+                Kind::OutsideSpace,
+                "The repository is not in this space",
+            ));
+        }
+        let key = text(issue, "key").trim();
+        kept.push(
+            json!({"key":key,"agent_id":agent,"kind":first(issue, &["kind"]),
+            "source_id":(!source.is_empty()).then_some(source),
+            "title":issue["title"].as_str().unwrap_or(title),"brief":text(issue, "brief"),
+            "blocked_by":strings(&issue["blocked_by"])}),
+        );
+    }
+    let checks: Vec<Value> = input["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|check| json!({"kind":check["kind"],"spec":check["spec"],"title":check["title"]}))
+        .collect();
+    let edits = kept
+        .iter()
+        .any(|issue| matches!(text(issue, "kind"), "" | "edit"));
+    Ok(
+        json!({"title":title,"type":rules::plan_type(text(input, "type"), edits),
+        "limits":{"minutes":minutes,"tokens":tokens},"checks":checks,"issues":kept}),
+    )
+}
+
 /// Replaces the plan of a goal that is still proposed.
 async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Result<Value> {
     if goal["status"] != "proposed" {
@@ -127,7 +199,15 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
     if merged.get("type").is_none() {
         merged["type"] = goal["type"].clone();
     }
-    let plan = normalize(tx, text(&goal, "space_id"), &merged).await?;
+    let of_user = goal["origin"]["by"] == "user";
+    let plan = if of_user {
+        users_plan(tx, text(&goal, "space_id"), &merged).await?
+    } else {
+        normalize(tx, text(&goal, "space_id"), &merged).await?
+    };
+    if of_user {
+        goal["proposed_by"] = plan["issues"][0]["agent_id"].clone();
+    }
     tx.clear_plan(&id).await?;
     create::contents(tx, &goal, &plan).await?;
     for key in ["title", "type", "limits"] {
@@ -138,23 +218,81 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
 }
 
 impl<A: Adapters> Work<A> {
-    /// The user's change of a proposed goal. `expected` is the version they saw.
+    /// The user's change of a proposed goal. Files are added to those it has, less `remove_files`.
+    /// `expected` is the version they saw.
     pub async fn edit(
         &self,
         id: &str,
         input: &Value,
+        files: Vec<Attachment>,
         expected: Option<i64>,
     ) -> Result<(Value, i64, i64)> {
         let mut tx = self.db.begin().await?;
-        let (goal, version) = tx.get(Table::Goal, id).await?;
+        let (mut goal, version) = tx.get(Table::Goal, id).await?;
         require_version(expected, version)?;
+        if let Some(space) = input["space_id"].as_str()
+            && space != text(&goal, "space_id")
+        {
+            if goal["status"] != "proposed" || goal["origin"]["by"] != "user" {
+                return Err(Error::new(
+                    Kind::InvalidTransition,
+                    "Only a goal that you wrote and that has not started can move to another space",
+                ));
+            }
+            open_space(&mut tx, space).await?;
+            goal["space_id"] = json!(space);
+            tx.move_goal(id, space).await?;
+        }
+        let mut kept = goal["files"].as_array().cloned().unwrap_or_default();
+        let first = kept
+            .iter()
+            .filter_map(|file| file["index"].as_u64())
+            .max()
+            .map_or(0, |last| last as usize + 1);
+        for index in input["remove_files"].as_array().into_iter().flatten() {
+            kept.retain(|file| file["index"] != *index);
+            tx.drop_file(id, index.as_i64().unwrap_or(-1)).await?;
+        }
+        kept.extend(listed(first, &files));
+        if goal.get("files").is_some() || !kept.is_empty() {
+            goal["files"] = json!(kept);
+        }
+        if !files.is_empty() {
+            tx.keep_files(id, first, files).await?;
+        }
         let goal = replace(&mut tx, goal, input).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
-        let body = view(&mut tx, goal).await?;
+        let body = view(&mut tx, goal.clone()).await?;
+        let mut told = body.clone();
+        told["by"] = json!("you");
+        tell_goal(&mut tx, &goal, "goal.proposed", &told).await?;
         tx.commit().await?;
         self.node.notify();
         let head = self.db.read().await?.head().await?;
         Ok((body, head, version))
+    }
+
+    /// A goal that the user writes. It waits like a proposed one, and no chat hears of it.
+    /// Every agent that works on it gets the files.
+    pub async fn write(&self, input: &Value, files: Vec<Attachment>) -> Result<Value> {
+        let space = text(input, "space_id");
+        let mut tx = self.db.begin().await?;
+        let mut plan = users_plan(&mut tx, space, input).await?;
+        plan["files"] = json!(listed(0, &files));
+        let from = create::Proposal {
+            space_id: space,
+            session_id: None,
+            proposed_by: text(&plan["issues"][0], "agent_id"),
+            origin: json!({"by":"user"}),
+        };
+        let goal = create::goal(&mut tx, from, &plan).await?;
+        if !files.is_empty() {
+            tx.keep_files(text(&goal, "id"), 0, files).await?;
+        }
+        let goal = view(&mut tx, goal).await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok(goal)
     }
 
     /// A lead agent proposes a goal in a chat, or changes the one it proposed there.
@@ -180,7 +318,8 @@ impl<A: Adapters> Work<A> {
                 ));
             }
             let goal = replace(&mut tx, goal, args).await?;
-            let data = view(&mut tx, goal.clone()).await?;
+            let mut data = view(&mut tx, goal.clone()).await?;
+            data["by"] = json!(format!("agent:{agent_id}"));
             tell_goal(&mut tx, &goal, "goal.proposed", &data).await?;
             tx.commit().await?;
             self.node.notify();

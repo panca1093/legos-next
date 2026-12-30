@@ -40,19 +40,30 @@ export function needsText(goal: Goal) {
 
 const CHUNK = { tokens: 80_000, minutes: 30 };
 
-export function continueLimit(goal: Goal) {
-  if (goal.phase !== 'blocked') return undefined;
+/** How a blocked goal goes on, by the numbers and states that the server decides by: its reason is only words. */
+export function wayOn(goal: Goal): { action: 'limits' | 'resume'; label: string; body?: { tokens?: number; minutes?: number } } | undefined {
+  if (goal.status !== 'running' || goal.phase !== 'blocked') return undefined;
   const { tokens, minutes } = goal.limits || {};
-  const used = goal.used || {};
-  if (goal.reason?.startsWith('Token limit') && tokens) {
-    const next = Math.min(Math.ceil((Math.max(tokens, used.tokens || 0) + CHUNK.tokens) / 10_000) * 10_000, 10_000_000);
-    return next > tokens ? { body: { tokens: next }, label: `+${CHUNK.tokens.toLocaleString()} tokens` } : undefined;
+  const used = { tokens: goal.used?.tokens || 0, minutes: goal.used?.minutes || 0 };
+  const noTokens = tokens !== undefined && used.tokens >= tokens;
+  const noTime = minutes !== undefined && used.minutes >= minutes;
+  if (noTokens || noTime) {
+    const next = {
+      ...(noTokens && { tokens: Math.min(Math.ceil((used.tokens + CHUNK.tokens) / 10_000) * 10_000, 10_000_000) }),
+      ...(noTime && { minutes: Math.min(Math.ceil(used.minutes + CHUNK.minutes), 24 * 60) }),
+    };
+    if ((next.tokens ?? Infinity) <= used.tokens || (next.minutes ?? Infinity) <= used.minutes) return undefined;
+    const added = [noTokens && `+${CHUNK.tokens.toLocaleString()} tokens`, noTime && `+${CHUNK.minutes} minutes`].filter(Boolean);
+    return { action: 'limits', label: `Continue (${added.join(', ')})`, body: next };
   }
-  if (goal.reason?.startsWith('Time limit') && minutes) {
-    const next = Math.min(Math.ceil(Math.max(minutes, used.minutes || 0) + CHUNK.minutes), 24 * 60);
-    return next > minutes ? { body: { minutes: next }, label: `+${CHUNK.minutes} minutes` } : undefined;
-  }
-  return undefined;
+  if (goal.issues?.some(({ status }) => ['blocked', 'in_progress', 'in_review'].includes(status || ''))) return undefined;
+  return { action: 'resume', label: 'Continue' };
+}
+
+/** The questions to the user without those that a blocked goal shows and answers itself. */
+export function looseQuestions(questions: Schema['PacketQuestion'][], goals: Goal[]) {
+  return questions.filter(({ goal_id, from }) => !goals.some((goal) => goal.id === goal_id && goal.status === 'running' && goal.phase === 'blocked'
+    && goal.issues?.some((issue) => issue.status === 'blocked' && issue.agent_id === from.agent_id)));
 }
 
 export function upsert(goals: Goal[], goal: Goal) {

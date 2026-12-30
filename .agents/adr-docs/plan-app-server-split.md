@@ -1,6 +1,6 @@
 # Plan: App and server apart
 
-Status: steps 1 to 4, 2b and the chats of 2c are built and released in v0.5.6; the rest of 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4)
+Status: steps 1 to 4, 2b and the chats of 2c are built and released in v0.5.6; the rest of 2c is being built, then 5 · Spec: [spec-app-server-split.md](spec-app-server-split.md) · PRs: [#121](https://github.com/panca1093/legos-next/pull/121) (steps 1 and 2), [#122](https://github.com/panca1093/legos-next/pull/122) (2b), [#123](https://github.com/panca1093/legos-next/pull/123) (4), [#125](https://github.com/panca1093/legos-next/pull/125) (2c, chats)
 
 | Step | Work | Done when |
 |---|---|---|
@@ -144,7 +144,22 @@ A command counts as running when it has the terminal, when it is a job of the sh
 - [x] 2 Prove: `server/crates/studio/tests/background/agents.rs`, with the real server, host and fake engine
 - [x] 3 Build: chats. The engine part of the host is `infrastructure/src/spaces/host/engines.rs`, going on with a turn is `studio/src/turn/left.rs`, and `running_turns` holds what the next server needs
 - [ ] 4 Review: results and merge are in the PR
-- [ ] Goals and handoffs, in a PR of their own: their drivers keep each step in memory
+- [ ] Goals and handoffs, in a PR of their own: see below
+
+### Goals and handoffs
+
+Design in the [spec](spec-app-server-split.md#goals-and-handoffs-in-the-host-step-2c-second-part), proposed on 2026-12-27.
+
+| Order | Work | Where |
+|---|---|---|
+| 1 | Red tests for acceptance 13 to 18, with the real server, host and fake engine | `studio/tests/background/agents.rs` |
+| 2 | The end of an issue moves from the driver into the transaction that ends its turn | `run_issue` in `application/src/work/drive.rs`, `turn_over` in `studio/src/turn.rs` |
+| 3 | Engines of issues and handoffs go into the host; the server finds them again | `outlives` in `studio/src/turn.rs`, `prepare` in `turn/left.rs` |
+| 4 | The repair at the start spares what goes on, and running goals are driven again | `repair_after_restart` in `infrastructure/src/work/sqlite.rs`, `studio/src/goal/mod.rs` |
+| 5 | A verdict is used again, and a server that stops does not block a goal | `check_all` and `run_issue` in `drive.rs` |
+| 6 | An update no longer counts goals | `stop` in `studio/src/http/node.rs` |
+
+Read in the code, not tried: a turn that is refused because the server stops returns as an error, and the driver then blocks the goal. A verdict is used again only after a wait for budget (`budget_issue_id`). The command of a check has the process group of the server, so launchd ends it with the server. A crash while the worktree of a goal is made leaves its branch behind; the next try fails on it, as today, and the goal is blocked.
 
 ### Trial: a turn whose server is killed (2026-12-27)
 
@@ -162,4 +177,13 @@ A small host and a small server outside the product, with the fake engine of thi
 
 Read in the code, not tried: at its start the server cancels every unfinished message and question (`recover` in `schema.rs`) and blocks running goals (`repair_after_restart`); tool tokens live only in its memory (`leases.rs`); the skill copies lent to an engine are deleted with it (`peers.rs`).
 
-Not known yet: how long Claude Code and Codex wait for a tool call that is not answered (needs a turn with a real engine, so the owner's word). A connector that runs through `studio mcp-proxy` sends each call as its own request (`lease_cli`), so it should wait at the held port too; not tried.
+### Trial with real engines (2026-12-27)
+
+One short turn each, with the owner's word: an isolated server and host, killed as soon as the prompt was sent and started again after 20 seconds. The engine was asked to call `memory_search` once and to say what came back.
+
+| Engine | Turn over after the server was back | Result |
+|---|---|---|
+| Claude Code (`claude-agent-acp`) | 1.2 s | The call waited and returned; one message, one run |
+| Codex (`codex-acp`) | 2.2 s | The same |
+
+Not tried: longer than 20 seconds, a crash in the middle of a call, and a connector that runs through `studio mcp-proxy`; it sends each call as its own request (`lease_cli`), so it should wait too.

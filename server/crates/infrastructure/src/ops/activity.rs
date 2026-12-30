@@ -85,6 +85,7 @@ pub async fn record(
     let space = space_of(db, topic, entity, id, data).await?;
     let facts = Facts {
         proposed_by: data["proposed_by"].as_str(),
+        written: data["origin"]["by"] == "user",
         agent_id: data["agent_id"].as_str(),
         by: text(data, "by"),
         sender_kind: text(&data["from"], "kind"),

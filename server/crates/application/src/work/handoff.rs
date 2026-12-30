@@ -362,8 +362,8 @@ pub async fn tell(
 }
 
 /// A handoff that still waits for the user.
-pub async fn pending(tx: &mut impl Records, id: &str, action: &str) -> Result<Value> {
-    let (mut handoff, _) = Records::get(tx, Table::Handoff, id).await?;
+pub async fn pending(tx: &mut impl Records, id: &str, action: &str) -> Result<(Value, i64)> {
+    let (mut handoff, version) = Records::get(tx, Table::Handoff, id).await?;
     if handoff["state"] != "pending" {
         return Err(Error::new(
             Kind::InvalidTransition,
@@ -371,7 +371,7 @@ pub async fn pending(tx: &mut impl Records, id: &str, action: &str) -> Result<Va
         ));
     }
     upgrade(&mut handoff);
-    Ok(handoff)
+    Ok((handoff, version))
 }
 
 /// The chat that the offer came from, and its access level.
@@ -415,7 +415,7 @@ async fn create_offer(
         None => text(&agent, "name").to_owned(),
     };
     let words = format!("Handoff offer to {label}: {}", offer.title);
-    let handoff = json!({
+    let mut handoff = json!({
         "id": id,
         "chat_id": chat.id,
         "chat_kind": kind_name(chat.kind),
@@ -440,6 +440,10 @@ async fn create_offer(
         "created_at": tx.now(),
         "resolved_at": Value::Null,
     });
+    // Told now, so that the user sees where it will work; without one, accepting looks again.
+    if let Ok(Some(repo)) = origin_repo(tx, chat, text(&handoff, "space_id")).await {
+        handoff["source_id"] = json!(repo.id);
+    }
     Records::add(tx, Table::Handoff, &chat.id, &handoff).await?;
     let card = Part::Card {
         card: "handoff",
@@ -696,9 +700,49 @@ impl<A: Adapters> Work<A> {
 
     pub async fn decline_handoff(&self, id: &str) -> Result<Value> {
         let mut tx = self.db.begin().await?;
-        let mut handoff = pending(&mut tx, id, "declined").await?;
+        let (mut handoff, _) = pending(&mut tx, id, "declined").await?;
         handoff["state"] = json!("declined");
         handoff["resolved_at"] = json!(tx.now());
+        Records::save(&mut tx, &handoff).await?;
+        tell(&mut tx, &handoff, "handoff.updated").await?;
+        tx.commit().await?;
+        self.node.notify();
+        Ok(view(handoff))
+    }
+
+    /// The user changes an offer that still waits: its words, who gets it, or its repository.
+    pub async fn change_handoff(&self, id: &str, input: &Value) -> Result<Value> {
+        let mut tx = self.db.begin().await?;
+        let (mut handoff, _) = pending(&mut tx, id, "changed").await?;
+        for (key, limit) in [("title", 200), ("brief", 8000)] {
+            if input.get(key).is_some() {
+                handoff[key] = json!(required(input, key, limit)?);
+            }
+        }
+        if let Some(source) = input.get("source_id") {
+            match source {
+                Value::Null => {}
+                Value::String(id) => {
+                    tx.repository(text(&handoff, "space_id"), id).await?;
+                }
+                _ => return Err(invalid("source_id must be a string or null")),
+            }
+            handoff["source_id"] = source.clone();
+        }
+        if let Some(agent) = optional(input, &["agent_id"], 128)? {
+            let (_, level) = origin(&mut tx, &handoff).await?;
+            let engines = self.node.engines();
+            let target = resolve_target(&mut tx, &engines, &json!({"agent": agent})).await?;
+            let (space, from) = (text(&handoff, "space_id"), text(&handoff, "from_agent_id"));
+            let checked = check_target(&mut tx, &engines, space, from, level, &target).await?;
+            if handoff["engine_id"] != json!(checked.engine.id) {
+                handoff["model_id"] = Value::Null;
+            }
+            handoff["agent"] = display(&checked, &target);
+            handoff["engine_id"] = json!(checked.engine.id);
+            handoff["engine_name"] = json!(checked.engine.name);
+            handoff["target"] = target;
+        }
         Records::save(&mut tx, &handoff).await?;
         tell(&mut tx, &handoff, "handoff.updated").await?;
         tx.commit().await?;
@@ -709,9 +753,9 @@ impl<A: Adapters> Work<A> {
     /// The user takes an offer: a session starts for the agent with the brief.
     pub async fn accept_handoff(&self, id: &str) -> std::result::Result<Value, Refusal<Error>> {
         // Refuse what can be refused before doing any git work.
-        let source = {
+        let (source, version) = {
             let mut tx = self.db.read().await?;
-            let handoff = pending(&mut tx, id, "accepted").await?;
+            let (handoff, version) = pending(&mut tx, id, "accepted").await?;
             let (chat, level) = origin(&mut tx, &handoff).await?;
             let space_id = text(&handoff, "space_id");
             check_target(
@@ -723,7 +767,15 @@ impl<A: Adapters> Work<A> {
                 &handoff["target"],
             )
             .await?;
-            origin_repo(&mut tx, &chat, space_id).await?
+            let source = match handoff.get("source_id") {
+                Some(Value::Null) => None,
+                Some(source) => {
+                    let source = source.as_str().unwrap_or_default();
+                    Some(tx.repository(space_id, source).await?)
+                }
+                None => origin_repo(&mut tx, &chat, space_id).await?,
+            };
+            (source, version)
         };
         let session_id = self.db.read().await?.new_id("ses");
         let prepared = match &source {
@@ -732,7 +784,7 @@ impl<A: Adapters> Work<A> {
         };
         let accepted = {
             let _trees = self.node.hold_trees().await;
-            self.commit_accept(id, &session_id, source.as_ref(), prepared.as_ref())
+            self.commit_accept(id, version, &session_id, source.as_ref(), prepared.as_ref())
                 .await
         };
         match accepted {
@@ -753,12 +805,20 @@ impl<A: Adapters> Work<A> {
     async fn commit_accept(
         &self,
         id: &str,
+        expected: i64,
         session_id: &str,
         source: Option<&Repo>,
         prepared: Option<&PreparedWorktree>,
     ) -> std::result::Result<(Value, Turn, String, String), Refusal<Error>> {
         let mut tx = self.db.begin().await?;
-        let mut handoff = pending(&mut tx, id, "accepted").await?;
+        let (mut handoff, version) = pending(&mut tx, id, "accepted").await?;
+        if version != expected {
+            return Err(Error::new(
+                Kind::InvalidTransition,
+                "The handoff changed during session creation. Check the offer and try again.",
+            )
+            .into());
+        }
         let (_, level) = origin(&mut tx, &handoff).await?;
         let space_id = text(&handoff, "space_id").to_owned();
         let from = text(&handoff, "from_agent_id").to_owned();

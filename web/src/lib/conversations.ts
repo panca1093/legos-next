@@ -36,6 +36,7 @@ export type Tab =
   | ConversationTab
   | CodeTab
   | { kind: 'terminal'; id: string; key: string; label: string }
+  | { kind: 'task'; id: string; key: string; label: string; spaceId?: string; jobId?: string; from?: 'tasks' | 'board' }
   | { kind: 'new'; id: 'new'; key: string; label: string; target: SessionTarget };
 export function isConversationTab(tab?: Tab): tab is ConversationTab {
   return tab?.kind === 'agent' || tab?.kind === 'session';

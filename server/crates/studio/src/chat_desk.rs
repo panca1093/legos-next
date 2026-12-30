@@ -199,7 +199,7 @@ impl Desk<Tx> for Running {
     }
 
     async fn save_files(&self, tx: &mut Tx, message: &str, files: Vec<Attachment>) -> Result<()> {
-        Ok(attachments::save(tx.conn(), message, files).await?)
+        Ok(attachments::save(tx.conn(), message, 0, files).await?)
     }
 
     async fn typed(&self, tx: &mut Tx, chat: &Chat) -> Result<()> {

@@ -3,7 +3,7 @@ import type { Draft, DraftAction } from './HomeCards';
 import { sessionTab } from '../app/WorkspaceSidebar';
 import { ApiError, Client, errorText, type Page, type Schema } from '../../lib/client';
 import { endpoint, mergeMessage, type Message, type Tab } from '../../lib/conversations';
-import { continueLimit, upsert, type Goal } from '../../lib/goals';
+import { upsert, wayOn, type Goal } from '../../lib/goals';
 import { useWorkspace } from '../app/useWorkspace';
 import { useLiveData } from '../app/useLiveData';
 import { type StudioTab } from '../app/tabs';
@@ -94,8 +94,8 @@ export function chatActions({ api, conversation, tabRef, forking, loadWorkspace,
   async function goalAction(id: string, action: GoalAction) {
     try {
       const goal = goals.find((item) => item.id === id);
-      const more = action === 'limits' && goal ? continueLimit(goal) : undefined;
-      if (action === 'limits' && !more) return;
+      const more = action === 'limits' && goal ? wayOn(goal) : undefined;
+      if (action === 'limits' && !more?.body) return;
       const { data } = await api.request<Goal>(`/goals/${id}/${action}`, 'POST', more?.body,
         action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined);
       setGoals((items) => upsert(items, data));

@@ -80,36 +80,56 @@ pub struct Plan<'a> {
     pub issues: Vec<Assigned<'a>>,
 }
 
+/// The rules of a plan that hold before it says who does it and where.
+pub fn check_size(title: &str, issues: usize, minutes: i64, tokens: i64) -> Result<()> {
+    if title.is_empty() || title.chars().count() > 200 || issues == 0 {
+        return Err(invalid("a plan needs a title and at least one issue"));
+    }
+    if !super::goal::limit_in_range("minutes", minutes)
+        || !super::goal::limit_in_range("tokens", tokens)
+    {
+        return Err(invalid(
+            "limits out of range: minutes 1-1440, tokens 1-10000000",
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_kind(check: &Check) -> Result<()> {
+    match check.kind {
+        "command" if check.run.trim().is_empty() => Err(invalid(
+            "a command check needs spec.run, the shell command to run",
+        )),
+        "http" if check.url.is_empty() => Err(invalid("an http check needs spec.url")),
+        "command" | "http" | "review" => Ok(()),
+        kind => Err(invalid(format!("unknown check kind {kind:?}"))),
+    }
+}
+
+pub fn plan_type(wanted: &str, edits: bool) -> &str {
+    match wanted {
+        wanted if TYPES.contains(&wanted) => wanted,
+        _ if edits => "code",
+        _ => "research",
+    }
+}
+
 /// `repos` are the repositories of the space, each with its id and name.
 pub fn check<'a>(
     proposal: &Proposal,
     roster: &[Member<'a>],
     repos: &[(&'a str, &str)],
 ) -> Result<Plan<'a>> {
-    let title = proposal.title;
-    if title.is_empty() || title.chars().count() > 200 || proposal.issues.is_empty() {
-        return Err(invalid("a plan needs a title and at least one issue"));
-    }
-    if !super::goal::limit_in_range("minutes", proposal.minutes)
-        || !super::goal::limit_in_range("tokens", proposal.tokens)
-    {
-        return Err(invalid(
-            "limits out of range: minutes 1-1440, tokens 1-10000000",
-        ));
-    }
+    check_size(
+        proposal.title,
+        proposal.issues.len(),
+        proposal.minutes,
+        proposal.tokens,
+    )?;
     for check in &proposal.checks {
-        match check.kind {
-            "command" if check.run.trim().is_empty() => {
-                return Err(invalid(
-                    "a command check needs spec.run, the shell command to run",
-                ));
-            }
-            "http" if check.url.is_empty() => return Err(invalid("an http check needs spec.url")),
-            "review" if !check.agent.is_empty() => {
-                agent(roster, check.agent, true)?;
-            }
-            "command" | "http" | "review" => {}
-            kind => return Err(invalid(format!("unknown check kind {kind:?}"))),
+        check_kind(check)?;
+        if check.kind == "review" && !check.agent.is_empty() {
+            agent(roster, check.agent, true)?;
         }
     }
     let mut issues: Vec<Assigned> = vec![];
@@ -165,13 +185,8 @@ pub fn check<'a>(
             "command and http checks need an edit issue; a goal without a candidate has none",
         ));
     }
-    let kind = match proposal.kind {
-        kind if TYPES.contains(&kind) => kind,
-        _ if edited.is_some() => "code",
-        _ => "research",
-    };
     Ok(Plan {
-        kind: kind.to_owned(),
+        kind: plan_type(proposal.kind, edited.is_some()).to_owned(),
         issues,
     })
 }

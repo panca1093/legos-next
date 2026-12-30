@@ -194,6 +194,27 @@ function AttachmentRow({ part }: { part: Part }) {
   </p>;
 }
 
+/** What a message says: work folded into groups, words and files. `card` draws a part itself, `null` leaves it out. */
+export function MessageParts({ message, card }: { message: Message; card?: (part: Part, index: number) => React.ReactNode | undefined }) {
+  return message.parts.map((part, index) => {
+    if (isWork(part)) {
+      if (isWork(message.parts[index - 1])) return null;
+      const run: Part[] = [];
+      for (let i = index; isWork(message.parts[i]); i++) run.push(message.parts[i]);
+      if (run.some((item) => item.type === 'tool')) {
+        return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index + run.length >= message.parts.length} />;
+      }
+      const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
+      return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
+    }
+    const drawn = card?.(part, index);
+    if (drawn !== undefined) return drawn;
+    if (part.type === 'text') return <Markdown key={index} text={part.text} />;
+    if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
+    return null;
+  });
+}
+
 type Props = {
   archived?: boolean;
   label: string;
@@ -221,6 +242,7 @@ type Props = {
   onOpenMemory?: (scopeKey: string, noteId: string) => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onDiff: (goal: Goal) => void;
+  onTask: (id: string) => void;
   onGoal: (id: string, action: GoalAction) => Promise<void>;
   onAcceptHandoff: (id: string) => Promise<void>;
   onDeclineHandoff: (id: string) => Promise<void>;
@@ -230,7 +252,7 @@ type Props = {
 // Outside the component, so switching tabs does not lose them before Edit.
 const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onTask, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -496,27 +518,15 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 <strong>{who}</strong>
                 {sender?.role && <span>{sender.role}</span>}
               </header>
-              {message.parts.map((part, index) => {
-                if (isWork(part)) {
-                  if (isWork(message.parts[index - 1])) return null;
-                  const run: Part[] = [];
-                  for (let i = index; isWork(message.parts[i]); i++) run.push(message.parts[i]);
-                  if (run.some((item) => item.type === 'tool')) {
-                    return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index + run.length >= message.parts.length} />;
-                  }
-                  const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
-                  return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
-                }
+              <MessageParts message={message} card={(part, index) => {
                 if (!archived && part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
-                if (part.type === 'text') return <Markdown key={index} text={part.text} />;
-                if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
                 if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
-                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onRevise={(target) => {
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onOpen={onTask} onRevise={(target) => {
                     const prefix = `Revise "${target.title || target.id}": `;
                     setDraft((prev) => (!prev.trim() || /^Revise ".*":\s*$/.test(prev) ? prefix : prev));
                     requestAnimationFrame(() => {
@@ -542,10 +552,10 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   return null;
                 }
                 if (part.type === 'card' && part.card === 'handoff') {
-                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} />;
+                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} onTask={onTask} />;
                 }
-                return null;
-              })}
+                return undefined;
+              }} />
               {message.state === 'streaming' && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
               {message.memory && message.state !== 'streaming' && <MemoryReceipt memory={message.memory} onOpen={onOpenMemory} />}
               {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}

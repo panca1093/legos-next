@@ -10,7 +10,7 @@ use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
 use domain::Error;
 use domain::Result;
-use domain::chat::{ChatKind, PreparedWorktree, Repo};
+use domain::chat::{Attachment, ChatKind, PreparedWorktree, Repo};
 use domain::ops::Waiting;
 use serde_json::Value;
 
@@ -108,6 +108,18 @@ pub trait Records: Send {
     fn repair_after_restart(&mut self) -> impl Future<Output = Result<()>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Puts a goal under another space.
+    fn move_goal(&mut self, goal: &str, space: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Keeps files that the user gave with a goal, as those of a message with the goal's id.
+    /// `first` is how many it has already.
+    fn keep_files(
+        &mut self,
+        goal: &str,
+        first: usize,
+        files: Vec<Attachment>,
+    ) -> impl Future<Output = Result<()>> + Send;
+    /// Forgets one of the files that a goal carries.
+    fn drop_file(&mut self, goal: &str, index: i64) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.
     fn cancel_checks(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
 

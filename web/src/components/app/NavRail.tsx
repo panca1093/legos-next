@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { Avatar } from './AccountMenu';
 import './shell.css';
 
-export type View = 'home' | 'sessions' | 'board' | 'agents' | 'settings';
+export type View = 'home' | 'sessions' | 'board' | 'tasks' | 'agents' | 'settings';
 const phoneItems = [
   { label: 'Home', icon: House, view: 'home' },
   { label: 'Chat', icon: MessageSquareCode, view: 'sessions' },
   { label: 'Board', icon: Columns3, view: 'board' },
+  { label: 'Tasks', icon: ListTodo, view: 'tasks' },
   { label: 'Agents', icon: Network, view: 'agents' },
   { label: 'Settings', icon: Settings, view: 'settings' },
 ] as const;
@@ -45,9 +46,8 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, name, phon
         <Bell size={16} aria-hidden />
         {needsCount > 0 && <span className="studio-rail-badge" aria-label={`${needsCount} pending approvals`}>{needsCount}</span>}
       </button>}
-      <button type="button" className="icon-button" disabled title="Tasks · Coming soon" aria-label="Tasks · Coming soon">
-        <ListTodo size={16} aria-hidden />
-      </button>
+      <button type="button" className="icon-button" title="Tasks" aria-label="Tasks" aria-current={view === 'tasks' ? 'page' : undefined}
+        onClick={() => onChangeView('tasks')}><ListTodo size={16} aria-hidden /></button>
       <button type="button" className="icon-button" disabled title="Scheduler · Coming soon" aria-label="Scheduler · Coming soon">
         <CalendarClock size={16} aria-hidden />
       </button>

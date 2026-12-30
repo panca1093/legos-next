@@ -26,7 +26,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 | Lessons become checks, fewer tokens | - | [plan](plan-lessons-and-tokens.md) | Built, trial left |
 | Consistent workflow across rounds and engines | - | [plan](plan-consistent-workflow.md) | Built, trial left |
 | Scheduler | [spec](spec-scheduler.md) | - | Idea agreed |
-| Tasks | [spec](spec-tasks.md) | - | Idea agreed |
+| Tasks, instead of goals and handoffs | [spec](spec-tasks.md) | [plan](plan-tasks.md) | Building |
 | Agents for any work | [spec](../../docs/architecture/agents-for-any-work.md) | - | Brainstorm |
 
 The order is in [plan-refactor.md](plan-refactor.md).

@@ -13,10 +13,12 @@ use axum::extract::Path as Params;
 use axum::http::StatusCode;
 use domain::work::packet;
 use domain::{Error, Kind, Result};
+use laravel::http::middleware::LimitBody;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::{Inject, Request, Router};
 use serde_json::{Value, json};
 
+use crate::chat::decode_attachments;
 use crate::error::{ApiError, problem};
 use crate::http::{body, etag, if_match, json_response, put_header, query, required, snapshot};
 use crate::security;
@@ -52,6 +54,13 @@ async fn space_goals<A: Adapters>(
     list(&*work, &req, Some(&id)).await
 }
 
+async fn write_goal<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Answer {
+    let plan = body(&req)?;
+    let files = decode_attachments(&plan, true)?;
+    let goal = work.write(&plan, files).await?;
+    Ok(json_response(StatusCode::CREATED, goal))
+}
+
 async fn goal<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -76,6 +85,14 @@ async fn issue<A: Adapters>(
 ) -> Answer {
     let (issue, head) = work.issue(&id).await?;
     Ok(snapshot(issue, head, None))
+}
+
+async fn conversation<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(listed(work.conversation(&id).await?))
 }
 
 async fn comments<A: Adapters>(
@@ -215,6 +232,22 @@ async fn cancel<A: Adapters>(
     Ok(json_response(StatusCode::ACCEPTED, work.cancel(&id).await?))
 }
 
+async fn pause<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::OK, work.pause(&id, true).await?))
+}
+
+async fn resume<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(StatusCode::OK, work.pause(&id, false).await?))
+}
+
 async fn limits<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -345,7 +378,14 @@ async fn edit_goal<A: Adapters>(
     req: Request,
 ) -> Answer {
     let input = body(&req)?;
-    let (goal, head, version) = work.edit(&id, &input, if_match(&req)).await?;
+    let (goal, head, version) = work
+        .edit(
+            &id,
+            &input,
+            decode_attachments(&input, true)?,
+            if_match(&req),
+        )
+        .await?;
     Ok(snapshot(goal, head, Some(version)))
 }
 
@@ -552,6 +592,15 @@ async fn create_handoff<A: Adapters>(work: Inject<Work<A>>, req: Request) -> Ans
     Ok(json_response(StatusCode::CREATED, handoff))
 }
 
+async fn change_handoff<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Answer {
+    let handoff = work.change_handoff(&id, &body(&req)?).await?;
+    Ok(json_response(StatusCode::OK, handoff))
+}
+
 async fn decline_handoff<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -565,6 +614,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/handoffs", handoffs::<A>);
     route.post("/handoffs", create_handoff::<A>);
     route.get("/handoffs/{id}", handoff::<A>);
+    route.patch("/handoffs/{id}", change_handoff::<A>);
     route.post("/handoffs/{id}/decline", decline_handoff::<A>);
     route.get("/drafts", drafts::<A>);
     route.get("/drafts/{id}", draft::<A>);
@@ -581,22 +631,30 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/issues/{id}/runs", issue_runs::<A>);
     route.post("/packets", dispatch_packet::<A>);
     route.post("/packets/{id}/complete", complete_packet::<A>);
-    route.patch("/goals/{id}", edit_goal::<A>);
+    route
+        .patch("/goals/{id}", edit_goal::<A>)
+        .middleware(LimitBody::megabytes(12));
     route.post("/goals/{id}/accept", accept::<A>);
     route.post("/goals/{id}/publish", publish::<A>);
     route.post("/goals/{id}/start", start::<A>);
     route.post("/goals/{id}/decline", decline::<A>);
     route.post("/goals/{id}/cancel", cancel::<A>);
+    route.post("/goals/{id}/pause", pause::<A>);
+    route.post("/goals/{id}/resume", resume::<A>);
     route.post("/goals/{id}/limits", limits::<A>);
     route.post("/goals/{id}/reopen", reopen::<A>);
     route.post("/goals/{id}/review-notes/{note}/resolve", resolve_note::<A>);
     route.post("/checks/{id}/rerun", rerun::<A>);
     route.post("/issues/{id}/cancel", cancel_issue::<A>);
     route.get("/goals", goals::<A>);
+    route
+        .post("/goals", write_goal::<A>)
+        .middleware(LimitBody::megabytes(12));
     route.get("/spaces/{id}/goals", space_goals::<A>);
     route.get("/goals/{id}", goal::<A>);
     route.get("/spaces/{id}/issues", space_issues::<A>);
     route.get("/issues/{id}", issue::<A>);
+    route.get("/issues/{id}/messages", conversation::<A>);
     route.get("/issues/{id}/comments", comments::<A>);
     route.post("/issues/{id}/comments", comment::<A>);
     route.get("/packets", packets::<A>);

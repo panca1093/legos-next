@@ -1170,9 +1170,9 @@ paths:
     patch:
       tags: [goals]
       operationId: editProposal
-      description: Only while status is proposed.
+      description: "Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). `attachments` are added to the files it has."
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/GoalPlan"}}}}
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}, remove_files: {type: array, items: {type: integer}, description: "The `index` of files to forget"}}}]}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
@@ -1186,6 +1186,23 @@ paths:
   /goals/{goal_id}/cancel:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post: {tags: [goals], operationId: cancelGoal, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
+  /goals/{goal_id}/pause:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: pauseGoal
+      description: No new turn of the goal starts until it is resumed. Turns that run are finished.
+      responses:
+        "200": {description: Paused, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/resume:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: resumeGoal
+      responses:
+        "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/limits:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -1240,6 +1257,15 @@ paths:
       operationId: getIssue
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Issue"}}}}
+  /issues/{issue_id}/messages:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    get:
+      tags: [goals]
+      operationId: listIssueMessages
+      description: What was said in the turns of the issue. The newest 500, oldest first.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /issues/{issue_id}/comments:
     parameters: [{$ref: "#/components/parameters/IssueId"}]
     get:
@@ -1793,6 +1819,16 @@ paths:
       responses:
         "200": {description: Handoff offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
         "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [goals]
+      operationId: changeHandoff
+      description: "Changes a pending offer. A new agent is checked as in a new offer; a model of another engine is dropped. `source_id` null: without a repository."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {title: {type: string}, brief: {type: string}, agent_id: {type: string}, source_id: {type: [string, "null"]}}}}}}
+      responses:
+        "200": {description: The changed offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /handoffs/{handoff_id}/accept:
     parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
     post:
@@ -1828,6 +1864,15 @@ paths:
         - {$ref: "#/components/parameters/Cursor"}
       responses:
         "200": {description: Goals across spaces, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Goal"}}, next_cursor: {type: [string, "null"]}}}}}}
+    post:
+      tags: [goals]
+      operationId: writeGoal
+      description: "The user writes a goal. It waits like a proposed one, and no chat hears of it. `space_id` and the `agent_id` of an issue may be missing or empty until the start."
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/GoalPlan"}, {type: object, properties: {space_id: {type: string}}}]}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/publish:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -2400,24 +2445,25 @@ components:
             properties:
               message_id: {type: string, maxLength: 128}
               text: {type: string, maxLength: 4000}
-        attachments:
-          type: array
-          maxItems: 6
-          items:
-            type: object
-            required: [name, kind, files]
-            properties:
-              name: {type: string}
-              kind: {type: string, enum: [file, folder]}
-              files:
-                type: array
-                minItems: 1
-                items:
-                  type: object
-                  required: [path, data]
-                  properties:
-                    path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
-                    data: {type: string, contentEncoding: base64}
+        attachments: {$ref: "#/components/schemas/Attachments"}
+    Attachments:
+      type: array
+      maxItems: 6
+      items:
+        type: object
+        required: [name, kind, files]
+        properties:
+          name: {type: string}
+          kind: {type: string, enum: [file, folder]}
+          files:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              required: [path, data]
+              properties:
+                path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
+                data: {type: string, contentEncoding: base64}
     SideQuestionInput:
       type: object
       required: [question]
@@ -2829,6 +2875,7 @@ components:
         checks: {type: array, items: {$ref: "#/components/schemas/CheckSpec"}}
         issues: {type: array, items: {$ref: "#/components/schemas/IssuePlan"}}
         limits: {$ref: "#/components/schemas/Limits"}
+        attachments: {allOf: [{$ref: "#/components/schemas/Attachments"}], description: "Only when the user writes the goal; every agent that works on it gets the files"}
     Check:
       allOf:
         - {$ref: "#/components/schemas/CheckSpec"}
@@ -2935,7 +2982,8 @@ components:
         brief: {type: string}
         blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
         parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
-        escalates: {type: [string, "null"], description: "The blocked sub-issue this issue asks the lead to resolve"}
+        escalates: {type: [string, "null"], description: "The blocked issue this issue asks a lead to resolve"}
+        question: {type: string, description: "What the agent of `escalates` asked"}
         source_id: {type: [string, "null"]}
         worktree_id: {type: [string, "null"], description: "Candidate (edit) or review checkout"}
         status: {$ref: "#/components/schemas/IssueStatus"}
@@ -2956,9 +3004,11 @@ components:
         type: {$ref: "#/components/schemas/GoalType"}
         status: {$ref: "#/components/schemas/GoalStatus"}
         phase: {type: [string, "null"], enum: [working, checking, blocked, null]}
+        paused: {type: boolean, description: "No new turn starts until the goal is resumed"}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
-        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}}}
+        files: {type: array, description: "What the user attached", items: {type: object, required: [index, name, kind, size], properties: {index: {type: integer}, name: {type: string}, kind: {type: string, enum: [file, folder]}, size: {type: integer, description: Bytes}}}}
+        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, by: {type: string, enum: [user], description: The user wrote the goal}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}
@@ -3640,6 +3690,7 @@ components:
             character: {type: string}
             placement: {type: string, enum: [in_space, join, new]}
         model_id: {type: [string, "null"]}
+        source_id: {type: [string, "null"], description: "The repository it will work in"}
         title: {type: string}
         summary: {type: [string, "null"]}
         reason: {type: [string, "null"]}

@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use super::actions::last_editor;
 use super::deliver::check_name;
-use super::escalate::{on_issue_done, on_issue_started};
+use super::escalate::{allowed, on_issue_done, on_issue_started};
 use super::plan::{agent_for, strings};
-use super::ports::{Adapters, Desk, Node, Records, Table};
+use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
     change_check, change_issue, drive_state, limit_reached, tell_changes, tell_chat, tell_parts,
@@ -22,14 +22,30 @@ use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
 use crate::ops::ports::Limits;
 use crate::ops::reconcile;
-use crate::ports::{Changes, Database, Transaction};
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use domain::ops::{Waiting, Whose};
+use domain::work::plan::can_review;
 
 enum Next {
     Retry,
     Review,
     Blocked(String),
     Stop,
+}
+
+/// A review that has to wait is used by its check later, so that no second one starts.
+async fn keep_review(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    issue: &Value,
+) -> Result<()> {
+    if let Some(check) = issue["review_check_id"].as_str() {
+        change_check(tx, check, |check| {
+            check["state"] = json!("pending");
+            check["budget_issue_id"] = issue["id"].clone();
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 impl<A: Adapters> Work<A> {
@@ -76,7 +92,7 @@ impl<A: Adapters> Work<A> {
             self.tick(id, last).await?;
             self.prepare(id).await?;
             let goal = self.current(id).await?;
-            if goal["status"] != "running" {
+            if goal["status"] != "running" || goal["paused"] == true {
                 return Ok(());
             }
             if let Some(reason) = limit_reached(&goal) {
@@ -207,6 +223,10 @@ impl<A: Adapters> Work<A> {
                             let mut after = before.clone();
                             rules::goal_step(text(&after, "status"), "review")?;
                             after["status"] = json!("review");
+                            // Nothing is left to hold back, and what comes after must start.
+                            if after["paused"] == true {
+                                after["paused"] = json!(false);
+                            }
                             drive_state(&mut after, None, None);
                             tx.save(&after).await?;
                             tell_changes(&mut tx, &before, &after).await?;
@@ -374,6 +394,11 @@ impl<A: Adapters> Work<A> {
             if current["status"] != "running" || latest["status"] != "todo" {
                 return Ok(false);
             }
+            if current["paused"] == true {
+                keep_review(&mut tx, issue).await?;
+                tx.commit().await?;
+                return Ok(false);
+            }
             let (agent, _) = tx.get(Table::Agent, text(&agent, "id")).await?;
             match self.node.admit_issue(&mut tx, &chat, &agent).await {
                 Ok(turn) => {
@@ -403,13 +428,7 @@ impl<A: Adapters> Work<A> {
                         agent_id: text(&agent, "id").to_owned(),
                     };
                     tx.queue(&waiting).await?;
-                    if let Some(check_id) = issue["review_check_id"].as_str() {
-                        change_check(&mut tx, check_id, |check| {
-                            check["state"] = json!("pending");
-                            check["budget_issue_id"] = issue["id"].clone();
-                        })
-                        .await?;
-                    }
+                    keep_review(&mut tx, issue).await?;
                     let whose = Whose {
                         space: Some(&chat.space_id),
                         agent: Some(text(&agent, "id")),
@@ -562,6 +581,13 @@ impl<A: Adapters> Work<A> {
             rules::End::Silent if silent_is_done => ("done", None),
             rules::End::Silent => ("blocked", Some("no issue_report".to_owned())),
         };
+        // A lead whose turn broke has not answered: the user needs the question, not the error.
+        let reason = match latest["question"].as_str() {
+            Some(question) if to == "blocked" && report["status"] != "blocked" => {
+                Some(question.to_owned())
+            }
+            _ => reason,
+        };
         let ended = {
             let mut tx = self.db.begin().await?;
             let ended =
@@ -660,7 +686,13 @@ impl<A: Adapters> Work<A> {
         {
             let check_id = text(check, "id");
             let reviewer = match text(&check["spec"], "agent") {
-                "" => text(&goal, "proposed_by").to_owned(),
+                "" => match self.reviewer_of(id).await? {
+                    Some(reviewer) => reviewer,
+                    None => {
+                        let reason = "Nobody in this space can review. Add an agent that can, then continue.";
+                        return Ok(Next::Blocked(reason.into()));
+                    }
+                },
                 name => {
                     let mut tx = self.db.read().await?;
                     let space = open_space(&mut tx, text(&goal, "space_id")).await?;
@@ -715,12 +747,20 @@ impl<A: Adapters> Work<A> {
                     "" => "The review did not finish".to_owned(),
                     reason => reason.to_owned(),
                 };
+                // It is run again with an answer, and then its verdict counts: no second review.
+                let stuck = ended["report"]["status"] == "blocked";
                 self.change_check(check_id, |check| {
-                    check["state"] = json!("failed");
+                    check["state"] = json!(if stuck { "pending" } else { "failed" });
                     check["evidence"] = json!(reason);
+                    check["budget_issue_id"] = ended["id"].clone();
                 })
                 .await?;
-                return Ok(Next::Blocked(reason));
+                // The loop asks a lead first, as for every job that is stuck.
+                return Ok(if stuck {
+                    Next::Retry
+                } else {
+                    Next::Blocked(reason)
+                });
             }
             let notes: Vec<String> = ended["review_notes"]
                 .as_array()
@@ -755,6 +795,35 @@ impl<A: Adapters> Work<A> {
             }
         }
         Ok(Next::Review)
+    }
+
+    /// Who reviews when the check names nobody: the lead that planned the goal. On one that the user
+    /// wrote, the lead of the space or somebody else there, and who did the work only when alone.
+    async fn reviewer_of(&self, goal: &str) -> Result<Option<String>> {
+        let goal = self.current(goal).await?;
+        if goal["origin"]["by"] != "user" {
+            return Ok(Some(text(&goal, "proposed_by").to_owned()));
+        }
+        let mut tx = self.db.read().await?;
+        let space = open_space(&mut tx, text(&goal, "space_id")).await?;
+        let worked: Vec<&Value> = goal["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|issue| issue["kind"] != "review" && issue["escalates"].is_null())
+            .map(|issue| &issue["agent_id"])
+            .collect();
+        let agents = Records::list(&mut tx, Table::Agent, None).await?;
+        Ok(agents
+            .iter()
+            .filter(|agent| allowed(&space, agent) && can_review(text(agent, "engine_id")))
+            .min_by_key(|agent| {
+                (
+                    worked.contains(&&agent["id"]),
+                    agent["id"] != space["lead_agent_id"],
+                )
+            })
+            .map(|agent| text(agent, "id").to_owned()))
     }
 
     async fn autofix(&self, goal: &Value, name: &str, evidence: &str) -> Result<Next> {

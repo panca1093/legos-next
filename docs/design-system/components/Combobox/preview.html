@@ -1,0 +1,18 @@
+<!-- @dsCard group="Inputs" height=260 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Combobox — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(D));
+  function D() {
+    var a = React.useState('kai'), w = React.useState('p/api');
+    return h('div', { className: 'lx-row' },
+      h(L.Combobox, { label: 'Agent', value: a[0], onChange: a[1], options: [{ id: 'rhea', label: 'Rhea', note: 'Lead', icon: 'compass' }, { id: 'kai', label: 'Kai', note: 'Builder', icon: 'hammer' }, { id: 'iris', label: 'Iris', note: 'Reviewer', icon: 'eye' }] }),
+      h(L.Combobox, { label: 'Space and repository', value: w[0], onChange: w[1], options: [{ id: 'p/api', label: 'payments-api', text: 'Payments · payments-api', group: 'Payments', icon: 'repo' }, { id: 'p/', label: 'No repository', text: 'Payments', group: 'Payments', icon: 'book' }, { id: 'r/', label: 'No repository', text: 'Research', group: 'Research', icon: 'book' }] }));
+  }
+</script>
+</body>
+</html>

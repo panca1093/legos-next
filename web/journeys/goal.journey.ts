@@ -18,7 +18,7 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
   await expect(page.getByText('Ready.')).toBeVisible();
 
   await send(page, 'propose a hello file');
-  await page.getByRole('button', { name: 'Start goal' }).click();
+  await page.getByRole('button', { name: 'Start task' }).click();
   const accept = page.getByRole('button', { name: 'Accept and open PR' });
   await expect(accept).toBeVisible({ timeout: 20_000 });
   expect(studio.git('ls-remote', '--heads', 'origin').trim().split('\n')).toHaveLength(1);
@@ -42,4 +42,399 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
   const asked = readFileSync(join(studio.dir, 'gh.log'), 'utf8').split('\n').filter((line) => line.startsWith('pr create'));
   expect(asked).toHaveLength(1);
   expect(asked[0]).toContain(candidate.branch);
+});
+
+test('goal: written on the page Tasks, paused, resumed and read job by job', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  studio.script([[{ text: 'I read the shop.' }, { wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'The shop sells tea' } }]]);
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const todo = page.getByRole('region', { name: 'To do' });
+  await todo.getByRole('textbox', { name: 'Add task' }).fill('Look at the names');
+  await page.keyboard.press('Enter');
+  await expect(todo.getByRole('button', { name: /Look at the names/ }).first()).toBeVisible();
+  // Nobody has it yet, so the start asks for the rest first.
+  await todo.getByRole('button', { name: 'Start' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await expect(editor.getByRole('alert')).toContainText('Choose who does it');
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('No repository');
+  await page.keyboard.press('Enter');
+  await editor.getByRole('radio', { name: /Rhea/ }).check();
+  await editor.getByRole('textbox', { name: 'What should be done' }).click();
+  await page.keyboard.type('All of them.');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await expect(todo.getByRole('combobox', { name: 'Agent of Look at the names' })).toHaveValue('Rhea');
+  const [kept] = (await studio.api('/goals')).items;
+  expect([kept.space_id, kept.issues[0].brief]).toEqual([studio.space, 'All of them.']);
+
+  await page.getByRole('button', { name: 'New task' }).click();
+  const drawer = page.getByRole('dialog', { name: 'New task' });
+  await drawer.getByRole('button', { name: 'Add to list' }).click();
+  await expect(drawer.getByRole('alert')).toHaveText('Write what should be done.');
+  await drawer.getByLabel('Title').fill('Read the shop');
+  await drawer.getByRole('textbox', { name: 'What should be done' }).click();
+  await page.keyboard.type('- names');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('prices');
+  await expect(drawer.getByRole('textbox', { name: 'What should be done' })).toHaveAttribute('data-value', '- names\n- prices');
+  await drawer.locator('input[type=file]').first().setInputFiles({ name: 'prices.txt', mimeType: 'text/plain', buffer: Buffer.from('tea 12345') });
+  await drawer.getByRole('radio', { name: /Read and report/ }).check();
+  await drawer.getByRole('button', { name: 'Start now' }).click();
+  await expect(drawer).toBeHidden();
+
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the shop/ }).click();
+  await expect(page.getByRole('heading', { name: 'Rhea is working' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByRole('heading', { name: 'Pausing. Rhea finishes first' })).toBeVisible();
+  writeFileSync(go, '');
+  await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+
+  await expect(page.getByText('I read the shop.')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Attached files' })).toHaveText('prices.txt');
+  await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
+  // The owner wrote it, so there is no chat to open: Needs you leads to its page.
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  await page.getByRole('button', { name: /Read the shop.*waiting for your accept/ }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+  await page.getByRole('button', { name: 'Accept findings' }).click();
+  await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
+});
+
+test('goal: a stuck agent asks the lead first, and the user only when it is stuck again', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const says = (status: string, words: string) => ({ mcp: 'issue_report', args: { status, ...(status === 'done' ? { summary: words } : { reason: words }) } });
+  studio.script([[says('blocked', 'Which currency?')], [says('blocked', 'Which key?')], [says('done', 'The prices are in')]], 'Kai');
+  studio.script([[says('done', 'Use rupiah')]], 'Rhea/home if Escalated approval request');
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }];
+  await studio.api('/goals', { title: 'Read the prices', space_id: studio.space, checks: [], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Read the prices/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  const said = page.getByRole('region', { name: 'Activity' });
+  await expect(said).toContainText(/Which currency\?.*Use rupiah.*Which key\?/s);
+  await page.getByRole('textbox', { name: 'Answer Kai' }).fill('The blue one');
+  await page.keyboard.press('Enter');
+  await expect(said).toContainText('The prices are in');
+});
+
+test('goal: a new title or another space does not change what a task may do', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'read', source_id: source.id, title: 'Read the shop', brief: 'Read it.' }];
+  const { id } = await studio.api('/goals', { title: 'Read the shop', space_id: studio.space, checks: [], issues });
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *', enabled: false });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  const save = async () => { await editor.getByRole('button', { name: 'Save', exact: true }).click(); await expect(editor).toBeHidden(); };
+  await page.getByRole('button', { name: 'Read the shop', exact: true }).hover();
+  await page.getByRole('button', { name: 'Edit Read the shop' }).click();
+  await editor.getByLabel('Title').fill('Read the whole shop');
+  await save();
+  const kept = await studio.api(`/goals/${id}`);
+  expect([kept.title, kept.type, kept.issues[0].kind, kept.issues[0].source_id]).toEqual(['Read the whole shop', 'research', 'read', source.id]);
+
+  // A schedule that is off stays off, also when it is made again elsewhere.
+  await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: /^Nightly look/ }).click();
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await editor.getByRole('radio', { name: /Nova/ }).check();
+  await save();
+  const [moved] = (await studio.api(`/spaces/${other}/routines`)).items;
+  expect([moved.title, moved.enabled]).toEqual(['Nightly look', false]);
+  expect((await studio.api(`/spaces/${studio.space}/routines`)).items).toEqual([]);
+
+  // Moving and renaming a multi-job task saves in one PATCH.
+  const multi = await studio.api('/goals', {
+    title: 'Two jobs', space_id: studio.space, checks: [],
+    issues: [
+      { key: 'one', agent_id: kai.id, kind: 'read', title: 'First', brief: 'First.' },
+      { key: 'two', agent_id: kai.id, kind: 'read', title: 'Second', brief: 'Second.' },
+    ],
+  });
+  let patches = 0;
+  page.on('request', (req) => { if (req.method() === 'PATCH' && req.url().endsWith(`/goals/${multi.id}`)) patches++; });
+  await page.getByRole('button', { name: /Two jobs/ }).first().hover();
+  await page.getByRole('button', { name: 'Edit Two jobs' }).click();
+  await editor.getByLabel('Title').fill('Two jobs moved');
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await save();
+  const multiAfter = await studio.api(`/goals/${multi.id}`);
+  expect([patches, multiAfter.space_id, multiAfter.title]).toEqual([1, other, 'Two jobs moved']);
+});
+
+test('goal: every check stays when a task is edited or moved', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  await studio.agent('Iris', 'Reviewer');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  const command = (run: string, more = {}) => ({ kind: 'command', spec: { run, ...more } });
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Write tea.txt', brief: 'Add it.' }];
+  // A plan may name its reviewer by name.
+  const checks = [command('npm test', { timeout_s: 9 }), command('npm run lint'), { kind: 'review', spec: { agent: 'iris' } }];
+  const { id } = await studio.api('/goals', { title: 'Add tea', space_id: studio.space, checks, issues });
+  const specs = async () => (await studio.api(`/goals/${id}`)).checks.map((check: { spec: unknown }) => check.spec);
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await page.getByRole('button', { name: 'Add tea', exact: true }).hover();
+  await page.getByRole('button', { name: 'Edit Add tea' }).click();
+  await editor.getByLabel('Check, optional').fill('npm run test');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect((await studio.api(`/goals/${id}`)).issues[0].title).toBe('Write tea.txt');
+
+  await page.getByRole('button', { name: 'Edit Add tea' }).click();
+  await editor.getByLabel('Title').fill('Add green tea');
+  await editor.getByLabel('Check, optional').fill('npm run all');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(await specs()).toEqual([{ run: 'npm run all', timeout_s: 9 }, { run: 'npm run lint' }, { agent: 'iris' }]);
+  expect((await studio.api(`/goals/${id}`)).issues[0].title).toBe('Write tea.txt');
+
+  const where = page.getByRole('combobox', { name: 'Space and repository of Add green tea' });
+  const move = async (to: string) => { await where.click(); await where.fill(to); await page.keyboard.press('Enter'); };
+  await move('No repository');
+  await expect.poll(specs).toEqual([{ agent: 'iris' }]);
+  // Nobody of that name works there, so whoever reviews there is chosen when it runs.
+  await move('Research');
+  await expect.poll(specs).toEqual([{}]);
+});
+
+test('goal: a form that is older than the task saves nothing, and a review stays a review', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const job = (key: string, title: string, kind = 'read') => ({ key, agent_id: kai.id, kind, title, brief: `${title}.` });
+  const made = await studio.api('/goals', { title: 'Look at tea', space_id: studio.space, checks: [], issues: [job('one', 'Look at tea')] });
+  const review = await studio.api('/goals', { title: 'Judge the tea', space_id: studio.space, checks: [], issues: [job('one', 'Judge the tea', 'review')] });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  const edit = async (title: string, next: string) => {
+    await page.getByRole('button', { name: title, exact: true }).hover();
+    await page.getByRole('button', { name: `Edit ${title}` }).click();
+    await editor.getByLabel('Title').fill(next);
+  };
+  await edit('Judge the tea', 'Judge all tea');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect((await studio.api(`/goals/${review.id}`)).issues[0].kind).toBe('review');
+
+  const place = page.getByRole('combobox', { name: 'Space and repository of Judge all tea' });
+  await place.fill('repo');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await studio.api(`/goals/${review.id}`)).issues[0].source_id).toBeTruthy();
+  expect((await studio.api(`/goals/${review.id}`)).type).toBe(review.type);
+
+  await edit('Look at tea', 'Green tea');
+  // Meanwhile the plan is made anew elsewhere.
+  const seen = await studio.request(`/goals/${made.id}`);
+  const plan = { title: 'Look at tea', checks: [], issues: [job('one', 'Black tea'), job('two', 'White tea')] };
+  await studio.request(`/goals/${made.id}`, { method: 'PATCH', body: plan, match: seen.headers.get('etag')! });
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('This task changed');
+  const kept = await studio.api(`/goals/${made.id}`);
+  expect(kept.issues.map((issue: { title: string }) => issue.title)).toEqual(['Black tea', 'White tea']);
+});
+
+test('goal: moving a schedule refuses a stale enabled flag', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  const routine = await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *', enabled: true });
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: /^Nightly look/ }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill('Research');
+  await page.keyboard.press('Enter');
+  await editor.getByRole('radio', { name: /Nova/ }).check();
+  const path = `/routines/${routine.id}`;
+  const match = (await studio.request(path)).headers.get('etag') || undefined;
+  expect((await studio.request(path, { method: 'PATCH', body: { enabled: false }, match })).status).toBe(200);
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('changed in the meantime');
+  expect((await studio.api(path)).enabled).toBe(false);
+  expect((await studio.api(`/spaces/${other}/routines`)).items).toEqual([]);
+});
+
+test('goal: a schedule or an offer that changed meanwhile is not written over, and nothing is lost on the way', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const rhea = (await studio.api('/agents')).items.find((agent: { name: string }) => agent.name === 'Rhea');
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  const zoe = await studio.api('/agents', { name: 'Zoe', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  const patch = async (path: string, body: unknown) => {
+    const match = (await studio.request(path)).headers.get('etag') || undefined;
+    expect((await studio.request(path, { method: 'PATCH', body, match })).status).toBe(200);
+  };
+  const routine = await studio.api(`/spaces/${studio.space}/routines`, { agent_id: kai.id, title: 'Nightly look', brief: 'Look.', cron: '0 2 * * *' });
+  const session = await studio.api(`/spaces/${studio.space}/sessions`, { mode: 'none', lead_agent_id: rhea.id });
+  const offer = { chat_kind: 'session', chat_id: session.id, title: 'Audit the login', brief: 'Read it.', agent_id: zoe.id };
+  const { id } = await studio.api('/handoffs', offer);
+  const checks = [{ kind: 'command', spec: { run: 'npm test' } }, { kind: 'command', spec: { run: 'npm run lint' } }];
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Add tea', brief: 'Add it.' }];
+  const tea = await studio.api('/goals', { title: 'Add tea', space_id: studio.space, checks, issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  const save = () => editor.getByRole('button', { name: 'Save', exact: true }).click();
+  const edit = async (title: string) => {
+    await page.getByRole('main', { name: 'Tasks' }).getByRole('button', { name: title }).first().hover();
+    await page.getByRole('button', { name: `Edit ${title}` }).click();
+  };
+
+  await edit('Nightly look');
+  await patch(`/routines/${routine.id}`, { title: 'Nightly look', agent_id: kai.id, cron: '0 5 * * *' });
+  await editor.getByLabel('Title').fill('Old words');
+  await save();
+  await expect(editor.getByRole('alert')).toContainText('changed in the meantime');
+  expect((await studio.api(`/routines/${routine.id}`)).cron).toBe('0 5 * * *');
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+
+  // An agent from outside the space is part of the offer and stays on screen.
+  await expect(page.getByRole('combobox', { name: 'Agent of Audit the login' })).toHaveValue('Zoe');
+  await edit('Audit the login');
+  await expect(editor.getByRole('radio', { name: /Zoe/ })).toBeChecked();
+  await patch(`/handoffs/${id}`, { brief: 'Read all of it.' });
+  await editor.getByLabel('Title').fill('Old words');
+  await save();
+  await expect(editor.getByRole('alert')).toContainText('changed in the meantime');
+  expect((await studio.api(`/handoffs/${id}`)).title).toBe('Audit the login');
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+
+  // What a schedule cannot hold is said before it is saved.
+  await edit('Add tea');
+  await editor.getByRole('radio', { name: 'Every day' }).check();
+  await expect(editor.getByRole('note')).toContainText('2 checks');
+  await editor.getByRole('radio', { name: 'Once' }).check();
+  await expect(editor.getByRole('note')).toBeHidden();
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  expect((await studio.api(`/goals/${tea.id}`)).checks).toHaveLength(2);
+});
+
+for (const [kind, repo] of [['read', false], ['review', false], ['review', true]] as const) test(`goal: a ${kind} task of a chat that moves to another space keeps its job and limits${repo ? ' with a new repository' : ''}`, async ({ page, studio }) => {
+  await studio.agent('Kai', 'Builder');
+  const other = (await studio.api('/spaces', { name: 'Research' })).id;
+  await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
+  if (repo) await studio.api(`/spaces/${other}/sources`, { kind: 'repo', name: 'samples', path: join(studio.dir, 'repo'), base_branch: 'main' });
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
+    issues: [{ key: 'one', agent: 'Kai', kind, title: 'Check every tea', brief: 'All of them.' }] } }]]);
+  await studio.open(page);
+  await studio.startSession(page, 'name them');
+  await expect(page.getByRole('button', { name: 'Start task' })).toBeVisible();
+  const [old] = (await studio.api('/goals')).items;
+
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Name the teas' }).first().hover();
+  await page.getByRole('button', { name: 'Edit Name the teas' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit task' });
+  await editor.getByRole('combobox', { name: 'Space and repository' }).fill(repo ? 'samples' : 'Research');
+  await page.keyboard.press('Enter');
+  await expect(editor.getByRole('note')).toContainText('does not hear the result');
+  await editor.getByRole('radio', { name: /Nova/ }).check();
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toBeHidden();
+  const [moved] = (await studio.api(`/spaces/${other}/goals`)).items;
+  expect([moved.title, moved.type, moved.limits]).toEqual(['Name the teas', 'doc', { minutes: 7, tokens: 90000 }]);
+  expect((await studio.api(`/goals/${old.id}`)).status).toBe('discarded');
+  expect([moved.issues[0].kind, moved.issues[0].title]).toEqual([kind, 'Check every tea']);
+  expect(moved.checks.map((check: { kind: string }) => check.kind)).toEqual(['review']);
+});
+
+test('goal: the card in the chat and home say that a task is paused', async ({ page, studio }) => {
+  const go = join(studio.dir, 'go');
+  await studio.agent('Kai', 'Builder');
+  const job = (key: string, blocked_by: string[]) => ({ key, agent: 'Kai', kind: 'read', title: `Part ${key}`, brief: 'Read it.', blocked_by });
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Read the shop', type: 'research', checks: [], issues: [job('one', []), job('two', ['one'])] } }]]);
+  studio.script([[{ wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'Read' } }]], 'Kai');
+  await studio.open(page);
+  await studio.startSession(page, 'read it');
+  await page.getByRole('button', { name: 'Start task' }).click();
+  const card = page.getByRole('region', { name: 'Read the shop' });
+  await expect(card).toContainText('Working');
+  const [{ id }] = (await studio.api('/goals')).items;
+  await studio.request(`/goals/${id}/pause`, { method: 'POST' });
+  await expect(card).toContainText('Paused');
+  writeFileSync(go, '');
+  await expect.poll(async () => (await studio.api(`/goals/${id}`)).issues[0].status).toBe('done');
+  await expect(card).toContainText('Paused');
+  await card.getByRole('button', { name: 'Open task' }).click();
+  await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
+});
+
+// A check that keeps failing uses up the fix rounds: the task is blocked and none of its jobs is.
+for (const way of ['Continue', 'Run again']) test(`goal: blocked by its check with no blocked job, ${way} goes on`, async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
+  const cause = join(studio.dir, 'fixed');
+  const [source] = (await studio.api(`/spaces/${studio.space}/sources`)).items;
+  const issues = [{ key: 'job', agent_id: kai.id, kind: 'edit', source_id: source.id, title: 'Add a hello file', brief: 'Create hello.txt.' }];
+  await studio.api('/goals', { title: 'Add a hello file', space_id: studio.space, checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Add a hello file/ }).click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible({ timeout: 30_000 });
+  writeFileSync(cause, '');
+  if (way === 'Run again') await page.getByRole('tab', { name: 'Review' }).click();
+  await page.getByRole('button', { name: way, exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible({ timeout: 20_000 });
+});
+
+for (const who of ['the lead that works alone', 'a worker whose lead cannot answer', 'a worker who finished while its lead cannot answer']) test(`goal: the question of ${who} stands under Needs you as its task`, async ({ page, studio }) => {
+  const says = (status: string, words: string) => ({ mcp: 'issue_report', args: { status, ...(status === 'done' ? { summary: words } : { reason: words }) } });
+  const alone = who.includes('alone');
+  const worker = alone ? (await studio.api('/agents')).items.find(({ name }: { name: string }) => name === 'Rhea') : await studio.agent('Kai', 'Builder');
+  const asks = who.includes('finished') ? [{ mcp: 'a2a_send', args: { type: 'ESCALATE_APPROVAL', to: 'user', summary: 'Which currency?' } }, says('done', 'Read them')] : [says('blocked', 'Which currency?')];
+  studio.script([asks, [says('done', 'The prices are in')]], alone ? 'Rhea' : 'Kai');
+  if (!alone) studio.script([[says('blocked', 'I do not know')]], 'Rhea/home if Escalated approval request');
+  const issues = [{ key: 'job', agent_id: worker.id, kind: 'read', title: 'Compare the prices', brief: 'Read them.' }];
+  await studio.api('/goals', { title: 'Compare the prices', space_id: studio.space, checks: [], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Running' })).toContainText('Blocked');
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  const entry = page.getByRole('button', { name: alone ? /Compare the prices.*Which currency\?/ : /Compare the prices.*I do not know/ });
+  await expect(entry).toBeVisible();
+  await expect(page.getByText('ESCALATE_APPROVAL')).toHaveCount(0);
+  await entry.click();
+  await expect(page.getByRole('heading', { name: 'Blocked. It needs you' })).toBeVisible();
+  await page.getByRole('textbox', { name: /^Answer/ }).fill('Rupiah');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+  const { items } = await studio.api('/questions');
+  expect(items.filter(({ kind }: { kind?: string }) => kind === 'packet')).toEqual([]);
+});
+
+test('goal: the card in the chat goes on with a task that its check blocked', async ({ page, studio }) => {
+  const cause = join(studio.dir, 'fixed');
+  await studio.agent('Kai', 'Builder');
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Add a hello file', type: 'code', checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }],
+    issues: [{ key: 'job', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }] } }]]);
+  studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
+  await studio.open(page);
+  await studio.startSession(page, 'add a file');
+  await page.getByRole('button', { name: 'Start task' }).click();
+  const card = page.getByRole('region', { name: 'Add a hello file' }).first();
+  await expect(card).toContainText('Blocked', { timeout: 30_000 });
+  writeFileSync(cause, '');
+  await card.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Accept and open PR' })).toBeVisible({ timeout: 20_000 });
 });

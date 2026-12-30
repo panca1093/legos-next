@@ -17,12 +17,8 @@ pub fn parts(text: &str, attachments: &[Attachment]) -> Value {
         parts.push(json!({"type":"text","text":text}));
     }
     for (index, attachment) in attachments.iter().enumerate() {
-        let size = attachment
-            .files
-            .iter()
-            .map(|(_, bytes)| bytes.len())
-            .sum::<usize>();
-        parts.push(json!({"type":"attachment","index":index,"name":attachment.name,"kind":attachment.kind,"size":size}));
+        let info = attachment.info();
+        parts.push(json!({"type":"attachment","index":index,"name":info.name,"kind":info.kind,"size":info.size}));
     }
     json!(parts)
 }
@@ -30,9 +26,11 @@ pub fn parts(text: &str, attachments: &[Attachment]) -> Value {
 pub async fn save(
     db: &mut SqliteConnection,
     message: &str,
+    first: usize,
     attachments: Vec<Attachment>,
 ) -> Result<()> {
     for (index, attachment) in attachments.into_iter().enumerate() {
+        let index = first + index;
         for (path, bytes) in attachment.files {
             sqlx::query(
                 "INSERT INTO attachments(message_id,group_index,path,data) VALUES (?,?,?,?)",

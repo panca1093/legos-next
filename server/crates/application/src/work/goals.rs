@@ -1,10 +1,11 @@
 //! What can be read of goals and issues, and the comments on an issue.
 
-use domain::Result;
+use domain::{Error, Result};
 use serde_json::{Value, json};
 
 use super::ports::{Adapters, Records, Table};
 use super::{Work, comments_of, issues_of, open_space, public, tell_issue, view};
+use crate::chat::ports::Records as _;
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 /// The answer and the newest event it includes.
@@ -63,6 +64,18 @@ impl<A: Adapters> Work<A> {
         let mut tx = self.db.read().await?;
         tx.get(Table::Issue, issue).await?;
         let items = comments_of(&mut tx, issue).await?;
+        Ok((items, tx.head().await?))
+    }
+
+    /// What was said in the turns of an issue: the newest 500 messages, oldest first.
+    pub async fn conversation(&self, issue: &str) -> Read<Vec<Value>> {
+        let mut tx = self.db.read().await?;
+        tx.get(Table::Issue, issue).await?;
+        let messages = tx.messages(issue, 0, 500, true).await?;
+        let items = messages
+            .iter()
+            .map(|message| serde_json::from_str(message).map_err(|_| Error::internal()))
+            .collect::<Result<_>>()?;
         Ok((items, tx.head().await?))
     }
 

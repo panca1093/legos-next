@@ -26,6 +26,14 @@ function listEdit(key: string, shift: boolean, value: string, start: number, end
   return { from: start, to: end, text, select: [start + text.length, start + text.length] };
 }
 
+function newLine(target: EditorView) {
+  const { from, to } = target.state.selection.main;
+  const edit = listEdit('Enter', true, target.state.doc.toString(), from, to);
+  if (!edit) return insertNewline(target);
+  target.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.text }, selection: { anchor: edit.select[0], head: edit.select[1] }, userEvent: 'input' });
+  return true;
+}
+
 class Marker extends WidgetType {
   constructor(readonly label: string, readonly width: number) { super(); }
   eq(other: Marker) { return other.label === this.label && other.width === this.width; }
@@ -89,6 +97,8 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
   placeholder: string;
   label: string;
   maxLength: number;
+  /** Enter starts a new line, as in a document; only with a modifier it calls `onEnter`. */
+  lines?: boolean;
 }>(function ComposerEditor(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -139,16 +149,14 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
           }),
           markdownLook,
           Prec.highest(keymap.of([
-            { key: 'Enter', run: () => { latest.current.onEnter(false); return true; } },
-            { key: 'Mod-Enter', run: () => { latest.current.onEnter(true); return true; } },
-            { key: 'Ctrl-Enter', run: () => { latest.current.onEnter(true); return true; } },
-            { key: 'Shift-Enter', run: (target) => {
-              const { from, to } = target.state.selection.main;
-              const edit = listEdit('Enter', true, target.state.doc.toString(), from, to);
-              if (!edit) return insertNewline(target);
-              target.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.text }, selection: { anchor: edit.select[0], head: edit.select[1] }, userEvent: 'input' });
+            { key: 'Enter', run: (target) => {
+              if (latest.current.lines) return newLine(target);
+              latest.current.onEnter(false);
               return true;
             } },
+            { key: 'Mod-Enter', run: () => { latest.current.onEnter(true); return true; } },
+            { key: 'Ctrl-Enter', run: () => { latest.current.onEnter(true); return true; } },
+            { key: 'Shift-Enter', run: newLine },
             { key: '`', run: (target) => {
               const { from, to } = target.state.selection.main;
               const edit = listEdit('`', false, target.state.doc.toString(), from, to);

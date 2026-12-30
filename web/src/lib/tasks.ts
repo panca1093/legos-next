@@ -1,0 +1,193 @@
+import type { Schema } from './client';
+import type { Message } from './conversations.ts';
+import { COLUMNS, COLUMN_LABEL, column, needsText, type Column, type Goal } from './goals.ts';
+
+export type RunState = 'working' | 'needs' | 'done' | 'failed' | 'queued';
+export type Issue = Schema['Issue'];
+export type Job = {
+  id: string; key: string; title: string; brief: string; agentId?: string; agentName?: string; kind: 'edit' | 'review' | 'read';
+  state: RunState; label: string; after: string[]; reason?: string; summary?: string;
+  /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
+  asked: Job[]; question?: string; feedback?: boolean;
+};
+/** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
+export type Task = {
+  id: string; title: string; column: Column; state: RunState; label: string; spaceId?: string; sessionId?: string; leadId?: string;
+  jobs: Job[]; need?: string; paused: boolean; goal?: Goal; handoff?: Schema['Handoff'];
+};
+
+const JOB: Record<NonNullable<Issue['status']>, [RunState, string]> = {
+  todo: ['queued', 'Waiting'], in_progress: ['working', 'Working'], in_review: ['working', 'Reviewing'],
+  done: ['done', 'Done'], blocked: ['needs', 'Blocked'], cancelled: ['failed', 'Stopped'],
+};
+/** The server appends the first eight characters of a ULID to its own issue keys. */
+const added = (key: string) => /^(fix|review|followup)-[0-7][0-9A-HJKMNP-TV-Z]{7}$/.test(key);
+
+function jobs(issues: Issue[]): Job[] {
+  const all: Job[] = [];
+  const open = new Set(issues.filter(({ status }) => status === 'todo' || status === 'in_progress').map(({ id }) => id));
+  for (const issue of issues) {
+    const key = issue.key || issue.id || '';
+    const [state, label] = JOB[issue.status || 'todo'];
+    const generated = !issue.blocked_by?.length && added(key);
+    const waited = generated && new Set(all.flatMap(({ after }) => after));
+    const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
+    const job: Job = {
+      id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
+      feedback: generated && !key.startsWith('review-'),
+      after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
+      reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
+    };
+    if (!asker) { all.push(job); continue; }
+    asker.asked.push(job);
+    if (asker.state === 'needs' && open.has(issue.id)) Object.assign(asker, { state: 'queued', label: 'Waiting for an answer' });
+  }
+  return all;
+}
+
+function ofGoal(goal: Goal): Task {
+  const at = column(goal) || 'done';
+  const [state, label]: [RunState, string] = goal.status === 'discarded' ? ['failed', 'Stopped']
+    : at === 'planned' ? ['queued', COLUMN_LABEL.planned]
+      : at === 'done' ? ['done', COLUMN_LABEL.done]
+        : at === 'needs' ? ['needs', goal.status === 'review' ? 'Ready for you' : 'Blocked']
+          : goal.paused ? ['queued', 'Paused'] : ['working', goal.phase === 'checking' ? 'Checking' : COLUMN_LABEL.working];
+  return {
+    id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id || undefined, sessionId: goal.session_id || undefined, leadId: goal.origin?.by === 'user' ? 'you' : goal.proposed_by,
+    jobs: jobs(goal.issues || []), need: needsText(goal), paused: Boolean(goal.paused) && goal.status === 'running', goal,
+  };
+}
+
+function ofHandoff(handoff: Schema['Handoff']): Task {
+  const [at, state, label]: [Column, RunState, string] = handoff.state === 'pending' ? ['planned', 'queued', COLUMN_LABEL.planned]
+    : handoff.status === 'done' ? ['done', 'done', COLUMN_LABEL.done]
+      : handoff.status === 'failed' ? ['needs', 'needs', 'Failed'] : ['working', 'working', COLUMN_LABEL.working];
+  const { agent } = handoff;
+  return {
+    id: handoff.id, title: handoff.title, column: at, state, label, spaceId: handoff.space_id || undefined, paused: false, handoff,
+    sessionId: handoff.chat_kind === 'session' ? handoff.chat_external_id : undefined, leadId: agent.id || undefined,
+    need: handoff.status === 'failed' ? handoff.error || 'Stopped' : undefined,
+    jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], asked: [], summary: handoff.result || undefined }],
+  };
+}
+
+/** Whether a task still misses who does it or where, so that it cannot start. */
+export const unready = (task: Task) => task.column === 'planned' && Boolean(task.goal) && (!task.spaceId || task.jobs.some(({ agentId }) => !agentId));
+
+export const taskOf = (record: Goal | Schema['Handoff']): Task => 'chat_external_id' in record ? ofHandoff(record) : ofGoal(record);
+
+export function tasksOf(goals: Goal[], handoffs: Schema['Handoff'][]): Task[] {
+  return [...goals.filter((goal) => goal.outcome !== 'declined'), ...handoffs.filter((handoff) => handoff.state !== 'declined')].map(taskOf);
+}
+
+export function steps(task: Task): { label: string; state: 'done' | 'later' | RunState }[] {
+  const at = COLUMNS.indexOf(task.column);
+  return COLUMNS.map((name, index) => ({ label: COLUMN_LABEL[name], state: index < at ? 'done' : index > at ? 'later' : task.state }));
+}
+
+export type Node = { job: Job; column: number; row: number };
+
+/** Every job right of all that it waits for. Edges are pairs of keys. */
+export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } {
+  const byKey = new Map(all.map((job) => [job.key, job]));
+  const depths = new Map<string, number>();
+  const depth = (job: Job, seen: string[]): number => {
+    const known = depths.get(job.key);
+    if (known !== undefined) return known;
+    const before = job.after.flatMap((key) => byKey.get(key) || []).filter(({ key }) => !seen.includes(key));
+    const value = before.length ? 1 + Math.max(...before.map((item) => depth(item, [...seen, job.key]))) : 0;
+    depths.set(job.key, value);
+    return value;
+  };
+  const rows: number[] = [];
+  const nodes = all.map((job) => {
+    const at = depth(job, [job.key]);
+    rows[at] = (rows[at] ?? -1) + 1;
+    return { job, column: at, row: rows[at] };
+  });
+  return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
+}
+
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
+export type Thread = { job: Job; n: number; entries: Entry[] };
+
+const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
+
+/** Whether a job has begun, also when it waits for an answer now. */
+export const begun = (job: Job) => job.state !== 'queued' || job.asked.length > 0;
+
+/** What was said in every job that started, oldest job first. `you` is the owner. */
+export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Schema['IssueComment'][]>): Thread[] {
+  const said = (job: Job, to: string) => {
+    const agent = job.agentId || '';
+    const entry = (id: string, more: Omit<Entry, 'id'>): Entry => ({ id: `${job.id}:${id}`, ...more });
+    const own = messages[job.id] || [];
+    const last = own.at(-1);
+    const start = own[0]?.created_at || task.goal?.started_at || task.handoff?.created_at || '';
+    const end = last?.completed_at || last?.created_at || start;
+    const entries = [
+      ...own.flatMap((message): Entry[] => {
+        const by = message.author.kind;
+        const text = wordsOf(message);
+        // A handed-off session begins with the brief, which stands above already.
+        if (by === 'system' || text === job.brief.trim()) return [];
+        if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
+        return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
+      }),
+      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body })),
+    ];
+    return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
+  };
+  const byTime = (entries: Entry[]) => entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return task.jobs.filter(begun).map((job): Thread => {
+    const lead = task.leadId || '';
+    const { agent, entry, entries, start, end, repeats } = said(job, lead);
+    let asker = agent;
+    const hops = job.asked.filter(begun).flatMap((ask) => {
+      const hop = said(ask, asker);
+      const from = asker;
+      asker = hop.agent;
+      return [hop.entry('asked', { at: hop.start, from, to: hop.agent, kind: 'Question', text: ask.question || ask.brief }), ...hop.entries,
+        ...(ask.state === 'done' && ask.summary && !hop.repeats(ask.summary) ? [hop.entry('end', { at: hop.end, from: hop.agent, to: from, kind: 'Answer', text: ask.summary })] : [])];
+    });
+    // The answer of a lead was added to the brief for the agent; here it stands where it was given.
+    const brief = job.asked.length ? job.brief.replace(/\n\nLead: [\s\S]*?(?=\n\n(?:Lead|Answer): |$)/g, '') : job.brief;
+    const summary = job.summary?.trim();
+    const stuck = job.asked.at(-1);
+    const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
+      : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
+    return { job, n: task.jobs.indexOf(job) + 1, entries: [
+      entry('given', { at: start, from: lead, to: agent, kind: job.feedback ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
+  }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
+}
+
+/** A title from the first words of a brief, without the marks of markdown. */
+export function titleOf(brief: string) {
+  const line = brief.split('\n').map((text) => text.replace(/^\s*(?:#+|[-*+]|\d+[.)]|>)\s+/, '').replace(/(\*\*|\*|`)(\S(?:.*?\S)?)\1/g, '$2').trim()).find(Boolean) || '';
+  return line.length <= 72 ? line.replace(/[.:;,]$/, '') : `${line.slice(0, 72).replace(/\s+\S*$/, '')}…`;
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** From Monday, with the numbers that cron uses. */
+export const WEEK = [1, 2, 3, 4, 5, 6, 0].map((day) => ({ id: String(day), label: DAYS[day].slice(0, 3), title: DAYS[day] }));
+
+export function cronOf(repeat: string, time: string) {
+  const [hour, minute] = time.split(':').map(Number);
+  return `${minute} ${hour} * * ${{ day: '*', weekday: '1-5' }[repeat] ?? repeat}`;
+}
+
+/** The choices of the form that make this schedule; a schedule it cannot make has none. */
+export function repeatOf(cron: string) {
+  const match = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/);
+  if (!match) return undefined;
+  const [, minute, hour, days] = match;
+  return { when: days === '*' ? 'day' : days === '1-5' ? 'weekday' : 'week', day: /^[0-6]$/.test(days) ? days : '1', time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
+}
+
+export function whenOf(cron: string) {
+  const match = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/);
+  if (!match) return cron;
+  const [, minute, hour, days] = match;
+  const name = days === '*' ? 'Every day' : days === '1-5' ? 'Every weekday' : `Every ${DAYS[Number(days)]}`;
+  return `${name} at ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+}

@@ -29,13 +29,13 @@ Use these words exactly, in the UI and in docs.
 
 A goal shows its type by icon and word. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
 
-Settings rows carry one icon, one name and at most one line of text. Rows are separated by a hairline only, never wrapped in a box, and start where the section title starts. Tables have no outline either: a filled header, hairlines between rows and a light fill on every second row. Cards and code blocks in chat are a filled surface without an outline, with one hairline under the title and none above the footer. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
+Settings rows carry one icon, one name and at most one line of text. Rows are separated by a hairline only, never wrapped in a box, and start where the section title starts. Tables have no outline either: a filled header, hairlines between rows and a light fill on every second row. Cards and code blocks in chat are a filled surface without an outline, with one hairline under the title and none above the footer. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names, `Choice` shows a few choices with an icon or a face, `Combobox` assigns one of many by typing. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
 
 ## Content fundamentals
 
 - **Voice:** a capable teammate reporting in. Short, specific, first person for agents (“On it in `wt/idem-key`.”), second person for the app (“Nothing needs you right now.”).
 - **Sentence case** everywhere; uppercase only in `overline` group headers and the onboarding step kicker.
-- **Buttons are verbs:** “Start goal”, “Allow once”, “Merge to main”, “Copy install”. Never “OK”, “Submit”, “Proceed”.
+- **Buttons are verbs:** “Start task”, “Allow once”, “Merge to main”, “Copy install”. Never “OK”, “Submit”, “Proceed”.
 - **Checks are facts, not tasks:** “go test ./... passes”, “Duplicate POST returns the first response”.
 - **Machine text is mono:** paths, branches, commands, costs, durations, shortcuts (`mono`, `mono-sm`, tabular numerals).
 - **Errors say what to do:** “Code has 6 characters, shown by `legos pair` on the server.”

@@ -15,7 +15,7 @@ test('budget: work stops at the limit, asks, and goes on once when the limit is 
 
   await studio.open(page);
   const { id } = await studio.startSession(page, 'propose a hello file');
-  await page.getByRole('button', { name: 'Start goal' }).click();
+  await page.getByRole('button', { name: 'Start task' }).click();
   await page.getByRole('button', { name: /need you/ }).first().click();
   const card = page.getByRole('button', { name: /Workspace budget exhausted/ });
   await expect(card).toBeVisible();

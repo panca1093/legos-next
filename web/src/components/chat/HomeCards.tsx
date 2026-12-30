@@ -281,7 +281,7 @@ export function HomeWorkCard({ ctx, goals, agents }: { ctx: HomeContext; goals: 
   const plans = ctx.drafts.filter((draft) => draft.kind === 'plan' && draft.state === 'accepted');
   const row = (goal: Goal) => <li key={goal.id} className="flex flex-wrap items-center gap-2">
     <span className="min-w-0 flex-1"><strong className="block truncate">{goal.title}</strong>
-      <span className="lx-muted text-body-sm">{needsText(goal) || agents.find((agent) => agent.id === goal.proposed_by)?.name || 'Working'}</span></span>
+      <span className="lx-muted text-body-sm">{needsText(goal) || (goal.paused && 'Paused') || agents.find((agent) => agent.id === goal.proposed_by)?.name || 'Working'}</span></span>
     <Button variant="quiet" size="sm" onClick={() => ctx.onStudio({ goal })}>Go to studio</Button>
   </li>;
   return <div className="lx-card" data-testid="home-work" aria-label="Your work" role="region">

@@ -23,8 +23,8 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 
 | Point | Checked |
 |---|---|
-| A goal that blocks before its first issue runs has only *Stop* on its card, no way to try again | yes |
 | Accepting a goal opens its pull request with `gh` only, so a Bitbucket or GitLab remote gets the branch but no pull request | yes |
+| A blocked task offers an action that does not help when a job's token budget is used up, a job was cancelled or cannot finish, the engine failed, or nobody can review; the table is in [plan-tasks](plan-tasks.md), planned right after PR 127 | yes |
 | The committed file that proves a space memory is read from the stored base branch; when that branch is deleted, the proof is never found | yes |
 | Goals without code close without proof: `ops` has no actions to tick, `doc`, `research`, `decision` and `data` have no evidence | no |
 | Idea from the old prototype: a view for the result of a goal that does not end in code (`git show 83e1237b:prototype/src/components/Deliverable.tsx`) | yes |
@@ -94,9 +94,12 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | When the server is away while the app starts, the app connects later but does not open the first chat (the start effect in `useLiveData.ts` runs once; read in the code, not tried). The New session form also keeps its own "Failed to fetch" after the server is back | yes |
 | On the screen that sets up the first agent, a list of engines that fails to load once is not asked for again; the screen shows the error until it is opened again (`FirstAgent.tsx`; read in the code, not tried) | yes |
 | A chat whose history is over 64 MB when an engine tells it again cannot go on in the Mac app: the limit of the host ends the engine while it loads. Measured on 2026-12-27 with copies of real sessions: the largest told 13 MB (Claude Code) and 9 MB (Codex), typical ones under 1 MB. Not counting it is easy to get wrong: a question that an engine asks before its turn must still be kept ([spec](spec-app-server-split.md)) | yes |
+| An engine that the host ends at 64 MB while a server is connected fails its turn with "engine closed stdout"; the reason reaches only the next server (`take_in` in `spaces/host/engines.rs`) | from reading |
+| After a plain `SIGTERM` from outside, a new turn in the last five seconds of the server connects to the host again and ends what was just left there (`host()` after `leave()` in `spaces/terminals.rs`). An update does not go that way | from reading |
 | Before the messages between server and host get another `VERSION`: a busy host of the old version holds the port, so the new server could not start and the owner could not choose to wait or stop, as the [spec](spec-app-server-split.md) says | from reading |
 | After a silent host was taken over late, the status bar shows no count of terminals until the terminal screen is opened: the takeover sends no event ([plan](plan-app-server-split.md)) | from reading |
 | A command that its shell does not own, such as `(command &)`, and a loop in a shell other than zsh, bash and fish are not seen as running, so closing the pane ends them ([plan](plan-app-server-split.md)) | yes |
+| A job on an engine without Studio's tools (Pi) that ends without a report is blocked instead of done: `lacks_mcp` in `work/sqlite.rs` looks for the test result under the engine's id, but it is stored under another key. Older than Tasks | from reading |
 | When the port is taken, launchd starts the server again every 10 seconds and `daemon.log` grows; the app shows the reason | yes |
 | The Mac app is signed with our own identity but not notarized. Needs an Apple Developer ID | no |
 | Apple Silicon only, and Linux needs glibc 2.39 or newer | yes |

@@ -372,6 +372,73 @@ async fn accept_engine_target_offered_through_mcp() {
 }
 
 #[tokio::test]
+async fn a_waiting_offer_goes_to_another_agent_and_a_taken_one_stays() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Assign").await;
+    let first = agent(&env, json!({"space_ids": [space]})).await;
+    let second = agent(&env, json!({"space_ids": [space], "engine_id": "eng_fake"})).await;
+    let target = json!({"agent_id": first["id"], "model_id": "m1"});
+    let pending = offer(&env, "agent", &fake, target).await;
+    let path = format!("/handoffs/{}", pending["id"].as_str().unwrap());
+    let give = |id: &Value| Some(json!({"agent_id": id}));
+
+    env.call(Method::PATCH, &path, give(&json!(fake)), 400)
+        .await;
+    env.call(Method::PATCH, &path, Some(json!({"title":" "})), 400)
+        .await;
+    assert_eq!(handoff(&env, &pending).await["agent"]["id"], first["id"]);
+    let given = env
+        .call(Method::PATCH, &path, give(&second["id"]), 200)
+        .await;
+    assert_eq!(
+        (
+            &given["agent"]["id"],
+            &given["engine_id"],
+            &given["model_id"]
+        ),
+        (&second["id"], &json!("eng_fake"), &Value::Null)
+    );
+
+    let (_repo, source) = add_repo(&env, &space).await;
+    let more = json!({"title":"Read it","brief":"Read all of it.","source_id":source});
+    let changed = env.call(Method::PATCH, &path, Some(more), 200).await;
+    assert_eq!(
+        (
+            &changed["title"],
+            &changed["brief"],
+            &changed["source_id"],
+            &changed["agent"]["id"]
+        ),
+        (
+            &json!("Read it"),
+            &json!("Read all of it."),
+            &json!(source),
+            &second["id"]
+        )
+    );
+    env.call(Method::PATCH, &path, Some(json!({"source_id": 123})), 400)
+        .await;
+    assert_eq!(handoff(&env, &pending).await["source_id"], json!(source));
+    env.call(
+        Method::PATCH,
+        &path,
+        Some(json!({"source_id":"src_none"})),
+        404,
+    )
+    .await;
+    let bare = Some(json!({"source_id":null,"title":"Review the schema",
+        "brief":"Review the schema and report back."}));
+    env.call(Method::PATCH, &path, bare, 200).await;
+
+    let (accepted, session) = accept(&env, &pending).await;
+    assert_eq!(accepted["agent"]["id"], second["id"]);
+    assert_eq!(session["worktree_id"], Value::Null);
+    assert_eq!(session["lead_agent_id"], second["id"]);
+    env.call(Method::PATCH, &path, give(&first["id"]), 409)
+        .await;
+}
+
+#[tokio::test]
 async fn decline_changes_only_the_offer() {
     let env = server().await;
     let (space, fake) = setup(&env, "Handoff Decline").await;
@@ -443,6 +510,39 @@ fn refs_and_trees(dir: &std::path::Path) -> (String, String) {
         git_in(dir, &["branch", "--list"]),
         git_in(dir, &["worktree", "list"]),
     )
+}
+
+#[tokio::test]
+async fn changing_a_pending_offer_during_accept_discards_the_old_worktree() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Edit Race").await;
+    let (repo, first) = add_repo(&env, &space).await;
+    let pending = offer(&env, "agent", &fake, json!({"engine_id": "eng_other"})).await;
+    assert_eq!(pending["source_id"], first);
+    let (_other, second) = add_repo(&env, &space).await;
+    let path = format!("/handoffs/{}", pending["id"].as_str().unwrap());
+    let take = format!("{path}/accept");
+    let before = refs_and_trees(repo.path());
+
+    // Hold the commit until Git has started the checkout and the owner has changed the offer.
+    let held = env.daemon.terminal_paths.lock().await;
+    let (reply, ()) = tokio::join!(env.call_raw(Method::POST, &take, None, &[]), async {
+        wait_for(
+            || async { repo.path().join(".git/worktrees").exists() },
+            "checkout of the first repository",
+        )
+        .await;
+        env.call(Method::PATCH, &path, Some(json!({"source_id":second})), 200)
+            .await;
+        drop(held);
+    });
+    assert_eq!(reply.0, 409, "{}", reply.1);
+    assert_eq!(refs_and_trees(repo.path()), before);
+    let changed = handoff(&env, &pending).await;
+    assert_eq!(changed["state"], "pending");
+    assert!(changed["session_id"].is_null());
+    let (_, session) = accept(&env, &changed).await;
+    assert_eq!(session["source_id"], second);
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::ports::{Event, Records, Table};
-use super::{packets, tell_goal, tell_issue, text};
+use super::{issues_of, packets, tell_goal, tell_issue, text};
 use crate::chat::ports::ChatStore;
 use crate::chat::send::GoalReply;
 use crate::chat::{Author, Part, say};
@@ -35,7 +35,10 @@ pub async fn tell_changes(
     before: &Value,
     after: &Value,
 ) -> Result<()> {
-    if before["status"] != after["status"] || before["phase"] != after["phase"] {
+    if ["status", "phase", "paused"]
+        .iter()
+        .any(|key| before[key] != after[key])
+    {
         let data = status_payload(before, after);
         tell_goal(tx, after, "goal.status_changed", &data).await?;
     }
@@ -174,6 +177,15 @@ pub async fn begin_step(
     mut goal: Value,
 ) -> Result<Value> {
     rules::goal_step(text(&goal, "status"), "running")?;
+    if goal["origin"]["by"] == "user" {
+        let plan = json!({"issues": issues_of(tx, text(&goal, "id")).await?});
+        if super::plan::unfinished(text(&goal, "space_id"), &plan) {
+            return Err(Error::new(
+                Kind::PlanInvalid,
+                "Choose who does it and in which space before the start",
+            ));
+        }
+    }
     let before = goal.clone();
     goal["status"] = json!("running");
     goal["started_at"] = json!(tx.now());
@@ -208,7 +220,7 @@ pub async fn answer_go(
             Ok(Some(GoalReply::Started(text(&goal, "id").to_owned())))
         }
         n => Ok(Some(GoalReply::Ambiguous(format!(
-            "There are {n} proposed goals — press Start goal on the card you want to start."
+            "There are {n} proposed tasks — press Start task on the card you want to start."
         )))),
     }
 }

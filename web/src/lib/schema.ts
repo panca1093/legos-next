@@ -1310,7 +1310,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Only while status is proposed. */
+        /** @description Only while status is proposed. Another `space_id` moves a goal that the user wrote (`409` for others). `attachments` are added to the files it has. */
         patch: operations["editProposal"];
         trace?: never;
     };
@@ -1362,6 +1362,43 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["cancelGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals/{goal_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description No new turn of the goal starts until it is resumed. Turns that run are finished. */
+        post: operations["pauseGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals/{goal_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resumeGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1471,6 +1508,25 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues/{issue_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: components["parameters"]["IssueId"];
+            };
+            cookie?: never;
+        };
+        /** @description What was said in the turns of the issue. The newest 500, oldest first. */
+        get: operations["listIssueMessages"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2228,7 +2284,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** @description Changes a pending offer. A new agent is checked as in a new offer; a model of another engine is dropped. `source_id` null: without a repository. */
+        patch: operations["changeHandoff"];
         trace?: never;
     };
     "/handoffs/{handoff_id}/accept": {
@@ -2278,7 +2335,8 @@ export interface paths {
         };
         get: operations["listWorkspaceGoals"];
         put?: never;
-        post?: never;
+        /** @description The user writes a goal. It waits like a proposed one, and no chat hears of it. `space_id` and the `agent_id` of an issue may be missing or empty until the start. */
+        post: operations["writeGoal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2917,17 +2975,18 @@ export interface components {
                 message_id?: string;
                 text: string;
             }[];
-            attachments?: {
-                name: string;
-                /** @enum {string} */
-                kind: "file" | "folder";
-                files: {
-                    /** @description Relative path within the selected folder, or the file name for kind file */
-                    path: string;
-                    data: string;
-                }[];
-            }[];
+            attachments?: components["schemas"]["Attachments"];
         };
+        Attachments: {
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "folder";
+            files: {
+                /** @description Relative path within the selected folder, or the file name for kind file */
+                path: string;
+                data: string;
+            }[];
+        }[];
         SideQuestionInput: {
             question: string;
             quote?: string;
@@ -3402,6 +3461,8 @@ export interface components {
             checks: components["schemas"]["CheckSpec"][];
             issues: components["schemas"]["IssuePlan"][];
             limits?: components["schemas"]["Limits"];
+            /** @description Only when the user writes the goal; every agent that works on it gets the files */
+            attachments?: components["schemas"]["Attachments"];
         };
         Check: components["schemas"]["CheckSpec"] & {
             id?: string;
@@ -3539,8 +3600,10 @@ export interface components {
             blocked_by?: string[];
             /** @description The delegating issue, for sub-issues created with issue_create */
             parent_id?: string | null;
-            /** @description The blocked sub-issue this issue asks the lead to resolve */
+            /** @description The blocked issue this issue asks a lead to resolve */
             escalates?: string | null;
+            /** @description What the agent of `escalates` asked */
+            question?: string;
             source_id?: string | null;
             /** @description Candidate (edit) or review checkout */
             worktree_id?: string | null;
@@ -3570,11 +3633,27 @@ export interface components {
             status?: components["schemas"]["GoalStatus"];
             /** @enum {string|null} */
             phase?: "working" | "checking" | "blocked" | null;
+            /** @description No new turn starts until the goal is resumed */
+            paused?: boolean;
             delivery?: components["schemas"]["GoalDelivery"];
             proposed_by?: string;
+            /** @description What the user attached */
+            files?: {
+                index: number;
+                name: string;
+                /** @enum {string} */
+                kind: "file" | "folder";
+                /** @description Bytes */
+                size: number;
+            }[];
             /** @description Links a goal to the message that prompted it */
             origin?: {
                 agent_chat_message_id?: string;
+                /**
+                 * @description The user wrote the goal
+                 * @enum {string}
+                 */
+                by?: "user";
             };
             checks?: components["schemas"]["Check"][];
             issues?: components["schemas"]["Issue"][];
@@ -4360,6 +4439,8 @@ export interface components {
                 placement: "in_space" | "join" | "new";
             };
             model_id?: string | null;
+            /** @description The repository it will work in */
+            source_id?: string | null;
             title: string;
             summary?: string | null;
             reason?: string | null;
@@ -7085,7 +7166,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GoalPlan"];
+                "application/json": components["schemas"]["GoalPlan"] & {
+                    space_id?: string;
+                    /** @description The `index` of files to forget */
+                    remove_files?: number[];
+                };
             };
         };
         responses: {
@@ -7161,6 +7246,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    pauseGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    resumeGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goes on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
             };
             409: components["responses"]["Problem"];
         };
@@ -7320,6 +7451,31 @@ export interface operations {
                     "application/json": components["schemas"]["Issue"];
                 };
             };
+        };
+    };
+    listIssueMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: components["parameters"]["IssueId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["Message"][];
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
         };
     };
     listIssueComments: {
@@ -8727,6 +8883,40 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
+    changeHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title?: string;
+                    brief?: string;
+                    agent_id?: string;
+                    source_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The changed offer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
     acceptHandoff: {
         parameters: {
             query?: never;
@@ -8805,6 +8995,34 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    writeGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalPlan"] & {
+                    space_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     publishGoal: {
