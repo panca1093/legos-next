@@ -93,7 +93,7 @@ Four reviews of #135 found the same: a script left something out quietly, becaus
 | R12.C10 | R12 | `git worktree add` fails after it made the record, for example in a hook | new | `inCopy` | The first error is shown, and the record is gone | "a failed worktree add" |
 | R12.C11 | R12 | A git hook starts a program that holds the output, or itself never ends, while the copy is made | new | `inCopy`, terminal | The run ends after the time to clean up, on its own or on Ctrl-C | "a hook that" |
 
-Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. Also a program that locks or damages its own copy. `pr-text.mjs` does not see a finding that is told in plain words.
+Left open: a second decision on one line, a crash that stands in for a bug, a wrong number or text in a line that is not judged (the reviewer reads those), and `kill -9`, which no program can answer. Also a program that locks or damages its own copy, and a block of tests whose closing bracket stands behind a comment on the same line, which `cargo fmt --check` refuses. `pr-text.mjs` does not see a finding that is told in plain words.
 
 What neither can see is in [checks](../../docs/wiki/standards/checks.md#every-changed-decision-has-a-test).
 

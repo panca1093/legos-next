@@ -27,8 +27,11 @@ const JS_GOES_ON = /\?$/;
 const PLACES = ['server/crates', 'web/src/lib', 'scripts'];
 // Only what is certainly no code of the app is left out: documents, test files, whole blocks of tests, comments and brackets.
 const TEST = /(?:^|\/)tests?(?:\/|\.rs$)|\.test\.|_tests?\.rs$/;
+// Comments, strings and chars, read from left to right, so that a quote or `//` inside one of them opens nothing.
+// The last choice takes all after a comment that is nested deeper or not closed, so that no block there ends and none is left out.
+const NOT_CODE = /\/\/.*|\/\*(?:\/\*(?:(?!\/\*)[\s\S])*?\*\/|(?!\/\*)[\s\S])*?\*\/|\/\*[\s\S]*|r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^\\"])*"|'(?:\\.[^']*|[^'])'/gu;
 // Before the closing bracket only blank and deeper lines, so that a block which ends in another way leaves nothing out.
-const TESTS = /^( *)#\[cfg\(test\)\]\n(?: *#\[.*\]\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n(?:(?:\1 .*)?\n)*\1\}[ \t]*(?:\/\/.*|\/\*(?:(?!\*\/).)*\*\/[ \t]*)?$/gm;
+const TESTS = /^( *)#\[cfg\(test\)\]\n(?:(?: *#\[.*\])?\n)*\1(?:pub(?:\(.*\))? )?mod \w+ \{\n(?:(?:\1 .*)?\n)*\1\}$/gm;
 const COMMENT = /^(?:\/\/|\/\*(?:(?!\*\/).)*\*\/$)/;
 const BRACKETS = /^[{}()[\];,]*$/;
 
@@ -41,6 +44,17 @@ const { values, positionals: [list] } = parseArgs({ allowPositionals: true, opti
 const base = git('merge-base', `origin/${values.base}`, 'HEAD').trim();
 const isJudged = (file) => /\.(?:rs|ts|mjs)$/.test(file) && PLACES.some((place) => file.startsWith(`${place}/`));
 const isCode = (line) => !COMMENT.test(line) && !BRACKETS.test(line);
+
+// The blocks are found where comments and strings are spaces, and the same lines are emptied in the text itself.
+function withoutTests(text) {
+  const bare = text.replace(NOT_CODE, (part) => part.replace(/[^\n]/g, ' ')).replace(/ +$/gm, '');
+  const lines = text.split('\n');
+  for (const { 0: block, index } of bare.matchAll(TESTS)) {
+    const from = bare.slice(0, index).split('\n').length - 1;
+    lines.fill('', from, from + block.split('\n').length);
+  }
+  return lines;
+}
 
 function isDecision(file, lines, at) {
   const line = lines[at];
@@ -61,7 +75,7 @@ function scan() {
     const hunks = [...changed(['-U0'], file).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map((hunk) => hunk.slice(1).map((n) => Number(n ?? 1)));
     const read = (commit) => {
       const text = git('show', `${commit}:${file}`);
-      return (isRust(file) ? text.replace(TESTS, (block) => block.replace(/.+/g, '')) : text).split('\n').map((line) => line.trim());
+      return (isRust(file) ? withoutTests(text) : text.split('\n')).map((line) => line.trim());
     };
     const old = hunks.some(([, count]) => count) ? read(base) : [];
     const now = hunks.some(([, , , count]) => count) ? read('HEAD') : [];

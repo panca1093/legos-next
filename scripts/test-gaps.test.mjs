@@ -187,8 +187,28 @@ test('test gaps: a block of tests ends at its own closing bracket, with at most 
   add('nested', `mod a {\n${block('} // tests', '    ')}    if after {\n    }\n}\n`, 'if after {');
   add('two', `${block('} // one')}if between {\n}\n${block('}')}if after {\n}\n`, 'if between {', 'if after {');
   add('unclosed', 'mod a {\n    #[cfg(test)]\n    mod tests {\n        if in_tests {}\n}\nfn b() {\n    if after {}\n    }\n', 'if in_tests {}', 'if after {}');
-  add('margin', `${block('}').replace('    }\n', '    }\nlet s = r#"\n}\n"#;\n')}`, 'if in_tests {');
+  add('margin', `${block('}').replace('    }\n', '    }\n    let s = r#"\n}\nif in_string {}\n"#;\n')}`);
   add('quoted', 'const S: &str = r#"\n#[cfg(test)]\nmod x {\n"#;\nfn real() {\n    if after {}\n}\n', 'if after {}');
+  add('quoted_deeper', 'const S: &str = r#"\n    #[cfg(test)]\n    mod x {\n        "#; fn f() { if after {}\n    }\n', '"#; fn f() { if after {}');
+  add('commented', '/*\n    #[cfg(test)]\n    mod x {\n        */ fn f() { if after {}\n    }\n', '*/ fn f() { if after {}');
+  // What is in a block of tests before its last decision: none of it opens or ends anything.
+  for (const [name, body] of Object.entries({
+    quote_in_comment: '    // a " quote\n',
+    quote_in_block_comment: '    /* a " quote\n}\n    */\n',
+    nested_comment: '    /* /* */ "\n}\n    */\n',
+    quote_char: "    let q = ('\"', b'\\'', ['\\x41','\"']);\n",
+    lifetimes: "    fn f<'a, 'b>(x: &'a str, y: &'b str) {}\n",
+    slashes: '    let u = "http://x";\n',
+    slashes_over_lines: '    let u = "//\n}\n";\n',
+    string: '    let s = "\n}\n";\n',
+    escaped: '    let s = "a \\"\n}\n\\\\";\n',
+    raw: '    let s = r"\\";\n    let t = "\n}\n";\n',
+    hashes: '    let s = br##"\n"#\n}\n"##;\n',
+  })) add(name, `#[cfg(test)]\nmod tests {\n${body}    if in_tests {}\n}\nfn real() {\n    if after == '"' {} // "\n}\n`, `if after == '"' {} // "`);
+  add('astral', `#[cfg(test)]\nmod tests {\n    let a = ['😀','"'];\n    if in_tests {}\n}\nfn real() {\n    if after == '"' {} // "\n}\n`, `if after == '"' {} // "`);
+  // Deeper than the mask can follow: the rest of the file is then taken for a comment, and nothing in it is left out.
+  add('deep_comment', '#[cfg(test)]\nmod tests {\n    /* /* /* */ */ "\n}\n    */\n    if in_tests {}\n}\nfn real() {\n    if after == \'"\' {}\n}\n', 'if in_tests {}', 'if after == \'"\' {}');
+  add('titled', '#[cfg(test)] // why\n/// What it is.\n\n#[allow(dead_code)] // why\nmod tests { // here\n    if in_tests {}\n} /* over\n*/\n');
   onBranch('ends', files, () => {
     const got = decisions();
     for (const [file, listed] of Object.entries(want)) assert.deepEqual(got.filter((decision) => decision.file === file).map(({ line }) => line), listed, file);
