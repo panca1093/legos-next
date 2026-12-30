@@ -53,6 +53,17 @@ When behaviour depends on several states, examples leave gaps: PR 127 needed eig
 - Let types remove cases: a state as an `enum` cannot have a wrong value.
 - Test the result, not how it was reached.
 
+## Bugs that the reviewer plants
+
+A green test proves little until it was red. So in every full review of changed code, the reviewer breaks 3 to 5 of the changed decisions that would hurt most if they were wrong: data, access, what happens after a restart, then the main rule of the change. Fewer decisions than that: all of them.
+
+- One bug at a time, in the worktree of the review, with the test that should catch it. Take the bug out again before the next one.
+- The test has to turn red because of the bug. Code that does not build proves nothing.
+- A test that stays green is a `TEST` finding of the kind `weak-test`, with the bug in it.
+- The review lists each bug and the test that caught it.
+
+This is a sample: a weak test outside it can get through.
+
 ## What the fake engine cannot prove
 
 It does what the script says, so it proves the plumbing. It does not prove that a real agent behaves that way. Memory passed every test while real agents never saved a note. Features that depend on an agent's choice need one check with a real engine before release. That spends tokens, so ask the owner first.

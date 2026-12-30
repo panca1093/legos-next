@@ -26,7 +26,7 @@ Four parts, **in this order**. A part starts when the one before it is closed.
 
 4. Ask the owner, a few questions at a time, only about what you could not find out yourself, a bug you found, or something that goes against the architecture. Each question: what you found and where, what it means for the user, the options, your recommendation. **Wait for the answers.**
 5. A bug outside this work: report it. Do not repair it here unless the owner says so.
-6. Write the spec and plan as `.agents/refs/work-records.md` says, with numbered rules (`R1..Rn`). Expand every rule into a **Contract Matrix** table in the plan (or spec) so no agent has to guess edge cases later:
+6. Write the spec and plan as `.agents/refs/work-records.md` says, with numbered rules (`R1..Rn`). Expand every rule into a **Contract Matrix** table in the plan (or spec) so no agent has to guess edge cases later. A rule names what it covers and has an end: words such as "any", "always" or "however" are written as a list of cases, and what is not covered stands beside it:
 
    ```markdown
    | Case | Rule | State / Input | History | Entry | Expected | Proof |

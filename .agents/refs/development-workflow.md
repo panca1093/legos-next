@@ -43,10 +43,11 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review (Round 1),** then one of the repairs (Round 2): Round 2 receives the **Review Ledger** and `<last_reviewed_commit>`, closes every Round 1 finding (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`), and runs the shared [audit-checklist.md](audit-checklist.md) on the repair delta and its callers. Still not approved: stop and ask the owner.
+- **One full review (Round 1),** then one of the repairs (Round 2): Round 2 receives the **Review Ledger** and `<last_reviewed_commit>`, closes every Round 1 finding that is not `BACKLOG` (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`), and runs the shared [audit-checklist.md](audit-checklist.md) on the repair delta and its callers. Still not approved: stop and ask the owner.
+- **Not every finding blocks.** Which one does is in [audit-checklist.md](audit-checklist.md#deterministic-severity-rules). The others are `BACKLOG` rows: one line each in the backlog, and no later round checks them again.
 - **Any `CONFLICT_WITH_R1` (Round 2 reverses Round 1's direction): stop.** Do not ping-pong between reviewers; escalate to the owner.
-- **Two findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 1, part B, and ask the owner.
-- **Nothing gets smaller.** These rules limit drift, not the findings: a real problem seen outside the delta is still reported at its true level and tagged `MISSED_IN_R1 (checkpoint: ...)`. What is not repaired goes to the backlog and the PR, and the owner decides.
+- **Two blocking findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 1, part B, and ask the owner.
+- **Nothing gets smaller.** These rules limit drift, not the findings: a real problem seen outside the delta is still reported at its true level and tagged `MISSED_IN_R1 (checkpoint: ...)`, and it blocks only by the same rule as in Round 1. What is not repaired goes to the backlog and the PR; for a finding that blocks, the owner decides.
 - **A repair that needs more than the phase** gets a pull request of its own. While the first one is not merged, its base is that branch, so `main` never has the half of it.
 
 **What an approval still covers** when a commit comes after it:
@@ -65,7 +66,7 @@ A lesson in a document can be forgotten; a check cannot.
 2. **The PR body** gets those answers and the line `Kinds: ...` (`AGENTS.md`, "Kinds of problems").
 3. **Before a new feature:** `node scripts/repeats.mjs`. It is the safety net: red names a kind that came back, so its lesson did not help. Its check comes first, in a small PR of its own.
 4. **The check** is the first of these that prevents the kind: a design or type that makes it impossible, a lint or script whose message says how to repair it, a test over all states. See it fail on a real old bug, then write it with the date in the table.
-5. **No check can see it:** write a standard, and ask the owner whether that is enough. If so, the standard and the date go into the table. Never build a check only to get green.
+5. **No check can see it, or it costs more than it saves:** write a standard, and ask the owner whether that is enough. If so, the standard and the date go into the table. Never build a check only to get green.
 
 ## One session per part
 
@@ -76,7 +77,7 @@ Every call of a long session reads the whole session again. So work with a spec 
 **An agent may merge when all of these are true:**
 
 1. The plan was approved, or the work could go on directly, and the result matches it.
-2. `pr-review` says APPROVE and CI is green, both on the last commit, or the approval still covers it ("When findings keep coming").
+2. `pr-review` says APPROVE and CI is green, both on the last commit, or the approval still covers it ("When findings keep coming"). `BACKLOG` rows are fine when they are in the backlog.
 3. The branch is up to date with `main`, and no comment is open.
 4. Every acceptance point has proof.
 5. The documents and the wiki are up to date.
