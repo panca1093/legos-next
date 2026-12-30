@@ -45,4 +45,4 @@ Write "approved" only after the owner said so in the chat.
 - **Never** weaken, skip or delete a test or a check to get green.
 - **Tokens:** change session as the workflow says ("One session per part"): update **Next**, commit, and give the owner the line to start it. Send check output to a file; read the last line, or the failed part.
 - **Subagents:** one for the review in step 3. More only for parts in different files with fixed interfaces. No subagents in your tool: ask the owner to start the review in a new session.
-- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or two findings break the same rule.
+- **Stop and ask** when the spec is wrong, the work grows beyond the plan, or two blocking findings break the same rule.

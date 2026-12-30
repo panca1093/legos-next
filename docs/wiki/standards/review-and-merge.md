@@ -85,6 +85,16 @@ Kinds: <kinds of the findings that were real, or none>
 Details: <spec> · <plan>
 ````
 
+## Results in the pull request
+
+- Each check has its command, its last line, its exit status and the commit it ran on. Copy them from the run, never write them by hand.
+- Write this part last. When a file that a check reads changes after that, run the check again and replace its result. A change of only documents needs only `scripts/check.sh docs` again.
+- Results from GitHub are not copied; the pull request shows them.
+- Every review stays in the text: its findings are rows of the Review Ledger, and none is taken out.
+- Right before the review and before the merge, compare the commits in the text with the last commit.
+
+A result that is missing, or older than a change to what it checked, is a finding of the kind `pr-proof`.
+
 ## Merging
 
 1. Check the state again, right before: last commit, CI, review, open comments.

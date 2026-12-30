@@ -1,6 +1,6 @@
 # Plan: Lessons become checks, with fewer tokens
 
-Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131), [#134](https://github.com/panca1093/legos-next/pull/134)
+Status: built, the trial on the next feature is left · Started 2026-12-29 · PRs: [#131](https://github.com/panca1093/legos-next/pull/131), [#134](https://github.com/panca1093/legos-next/pull/134), [#138](https://github.com/panca1093/legos-next/pull/138)
 
 ## Why
 
@@ -23,7 +23,7 @@ Status: built, the trial on the next feature is left · Started 2026-12-29 · PR
 | R2 | The count runs before a new feature, and its check comes first | `zone-dev` step 1 |
 | R3 | Each numbered rule gets a result, each finding a kind, and the verdict has one order | `pr-review`, sections 3 and 5 |
 | R4 | At most two reviews, and a new session per part | `development-workflow.md` |
-| R5 | The skills stay short: 2,654 words before, now 3,275 with the Learn step | `wc -w` |
+| R5 | The skills stay short: 2,654 words before, now 4,307 with the Learn step, the ledger and audit list of #137, which findings block, and the planted bugs | `wc -w` |
 | R6 | Every rule that left `AGENTS.md` is in a standard | Compared line by line: UI word for word in `ui-style.md`; Rust in `app-rules.md` and `rust-style.md` |
 | R7 | Reviews of different engines agree more, and tokens go down | Left open: needs the trial below |
 | R8 | Every real finding has a lesson and a place before its repair | `zone-dev` step 4 |
@@ -44,8 +44,20 @@ Verify items and plans have one right way each, and the script reports everythin
 
 Not built: a type that keeps a new chat from getting a branch where it needs the folder. It prevents one finding, which has a test.
 
+## `weak-test` and `pr-proof` (owner, 2026-12-30)
+
+Both came back (#132, #134, #136 and #131, #134). #135 built a script for each. After four recorded reviews, each with changes requested, the owner chose standards instead, and #135 is closed without a merge.
+
+| Kind | Held by | Why not the script |
+|---|---|---|
+| `weak-test` | `tdd.md`, "Bugs that the reviewer plants" | It asked for a bug in 200 decisions of #127 (`295caa80`) and 135 of #130 (`651b888f`, counted against #127, on which it is stacked), and left 2,395 and 702 lines to a person |
+| `pr-proof` | `review-and-merge.md`, "Results in the pull request" | It had to know every way to write about a review, and that list has no end |
+
+What this gives up: a weak test outside the 3 to 5 planted bugs, or an old result that nobody compares, can get through. If a kind comes back after 2026-12-30, `repeats.mjs` names it again.
+
+The reviews did not end because every finding blocked. Now only some do ([which findings block](../refs/audit-checklist.md#deterministic-severity-rules)).
+
 ## Left
 
 - Try it on one feature, with Claude and Codex on the same commit. Compare reviews per PR, blockers in the first review, kinds that came back, and tokens. PR 127 needed eight reviews.
 - Older pull requests have no `Kinds:` line, so counting starts at zero.
-- `weak-test` (#132, #134) and `pr-proof` (#131, #134) came back. Their checks or standards come before the next feature, in a pull request of their own.

@@ -64,12 +64,12 @@ The code is organized by module as in `.agents/refs/directory-structure.md`, **n
 | `race` | Two things at once: order, double run, late answer | - |
 | `lost-data` | Something the user made is dropped, cut or overwritten | - |
 | `security` | Login, tokens, paths, input, or what an agent may do | - |
-| `weak-test` | No test, or one that passes with the bug in it | - |
+| `weak-test` | No test, or one that passes with the bug in it | Standard: `.agents/refs/tdd.md`, "Bugs that the reviewer plants", 2026-12-30 |
 | `stale-doc` | Spec, plan, refs, wiki or verify entry that no longer fits the code | `scripts/check-docs.mjs`: moved sections, doubled verify numbers, plans "in review", 2026-12-29 |
-| `pr-proof` | Output, screenshots or a list missing from the PR body | - |
+| `pr-proof` | Output, screenshots or a list missing from the PR body | Standard: `docs/wiki/standards/review-and-merge.md`, "Results in the pull request", 2026-12-30 |
 | `logic` | A wrong result for another reason | Standard: `.agents/refs/tdd.md`, "Habits", 2026-12-29 |
 
-When a kind gets its check, write both the check and the day here, such as `scripts/<check>.mjs`, YYYY-MM-DD. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, write the standard and the day the owner agreed.
+When a kind gets its check, write both the check and the day here, such as `scripts/<check>.mjs`, YYYY-MM-DD. The script then counts only pull requests opened after that day; without it, the old ones would keep the script red forever. Where no check is possible, or the owner decides that it costs more than it saves, write the standard and the day the owner agreed.
 
 ## Never
 
