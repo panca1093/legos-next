@@ -111,70 +111,72 @@ else if (!list) {
   for (const { file, line, at } of unknown.values()) console.log(JSON.stringify({ file, line, notJudged: at.length }));
   for (const [file, more] of elsewhere) console.log(JSON.stringify({ file, notJudged: more }));
 }
-if (!list) process.exit();
 
-const bugs = JSON.parse(readFileSync(list, 'utf8'));
-const problems = [];
-const say = (bug, text) => problems.push(`${bug.file}: ${bug.line}\n  ${text}`);
-if (git('status', '--porcelain').trim()) problems.push('commit first: the bugs are planted in a copy of the last commit');
-const given = new Map();
-const keyOf = (bug) => `${bug.file}\n${bug.line?.trim()}`;
-for (const bug of bugs) {
-  const key = keyOf(bug);
-  if (!needed.has(key) && !unknown.has(key)) say(bug, 'is not a changed line of this branch: take the line from the list without an argument');
-  else if (!((needed.has(key) && bug.why?.trim()) || (typeof bug.put === 'string' && bug.test?.trim()))) say(bug, 'needs "put" and "test", or "why" no test is possible');
-  else given.set(key, [...(given.get(key) ?? []), bug]);
-}
-for (const [key, decision] of needed) if (!given.has(key)) say(decision, 'has no bug: write one, with the test that catches it');
+// The script ends by itself: process.exit() would drop what a pipe has not taken yet.
+if (list) {
+  const bugs = JSON.parse(readFileSync(list, 'utf8'));
+  const problems = [];
+  const say = (bug, text) => problems.push(`${bug.file}: ${bug.line}\n  ${text}`);
+  if (git('status', '--porcelain').trim()) problems.push('commit first: the bugs are planted in a copy of the last commit');
+  const given = new Map();
+  const keyOf = (bug) => `${bug.file}\n${bug.line?.trim()}`;
+  for (const bug of bugs) {
+    const key = keyOf(bug);
+    if (!needed.has(key) && !unknown.has(key)) say(bug, 'is not a changed line of this branch: take the line from the list without an argument');
+    else if (!((needed.has(key) && bug.why?.trim()) || (typeof bug.put === 'string' && bug.test?.trim()))) say(bug, 'needs "put" and "test", or "why" no test is possible');
+    else given.set(key, [...(given.get(key) ?? []), bug]);
+  }
+  for (const [key, decision] of needed) if (!given.has(key)) say(decision, 'has no bug: write one, with the test that catches it');
 
-const planted = [...given.values()].flat().filter((bug) => !bug.why);
-if (!problems.length && planted.length)
-  await inCopy(root, async (copy, run) => {
-    // What the test says: none when it did not run, for example because the code does not build.
-    const result = async ({ file, test, in: where }) => {
-      const rust = isRust(file);
-      const done = rust
-        ? await run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
-        : await run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
-      const ran = rust ? /^test .* \.\.\. (?:ok|FAILED)$/m : /^ *(?:not )?ok \d+ - (?!\S*\.test\.\w+$)(?!.*# SKIP)/m;
-      // The end of the run decides, as in CI: a test marked `todo` may fail without stopping anything.
-      return !ran.test(done.stdout) ? 'none' : done.status === 0 ? 'green' : 'red';
-    };
-    if (planted.some(({ file }) => isRust(file))) {
-      const built = await run('sh', 'server/scripts/build-fakeengine.sh');
-      if (built.status !== 0) {
-        problems.push(`server/scripts/build-fakeengine.sh failed (exit ${built.status}):\n${`${built.stdout}${built.stderr}`.trim()}`);
-        return;
+  const planted = [...given.values()].flat().filter((bug) => !bug.why);
+  if (!problems.length && planted.length)
+    await inCopy(root, async (copy, run) => {
+      // What the test says: none when it did not run, for example because the code does not build.
+      const result = async ({ file, test, in: where }) => {
+        const rust = isRust(file);
+        const done = rust
+          ? await run('cargo', 'test', '--locked', '--manifest-path', 'server/Cargo.toml', '-p', ...(where ?? 'studio --lib').split(' '), '--', test)
+          : await run(process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), where ?? file.replace(/\.(\w+)$/, '.test.$1'));
+        const ran = rust ? /^test .* \.\.\. (?:ok|FAILED)$/m : /^ *(?:not )?ok \d+ - (?!\S*\.test\.\w+$)(?!.*# SKIP)/m;
+        // The end of the run decides, as in CI: a test marked `todo` may fail without stopping anything.
+        return !ran.test(done.stdout) ? 'none' : done.status === 0 ? 'green' : 'red';
+      };
+      if (planted.some(({ file }) => isRust(file))) {
+        const built = await run('sh', 'server/scripts/build-fakeengine.sh');
+        if (built.status !== 0) {
+          problems.push(`server/scripts/build-fakeengine.sh failed (exit ${built.status}):\n${`${built.stdout}${built.stderr}`.trim()}`);
+          return;
+        }
       }
-    }
-    const before = new Map();
-    for (const bug of planted) {
-      const name = `${isRust(bug.file)}\n${bug.in ?? (isRust(bug.file) ? '' : bug.file)}\n${bug.test}`;
-      if (!before.has(name)) before.set(name, await result(bug));
-      if (before.get(name) !== 'green') {
-        say(bug, before.get(name) === 'none' ? `the test "${bug.test}" does not run: is its name right, and "in"?` : `the test "${bug.test}" fails without the bug`);
-        continue;
+      const before = new Map();
+      for (const bug of planted) {
+        const name = `${isRust(bug.file)}\n${bug.in ?? (isRust(bug.file) ? '' : bug.file)}\n${bug.test}`;
+        if (!before.has(name)) before.set(name, await result(bug));
+        if (before.get(name) !== 'green') {
+          say(bug, before.get(name) === 'none' ? `the test "${bug.test}" does not run: is its name right, and "in"?` : `the test "${bug.test}" fails without the bug`);
+          continue;
+        }
+        const path = join(copy, bug.file);
+        const good = readFileSync(path, 'utf8');
+        const lines = good.split('\n');
+        for (const at of (needed.get(keyOf(bug)) ?? unknown.get(keyOf(bug))).at) {
+          writeFileSync(path, lines.with(at - 1, bug.put).join('\n'));
+          const builds = isRust(bug.file) || (await run(process.execPath, '--check', bug.file)).status === 0;
+          const now = builds ? await result(bug) : 'none';
+          writeFileSync(path, good);
+          if (now === 'none') say(bug, `line ${at} does not build with the bug, or its test does not end: write another bug`);
+          if (now === 'green') say(bug, `line ${at} can be wrong and "${bug.test}" stays green: extend that test`);
+        }
       }
-      const path = join(copy, bug.file);
-      const good = readFileSync(path, 'utf8');
-      const lines = good.split('\n');
-      for (const at of (needed.get(keyOf(bug)) ?? unknown.get(keyOf(bug))).at) {
-        writeFileSync(path, lines.with(at - 1, bug.put).join('\n'));
-        const builds = isRust(bug.file) || (await run(process.execPath, '--check', bug.file)).status === 0;
-        const now = builds ? await result(bug) : 'none';
-        writeFileSync(path, good);
-        if (now === 'none') say(bug, `line ${at} does not build with the bug, or its test does not end: write another bug`);
-        if (now === 'green') say(bug, `line ${at} can be wrong and "${bug.test}" stays green: extend that test`);
-      }
-    }
-  });
+    });
 
-if (problems.length) {
-  console.error(problems.join('\n'));
-  process.exitCode = 1;
-} else {
-  for (const bug of planted) if (!needed.has(keyOf(bug))) unknown.delete(keyOf(bug));
-  const { files, text } = notJudged();
-  const without = [...given.values()].filter(([bug]) => bug.why).length;
-  console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${without} without a test; ${text}${files.length ? ` (${files.join(', ')})` : ''}: ok`);
+  if (problems.length) {
+    console.error(problems.join('\n'));
+    process.exitCode = 1;
+  } else {
+    for (const bug of planted) if (!needed.has(keyOf(bug))) unknown.delete(keyOf(bug));
+    const { files, text } = notJudged();
+    const without = [...given.values()].filter(([bug]) => bug.why).length;
+    console.log(`test gaps: ${needed.size} changed decisions, ${planted.length} bugs caught, ${without} without a test; ${text}${files.length ? ` (${files.join(', ')})` : ''}: ok`);
+  }
 }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const script = join(import.meta.dirname, 'test-gaps.mjs');
 const dir = mkdtempSync(join(tmpdir(), 'gaps-test-'));
@@ -127,6 +128,28 @@ test('test gaps: each kind of decision is listed, and nothing else', () => {
   git('checkout', '-q', 'main');
   for (const [file, want] of [['server/crates/domain/src/w.rs', [...yes, ...sql, 'A => b']], ['web/src/lib/w.ts', yes], ['scripts/w.mjs', yes], ['web/src/lib/w.tsx', []]])
     assert.deepEqual(got.filter((decision) => decision.file === file).map(({ line }) => line), want, file);
+});
+
+test('test gaps: a long list is whole, also for a slow reader', async () => {
+  const file = 'web/src/lib/long.mjs';
+  const want = Array.from({ length: 5000 }, (_, n) => `if (a === ${n}) work();`);
+  git('checkout', '-q', '-b', 'long', 'origin/main');
+  try {
+    write(file, want.join('\n'));
+    git('add', '-A');
+    git('commit', '-qm', 'long');
+    const child = spawn(process.execPath, [script], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
+    // Node reads and drops what nobody reads when the child ends, unless the stream is paused.
+    child.stdout.pause();
+    const closed = new Promise((done) => child.on('close', done));
+    await sleep(500);
+    let got = '';
+    for await (const part of child.stdout.setEncoding('utf8')) got += part;
+    assert.deepEqual(got.trim().split('\n'), want.map((line) => JSON.stringify({ file, line })));
+    assert.equal(await closed, 0);
+  } finally {
+    git('checkout', '-q', 'main');
+  }
 });
 
 test('test gaps: of a Rust file only a whole block of tests is left out', () => {
