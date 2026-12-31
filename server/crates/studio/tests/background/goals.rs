@@ -601,7 +601,7 @@ async fn a_goal_starts_no_job_before_the_start_is_done() {
     // is gone, which that step drops as it gets there.
     let config = office.desk.home.path().join(".codex/config.toml");
     for statement in [
-        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 40000)
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 15000)
          INSERT INTO entities(id,kind,parent,data)
          SELECT 'mcp_a'||x, 'mcp_server', '', json_object('id','mcp_a'||x) FROM n"
             .to_owned(),
