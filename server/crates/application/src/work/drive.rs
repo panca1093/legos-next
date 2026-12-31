@@ -20,6 +20,7 @@ use super::state::{
 };
 use super::{Work, blockers, comments_of, create, issues_of, open_space, text, view};
 use crate::chat::Part;
+use crate::chat::ports::ChatStore;
 use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
 use crate::ops::ports::Limits;
@@ -49,23 +50,28 @@ async fn keep_review(
     Ok(())
 }
 
+/// Stands a running goal still and says so in its chat.
+async fn needs_you(
+    tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
+    id: &str,
+    cause: Cause,
+    reason: &str,
+) -> Result<()> {
+    if tx.get(Table::Goal, id).await?.0["status"] != "running" {
+        return Ok(());
+    }
+    let goal = change_goal(tx, id, None, |goal| stand_still(goal, cause, reason)).await?;
+    let words = format!("Needs you: {} ({reason})", text(&goal, "title"));
+    tell_chat(tx, &goal, &words).await
+}
+
 impl<A: Adapters> Work<A> {
     /// Stops the driving of a goal until somebody acts.
     pub async fn block(&self, id: &str, cause: Cause, reason: &str) -> Result<()> {
-        let goal = self
-            .change_goal(id, None, |goal| {
-                if goal["status"] == "running" {
-                    stand_still(goal, cause, reason);
-                }
-            })
-            .await?;
-        if goal["status"] == "running" {
-            let mut tx = self.db.begin().await?;
-            let words = format!("Needs you: {} ({reason})", text(&goal, "title"));
-            tell_chat(&mut tx, &goal, &words).await?;
-            tx.commit().await?;
-            self.node.notify();
-        }
+        let mut tx = self.db.begin().await?;
+        needs_you(&mut tx, id, cause, reason).await?;
+        tx.commit().await?;
+        self.node.notify();
         Ok(())
     }
 
@@ -738,8 +744,9 @@ impl<A: Adapters> Work<A> {
         Ok(issue)
     }
 
-    /// The failed check, its fix round and the fix job, all or nothing: a round is used up only
-    /// with its job. The verdict of a review is forgotten with it.
+    /// The failed check with its fix round and fix job, or with the goal standing still: all or
+    /// nothing, so a round is used up only with its job, and the verdict of a review is forgotten
+    /// only once something follows from it.
     async fn autofix(&self, goal: &Value, check: &str, name: &str, evidence: &str) -> Result<Next> {
         let id = text(goal, "id");
         let rounds = goal["fix_rounds"].as_i64().unwrap_or(0);
@@ -770,7 +777,10 @@ impl<A: Adapters> Work<A> {
                 create::issue(&mut tx, goal, spec).await?;
                 Next::Retry
             }
-            Err((cause, reason)) => Next::Blocked(cause, reason.into()),
+            Err((cause, reason)) => {
+                needs_you(&mut tx, id, cause, reason).await?;
+                Next::Stop
+            }
         };
         tx.commit().await?;
         self.node.notify();
