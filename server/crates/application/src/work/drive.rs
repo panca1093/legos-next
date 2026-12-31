@@ -468,8 +468,8 @@ impl<A: Adapters> Work<A> {
                 Err(Refusal::Busy(error) | Refusal::Other(error)) => return Err(error),
             }
         };
-        let outcome = turn(prompt, String::new()).await;
-        let latest = self.turn_saved(&id, text(&outcome, "error")).await?;
+        let error = turn(prompt, String::new()).await.unwrap_or_default();
+        let latest = self.turn_saved(&id, &error).await?;
         if latest["transient_retries"].as_i64() > issue["transient_retries"].as_i64() {
             let delay = self.node.retry_delay();
             if !delay.is_zero() {

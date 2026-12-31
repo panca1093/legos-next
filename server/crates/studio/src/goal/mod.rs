@@ -104,7 +104,7 @@ pub(crate) async fn admit(
             Box::pin(async move { turn::run(&daemon, chat, reservation, &text, &trigger).await })
         } else {
             turn::start(daemon, chat, reservation, text, trigger);
-            Box::pin(async { Value::Null })
+            Box::pin(async { None })
         }
     }))
 }

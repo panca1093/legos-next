@@ -245,9 +245,9 @@ pub struct Harness {
 }
 
 /// Runs an admitted turn with its prompt and the message that started it. An issue's turn answers
-/// with how it ended: state, error, usage. A chat's turn runs on by itself.
+/// with why it failed, if it did. A chat's turn runs on by itself.
 pub type Turn =
-    Box<dyn FnOnce(String, String) -> Pin<Box<dyn Future<Output = Value> + Send>> + Send>;
+    Box<dyn FnOnce(String, String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send>;
 
 pub type Admission = std::result::Result<Turn, Refusal<Error>>;
 

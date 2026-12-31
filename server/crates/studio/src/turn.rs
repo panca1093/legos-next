@@ -159,14 +159,14 @@ pub(crate) fn spawn_drain(daemon: Arc<Daemon>, chat: Chat, agent_id: String) {
     });
 }
 
-/// Runs a turn to its end. A goal reads the state, the error and the tokens of the answer.
+/// Runs a turn to its end. A goal reads why it failed, if it did.
 pub async fn run(
     daemon: &Arc<Daemon>,
     chat: Chat,
     reservation: Reservation,
     text: &str,
     trigger: &str,
-) -> Value {
+) -> Option<String> {
     let turn = Turn {
         chat,
         place: reservation,
@@ -174,15 +174,7 @@ pub async fn run(
     let ended = chat_area::cases(daemon.clone())
         .run(turn, text, trigger)
         .await;
-    let usage = ended.usage.map_or(Value::Null, |usage| {
-        json!({"inputTokens":usage.input,"outputTokens":usage.output,
-            "totalTokens":usage.total,"cachedReadTokens":usage.cached})
-    });
-    let mut outcome = json!({"state":ended.state.name(),"usage":usage});
-    if let Some(error) = ended.error {
-        outcome["error"] = json!(error);
-    }
-    outcome
+    ended.error
 }
 
 pub async fn mark_queued(
