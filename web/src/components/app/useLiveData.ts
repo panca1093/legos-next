@@ -6,6 +6,10 @@ import { upsert, type Goal } from '../../lib/goals';
 import { StreamClient, type StreamEvent } from '../../lib/stream';
 import { useWorkspace } from './useWorkspace';
 
+/** What an open page listens to beside the workspace. `reload` runs when events may have been missed. */
+export type Watcher = { topics: string[]; event: (frame: StreamEvent) => void; reload: () => void };
+export type Watch = (watcher: Watcher) => () => void;
+
 type Deps = {
   api: Client;
   node: PairedNode;
@@ -93,15 +97,31 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, []);
-  const streamTopics = useCallback(() => [...new Set(['node', 'needs', ...(channel ? [channel] : []),
+  const watching = useRef<Watcher | undefined>(undefined);
+  const streamTopics = useCallback(() => [...new Set(['node', 'needs', ...(channel ? [channel] : []), ...(watching.current?.topics || []),
     ...workspaceTopics.current.split(',').filter(Boolean)])].slice(0, 128), [channel]);
-  useEffect(() => {
-    workspaceTopics.current = spaceTopics;
-    // A topic added later starts now, so what the goal did before is read over REST.
-    for (const added of streamRef.current?.setTopics(streamTopics()) ?? []) {
+  const topicsRef = useRef(streamTopics);
+  topicsRef.current = streamTopics;
+  // A topic added later starts now, so what a goal did before is read over REST.
+  const retopic = useCallback(() => {
+    for (const added of streamRef.current?.setTopics(topicsRef.current()) ?? []) {
       if (added.startsWith('goal:')) refreshGoalRef.current(added.slice('goal:'.length));
     }
-  }, [spaceTopics, streamTopics]);
+  }, []);
+  /** One page at a time: it listens on the one stream of the app until it calls what it got back. */
+  const watch = useCallback<Watch>((watcher) => {
+    watching.current = watcher;
+    retopic();
+    return () => {
+      if (watching.current !== watcher) return;
+      watching.current = undefined;
+      retopic();
+    };
+  }, [retopic]);
+  useEffect(() => {
+    workspaceTopics.current = spaceTopics;
+    retopic();
+  }, [spaceTopics, streamTopics, retopic]);
   useEffect(() => {
     let alive = true;
     let permissionFloor = 0;
@@ -167,6 +187,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq, terminalSeq);
     };
     function event(frame: StreamEvent) {
+      if (watching.current?.topics.includes(frame.topic)) watching.current.event(frame);
       if (frame.topic === 'node' && (frame.type === 'pair_request.created' || frame.type === 'pair_request.resolved')) setPairTick((value) => value + 1);
       if (frame.topic === 'node' && ['node.settings_changed', 'terminal.permission_changed', 'device.revoked'].includes(frame.type)) {
         void refreshTerminal();
@@ -259,6 +280,7 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       try {
         const seq = await reload();
         if (alive) {
+          watching.current?.reload();
           if (loadFailed.current) setError('');
           loadFailed.current = false;
         }
@@ -271,7 +293,11 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
         throw error;
       }
     };
-    const stream = new StreamClient(api, streamTopics(), undefined, event, setConnection, load);
+    const connected = (state: 'connecting' | 'connected' | 'offline') => {
+      setConnection(state);
+      if (state === 'connected') watching.current?.reload();
+    };
+    const stream = new StreamClient(api, streamTopics(), undefined, event, connected, load);
     streamRef.current = stream;
     void stream.connect();
     return () => { alive = false; stream.close(); streamRef.current = undefined; };
@@ -326,6 +352,6 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
     usage, budgetCards, packetQuestions, homeTick, setHomeTick, permissions, goals, setGoals, handoffs, setHandoffs,
     packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy,
     pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
-    refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets,
+    refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets, watch,
   };
 }

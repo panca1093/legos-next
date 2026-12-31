@@ -554,3 +554,59 @@ test('goal: two asking jobs of the same agent are distinguished in For and only 
   await expect.poll(async () => (await jobs())[1].brief).toContain('Rupiah');
   expect((await jobs())[0].brief).not.toContain('Rupiah');
 });
+
+test('goal: written to while it works, with a file; queued until read, then before the answer', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const done = (summary: string) => ({ mcp: 'issue_report', args: { status: 'done', summary } });
+  const long = 'x'.repeat(300);
+  studio.script([[{ text: 'Looking.' }, studio.hold('go'), done('First look')], [{ text: 'Now with the cap.' }, studio.hold('again'), { text: ' All of it.' }, done('Capped')]], 'Kai');
+  studio.script([[done('Reviewed')]]);
+  const issues = [{ key: 'one', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }, { key: 'two', agent_id: (await studio.api('/agents')).items[0].id, kind: 'read', title: 'Sum them up', brief: 'Sum.', blocked_by: ['one'] }];
+  await studio.api('/goals', { title: 'Prices', space_id: studio.space, checks: [], issues });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Prices/ }).click();
+  const said = page.getByRole('region', { name: 'Activity' });
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(said).toContainText('Looking.');
+
+  // Sent while Progress is open: the page goes to the message.
+  await page.getByRole('tab', { name: 'Progress' }).click();
+  await page.locator('.task-write input[type=file]').first().setInputFiles({ name: 'cap.txt', mimeType: 'text/plain', buffer: Buffer.from('cap 100') });
+  await page.getByRole('textbox', { name: 'Message Kai' }).fill(`Mind the cap\n\n\`\`\`\n${long}\n\`\`\``);
+  await page.keyboard.press('Enter');
+  const waiting = said.getByRole('group', { name: 'Queued message' });
+  await expect(waiting).toContainText('Mind the cap');
+  await expect(waiting).toBeInViewport();
+  await expect(page.getByRole('textbox', { name: 'Message Kai' })).toHaveAttribute('data-value', '');
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  expect(await page.locator('.task-scroll').evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+  await page.getByRole('button', { name: 'Wrap long lines' }).click();
+  await expect(page.getByRole('button', { name: 'Wrap long lines' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.locator('.task-scroll').evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await waiting.getByRole('button', { name: 'Preview cap.txt' }).click();
+  await expect(page.getByRole('dialog', { name: 'cap.txt' })).toContainText('cap 100');
+  await page.keyboard.press('Escape');
+
+  // The next turn reads it; its answer comes piece by piece, also across a restart of the page.
+  studio.release('go');
+  await expect(said).toContainText('Now with the cap.');
+  await expect(waiting).toBeHidden();
+  const inOrder = /Looking\..*Mind the cap.*Now with the cap\./s;
+  await expect(said).toContainText(inOrder);
+  await page.reload();
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Prices/ }).click();
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(said).toContainText(inOrder);
+  studio.release('again');
+  await expect(said).toContainText('Now with the cap. All of it.');
+  await expect(said.getByText('Mind the cap')).toHaveCount(1);
+  await expect(said.getByText(/Now with the cap/)).toHaveCount(1);
+  await expect(said.getByRole('button', { name: 'Preview cap.txt' })).toBeVisible();
+});

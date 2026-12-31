@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, X } from 'lucide-react';
+import { Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Quote as QuoteIcon, X } from 'lucide-react';
 import { Button, ChatCorner, Icon, IconButton, Kbd, MessageActions, QueuedMessage, QuickReplies, SendButton, WorkContext } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from '../agents/AgentIcon';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
+import { SentFiles } from './FileView';
 import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from '../ui/ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -187,13 +188,6 @@ function MessageTime({ at }: { at: string }) {
   </time>;
 }
 
-function AttachmentRow({ part }: { part: Part }) {
-  return <p className="tool-row">
-    <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
-    {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
-  </p>;
-}
-
 /** What a message says: work folded into groups, words and files. `card` draws a part itself, `null` leaves it out. */
 export function MessageParts({ message, card }: { message: Message; card?: (part: Part, index: number) => React.ReactNode | undefined }) {
   return message.parts.map((part, index) => {
@@ -210,7 +204,8 @@ export function MessageParts({ message, card }: { message: Message; card?: (part
     const drawn = card?.(part, index);
     if (drawn !== undefined) return drawn;
     if (part.type === 'text') return <Markdown key={index} text={part.text} />;
-    if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
+    // All files of a message stand together, where the first one is.
+    if (part.type === 'attachment') return message.parts.findIndex(({ type }) => type === 'attachment') === index ? <SentFiles key={index} message={message} /> : null;
     return null;
   });
 }
@@ -579,8 +574,8 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           onEdit={onCancelQueued && (() => void editQueued(message))}
           onSteer={busy && index === queuedMessages.length - 1 ? onStop : undefined}
           steerLabel={queuedMessages.length > 1 ? 'Steer all' : undefined}>
-          {message.parts.map((part, at) => part.type === 'text' ? <Markdown key={at} text={part.text} />
-            : part.type === 'attachment' ? <AttachmentRow key={at} part={part} /> : null)}
+          {message.parts.map((part, at) => part.type === 'text' ? <Markdown key={at} text={part.text} /> : null)}
+          <SentFiles message={message} />
         </QueuedMessage>)}
       </div>
     </div>

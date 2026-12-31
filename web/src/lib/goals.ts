@@ -61,8 +61,8 @@ export function whose(goal: Goal, blocker: Schema['Blocker'], agents: Schema['Ag
 }
 
 /** Every action goes through one door, which knows the amounts. */
-export const unblock = async (api: Client, goalId: string, { blocker, action }: Unblock, answer?: string) =>
-  (await api.request<Goal>(`/goals/${goalId}/unblock`, 'POST', { blocker: blocker.id, action: action.kind, answer })).data;
+export const unblock = async (api: Client, goalId: string, { blocker, action }: Unblock, answer?: string, attachments?: Schema['Attachments']) =>
+  (await api.request<Goal>(`/goals/${goalId}/unblock`, 'POST', { blocker: blocker.id, action: action.kind, answer: answer || undefined, attachments })).data;
 
 export function upsert(goals: Goal[], goal: Goal) {
   return goals.some((item) => item.id === goal.id) ? goals.map((item) => item.id === goal.id ? goal : item) : [...goals, goal];

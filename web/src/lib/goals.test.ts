@@ -33,9 +33,11 @@ it('sends which blocker and which action, and no amounts', async () => {
   const api = { request: async (...args: unknown[]) => { sent.push(args); return { data: goal() }; } } as unknown as Client;
   await unblock(api, 'gol_1', { blocker: blocker('limits', { cause: 'limits' }), action: { kind: 'raise_limits', minutes: 61 } });
   await unblock(api, 'gol_1', { blocker: blocker('pkt_1', {}), action: { kind: 'answer' } }, 'Blue');
+  await unblock(api, 'gol_1', { blocker: blocker('pkt_1', {}), action: { kind: 'answer' } }, '', [{ name: 'a.txt', kind: 'file', files: [{ path: 'a.txt', data: 'aGk=' }] }]);
   assert.deepEqual(sent, [
-    ['/goals/gol_1/unblock', 'POST', { blocker: 'limits', action: 'raise_limits', answer: undefined }],
-    ['/goals/gol_1/unblock', 'POST', { blocker: 'pkt_1', action: 'answer', answer: 'Blue' }],
+    ['/goals/gol_1/unblock', 'POST', { blocker: 'limits', action: 'raise_limits', answer: undefined, attachments: undefined }],
+    ['/goals/gol_1/unblock', 'POST', { blocker: 'pkt_1', action: 'answer', answer: 'Blue', attachments: undefined }],
+    ['/goals/gol_1/unblock', 'POST', { blocker: 'pkt_1', action: 'answer', answer: undefined, attachments: [{ name: 'a.txt', kind: 'file', files: [{ path: 'a.txt', data: 'aGk=' }] }] }],
   ]);
 });
 

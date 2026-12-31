@@ -106,7 +106,6 @@ dialog.task-drawer .task-time input { min-height: 0; padding: 0; border: 0; box-
 .task-back:hover { background: var(--surface-3); color: var(--ink); }
 .task-back svg { transition: transform .16s ease-out; }
 .task-back:hover svg { transform: translateX(-2px); }
-.task-head .composer-files { padding-top: var(--space-1); }
 .task-thread { display: flex; flex-direction: column; gap: var(--space-5); scroll-margin-top: var(--space-4); animation: task-rise .24s ease-out; }
 .task-thread + .task-thread { padding-top: var(--space-5); border-top: 1px solid var(--line); }
 .task-said > :first-child:not(.message-body) { margin-top: var(--space-1); }
