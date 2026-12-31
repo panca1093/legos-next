@@ -718,7 +718,14 @@ async fn a_message_that_arrives_while_the_turn_ends_is_read_or_refused() {
     let running = json!({"status":"running","phase":"working"});
     let at_work = json!({"status":"in_progress","run_id":"run_1","report":{"status":"done","summary":"Read"}});
     for first in ["end", "message"] {
-        let goal = seeded(&env, &team, running.clone(), &[at_work.clone()], &[]).await;
+        let goal = seeded(
+            &env,
+            &team,
+            running.clone(),
+            std::slice::from_ref(&at_work),
+            &[],
+        )
+        .await;
         let id = get(&env, &format!("/goals/{goal}")).await["issues"][0]["id"].clone();
         let id = id.as_str().unwrap();
         let status = if first == "end" {
