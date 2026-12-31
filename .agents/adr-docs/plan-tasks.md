@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a is built ([PR 139](https://github.com/panca1093/legos-next/pull/139)), 2b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)) and step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) are built, 3 to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -372,6 +372,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M14 | A bare `http` or `https` address is a link, in what the owner writes too, without the full stop or bracket of the sentence. Not inside code (owner, 2026-12-31) |
 | M15 | Every agent is told to write in the language of the owner's latest message, or of the task (owner, 2026-12-31). It is an instruction, so a model can still slip |
 | M16 | What the owner quoted is stored with the message, as parts of type `quote` before the text (`text`, `message_id`), and stands above the words wherever the message is shown: sent, queued, steered, after a reload and on another device. Messages from before keep what they have (owner, 2026-12-31) |
+| M17 | What the owner writes always reaches the agent, also while a question of the job is open (owner, 2026-12-31). The job reports *done* with a message unread: it goes on with the message, whether the question is answered or not. It reports *blocked*: it waits for the answer and reads both. An answer reaches a job that works, stands blocked or waits for its turn |
 
 ### Contract Matrix
 
@@ -415,18 +416,23 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C44 | M16 | Edit of a queued or sent message, also after a reload | reload | screen | Words and quotes back in the editor, from what is stored | `talk.test.ts`, seen in a browser |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 | M-C31 | M1 | The turn that was told a message is stopped or breaks before it ends | repeat, restart | agent | The next turn is told it again | `a_message_told_to_a_turn_that_never_finished_is_told_again` |
-| M-C32 | M2 | A job that already asked a lead or the owner (`a2a_send`) reports with a message unread | new | agent | Waits for the answer and reads both then | `a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message_with_the_answer` |
+| M-C32 | M2, M17 | A job that already asked a lead or the owner (`a2a_send`) reports *blocked* with a message unread | new | agent | Waits for the answer and reads both then | `a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message_with_the_answer` |
 | M-C33 | M7 | A note stored before this step, read and unread; a message that a turn now reads | new | API | Read ones have a time and no files; the reading is told on `issue:<id>` with the whole comment, before the answer; both lists carry `X-Event-Seq` | `a_note_from_before_reads_well`, `the_page_learns_from_the_stream_and_the_lists_that_a_message_was_read` |
 | M-C34 | M3, M4 | ⌘↵ on a paused task, and on a review job | new | API | Held by the pause; the check is kept | `an_interrupt_holds_under_a_pause_and_a_review_keeps_its_check` |
 | M-C35 | M1, M3 | A message with ⌘↵ sent again with its key | repeat | API | Stops nothing more | `an_interrupt_that_is_sent_again_stops_nothing_more` |
 | M-C36 | M4 | The engine ends a turn as cancelled and nobody asked, again and again | repeat | agent | Twice more, then the job is blocked | `an_engine_that_stops_by_itself_again_and_again_is_not_run_for_ever` |
 | M-C37 | M9 | Two answers, two follow-ups with files at once | race | API | One is taken, only its files are kept | `of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files` |
+| M-C45 | M17 | A job whose question is open reports *done* with a message unread | new | agent | Goes on with the message; it is never done with a message unread | server |
+| M-C46 | M17 | The question of a job that waits for its turn (stopped with ⌘↵, or sent back by a retry) is answered | race | API | The next turn is told the answer and the message, once each | server |
+| M-C47 | M11 | The file of a message in a forked chat | repeat | API, screen | Opens as in the original | server |
+| M-C48 | M11 | A picture under the security policy of the Mac app | new | screen | Drawn in the editor, a message, a task and the dialog | journey with the policy of `tauri.conf.json` |
+| M-C49 | M1 | One key with another text, other files or another `interrupt` | repeat | API | 409, nothing stored | server |
 
 ### Outline
 
 - `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new. A message counts as read only when the turn that was told it ran to its end (`told_seq`, then `last_comment_seq`); `read_at` is the first time it was told.
 - A stop for a message is kept on the job (`stopped_run`), so that a job whose engine ended with the server runs again instead of R4's block.
-- `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
+- `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn before the commit, so that the turn it stops is the one that was running.
 - `IssueComment` gets `read_at` and `files`, which name files of the goal by index. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task, in the write that takes the message or answer. An answer names its files in a last line `(files: name in 0/)`.
 - New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
@@ -511,4 +517,4 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 - [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
 - [ ] 3 Review
 - [ ] 4 Learn
-- Next: build
+- Next: step 3
