@@ -44,6 +44,14 @@ When behaviour depends on several states, examples leave gaps: PR 127 needed eig
 4. A state that breaks the rule is a finding. An exception stands in the test with its reason, and in the backlog. Never narrow the rule to get green.
 5. One place decides, and the others show what it decided. Do not test two copies of a rule against each other when one can go.
 
+## Two things at once
+
+A script cannot see a race; a test can (owner, 2026-12-31).
+
+1. **Before the build,** every Contract Matrix has rows with `race` in the column History, or one line that says why there are none. Ask for each action: two devices at once, pressed twice, an answer that comes late, the server gone in the middle, the work ending at that moment.
+2. **Each of these rows has its own test,** and the test makes the order itself: it holds one side until the other has happened. It proves nothing by waiting for some seconds. What a test does to a live database waits for the lock, as the server does.
+3. **One action of the user is one request.** An order is kept in one place that every way in passes.
+
 ## Habits
 
 - Several inputs for one rule: one test with a list of cases, like a table test in Go.
@@ -60,6 +68,7 @@ A green test proves little until it was red. So in every full review of changed 
 - One bug at a time, in the worktree of the review, with the test that should catch it. Take the bug out again before the next one.
 - The test has to turn red because of the bug. Code that does not build proves nothing.
 - A test that stays green is a `TEST` finding of the kind `weak-test`, with the bug in it. Whether it blocks is in [audit-checklist.md](audit-checklist.md#deterministic-severity-rules).
+- Did the change touch an order, a lock or two things at once? Then at least one of the bugs is a race: take the wait or the lock out.
 - The review lists each bug and the test that caught it.
 
 This is a sample: a weak test outside it can get through.

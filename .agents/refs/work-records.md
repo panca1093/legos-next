@@ -40,6 +40,14 @@ small work:  plan -> wiki, only if the way it works or a standard changed
 
 All features and their status: [adr-docs](../adr-docs/README.md).
 
+## When behaviour changes
+
+A script cannot see that a sentence no longer fits the code (owner, 2026-12-31).
+
+1. **Search for the old sentence, not only the old name.** Look in `.agents/`, `docs/`, `api/openapi.yaml`, the `verify-legos` entries, comments in the code and `README.md`, for what a user or an agent was told before. Correct every place in the same pull request.
+2. **After a repair, search again.** A changed spec makes comments and other documents old that nobody touched.
+3. **Read the whole text of the pull request again** after every repair, not only the part that changed: results, commits, "not needed" and who approved what.
+
 ## Open points
 
 What is left after a feature is done goes to the [backlog](../adr-docs/backlog.md), one line each. `docs/architecture/` starts with the first new big idea.

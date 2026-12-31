@@ -33,7 +33,7 @@ Four parts, **in this order**. A part starts when the one before it is closed.
    |---|---|---|---|---|---|---|
    ```
 
-   Cover all relevant histories (`new`, `repeat`, `restart`, `reconnect`) and entries (`screen`, `API`, `agent`, `CLI`), plus explicitly state out-of-scope cases. A fix without a decision needs only a plan. One phase is one PR.
+   Cover all relevant histories (`new`, `repeat`, `restart`, `reconnect`, `race`; for `race` see `.agents/refs/tdd.md`, "Two things at once") and entries (`screen`, `API`, `agent`, `CLI`), plus explicitly state out-of-scope cases. A fix without a decision needs only a plan. One phase is one PR.
 7. Write in **Progress**: `Open questions: none`.
 
 ## C. Try
