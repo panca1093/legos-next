@@ -56,6 +56,8 @@ export function topic(tab: ConversationTab) {
   return tab.kind === 'session' ? tab.key : `${tab.kind}:${tab.id}`;
 }
 
+export const quotesOf = (message: Message) => message.parts.flatMap(({ type, text, message_id }) => type === 'quote' && text ? [{ ...(message_id ? { message_id } : {}), text }] : []);
+
 export function mergeMessage(messages: Message[], incoming: Message) {
   return [...messages.filter(({ id }) => id !== incoming.id), incoming].sort((a, b) => a.seq - b.seq);
 }

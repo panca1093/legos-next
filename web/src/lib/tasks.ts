@@ -115,7 +115,8 @@ export type Entry = { id: string; at: string; from: string; to: string; kind: 'T
 export type Note = Schema['IssueComment'];
 export type Thread = { job: Job; n: number; entries: Entry[] };
 
-const unreadNote = ({ author, read_at }: Note) => author === 'user' && !read_at;
+/** A note waits only while its job can still read it; else it is an ordinary message. */
+const waits = (task: Task, job: Job, { author, read_at }: Note) => author === 'user' && !read_at && task.goal?.status === 'running' && job.state !== 'done' && job.state !== 'failed';
 
 /** A message that a turn has read stands where that turn's answer begins, however close the two times are. */
 function placeOf(note: Note, own: Message[]) {
@@ -127,7 +128,7 @@ function placeOf(note: Note, own: Message[]) {
 
 /** The messages that no turn has read yet, oldest first. */
 export function queued(task: Task, notes: Record<string, Note[]>) {
-  return task.jobs.flatMap((job) => [job, ...job.asked]).flatMap((job) => (notes[job.id] || []).filter(unreadNote).map((note) => ({ id: `${job.id}:${note.id}`, at: note.created_at, from: 'you', text: note.body, files: note.files })))
+  return task.jobs.flatMap((job) => [job, ...job.asked]).flatMap((job) => (notes[job.id] || []).filter((note) => waits(task, job, note)).map((note) => ({ id: `${job.id}:${note.id}`, at: note.created_at, from: 'you', text: note.body, files: note.files })))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
@@ -147,7 +148,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const end = last?.completed_at || last?.created_at || start;
     // Notes first: at the same time as an answer, the note stands before it.
     const entries = [
-      ...(notes[job.id] || []).filter((note) => !unreadNote(note)).map((note) => entry(note.id, { at: placeOf(note, own), from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files })),
+      ...(notes[job.id] || []).filter((note) => !waits(task, job, note)).map((note) => entry(note.id, { at: placeOf(note, own), from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files })),
       ...own.flatMap((message): Entry[] => {
         const by = message.author.kind;
         const text = wordsOf(message);
@@ -160,9 +161,12 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
   };
   const byTime = (entries: Entry[]) => entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return task.jobs.filter(begun).map((job): Thread => {
+  // A job that never started is shown only for what was written to it and will not be read.
+  const left = (job: Job) => (notes[job.id] || []).some((note) => !waits(task, job, note));
+  return task.jobs.filter((job) => begun(job) || left(job)).map((job): Thread => {
     const lead = task.leadId || '';
     const { agent, entry, entries, start, end, repeats } = said(job, lead);
+    if (!begun(job)) return { job, n: task.jobs.indexOf(job) + 1, entries: byTime(entries) };
     let asker = agent;
     const hops = job.asked.filter(begun).flatMap((ask) => {
       const hop = said(ask, asker);

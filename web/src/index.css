@@ -1468,27 +1468,6 @@ a.explorer-source:hover { background: var(--surface-3); }
   padding: 0;
   list-style: none;
 }
-.quote-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  max-width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--accent);
-  border-radius: var(--ds-radius-radius-sm);
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-}
-.quote-chip > svg { flex: none; color: var(--accent); }
-.quote-chip-text {
-  max-width: var(--sidebar-width);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .side-question-panel {
   display: grid;

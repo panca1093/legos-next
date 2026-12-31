@@ -1,5 +1,5 @@
 /* Legos Studio components, exposed as window.Legos. React 18. */
-type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"userPlus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"repo"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"pencil"|"steer"|"fork"|"fileText"|"image"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
+type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"userPlus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"repo"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"pencil"|"steer"|"fork"|"fileText"|"image"|"quote"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
 type RunState = "working"|"needs"|"done"|"failed"|"queued";
 type Role = "planner"|"builder"|"reviewer"|"writer"|"researcher";
 export interface IconProps { name: IconName; size?: number; stroke?: number; label?: string; className?: string }
@@ -35,5 +35,7 @@ export interface ComposerProps { studio?: boolean; autoGrow?: boolean; value?: s
 export interface SendButtonProps { onStop?: () => void; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean; label?: string; title?: string; size?: number }
 export interface MessageActionsProps { time?: React.ReactNode; align?: "start" | "end"; copyText?: string; onEdit?: () => void; onFork?: () => void; className?: string; style?: React.CSSProperties }
 export interface QueuedMessageProps { children: React.ReactNode; onEdit?: () => void; onSteer?: () => void; steerLabel?: string; className?: string; style?: React.CSSProperties }
+/** Quoted words. With `onRemove` a chip for the editor, else a few lines that a click opens. */
+export interface QuoteProps { children: string; onRemove?: () => void; className?: string; style?: React.CSSProperties }
 /** `size` is ready text such as "3 KB". With `src` the tile is that picture. Without `onOpen` it is not a button. */
 export interface FileTileProps { name: string; size?: string; kind?: "file"|"image"|"folder"; src?: string; small?: boolean; onOpen?: () => void; onRemove?: () => void; onBroken?: () => void; children?: React.ReactNode; className?: string; style?: React.CSSProperties }

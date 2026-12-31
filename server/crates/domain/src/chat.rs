@@ -536,6 +536,19 @@ impl Delivery {
     }
 }
 
+/// Earlier words that the user quotes, with the message they came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quote {
+    pub text: String,
+    pub message_id: Option<String>,
+}
+
+/// One quote as an engine reads it.
+pub fn quote_block(quote: &str) -> String {
+    let lines: String = quote.lines().map(|line| format!("> {line}\n")).collect();
+    lines + "\n"
+}
+
 /// The text an engine gets when the user quotes earlier words.
 pub fn quoted(text: &str, quotes: &[String]) -> String {
     if quotes.is_empty() {
@@ -543,12 +556,7 @@ pub fn quoted(text: &str, quotes: &[String]) -> String {
     }
     let mut out = String::from("Quoted context:\n");
     for quote in quotes {
-        for line in quote.lines() {
-            out.push_str("> ");
-            out.push_str(line);
-            out.push('\n');
-        }
-        out.push('\n');
+        out.push_str(&quote_block(quote));
     }
     out.push_str(text);
     out

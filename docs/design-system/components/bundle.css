@@ -177,6 +177,16 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-check-text { flex: 1; min-width: 0; }
 .lx-check-by { font: 11px/16px var(--font-mono); color: var(--muted); }
 
+/* Quote */
+.lx-quote { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: var(--space-1) var(--space-2); border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); font-family: inherit; font-size: var(--type-label-size); line-height: var(--type-label-line); list-style: none; }
+.lx-quote > svg { flex: none; color: var(--accent); }
+.lx-quote > span { max-width: var(--sidebar-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lx-quote-said { align-self: stretch; display: flex; align-items: flex-start; margin-block: var(--space-1); text-align: left; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.lx-quote-said > svg { margin-top: var(--space-1); }
+.lx-quote-said > span { display: -webkit-box; max-width: none; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.lx-quote-said[aria-expanded="true"] > span { display: block; }
+.lx-quote-said:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* File tile */
 .lx-file { position: relative; display: flex; align-items: center; min-width: 0; max-width: 100%; list-style: none; }
 .lx-file-tile { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--control-md); padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-2); font-family: inherit; font-size: var(--type-body-sm-size); }

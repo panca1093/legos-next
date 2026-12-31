@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"FileTile"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"FileTile"},{"name":"Quote"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -46,6 +46,7 @@
     server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
     plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
     fileText: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8",
+    quote: "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
     image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
     paperclip: "M20 11.5 12 19.5a5 5 0 0 1-7-7l8-8a3.3 3.3 0 0 1 4.7 4.7l-8 8a1.7 1.7 0 0 1-2.4-2.4L14.5 7.5",
     eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
@@ -527,6 +528,13 @@
       p.copyText && h(MessageAction, { icon: copied === "Copied" ? "check" : "copy", label: copied || "Copy", onClick: copy }));
   }
 
+  function Quote(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1];
+    var words = [h(Icon, { key: "mark", name: "quote", size: 12 }), h("span", { key: "words", title: p.onRemove && p.children }, p.children)];
+    if (p.onRemove) return h("li", { className: cx("lx-quote", p.className), style: p.style }, words, h(IconButton, { icon: "x", label: "Remove quote", size: "sm", onClick: p.onRemove }));
+    return h("button", { type: "button", className: cx("lx-quote lx-quote-said", p.className), style: p.style, "aria-expanded": open, onClick: function () { setOpen(!open); } }, words);
+  }
+
   function FileTile(p) {
     var mark = p.kind === "folder" ? "folder" : p.kind === "image" ? "image" : "fileText";
     var words = [h(Icon, { key: "mark", name: mark, size: 14 }), h("span", { key: "name" }, p.name), p.size && h("small", { key: "size" }, p.size)];
@@ -562,5 +570,5 @@
         h("div", { className: "lx-studio-pickers" }, model, access)));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

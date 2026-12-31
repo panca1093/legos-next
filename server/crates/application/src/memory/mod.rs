@@ -735,7 +735,8 @@ mod owner_text_tests {
 
     #[test]
     fn only_the_owners_own_words_prove_a_memory() {
-        let parts = serde_json::json!([{"type":"text","text":"a"},{"type":"image"}]);
+        // A quote may be the words of an agent.
+        let parts = serde_json::json!([{"type":"quote","text":"q"},{"type":"text","text":"a"},{"type":"image"}]);
         let said =
             |kind: &str| owners_text(&serde_json::json!({"author":{"kind":kind},"parts":parts}));
         assert_eq!(said("user"), ["a"]);

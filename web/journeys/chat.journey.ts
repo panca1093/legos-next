@@ -31,10 +31,19 @@ test('chat: a reply grows, one is stopped, and history is there once', async ({ 
   await expect(reply).toContainText('Still here.');
   await expect(working).toBeHidden();
 
+  // Words quoted from a reply stand above the message that quotes them.
+  await reply.getByText('Still here.').selectText();
+  await page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: /^Quote/ }).click();
+  await send(page, 'what does that mean?');
+  const quoting = page.locator('.user-message').filter({ hasText: 'what does that mean?' });
+  await expect(quoting.getByRole('button', { name: 'Still here.' })).toBeVisible();
+  await expect(working).toBeHidden();
+
   await page.reload();
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: /explain the plan/ }).first().click();
-  for (const text of ['explain the plan', 'now do it', 'are you there?']) {
+  await expect(quoting.getByRole('button', { name: 'Still here.' })).toBeVisible();
+  for (const text of ['explain the plan', 'now do it', 'are you there?', 'what does that mean?']) {
     await expect(page.locator('.user-message').getByText(text, { exact: true })).toHaveCount(1);
   }
   await expect(page.getByText('First piece. Second piece. The end.')).toHaveCount(1);

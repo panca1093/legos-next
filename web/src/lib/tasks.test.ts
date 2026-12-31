@@ -202,3 +202,18 @@ it('keeps one key for one message over a retry', () => {
   for (const [parts, picked] of [[['nova', 'Mind the cap', false], files], [['kai', 'Mind it', false], files], [['kai', 'Mind the cap', true], files], [['kai', 'Mind the cap', false], []]] as const)
     assert.notEqual(keyOf(first, [...parts], picked as never[]).key, first.key);
 });
+
+it('M-C38: a note is queued only while its job can still read it, else it is an ordinary message', () => {
+  const cases: [string, Partial<Schema['Goal']>, Partial<Schema['Issue']>, boolean][] = [
+    ['works', {}, { status: 'in_progress' }, true], ['waits', {}, { status: 'todo' }, true], ['blocked', { phase: 'blocked' }, { status: 'blocked' }, true],
+    ['job done', {}, { status: 'done' }, false], ['job cancelled', {}, { status: 'cancelled' }, false],
+    ['task stopped', { status: 'discarded', outcome: 'cancelled' }, { status: 'cancelled' }, false], ['task stopped, job not started', { status: 'discarded', outcome: 'cancelled' }, { status: 'todo' }, false],
+    ['ready to accept', { status: 'review' }, { status: 'done' }, false],
+  ];
+  for (const [name, more, job, waits] of cases) {
+    const task = taskOf(goal({ ...more, issues: [issue('code', job)] }));
+    const notes = { iss_code: [note('n')] };
+    const told = threads(task, {}, notes).flatMap(({ entries }) => entries).filter(({ text }) => text === 'n');
+    assert.deepEqual([queued(task, notes).length, told.map(({ at }) => at)], waits ? [1, []] : [0, ['2026-01-01T00:00:30.000Z']], name);
+  }
+});

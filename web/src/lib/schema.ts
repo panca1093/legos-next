@@ -3408,7 +3408,7 @@ export interface components {
         };
         MessagePart: {
             /** @enum {string} */
-            type: "text" | "thought" | "tool" | "card" | "attachment";
+            type: "text" | "thought" | "tool" | "card" | "attachment" | "quote";
             /** @description Display name for an attachment */
             name?: string;
             /** @description Attachment index in the message */
@@ -3416,6 +3416,8 @@ export interface components {
             /** @description Attachment size in bytes */
             size?: number;
             text?: string;
+            /** @description For a quote, the message it was taken from, if the app named one */
+            message_id?: string;
             duration_ms?: number;
             tool_call_id?: string;
             /** @description ACP tool kind or attachment kind file or folder */

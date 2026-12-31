@@ -34,6 +34,7 @@ declare module 'virtual:legos-design-system' {
   export const Composer: Component<import('../../docs/design-system/components').ComposerProps>;
   export const MessageActions: Component<import('../../docs/design-system/components').MessageActionsProps>;
   export const QueuedMessage: Component<import('../../docs/design-system/components').QueuedMessageProps>;
+  export const Quote: Component<import('../../docs/design-system/components').QuoteProps>;
   export const FileTile: Component<import('../../docs/design-system/components').FileTileProps>;
   export const SendButton: Component<import('../../docs/design-system/components').SendButtonProps>;
   export const ComposerChip: Component<import('../../docs/design-system/components').ComposerChipProps>;

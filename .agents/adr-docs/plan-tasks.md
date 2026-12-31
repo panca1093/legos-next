@@ -362,7 +362,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M4 | A turn that was stopped, of a job that nobody cancelled, runs again. Cancel and *Stop* win over a waiting message |
 | M5 | A pause, a limit, a spent budget and a broken turn hold the job as without a message. The message waits and is read when the job goes on |
 | M6 | A message to a job that is done or cancelled, or whose task is over, is refused with 409, and the text stays in the editor |
-| M7 | The page shows a message as *Queued*, as a chat does, until a turn has read it. Then it stands right before the answer of that turn |
+| M7 | The page shows a message as *Queued*, as a chat does, until a turn has read it. Then it stands right before the answer of that turn. It is *Queued* only while its job can still read it (not done, not cancelled, goal `running`); else it stands as an ordinary message at its time of writing |
 | M8 | The page follows its jobs on the stream and does not ask every few seconds. After a reconnect it loads again. It listens to the jobs of the open page only |
 | M9 | A message, an answer to a question and *Request changes* can carry files, with the limits of a chat (six selections, 128 files, 8 MiB). They become files of the task, so its later turns get them too. A message may be files alone |
 | M10 | After sending, the page goes to *Activity* and follows the conversation, until the owner scrolls up |
@@ -371,6 +371,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M13 | Nothing in a message is wider than the conversation: code wraps, with a button on each block to keep long lines on one line; words and links in a table and the command of a permission question wrap too. A table with many columns may still scroll (owner, 2026-12-31) |
 | M14 | A bare `http` or `https` address is a link, in what the owner writes too, without the full stop or bracket of the sentence. Not inside code (owner, 2026-12-31) |
 | M15 | Every agent is told to write in the language of the owner's latest message, or of the task (owner, 2026-12-31). It is an instruction, so a model can still slip |
+| M16 | What the owner quoted is stored with the message, as parts of type `quote` before the text (`text`, `message_id`), and stands above the words wherever the message is shown: sent, queued, steered, after a reload and on another device. Messages from before keep what they have (owner, 2026-12-31) |
 
 ### Contract Matrix
 
@@ -405,6 +406,13 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C28 | M3 | Two devices press ⌘↵ at once | race | API | One stop, both read together in one turn | `two_interrupts_at_once_are_read_together_by_the_turn_that_answers` |
 | M-C29 | M7, M8 | The loaded list arrives after a newer event of the stream | race | screen | Nothing twice, nothing lost, nothing older than shown | unit test |
 | M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | `two_writers_at_once_get_their_own_number_and_file_index` |
+| M-C38 | M7 | Unread note: job done or cancelled, task stopped or ready to accept, job never started | old data | screen | An ordinary message, not *Queued* | `tasks.test.ts` |
+| M-C39 | M16 | 1 and 4 quotes, with files; a quote alone (refused, as before) | new | API | Stored before the text; title and list line are the words | `what_was_quoted_…` |
+| M-C40 | M16 | The same key twice | repeat | API | Stored once, the same answer | `what_was_quoted_…` |
+| M-C41 | M16 | Queued behind a turn, then read | new | API | Kept; the engine gets the quote once | `a_queued_message_keeps_its_quote_…` |
+| M-C42 | M16 | Fork; another agent is told the history | resume | API, agent | Fork keeps them; each quote once in each prompt | `what_was_quoted_…` |
+| M-C43 | M16 | Sent, reload | new, reload | screen | Above the words | journey `chat` |
+| M-C44 | M16 | Edit of a queued or sent message, also after a reload | reload | screen | Words and quotes back in the editor, from what is stored | `talk.test.ts`, seen in a browser |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 | M-C31 | M1 | The turn that was told a message is stopped or breaks before it ends | repeat, restart | agent | The next turn is told it again | `a_message_told_to_a_turn_that_never_finished_is_told_again` |
 | M-C32 | M2 | A job that already asked a lead or the owner (`a2a_send`) reports with a message unread | new | agent | Waits for the answer and reads both then | `a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message_with_the_answer` |
@@ -500,7 +508,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 
 - Way: owner review; the owner approved rules, files and look on 2026-12-31
 - [x] 1 Prove: Open questions: none. The red tests are written first by each builder
-- [ ] 2 Build: server and web are built from one contract commit, and joined; the journey, the quotes (M16) and the design system are left
+- [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
 - [ ] 3 Review
 - [ ] 4 Learn
 - Next: build

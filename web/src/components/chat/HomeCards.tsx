@@ -316,8 +316,8 @@ const ENTRY_LABELS = ['Plan with me', 'Got a task in mind?', "Let's brainstorm"]
 export function homeReplies(ctx: HomeContext, goals: Goal[], messages: Message[], say: (text: string) => void) {
   const { home, drafts } = ctx;
   if (home.state === 'intro' || (home.state === 'entries' && home.mode === 'none' && !drafts.length)) return [];
-  const asked = new Set(messages.filter((message) => message.author.kind === 'user').flatMap((message) => message.parts.map((part) => part.text)));
-  const entered = messages.map((message) => message.author.kind === 'user' && message.parts.some((part) => ENTRY_LABELS.includes(part.text || ''))).lastIndexOf(true);
+  const asked = new Set(messages.filter((message) => message.author.kind === 'user').flatMap((message) => message.parts.flatMap((part) => part.type === 'text' ? [part.text] : [])));
+  const entered = messages.map((message) => message.author.kind === 'user' && message.parts.some((part) => part.type === 'text' && ENTRY_LABELS.includes(part.text || ''))).lastIndexOf(true);
   const talked = entered >= 0 && messages.slice(entered + 1).some((message) => message.author.kind === 'user');
   const justEntered = entered >= 0 && !talked;
   const settled = entered >= 0 && messages.slice(entered + 1).some((message) => message.parts.some((part) => /^Accepted/.test(part.text || '')));

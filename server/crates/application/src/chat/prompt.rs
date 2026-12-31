@@ -1,7 +1,7 @@
 //! What an engine is told for a turn: reading what goes into the words of `domain`.
 
 use domain::chat::prompt::{Standing, earlier, open_proposals, preamble, task};
-use domain::chat::{ChatKind, ask_mode};
+use domain::chat::{ChatKind, ask_mode, quote_block, quoted};
 use domain::memory::REFLECTION;
 use serde_json::{Value, json};
 
@@ -133,10 +133,19 @@ where
                     continue;
                 }
                 let author = message["author"]["kind"].as_str().unwrap_or("");
+                // Quotes stand before the words. One that the task says again is not told twice.
+                let mut quotes = vec![];
                 for part in message["parts"].as_array().into_iter().flatten() {
+                    let said = part["text"].as_str().unwrap_or("");
                     if part["type"] == "text" {
-                        text.push_str(&earlier(author, part["text"].as_str().unwrap_or("")));
+                        text.push_str(&earlier(author, &quoted(said, &quotes)));
+                        quotes.clear();
+                    } else if part["type"] == "quote" && !asked.contains(&quote_block(said)) {
+                        quotes.push(said.to_owned());
                     }
+                }
+                if !quotes.is_empty() {
+                    text.push_str(&earlier(author, &quoted("", &quotes)));
                 }
             }
         }

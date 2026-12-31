@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Message } from './conversations.ts';
 import type { StreamEvent } from './stream.ts';
+import { quotesOf } from './conversations.ts';
 import { applyMessage, applyNote, heard, loaded, unread, type Live } from './talk.ts';
 
 const frame = (seq: number, type: string, data: unknown): StreamEvent => ({ op: 'event', seq, topic: 'issue:iss_1', type, data });
@@ -44,4 +45,9 @@ it('takes messages and notes of the stream by their id', () => {
   assert.deepEqual(added.map(({ id }) => id), ['a', 'b']);
   assert.equal(applyNote(added, frame(4, 'issue.comment_read', note('a', 1, 'now')))[0].read_at, 'now');
   assert.equal(applyNote(added, frame(5, 'issue.state_changed', { issue_id: 'x' })), added);
+});
+
+it('M16: takes the quotes of a stored message back, for Edit', () => {
+  const parts = [{ type: 'quote', text: 'one', message_id: 'msg_1' }, { type: 'quote', text: 'two' }, { type: 'text', text: 'words' }];
+  assert.deepEqual(quotesOf({ parts } as Message), [{ text: 'one', message_id: 'msg_1' }, { text: 'two' }]);
 });
