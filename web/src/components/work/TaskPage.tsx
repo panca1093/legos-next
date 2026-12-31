@@ -42,9 +42,10 @@ export function TaskPage(props: Props) {
   const [jobId, setJobId] = useState(props.startJob);
   const [choice, setChoice] = useState('');
   const [sent, setSent] = useState(0);
+  const [opened, setOpened] = useState(0);
   // Who wrote something, or reads at the end, follows what comes, also from another tab of the page.
   const follows = useRef(false);
-  const readJob = (id: string) => { setJobId(id); setChoice(''); setTab('activity'); };
+  const readJob = (id: string) => { setJobId(id); setChoice(''); setOpened((count) => count + 1); setTab('activity'); };
   const big = task.jobs.length > 1;
   const reviewable = Boolean(task.goal && (task.goal.checks?.length || task.goal.issues?.some((issue) => issue.review_notes?.length)));
   // Chosen when the page opens, so that it does not change under the reader.
@@ -72,7 +73,7 @@ export function TaskPage(props: Props) {
         : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
           : <Activity api={api} task={task} talks={talks} agents={agents} startJob={jobId} sent={sent} follows={follows} />}
     </div></div>
-    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} choice={choice} onChoice={setChoice} onSent={() => { follows.current = true; setTab('activity'); setSent((count) => count + 1); }} agents={agents} onGoal={onGoal} onError={onError} />}
+    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} opened={opened} choice={choice} onChoice={setChoice} onSent={() => { follows.current = true; setTab('activity'); setSent((count) => count + 1); }} agents={agents} onGoal={onGoal} onError={onError} />}
   </div>;
 }
 
@@ -252,7 +253,7 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
 }
 
 /** What the owner can say depends on where the task is; it says what happens with it. */
-function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; choice: string; onChoice: (id: string) => void; onSent: () => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
+function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; opened: number; choice: string; onChoice: (id: string) => void; onSent: () => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState<FileSelection[]>([]);
   const [fileError, setFileError] = useState('');
@@ -268,10 +269,12 @@ function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, on
     : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working').map((job) => ({ mode: 'message', id: job.id, job: job.id, agentId: job.agentId, title: job.title, state: job.state })) : [];
   const target = targetOf(open, { held: held?.target, refused: held?.refused, choice, startJob });
   const drafted = Boolean(text.trim() || files.length);
+  // Opening a job is a choice of the user, as the list For is.
+  useEffect(() => { if (opened) setHeld(undefined); }, [opened]);
   useEffect(() => {
     if (!drafted) setHeld(undefined);
     else if (target && (!held || held.refused)) setHeld({ target });
-  }, [drafted, target?.id]);
+  }, [drafted, target?.id, held]);
   if (!target) return null;
   const whoOf = (item: Target) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
   const name = whoOf(target) || 'the agent';

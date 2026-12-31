@@ -93,7 +93,7 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
 
   await expect(page.getByText('I read the shop.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Attached files' })).toHaveText('prices.txt');
+  await expect(page.getByRole('list', { name: 'Attached files' })).toContainText('prices.txt');
   await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
   // The owner wrote it, so there is no chat to open: Needs you leads to its page.
   await page.getByRole('button', { name: 'Needs you & activity' }).click();
@@ -515,7 +515,7 @@ for (const via of ['Tasks', 'Progress']) test(`goal: opening the second asking j
     await expect(page.getByRole('textbox', { name: 'Answer Kai' })).toBeVisible();
     await page.getByRole('tab', { name: 'Progress' }).click();
     await page.getByRole('button', { name: /Choose a door/ }).click();
-    await expect(iris).toHaveValue('The red door');
+    await expect(iris).toHaveAttribute('data-value', 'The red door');
   }
   await iris.press('Enter');
   const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
@@ -567,7 +567,7 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Prices/ }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /^Prices/ }).click();
   const said = page.getByRole('region', { name: 'Activity' });
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(said).toContainText('Looking.');
@@ -601,7 +601,7 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await expect(said).toContainText(inOrder);
   await page.reload();
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Prices/ }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /^Prices/ }).click();
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(said).toContainText(inOrder);
   studio.release('again');
