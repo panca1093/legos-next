@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 mod agents;
 #[path = "background/goals.rs"]
 mod goals;
+#[path = "background/steps.rs"]
+mod steps;
 
 struct Server {
     child: Child,
