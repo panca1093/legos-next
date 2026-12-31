@@ -179,7 +179,7 @@ Everything else in the [spec](spec-tasks.md) that step 1 does not have, gone thr
 
 ## Step 2: a job is a conversation that survives (for the next session)
 
-Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.md). 2a is built (2026-12-31), 2b is not.
+Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.md). 2a is built (2026-12-31), and the server half of 2b.
 
 ### Understand
 
@@ -376,42 +376,50 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
-| M-C1 | M1 | Message while the job waits | new | API | Read in its first turn | server |
-| M-C2 | M1 | Seven messages in one turn | new | API | All seven, in order | server |
-| M-C3 | M2 | Works, then reports done | new | API | One more turn of the same job; the next job starts after it; the last report counts | server |
-| M-C4 | M2 | Works, then reports blocked | new | API | Goes on with the message, asks no lead | server |
-| M-C5 | M3 | ⌘↵ while it works | new | API | The turn stops, the job goes on with the message | server |
-| M-C6 | M3, M4 | ⌘↵ just as the turn ends, so the stop meets the next turn | race | API | The job runs again, never cancelled | server |
-| M-C7 | M4 | Message waits, then the job is cancelled or the task stopped | new | API | Ends, no new turn | server |
-| M-C8 | M5 | Message waits, then pause, task limit, job tokens, broken turn | new | API | Stands still as today; read when it goes on | server, table |
-| M-C9 | M6 | Job done, cancelled; task that is ready to accept, done or discarded | new | API | 409, nothing stored | server, table |
-| M-C10 | M1, M2 | The server dies while a message waits | restart | API | The turn goes on (2a), then the message is read once | background |
-| M-C11 | M4 | The server dies after the stop was asked for, before the turn ended | restart | API | The job goes on with the message | background |
-| M-C12 | M1 | Two devices write at once | race | API | Both stored with their own number, both read | server |
+| M-C1 | M1 | Message while the job waits | new | API | Read in its first turn | `messages_to_a_waiting_job_are_all_read_in_order_in_its_first_turn` |
+| M-C2 | M1 | Seven messages in one turn | new | API | All seven, in order | same test |
+| M-C3 | M2 | Works, then reports done | new | API | One more turn of the same job; the next job starts after it; the last report counts | `a_job_that_reports_with_a_message_unread_goes_on_with_it_and_its_last_report_counts` |
+| M-C4 | M2 | Works, then reports blocked | new | API | Goes on with the message, asks no lead | same test |
+| M-C5 | M3 | ⌘↵ while it works | new | API | The turn stops, the job goes on with the message | `interrupting_stops_the_turn_and_the_job_goes_on_with_the_message` |
+| M-C6 | M3, M4 | ⌘↵ just as the turn ends, so the stop meets the next turn | race | API | The job runs again, never cancelled | `a_stop_that_meets_the_next_turn_runs_the_job_again_and_never_cancels_it` |
+| M-C7 | M4 | Message waits, then the job is cancelled or the task stopped | new | API | Ends, no new turn | `cancel_and_stop_win_over_a_waiting_message`, `a_turn_that_ends_after_the_task_was_stopped_takes_no_message` |
+| M-C8 | M5 | Message waits, then pause, task limit, job tokens, broken turn | new | API | Stands still as today; read when it goes on | `a_pause_a_limit_a_spent_budget_and_a_broken_turn_hold_a_job_with_a_message` |
+| M-C9 | M6 | Job done, cancelled; task that is ready to accept, done or discarded | new | API | 409, nothing stored | `a_message_to_a_job_that_is_over_is_refused_and_not_stored` |
+| M-C10 | M1, M2 | The server dies while a message waits | restart | API | The turn goes on (2a), then the message is read once | `a_message_that_waits_over_a_crash_is_read_once` (background) |
+| M-C11 | M4 | The server dies after the stop was asked for, before the turn ended | restart | API | The job goes on with the message | `a_stop_that_was_asked_for_before_a_crash_goes_on_with_the_message` (background) |
+| M-C12 | M1 | Two devices write at once | race | API | Both stored with their own number, both read | `two_writers_at_once_get_their_own_number_and_file_index` |
 | M-C13 | M7 | Queued, then read | new, reload | screen | *Queued*, then before the answer | journey |
 | M-C14 | M8 | Pieces of an answer | new, reconnect | screen | Appear by themselves, once, in order | journey |
-| M-C15 | M3 | A review job | new | API | The same; its verdict is the last one | server |
-| M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 400 and nothing is stored | server |
-| M-C17 | M9 | Files with an answer, and with *Request changes* | new | API | As M-C16 | server |
-| M-C18 | M9 | Files wait, the server dies | restart | API | They are there and read once | background |
+| M-C15 | M3 | A review job | new | API | The same; its verdict is the last one | `a_review_job_reads_a_message_too_and_its_last_verdict_counts` |
+| M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 400 and nothing is stored | `a_message_needs_text_or_files_within_the_limits_of_a_chat` |
+| M-C17 | M9 | Files with an answer, and with *Request changes* | new | API | As M-C16 | `files_come_with_an_answer_and_with_request_changes` |
+| M-C18 | M9 | Files wait, the server dies | restart | API | They are there and read once | `files_that_wait_over_a_crash_are_there_and_read_once` (background) |
 | M-C20 | M11 | Picture, text, text over 200 kB, PDF, folder, SVG, a file that cannot be read | new, reload | screen | As M11 says | unit test, journey |
-| M-C21 | M11 | The file of a task or message, without a login or of another task or chat | new | API | 401, 404 | server |
+| M-C21 | M11 | The file of a task or message, without a login or of another task or chat | new | API | 401, 404 | `a_file_is_a_download_of_its_own_task_or_message_only_and_only_with_a_login` |
 | M-C22 | M12 | *Request changes*, with and without files | new, reload | screen | From *You*, with its files | unit test |
 | M-C23 | M13 | A long line in code, table and permission question, 390 px and 760 px | new | screen | No sideways scroll; the button turns wrapping off for that block | seen in a browser on 2026-12-31, journey |
 | M-C24 | M14 | 13 ways of writing an address; in bold, in a label, in code, in a table | new | screen | As M14 | `links.test.ts`, seen in a browser |
 | M-C25 | M15 | Chat, job and side question | new, resume | agent | The rule is in the opening text once | `every_prompt_says_which_language_to_write_in`. Its effect: one turn of a real engine, with the owner's word |
-| M-C26 | M1 | The same message sent twice with one key: pressed twice, or sent again after a lost answer | race, repeat | API | Stored once, the same answer | server |
-| M-C27 | M1, M2, M6 | A message arrives while the end of the turn is being saved | race | API | Either the job goes on with it, or 409 and nothing stored; never stored and unread on a finished job | server |
-| M-C28 | M3 | Two devices press ⌘↵ at once | race | API | One stop, both read together in one turn | server |
+| M-C26 | M1 | The same message sent twice with one key: pressed twice, or sent again after a lost answer | race, repeat | API | Stored once, the same answer | `the_same_message_sent_twice_with_one_key_is_stored_once` |
+| M-C27 | M1, M2, M6 | A message arrives while the end of the turn is being saved | race | API | Either the job goes on with it, or 409 and nothing stored; never stored and unread on a finished job | `a_message_that_arrives_while_the_turn_ends_is_read_or_refused` |
+| M-C28 | M3 | Two devices press ⌘↵ at once | race | API | One stop, both read together in one turn | `two_interrupts_at_once_are_read_together_by_the_turn_that_answers` |
 | M-C29 | M7, M8 | The loaded list arrives after a newer event of the stream | race | screen | Nothing twice, nothing lost, nothing older than shown | unit test |
-| M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | server |
+| M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | `two_writers_at_once_get_their_own_number_and_file_index` |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
+| M-C31 | M1 | The turn that was told a message is stopped or breaks before it ends | repeat, restart | agent | The next turn is told it again | `a_message_told_to_a_turn_that_never_finished_is_told_again` |
+| M-C32 | M2 | A job that already asked a lead or the owner (`a2a_send`) reports with a message unread | new | agent | Waits for the answer and reads both then | `a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message_with_the_answer` |
+| M-C33 | M7 | A note stored before this step, read and unread; a message that a turn now reads | new | API | Read ones have a time and no files; the reading is told on `issue:<id>` with the whole comment, before the answer; both lists carry `X-Event-Seq` | `a_note_from_before_reads_well`, `the_page_learns_from_the_stream_and_the_lists_that_a_message_was_read` |
+| M-C34 | M3, M4 | ⌘↵ on a paused task, and on a review job | new | API | Held by the pause; the check is kept | `an_interrupt_holds_under_a_pause_and_a_review_keeps_its_check` |
+| M-C35 | M1, M3 | A message with ⌘↵ sent again with its key | repeat | API | Stops nothing more | `an_interrupt_that_is_sent_again_stops_nothing_more` |
+| M-C36 | M4 | The engine ends a turn as cancelled and nobody asked, again and again | repeat | agent | Twice more, then the job is blocked | `an_engine_that_stops_by_itself_again_and_again_is_not_run_for_ever` |
+| M-C37 | M9 | Two answers, two follow-ups with files at once | race | API | One is taken, only its files are kept | `of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files` |
 
 ### Outline
 
-- `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new.
+- `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new. A message counts as read only when the turn that was told it ran to its end (`told_seq`, then `last_comment_seq`); `read_at` is the first time it was told.
+- A stop for a message is kept on the job (`stopped_run`), so that a job whose engine ended with the server runs again instead of R4's block.
 - `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
-- `IssueComment` gets `read_at` and `files`, which name files of the goal by index. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task.
+- `IssueComment` gets `read_at` and `files`, which name files of the goal by index. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task, in the write that takes the message or answer. An answer names its files in a last line `(files: name in 0/)`.
 - New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
@@ -492,7 +500,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 
 - Way: owner review; the owner approved rules, files and look on 2026-12-31
 - [x] 1 Prove: Open questions: none. The red tests are written first by each builder
-- [ ] 2 Build: server and web side by side, from the contract commit
+- [ ] 2 Build: server and web side by side, from the contract commit. Server done: M-C1 to M-C12, M-C15 to M-C18, M-C21, M-C26 to M-C28, M-C30 and M-C31 to M-C37
 - [ ] 3 Review
 - [ ] 4 Learn
 - Next: build
