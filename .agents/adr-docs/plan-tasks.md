@@ -154,7 +154,7 @@ Technical failures (time, budget, a broken engine) still go to the owner at once
 
 ### Known limits of step 1
 
-- A job has no topic on the stream yet, so an open page asks every 2.5 seconds while an agent works. Step 2 gives it one.
+- In step 1 an open page asked every 2.5 seconds while an agent works. Since step 2b it follows the topic `issue:<id>` of each job.
 - Only the newest result of a check is kept, so *Review* cannot show earlier ones, unlike the prototype.
 - The home chat, limits and messages of the server still say "goal" here and there. Step 6 makes it one word.
 
@@ -492,7 +492,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 
 - Way: owner review; the owner approved rules, files and look on 2026-12-31
 - [x] 1 Prove: Open questions: none. The red tests are written first by each builder
-- [ ] 2 Build: server and web side by side, from the contract commit
+- [ ] 2 Build: server and web side by side, from the contract commit. Web built: M-C13, M-C14, M-C22, M-C29 have unit tests; the journey steps in `goal` wait for the server
 - [ ] 3 Review
 - [ ] 4 Learn
 - Next: build
