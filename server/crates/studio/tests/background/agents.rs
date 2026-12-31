@@ -5,26 +5,26 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 
-struct Desk {
-    home: tempfile::TempDir,
-    port: u16,
-    server: Server,
-    token: String,
-    session: String,
+pub(super) struct Desk {
+    pub(super) home: tempfile::TempDir,
+    pub(super) port: u16,
+    pub(super) server: Server,
+    pub(super) token: String,
+    pub(super) session: String,
 }
 
-fn text(piece: &str) -> Value {
+pub(super) fn text(piece: &str) -> Value {
     json!({"text":piece})
 }
 
 /// Pieces that take about a second.
-fn pieces(from: usize, to: usize) -> Vec<Value> {
+pub(super) fn pieces(from: usize, to: usize) -> Vec<Value> {
     (from..to)
         .flat_map(|i| [text(&format!("{i};")), json!({"sleep_ms":20})])
         .collect()
 }
 
-fn said(from: usize, to: usize) -> String {
+pub(super) fn said(from: usize, to: usize) -> String {
     (from..to).map(|i| format!("{i};")).collect()
 }
 
@@ -36,7 +36,7 @@ fn program(home: &Path, name: &str, body: &str) {
     std::fs::set_permissions(bin.join(name), mode).expect("mode");
 }
 
-async fn serve(home: &Path, port: u16) -> Server {
+pub(super) async fn serve(home: &Path, port: u16) -> Server {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fakeengine");
     assert!(engine.exists(), "run server/scripts/build-fakeengine.sh");
     let bin = home.join("bin");
@@ -61,7 +61,7 @@ async fn serve(home: &Path, port: u16) -> Server {
     server
 }
 
-async fn until(what: &str, done: impl AsyncFn() -> bool) {
+pub(super) async fn until(what: &str, done: impl AsyncFn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !done().await {
         assert!(Instant::now() < deadline, "{what}");
@@ -107,7 +107,7 @@ impl Desk {
         }
     }
 
-    async fn get(&self, path: &str) -> Value {
+    pub(super) async fn get(&self, path: &str) -> Value {
         let asked = reqwest::Client::new()
             .get(format!("{}{path}", self.server.base))
             .bearer_auth(&self.token);
@@ -131,7 +131,7 @@ impl Desk {
             .collect()
     }
 
-    async fn until_said(&self, piece: &str) {
+    pub(super) async fn until_said(&self, piece: &str) {
         until(piece, async || {
             let replies = self.replies().await;
             replies
@@ -152,12 +152,12 @@ impl Desk {
         self.replies().await
     }
 
-    async fn crash(&mut self) {
+    pub(super) async fn crash(&mut self) {
         self.server.child.kill().expect("kill");
         self.server.child.wait().expect("wait");
     }
 
-    async fn back(&mut self) {
+    pub(super) async fn back(&mut self) {
         self.server = serve(self.home.path(), self.port).await;
     }
 

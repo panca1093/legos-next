@@ -235,9 +235,9 @@ Not covered: a push that was cut off starts again only by the owner; a second ho
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
 | C1 | R1 | Job ends; the server dies before the driver looks | restart | agent | Status, report and tokens are there; tokens once | `a_job_ends_with_its_turn_when_nobody_waits_for_it` |
-| C2 | R1 | The end of the same run is told twice | repeat | agent | The second changes nothing | `the_end_of_a_job_counts_once` |
+| C2 | R1 | The end of the same run is told twice | repeat | agent | The second changes nothing | `the_end_of_a_job_counts_once` (green today, a lock: two crashes after the end), and a test of `on_issue_turn` itself with the build |
 | C3 | R1 | Done, blocked, silent, broken, over budget, cancelled, retry, answer waiting, sub-jobs open | new, repeat | agent | As today | The existing tests of `goals.rs`, `blockers.rs`, unchanged |
-| C4 | R1 | The end of the turn cannot be saved | new | agent | The job is blocked with the error | `turn_end.rs`, extended |
+| C4 | R1 | The end of the turn cannot be saved | new | agent | The job is blocked with the error | `the_end_of_a_job_that_cannot_be_saved_blocks_the_job` in `turn_end.rs` |
 | C5 | R2 | Server killed while a job works | restart | agent | Job ends once, words whole, goal reaches review | `a_job_goes_on_after_a_crash` |
 | C6 | R2 | Update while a job works | restart | API | No question, then as C5 | `an_update_does_not_ask_about_a_goal` |
 | C7 | R2 | Server killed while a handoff works | restart | agent | The chat that asked gets the result once | `a_handoff_goes_on_after_a_crash` |
@@ -253,6 +253,21 @@ Not covered: a push that was cut off starts again only by the owner; a second ho
 | C17 | R6 | As C16, but the branch holds commits | restart | start | Nothing is deleted, the goal is blocked with the error of git | same test |
 | C18 | R7 | Goal runs a check | new | API | Update: no question. Full stop: 409 with the goal | `an_update_does_not_ask_about_a_goal` |
 | C19 | R2 | Time of a goal whose turn ran over a restart | restart | agent | The minutes of the whole turn count | `a_job_goes_on_after_a_crash` |
+
+### Red on today's code, 2026-12-31
+
+The tests are in `studio/tests/background/goals.rs`, with a real server and host. Three runs failed the same way.
+
+| Cases | What today's code answers |
+|---|---|
+| C1 | Job `blocked`, tokens 0, although its agent had reported |
+| C4 | Job stays `in_progress` for good |
+| C5, C7, C8, C19 | "interrupted by a daemon restart" |
+| C6, C18 | 409 to an update |
+| C9, C10 | The goal that may go on stays `[done, todo]`; the four that must not start already stay as they are |
+| C13 | Goal blocked with "Studio is stopping" |
+| C14, C15 | Check `failed`, goal blocked |
+| C16 | "a branch named 'goal/...' already exists"; C17 is right already |
 
 ### Outline of 2a
 
@@ -333,4 +348,4 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 - [ ] 2 Build
 - [ ] 3 Review
 - [ ] 4 Learn
-- Next: the trial of the riskiest assumption, then the red tests
+- Next: the trial of the riskiest assumption, then the owner's review of the matrix

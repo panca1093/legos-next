@@ -442,3 +442,30 @@ async fn a_goal_goes_on_only_when_the_turn_of_its_issue_is_over() {
     );
     assert_eq!(env.daemon.turns.status(&team.kai), "idle");
 }
+
+#[tokio::test]
+async fn the_end_of_a_job_that_cannot_be_saved_blocks_the_job() {
+    let env = server().await;
+    let team = team(&env).await;
+    let _script = set_fake_script(json!({"Kai": [[report("done", json!({"summary": "Read"}))]]}));
+    env.daemon.invalidate_peers();
+    let running = json!({"status": "running", "phase": "working"});
+    let todo = json!({"status": "todo", "attempt": 0});
+    let id = seeded(&env, &team, running, &[todo], &[]).await;
+    let fail = "CREATE TRIGGER no_done BEFORE UPDATE ON entities
+        WHEN NEW.kind = 'issue' AND json_extract(NEW.data, '$.status') = 'done'
+        BEGIN SELECT RAISE(ABORT, 'no'); END";
+    sql(&env, fail, "").await;
+    env.app
+        .scope(async || crate::goal::spawn(env.daemon.clone(), id.clone()))
+        .await;
+    let goal = at_rest(&env, &id).await;
+    sql(&env, "DROP TRIGGER no_done", "").await;
+    let issue = &goal["issues"][0];
+    assert_eq!(
+        [&issue["status"], &issue["reason"]],
+        ["blocked", "Unexpected daemon error"],
+        "{goal}"
+    );
+    assert_eq!(env.daemon.turns.status(&team.kai), "idle");
+}
