@@ -336,6 +336,64 @@ The driver keeps waiting in memory, so it is not split into a start and an end a
 2. Mutations that a test must catch: settle outside the transaction, drop the check on the run, drive every goal at the start, save a check that the stop cut off.
 3. Way: **owner review**, because an update and a restart now treat running work differently.
 
+## Step 2b: write to an agent that works
+
+Proposed on 2026-12-31, on top of 2a. Not approved yet, nothing is built.
+
+### Understand
+
+| Found | Where | What it means |
+|---|---|---|
+| A note to a job is stored with a number, and the job keeps the last number it read | `comment` in `work/goals.rs`, `last_comment_seq` in `drive.rs` | It outlives a restart already. The queue of a chat lives in memory and does not, so it is not used here |
+| The prompt of the next turn takes only the six newest notes | `told` in `work/prompt.rs` | With seven, the oldest is lost without a word |
+| A note to a finished job is taken and never read | `comment` | The owner believes it was heard |
+| Messages, pieces and "typing" of a job go out on the topic `issue:<id>` | `ChatInfo::topic` | The page can listen today; it only never subscribed |
+| Discarding a goal leaves its job `in_progress` until the turn has stopped | `discard` in `work/actions.rs` | A waiting message must not start that job again |
+
+**Not part of it:** files in a message to a job, writing to a finished job (*Request changes* does that), taking back a message, and the conversation of a handoff, which is a chat already.
+
+### Rules
+
+| # | Rule |
+|---|---|
+| M1 | A message to a job that waits or works is stored and read once, in its next turn, all of them in order |
+| M2 | When a turn ends as done, blocked by its agent, or stopped, and a message is unread, the job goes on with it at once. The report of the last turn counts |
+| M3 | Enter lets the agent finish first. ⌘↵ (Ctrl+Enter) stops the turn, and the job goes on with the message. Both only while the agent works; otherwise ⌘↵ is Enter |
+| M4 | A turn that was stopped, of a job that nobody cancelled, runs again. Cancel and *Stop* win over a waiting message |
+| M5 | A pause, a limit, a spent budget and a broken turn hold the job as without a message. The message waits and is read when the job goes on |
+| M6 | A message to a job that is done or cancelled, or whose task is over, is refused with 409, and the text stays in the editor |
+| M7 | The page shows a message as *Waiting* until a turn has read it |
+| M8 | The page follows its jobs on the stream and does not ask every few seconds. After a reconnect it loads again. It listens to the jobs of the open page only |
+
+### Contract Matrix
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| M-C1 | M1 | Message while the job waits | new | API | Read in its first turn | server |
+| M-C2 | M1 | Seven messages in one turn | new | API | All seven, in order | server |
+| M-C3 | M2 | Works, then reports done | new | API | One more turn of the same job; the next job starts after it; the last report counts | server |
+| M-C4 | M2 | Works, then reports blocked | new | API | Goes on with the message, asks no lead | server |
+| M-C5 | M3 | ⌘↵ while it works | new | API | The turn stops, the job goes on with the message | server |
+| M-C6 | M3, M4 | ⌘↵ just as the turn ends, so the stop meets the next turn | race | API | The job runs again, never cancelled | server |
+| M-C7 | M4 | Message waits, then the job is cancelled or the task stopped | new | API | Ends, no new turn | server |
+| M-C8 | M5 | Message waits, then pause, task limit, job tokens, broken turn | new | API | Stands still as today; read when it goes on | server, table |
+| M-C9 | M6 | Job done, cancelled; task that is ready to accept, done or discarded | new | API | 409, nothing stored | server, table |
+| M-C10 | M1, M2 | The server dies while a message waits | restart | API | The turn goes on (2a), then the message is read once | background |
+| M-C11 | M4 | The server dies after the stop was asked for, before the turn ended | restart | API | The job goes on with the message | background |
+| M-C12 | M1 | Two devices write at once | race | API | Both stored with their own number, both read | server |
+| M-C13 | M7 | Waiting, read | new, reload | screen | *Waiting*, then gone | journey |
+| M-C14 | M8 | Pieces of an answer | new, reconnect | screen | Appear by themselves, once, in order | journey |
+| M-C15 | M3 | A review job | new | API | The same; its verdict is the last one | server |
+
+### Outline
+
+- `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new.
+- `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
+- `IssueComment` gets `read`.
+- Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
+
+Two agents can build it side by side once the contract commit is there: server (`work/`, `api/`) and web (`TaskPage.tsx`, `useLiveData.ts`, `tasks.ts`).
+
 ## Steps 3 to 8, what has to be known before
 
 | Step | The hard part | How it is shown to work |
