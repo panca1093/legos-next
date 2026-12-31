@@ -1065,6 +1065,15 @@ async fn what_was_quoted_is_stored_with_the_message_and_told_to_an_agent_once() 
     let fork = fork["id"].as_str().unwrap();
     let forked = items(&env, &format!("/sessions/{fork}/messages")).await;
     assert_eq!(forked[0]["parts"], message["parts"]);
+    let file = format!(
+        "{}/messages/{}/files/0",
+        env.base,
+        forked[0]["id"].as_str().unwrap()
+    );
+    let read = env.client.get(file).bearer_auth(&env.token).send().await;
+    let read = read.unwrap();
+    assert_eq!(read.status(), 200);
+    assert_eq!(read.text().await.unwrap(), "hi");
 
     // Another agent is told the history, with each quote once.
     send_session_msg(&env, &id, "q-tess", "And now?").await;
