@@ -463,12 +463,19 @@ where
                 }
             }
             let copy = new_id("msg");
+            let original = field(&message, "id").to_owned();
             message["id"] = json!(copy);
             message["session_id"] = json!(id);
             sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)")
-                .bind(copy)
+                .bind(&copy)
                 .bind(id)
                 .bind(message.to_string())
+                .execute(self.conn())
+                .await
+                .map_err(internal)?;
+            sqlx::query("INSERT INTO attachments(message_id,group_index,path,data) SELECT ?,group_index,path,data FROM attachments WHERE message_id=?")
+                .bind(&copy)
+                .bind(original)
                 .execute(self.conn())
                 .await
                 .map_err(internal)?;
