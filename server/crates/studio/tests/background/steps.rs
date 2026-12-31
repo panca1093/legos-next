@@ -402,3 +402,38 @@ async fn a_fix_round_counts_only_with_its_job() {
         "{now}"
     );
 }
+
+#[tokio::test]
+async fn a_check_without_a_repair_left_fails_only_with_the_goal_standing_still() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let repo = home.path().join("repo");
+    repo_at(&repo);
+    let office = office(
+        json!({"Kai":[[writes("shop.txt"), report(json!({}))]]}),
+        json!({}),
+    )
+    .await;
+    for statement in [
+        // Both repairs are used up, and the goal cannot be told to stand still for that.
+        "CREATE TRIGGER spent AFTER INSERT ON entities WHEN NEW.kind='goal'
+         BEGIN UPDATE entities SET data=json_set(data,'$.fix_rounds',2) WHERE id=NEW.id; END",
+        "CREATE TRIGGER stays BEFORE UPDATE ON entities
+         WHEN NEW.kind='goal' AND json_extract(NEW.data,'$.cause')='checks'
+         BEGIN SELECT RAISE(ABORT, 'no'); END",
+    ] {
+        sql(office.desk.home.path(), statement);
+    }
+    let checks = json!([{"kind":"command","spec":{"run":"false"}}]);
+    let goal = edit_goal(&office, &repo, checks).await;
+    let now = office.at_rest(&goal).await;
+    assert_eq!(
+        (
+            &now["phase"],
+            &now["fix_rounds"],
+            statuses(&now),
+            now["checks"][0]["state"] == "failed"
+        ),
+        (&json!("blocked"), &json!(2), vec!["done"], false),
+        "{now}"
+    );
+}
