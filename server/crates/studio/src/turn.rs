@@ -12,7 +12,7 @@ use application::chat::run::{
     TurnChat, Writing,
 };
 use domain::chat::prompt::{Source, Space};
-use domain::chat::turn::EngineUsage;
+use domain::chat::turn::{Ended, EngineUsage, TurnState};
 use infrastructure::chat::listen::{self, Listener, Progress, RunStats, Scene, Task};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
 use infrastructure::chat::running;
@@ -25,6 +25,7 @@ pub mod left;
 #[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
 
+use application::work::ending;
 use left::Left;
 
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
     hub::{self, ActivityLog, Running},
     mcp, ops, permission,
     store::{self, field},
+    work_area,
 };
 
 /// The registry of `infrastructure`, with what old code asks of it in its own types.
@@ -157,14 +159,14 @@ pub(crate) fn spawn_drain(daemon: Arc<Daemon>, chat: Chat, agent_id: String) {
     });
 }
 
-/// Runs a turn to its end. A goal reads the state, the error and the tokens of the answer.
+/// Runs a turn to its end. A goal reads why it failed, if it did.
 pub async fn run(
     daemon: &Arc<Daemon>,
     chat: Chat,
     reservation: Reservation,
     text: &str,
     trigger: &str,
-) -> Value {
+) -> Option<String> {
     let turn = Turn {
         chat,
         place: reservation,
@@ -172,15 +174,7 @@ pub async fn run(
     let ended = chat_area::cases(daemon.clone())
         .run(turn, text, trigger)
         .await;
-    let usage = ended.usage.map_or(Value::Null, |usage| {
-        json!({"inputTokens":usage.input,"outputTokens":usage.output,
-            "totalTokens":usage.total,"cachedReadTokens":usage.cached})
-    });
-    let mut outcome = json!({"state":ended.state.name(),"usage":usage});
-    if let Some(error) = ended.error {
-        outcome["error"] = json!(error);
-    }
-    outcome
+    ended.error
 }
 
 pub async fn mark_queued(
@@ -277,11 +271,6 @@ impl Tools for Around<'_> {
     }
 }
 
-/// Goals and handoffs follow their agents in memory, so their turns still end with the server.
-fn outlives(chat: &Chat) -> bool {
-    chat.kind != Kind::Issue && chat.data["handoff_id"].is_null()
-}
-
 async fn acquire(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -329,7 +318,7 @@ async fn acquire(
         read_only,
         chat_read_only: chat.read_only(),
         model,
-        host: outlives(chat).then_some(&daemon.terminals),
+        host: Some(&daemon.terminals),
     };
     daemon.peers.acquire(seat, &around, stderr).await
 }
@@ -630,15 +619,31 @@ impl Stage<Tx> for Running {
         tx: &mut Tx,
         chat: &Chat,
         agent: &str,
-        state: &str,
-        error: Option<&str>,
+        run: &str,
+        end: &Ended,
         words: &str,
     ) -> Result<()> {
+        let stopping = self.0.shutting_down.load(Ordering::Acquire);
+        if chat.kind == Kind::Issue {
+            let mut tx = work_area::within(tx.conn());
+            return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end, stopping).await?);
+        }
+        // A turn that a stop broke off is no result: the next server finds the handoff lost.
+        if stopping && end.state != TurnState::Completed {
+            return Ok(());
+        }
+        let (state, error) = (end.state.name(), end.error.as_deref());
         crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await
     }
 
     async fn broke(&self, chat: &Chat, agent: &str, error: &str) {
-        let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
+        if chat.kind == Kind::Issue {
+            let _ = crate::goal::issue_broke(&self.0, chat, error).await;
+            return;
+        }
+        if !self.0.shutting_down.load(Ordering::Acquire) {
+            let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
+        }
     }
 
     async fn metrics_changed(&self, tx: &mut Tx) -> Result<()> {

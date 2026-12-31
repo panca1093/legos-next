@@ -41,7 +41,7 @@ The server knows why a task stopped, but stores a sentence. The task page, the c
 | `no_reviewer` | Nobody in the space can review | None, with the words to add an agent. Continue as soon as there is one (owner, 2026-12-29) |
 | `cancelled` | A job that the task needs was cancelled | None (owner, 2026-12-29): the app has no button that cancels a job, only the API |
 | `waits` | A job waits for one that cannot finish | None |
-| `interrupted` | The server stopped between two steps | Continue |
+| `interrupted` | A restart lost a job of the task | Continue |
 | `unexpected` | Any other error | Continue, with the text of the error |
 
 - With actions the page says **Blocked. It needs you**. Without, **Blocked. It cannot go on**, the reason, and *Stop*.
@@ -53,7 +53,7 @@ The server knows why a task stopped, but stores a sentence. The task page, the c
 
 ## Not part of it
 
-Going on by itself after a restart (step 2 of Tasks), and running a cancelled job again.
+Running a cancelled job again. Going on by itself after a restart is step 2 of [Tasks](plan-tasks.md), built on 2026-12-31: only a task that lost a job stands still after a restart.
 
 ## Acceptance
 

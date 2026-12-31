@@ -141,6 +141,8 @@ pub struct Measured {
     /// The engine's running total, with the key of its session.
     pub total: Option<(String, String, i64)>,
     pub stderr_tail: Option<String>,
+    /// How long ago the engine was done, for a turn that is heard only now.
+    pub done_for: Duration,
 }
 
 pub struct Reply {
@@ -255,8 +257,8 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         tx: &mut Tx,
         chat: &Self::Chat,
         agent: &str,
-        state: &str,
-        error: Option<&str>,
+        run: &str,
+        end: &Ended,
         words: &str,
     ) -> impl Future<Output = std::result::Result<(), Self::Error>> + Send;
     /// The same by itself, when the end could not be saved.
@@ -665,15 +667,13 @@ where
             })
             .collect();
         let words = domain::chat::turn::final_text(&parts);
+        let ended = Ended {
+            state,
+            error: failure,
+            usage: outcome.as_ref().and_then(|outcome| outcome.usage),
+        };
         self.node
-            .turn_over(
-                &mut tx,
-                under.origin,
-                &under.agent,
-                state.name(),
-                failure.as_deref(),
-                &words,
-            )
+            .turn_over(&mut tx, under.origin, &under.agent, &run.id, &ended, &words)
             .await?;
         tx.drop_old_pieces().await?;
         tx.publish(&Event::MessageCompleted {
@@ -691,7 +691,8 @@ where
         run.usage = usage.map(|u| Usage::new(u.input, u.output, u.total));
         run.skills = skills;
         run.cost = measured.cost.map(dollars);
-        run.elapsed_ms = Some((before + started.elapsed()).as_millis() as u64);
+        let ran = (before + started.elapsed()).saturating_sub(measured.done_for);
+        run.elapsed_ms = Some(ran.as_millis() as u64);
         run.ttft_ms = measured.ttft_ms;
         run.permission_wait_ms = Some(measured.permission_wait_ms);
         if state == TurnState::Failed {
@@ -710,11 +711,7 @@ where
         tx.commit().await?;
         self.node.settled(&under.info.id, &under.agent);
         self.node.notify();
-        Ok(Ended {
-            state,
-            error: failure,
-            usage,
-        })
+        Ok(ended)
     }
 
     async fn headroom(&self, under: &Under<'_, ChatOf<A>>) -> Result<Option<i64>> {

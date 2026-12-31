@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes and steps 2 to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a is built ([PR 139](https://github.com/panca1093/legos-next/pull/139)), 2b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -179,13 +179,13 @@ Everything else in the [spec](spec-tasks.md) that step 1 does not have, gone thr
 
 ## Step 2: a job is a conversation that survives (for the next session)
 
-Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.md). No code of it exists yet. It starts from `main` after the pull request of step 1.
+Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.md). 2a is built (2026-12-31), 2b is not.
 
 ### Understand
 
 **What is asked.** An update or a crash must not end the work of an agent on a task, its result must not get lost, and the owner can write to one agent while it works.
 
-**What the code does today**
+**What the code did before 2a**
 
 | Found | Where | What it means for the user |
 |---|---|---|
@@ -201,73 +201,140 @@ Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.
 
 **Riskiest assumption:** that a job can be settled with only what the ending transaction has: the state, the error and the usage of the turn, and the stored issue with its report. `run_issue` uses nothing else today, except the engine's lack of MCP, which is stored too. The git commit cannot be in the transaction.
 
-**Questions for the owner before the build**
+**Decided for the build** (the owner started it on 2026-12-31 with these proposals; approved with the matrix the same day, with one demand: every transition is clear, so that work is never cut off halfway without a defined next step, R8)
 
-| # | Question | Proposal |
+| # | Question | Answer |
 |---|---|---|
-| 1 | A task that was between two steps when the server stopped: go on by itself, or wait? | Go on. It may start a new turn. Only what is lost waits: an engine that is gone with its host |
-| 2 | A message to an agent that works: after this turn, or at once? | As in a chat: Enter queues it, ⌘↵ interrupts |
-| 3 | The agent reports *done* while a message waits | The job goes on with that message, and the last report counts |
+| 1 | A task that was between two steps when the server stopped | Goes on by itself. It may start a new turn. Only what is lost waits: an engine that is gone with its host |
+| 2 | A message to an agent that works (2b) | As in a chat: Enter queues it, ⌘↵ interrupts |
+| 3 | The agent reports *done* while a message waits (2b) | The job goes on with that message, and the last report counts |
 
 ### Two pull requests
 
-| PR | Work | Files |
+| PR | Work |
+|---|---|
+| 2a | The end of a job is saved with the end of its turn; jobs and handoffs live in the host and are taken up; a goal goes on by itself |
+| 2b | Write to a job as to a chat; its page listens to the stream instead of asking every 2.5 seconds |
+
+### Rules of 2a
+
+| # | Rule |
+|---|---|
+| R1 | The end of a job (tokens, answer that waited, retry, done or blocked, packets) is saved in the transaction that ends its turn, once for each run |
+| R2 | The engine of a job and of a handoff lives in the host. The next server goes on with the turn, and then with the goal |
+| R3 | At its start the server drives each running goal, except one that is paused, stands still, waits for its budget, or lost a job |
+| R4 | A job whose engine is lost is blocked with "interrupted by a daemon restart", and its whole goal stands still, as today. That is also so when the owner stopped the server with everything in it: such a job is never `cancelled`, only one that the owner cancelled or whose goal was discarded is. A handoff whose engine is lost is failed with the same words. A delivery that was cut off is failed, as today |
+| R5 | A server that stops changes no goal: a turn it refuses, a turn of a job or handoff that it breaks off and a check it cuts off are no result |
+| R6 | A step that runs again after a restart does nothing twice: a verdict that was given is used, a check runs again, a half made worktree is replaced |
+| R8 | Each transition in the table below is one transaction, or the next server finds it half done and finishes or repeats it. None leaves a job or goal `running` that nobody works on |
+| R7 | A stop for an update (`keep_terminals`) does not count goals. It still counts a turn whose engine is starting. A full stop counts both |
+| R9 | The check of a review job says what becomes of the job, in the transaction that changes the job: running while it works, pending while it waits to work or for an answer, failed once it is blocked without asking or cancelled. Only a verdict is read later |
+| R10 | The time of a turn ends when its engine is done: time without a server counts only as far as the agent worked in it |
+| R11 | No goal is driven before the start of the server is done, by whatever way it is asked for |
+
+Not covered: a push that was cut off starts again only by the owner; a second host; a turn that ended more than ten minutes before a server came back is lost (R4); the wait before a retry is not kept over a restart; a host of an earlier version does not say when an engine was done, so until it has ended the time still counts until the server is back; a turn that the server stops itself (cancel, budget, silence) counts until then; when the server dies between the end of an edit and its commit, the changes go into the next commit of the goal.
+
+### Transitions of 2a (R8)
+
+| The server dies while | What is stored | The next server |
 |---|---|---|
-| 2a | The end of a job is saved with the end of its turn; jobs and handoffs live in the host and are taken up; the driver starts again by itself | `work/drive.rs`, new `work/ending.rs`, `turn.rs`, `turn/left.rs`, `work/sqlite.rs`, `goal/mod.rs` |
-| 2b | Write to a job as to a chat; its page listens to the stream instead of asking every 2.5 seconds | `chat/send.rs`, `api/src/work/mod.rs`, `api/openapi.yaml`, `TaskPage.tsx`, `useLiveData.ts` |
+| The goal was started, no job yet | Goal running | Drives it |
+| Its worktree is made | Nothing, or branch and folder | Replaces them (C16, C17) |
+| The engine of a job starts, before it heard the task | Job in progress, no turn in the host | Job blocked, says why, *Try again*. An update asks first (R7) |
+| An agent works | The turn is in the host | Goes on with it (C5 to C8) |
+| The turn ends and no server is there | The host keeps the end for ten minutes | Saves it once |
+| The end of the turn is saved | All or nothing | Finds it whole, or hears the end again from the host |
+| The end is saved, the edit is not committed yet | The files in the worktree | The next commit of the goal takes them; none is lost |
+| Between two jobs, or before a retry | Next job `todo` | Starts it (C9), without the wait |
+| A command or HTTP check runs | Check running | Runs it again (C14) |
+| A check failed, the fix job is not made yet | **One transaction:** check, fix round and fix job together, or check and goal standing still when no repair is left | Finds the fix job or the goal standing still, or runs the check again |
+| The owner stops it with everything in it (full stop), while a job, a review or a handoff works | Job, run and handoff unsettled, also when the stopping server still heard the engine end | Job blocked with *Try again*, handoff failed, both "interrupted by a daemon restart" |
+| The owner cancelled a job or discarded its goal, and the turn was not stopped yet | Job `cancelled` or goal `discarded`, turn in the host | Takes the turn up and stops it |
+| A review job is made | **One transaction:** the job and its place in the check | Runs that job, no second one |
+| A verdict was given | The review job is done | Uses it (C15) |
+| A stuck job asks its lead or the owner | One transaction, as today | Finds the question, or asks it |
+| The goal moves to review | One transaction, as today | Finds it waiting for the owner, or moves it |
+| Push or pull request | Delivery pending | Failed, the owner delivers again (R4) |
+
+### Contract Matrix of 2a
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| C1 | R1 | Job ends; the server dies before the driver looks | restart | agent | Status, report and tokens are there; tokens once | `a_job_ends_with_its_turn_when_nobody_waits_for_it` |
+| C2 | R1 | The end of the same run is told twice | repeat | agent | The second changes nothing | `the_end_of_a_job_counts_once` (green today, a lock: two crashes after the end), and a test of `on_issue_turn` itself with the build |
+| C3 | R1 | Done, blocked, silent, broken, over budget, cancelled, retry, answer waiting, sub-jobs open | new, repeat | agent | As today | The existing tests of `goals.rs`, `blockers.rs`, unchanged |
+| C4 | R1 | The end of the turn cannot be saved | new | agent | The job is blocked with the error | `the_end_of_a_job_that_cannot_be_saved_blocks_the_job` in `turn_end.rs` |
+| C5 | R2 | Server killed while a job works | restart | agent | Job ends once, words whole, goal reaches review | `a_job_goes_on_after_a_crash` |
+| C6 | R2 | Update while a job works | restart | API | No question, then as C5 | `an_update_does_not_ask_about_a_goal` |
+| C7 | R2 | Server killed while a handoff works | restart | agent | The chat that asked gets the result once | `a_handoff_goes_on_after_a_crash` |
+| C8 | R2 | Server killed while a review works | restart | agent | The verdict counts, one review job in all | `a_review_goes_on_after_a_crash` |
+| C9 | R3 | Between two jobs | restart | start | The next job starts, the finished one does not run again | `a_goal_goes_on_from_where_the_server_stopped` |
+| C10 | R3 | Paused, blocked, waits for its budget, not running | restart | start | No turn starts, the state stays | `a_restart_starts_only_what_may_go_on` |
+| C11 | R4 | Host lost too; another job still to do | restart | start | Lost job blocked, goal stands still, the other does not start | `work_that_a_restart_broke_off_waits_for_the_user`, unchanged |
+| C12 | R4 | Handoff whose engine is lost | restart | start | Failed, as today | `restart_fails_running_handoff`, unchanged |
+| C13 | R5 | A turn is refused because the server stops | new | API | Goal and job as before, not blocked | `a_server_that_stops_blocks_no_goal` |
+| C14 | R5, R6 | Killed or stopped during a command check | restart | API | The check runs again, no fix job, no fix round used | `a_check_that_was_cut_off_runs_again` |
+| C15 | R6 | The review is done, its check not yet settled | restart | start | The verdict is used, no second review | `a_verdict_is_used_after_a_restart` |
+| C16 | R6 | Branch and folder of the goal were made, the goal does not know them | restart | start | Replaced, the goal works | `a_half_made_worktree_is_replaced` |
+| C17 | R6 | As C16, but the branch holds commits | restart | start | Nothing is deleted, the goal is blocked with the error of git | same test |
+| C18 | R7 | Goal runs a check | new | API | Update: no question. Full stop: 409 with the goal | `an_update_does_not_ask_about_a_goal` |
+| C19 | R2 | Time of a goal whose turn ran over a restart | restart | agent | The minutes of the whole turn count | `a_job_goes_on_after_a_crash` |
+| C20 | R8 | One goal with edit, failing check, fix, check and review; the server is killed at each of these steps | restart, many times | start | Ends waiting for the owner to accept; each job ran once, tokens exact, one fix round, one review job, every written file is in the last commit | `a_goal_survives_a_crash_at_every_step` |
+| C21 | R8 | A failed check, its fix job cannot be saved | new | start | Fix round and check are as before, so nothing is used up | `a_fix_round_counts_only_with_its_job` |
+| C22 | R4, R8 | Full stop, agreed with `may_end`, while a job or a review works: the server is gone before the end is saved, or still hears the engine end as cancelled or broken | restart | API | Job blocked "interrupted by a daemon restart" with *Try again*, never cancelled; trying again reaches review | `a_full_stop_leaves_a_working_job_to_try_again` |
+| C23 | R4, R8 | The same while a handoff works | restart | API | Handoff failed "interrupted by a daemon restart" | `a_full_stop_leaves_a_handoff_failed_with_the_restart` |
+| C24 | R8 | Goal discarded or job cancelled, server killed before the turn stopped | restart | screen | The turn is stopped, the job is cancelled | `what_the_owner_ended_before_a_crash_does_not_go_on` |
+| C25 | R2 | The owner pauses or cancels a goal whose turn was taken up | restart | API | As without a restart | `the_owner_can_pause_or_cancel_a_turn_that_was_taken_up` |
+| C26 | R2, R3 | Two goals at work, two crashes | restart, twice | agent | Both reach review, each job once | `two_goals_go_on_after_two_crashes` |
+| C27 | R2, R8 | A lead answers a job's question during a crash | restart | agent | The answer wakes the job | `a_question_to_a_lead_goes_on_after_a_crash` |
+| C28 | R6 | Leftover branch: alone, clean worktree, folder gone, uncommitted file, commit, worktree outside Studio's folder | restart | start | Replaced only in the first three | `a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost` |
+| C29 | R8 | A failed check with no repair left, the goal cannot be saved as standing still | new | start | The check is not saved as failed by itself | `a_check_without_a_repair_left_fails_only_with_the_goal_standing_still` |
+| C30 | R9 | Review ends without a verdict: asks, refuses, breaks three times, no report, paused before its retry, cancelled | new, restart | agent, owner | The same state and evidence of the check with and without a crash | `a_review_without_a_verdict_is_told_to_its_check` |
+| C31 | R9 | A failed review is tried again; a question of a review is cancelled; the goal is cancelled while it works | repeat | API | Passed after the retry; failed; stays cancelled | `the_check_follows_a_review_that_the_owner_takes_up_again_or_closes` |
+| C32 | R10 | Engine answers, or dies, while no server is there; engine still works when the server is back | restart | agent | The time of the run and the goal ends with the engine; in the last case the time away counts | `the_time_of_a_turn_ends_with_its_work`, `the_time_of_a_line_is_optional_on_both_sides` |
+| C33 | R11 | A turn that was taken up ends while the start still runs | restart | start | The next job starts after the harnesses are in order | `a_goal_starts_no_job_before_the_start_is_done` |
+
+### Red on today's code, 2026-12-31
+
+The tests are in `studio/tests/background/`, with a real server and host: `goals.rs` (turns that go on), `steps.rs` (what runs again) and `stops.rs` (stops and cancels, added in the build). Three runs failed the same way.
+
+| Cases | What today's code answers |
+|---|---|
+| C1 | Job `blocked`, tokens 0, although its agent had reported |
+| C4 | Job stays `in_progress` for good |
+| C5, C7, C8, C19 | "interrupted by a daemon restart" |
+| C6, C18 | 409 to an update |
+| C9, C10 | The goal that may go on stays `[done, todo]`; the four that must not start already stay as they are |
+| C13 | Goal blocked with "Studio is stopping" |
+| C14, C15 | Check `failed`, goal blocked |
+| C16 | "a branch named 'goal/...' already exists"; C17 is right already |
 
 ### Outline of 2a
 
 ```rust
-// application/src/work/ending.rs: called from `turn_over`, inside the transaction that ends the turn.
-/// What the driver does after a job's turn. Stored with the issue, so a restart does not lose it.
-pub enum Next { Go, RetryAt(String) }
+// application/src/work/ending.rs, called from `turn_over` inside the transaction that ends the turn,
+// and from `broke` in one of its own.
+/// Settles a job. Changes nothing when `run` is not the run that the job works on, nor for a turn
+/// that did not complete while the server stops.
+pub async fn on_issue_turn(tx, issue: &str, run: &str, end: &Ended, stopping: bool) -> Result<()>;
 
-pub struct EndOfTurn<'a> { pub state: &'a str, pub error: Option<&'a str>, pub usage: Option<Usage> }
-
-/// Settles an issue once: a second call for the same run changes nothing.
-pub async fn on_issue_turn(tx: &mut impl Tx, issue: &str, run: &str, end: EndOfTurn<'_>) -> Result<Next>;
-
-// application/src/work/drive.rs
-impl<A: Adapters> Work<A> {
-    /// Starts a job and returns; `on_issue_turn` wakes the driver again.
-    async fn start_issue(&self, goal: &Value, issue: &Value) -> Result<bool>;
-    /// Commits what the last finished edit left behind. Safe to repeat, so it runs before every step.
-    async fn commit_left(&self, goal: &Value) -> Result<()>;
-}
-
-// infrastructure/src/work/sqlite.rs
-/// `alive`: the runs whose engine still works. Only the others are blocked.
-async fn repair_after_restart(&mut self, alive: &[&str]) -> Result<Vec<String>>; // the goals to drive again
+// application/src/work/drive.rs: `run_issue` still waits for the turn, then reads what was stored,
+// waits before a retry and commits. For a turn that an earlier server began:
+pub async fn taken_up(&self, issue: &str, minutes: f64) -> Result<()>; // time, commit, drive
 ```
 
-`turn_over` gets the usage as well. `Kind` in `prepare` comes from the stored name instead of a guess between two.
+The driver keeps waiting in memory, so it is not split into a start and an end as first planned: a turn it no longer waits for is ended by `taken_up`. `turn_over` and `broke` get the run and the usage. A review job is written into its check when it is made (`budget_issue_id`), so the driver finds it again.
 
-### Red tests, one or more per point
-
-Server tests with the fake engine, except where noted. The first five are red on the code of today; 6 to 8 lock what must stay.
-
-| # | Accept | Test |
-|---|---|---|
-| 1 | The server dies after the turn and before the driver looks: the result is there, tokens count once | `a_job_ends_with_its_turn_when_nobody_waits_for_it` |
-| 2 | The same end told twice changes nothing | `the_end_of_a_job_counts_once` |
-| 3 | The server is replaced while an agent works on a job: the job ends once and the goal goes on to review | `a_job_goes_on_while_the_server_is_replaced`, with a host as the chat tests of `turn/left.rs` have |
-| 4 | The same for a handoff: the chat that asked hears it once | `a_handoff_goes_on_while_the_server_is_replaced` |
-| 5 | Stopped during a check, or between two jobs: the check runs again, the next job starts, no job runs twice | `a_goal_goes_on_from_where_the_server_stopped` |
-| 6 | The host is lost too: the job is blocked and says why | extend `work_that_a_restart_broke_off_waits_for_the_user` |
-| 7 | A paused goal, or one that waits for its budget, starts nothing after a restart | `a_restart_starts_nothing_that_was_paused` |
-| 8 | Retry, budget of a packet, question to a lead, silent engine: the same end as today | the tests of `goals.rs` that exist, unchanged |
-| 9 | By hand, isolated copy: an update while a task runs does not ask and does not block it | `verify-legos`, and one short turn of a real engine with the owner's word |
-
-For 2b: a message while a job works is answered in the same job (server), and the journey `goal` writes to an agent that works and sees the answer without a reload.
+`a_goal_goes_on_only_when_the_turn_of_its_issue_is_over` locks the order of events. "Job done" now comes with the end of the turn, before "typing false". The goal still starts nothing until the agent is free.
 
 ### Before the build
 
-1. **Experiment for the riskiest assumption**, outside the repo: call `on_issue_turn` from `turn_over` behind the old path, compare its result with that of `run_issue` in all goal tests. Any difference is a rule that was missed. Not run yet.
-2. Mutations that a test must catch: settle after the commit instead of inside, drop the check on the run, block all issues at the start.
-3. Way: **owner review**, because what an update does to running work changes.
-
-The design this rests on is in [spec-app-server-split](spec-app-server-split.md#goals-and-handoffs-in-the-host-step-2c-second-part); its rows hold, with "goal" read as "task".
+1. **Riskiest assumption:** a job can be settled inside the ending transaction with only the state, error and usage of the turn and what is stored. **It holds** (tried on 2026-12-31 with R1 alone, in a throw-away worktree): the server tests ran unchanged, 718 passed and 1 failed. The one is the order of events named above. What the trial showed for the build:
+   - A cancelled job would count its tokens twice if its end were told twice, so the job keeps the run that was settled (`ended_run`).
+   - An error while a job is settled takes the saved message back too. `broke` then blocks the job in a transaction of its own (C4).
+   - The engine and the goal are read at the end of the turn, no longer at its start.
+2. Mutations that a test must catch: settle outside the transaction, drop the check on the run, drive every goal at the start, save a check that the stop cut off.
+3. Way: **owner review**, because an update and a restart now treat running work differently.
 
 ## Steps 3 to 8, what has to be known before
 
@@ -286,7 +353,7 @@ The design this rests on is in [spec-app-server-split](spec-app-server-split.md#
 - [x] 1 Understand: four rounds with a prototype, 2026-12-27
 - [x] 2 Prove: the tests above
 - [x] 3 Build: on the branch `claude/tasks`; the owner looked at the screens five times
-- [ ] 4 Review: results and merge are in [PR 127](https://github.com/panca1093/legos-next/pull/127)
+- [x] 4 Review: merged as 37ef6172 on 2026-12-30, [PR 127](https://github.com/panca1093/legos-next/pull/127)
 
 ### Step 1 review repairs (PR 127)
 
@@ -316,3 +383,26 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 | The engine failed, or the server restarted | *Answer Kai* | Nobody asked; it only has to be tried again |
 | Nobody in the space can review | *Continue* | It blocks again until an agent is added |
 
+
+## Progress (step 2a)
+
+- Way: owner review, because an update and a restart treat running work differently
+- [x] 1 Prove: Open questions: none. Red in "test: a job, a handoff and a goal go on over a restart", approved by the owner on 2026-12-31 with R8 added; C20 and C21 are written first in the build
+- [x] 2 Build: R1 to R8, C1 to C29. Three assertions of older tests expected a goal between two jobs to wait after a restart; R3 replaces that
+- [ ] 3 Review: the first one found four; repaired below, the second one is left
+- [x] 4 Learn: the table below
+- Next: second review
+
+### Step 2a review repairs (PR 139)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| The check of a review that ended without a verdict after a restart stayed `running` | Rule | What a waiting caller writes after a turn is lost with the caller: write it where the turn is saved | R9, C30, C31 |
+| Documents still said that an update asks about goals | Code | A change of behaviour is searched for in every document that says the old one | The documents |
+| Time without a server counted as work of the agent | Test | A rule about time is tested with the work ending inside the gap, not only after it | R10, C32 |
+| A goal that went on by a taken-up turn did not wait for the start | Test | A rule about the start holds for every way in: it stands where all of them pass | R11, C33 |
+| A test of the order of the start ran out of its 30 seconds on GitHub | Test | A test that proves an order by a long wait is tried on a slow computer too | C33, backlog |
+| A test wrote to the database while the server did, and failed at once | Test | What a test does to a live database waits for the lock, as the server does | `sql` and the other direct calls in `tests/background` |
+| The pull request said things that were true before the repairs | Code | After a repair the whole text is read again, not only the part that changed | The pull request |
+
+Kinds: restart, stale-doc, race, weak-test, pr-proof

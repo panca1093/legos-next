@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use application::chat::run::{self as turn_run, Turn, Writing};
 use infrastructure::chat::listen::{self, Scene, Task};
@@ -17,6 +17,7 @@ use crate::{
     http::{Error, Result},
     hub, mcp,
     store::{self, field},
+    work_area,
 };
 
 /// An engine that an earlier server left in the middle of a turn, with what belongs to it.
@@ -25,6 +26,8 @@ pub struct Left {
     _lease: mcp::Lease,
     _skills: peers::Lent,
     begun: Begun,
+    /// When the engine was done, once that is heard.
+    done: Arc<OnceLock<i64>>,
 }
 
 /// What ends when the turn is saved.
@@ -71,6 +74,7 @@ pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
         let before = chrono::Utc::now()
             .timestamp_millis()
             .saturating_sub(started);
+        let done = left.done.clone();
         let begun = turn_run::Begun {
             message: left.begun.message.clone(),
             run_id: field(data, "run_id").into(),
@@ -79,13 +83,36 @@ pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
             skills: serde_json::from_value(data["delivered_skills"].clone()).unwrap_or_default(),
             left,
         };
+        let job = (chat.kind == Kind::Issue).then(|| {
+            (
+                field(&chat.data, "goal_id").to_owned(),
+                chat.id().to_owned(),
+            )
+        });
         let turn = Turn {
             chat,
             place: reservation,
         };
         let daemon = daemon.clone();
         laravel::task::spawn(async move {
-            chat_area::cases(daemon).go_on(turn, begun).await;
+            let cases = chat_area::cases(daemon.clone());
+            let Some((goal, issue)) = job else {
+                cases.go_on(turn, begun).await;
+                return;
+            };
+            let stop = daemon.clone();
+            let id = issue.clone();
+            let turn = async move {
+                // The server may have died between the owner's cancel and the stop of the turn.
+                if work_area::cases(stop.clone()).unwanted(&id).await {
+                    stop.turns.stop(&id);
+                }
+                cases.go_on(turn, begun).await;
+                let now = chrono::Utc::now().timestamp_millis();
+                let since = done.get().copied().unwrap_or(now).saturating_sub(started);
+                since.max(0) as f64 / 60_000.0
+            };
+            crate::goal::taken_up(daemon, goal, issue, turn).await;
         });
     }
 }
@@ -98,12 +125,13 @@ async fn prepare(daemon: &Arc<Daemon>, message: &str, far: acp::Far) -> Result<O
     peer.go_on(begun.heard, begun.active_tools());
     let data = &begun.data;
     peer.native_id = field(data, "native_id").into();
+    let kind = match field(data, "chat_kind") {
+        "session" => Kind::Session,
+        "issue" => Kind::Issue,
+        _ => Kind::Agent,
+    };
     let chat = Chat {
-        kind: if data["chat_kind"] == Kind::Session.name() {
-            Kind::Session
-        } else {
-            Kind::Agent
-        },
+        kind,
         data: data["chat"].clone(),
     };
     let agent = &data["agent"];
@@ -131,6 +159,7 @@ async fn prepare(daemon: &Arc<Daemon>, message: &str, far: acp::Far) -> Result<O
             _lease: lease,
             _skills: skills,
             begun,
+            done: Default::default(),
         },
     }))
 }
@@ -149,6 +178,7 @@ pub async fn go_on(
         _lease,
         _skills,
         begun,
+        done,
     } = left;
     // A client that was cut off gets what the last server saved but did not tell.
     {
@@ -194,6 +224,12 @@ pub async fn go_on(
         Err(error) => Err(Error::engine(error.to_string())),
     };
     writing.measured.take(stats, &reservation.engine);
+    // A server that was away hears the end long after it: that time is nobody's work.
+    if let Some(at) = peer.done_at() {
+        let _ = done.set(at);
+        let since = chrono::Utc::now().timestamp_millis().saturating_sub(at);
+        writing.measured.done_for = std::time::Duration::from_millis(since.max(0) as u64);
+    }
     // It ends when its answer is saved. The next turn starts one that loads the chat.
     daemon.left.lock().unwrap().insert(
         reservation.slot.key().clone(),

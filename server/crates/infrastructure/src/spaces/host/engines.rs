@@ -22,7 +22,11 @@ const COMPLAINTS: usize = 8 * 1024;
 pub enum Event {
     Line(String),
     Complaint(String),
-    Ended(Option<i32>),
+    Ended,
+}
+
+fn now() -> Option<i64> {
+    Some(chrono::Utc::now().timestamp_millis())
 }
 
 struct Line {
@@ -30,6 +34,7 @@ struct Line {
     text: String,
     /// The engine asked something here and has its answer.
     answered: bool,
+    at: Option<i64>,
 }
 
 struct Engine {
@@ -41,7 +46,7 @@ struct Engine {
     size: usize,
     complaints: String,
     stop: Arc<Notify>,
-    ended: Option<Option<i32>>,
+    ended: Option<Option<i64>>,
 }
 
 pub struct Engines {
@@ -142,8 +147,8 @@ async fn watch_over(
     end(&mut child).await;
     // Its last words.
     let _ = tokio::time::timeout(Duration::from_millis(100), complain).await;
-    let code = child.wait().await.ok().and_then(|status| status.code());
-    let _ = tell.send((id, Event::Ended(code))).await;
+    let _ = child.wait().await;
+    let _ = tell.send((id, Event::Ended)).await;
 }
 
 impl Engines {
@@ -171,7 +176,7 @@ impl Engines {
                 let why = format!("could not start {}: {error}", order.program);
                 self.tasks.spawn(async move {
                     let _ = tell.send((id.clone(), Event::Complaint(why))).await;
-                    let _ = tell.send((id, Event::Ended(None))).await;
+                    let _ = tell.send((id, Event::Ended)).await;
                 });
             }
         }
@@ -203,7 +208,9 @@ impl Engines {
             Event::Line(line) => {
                 engine.said += 1;
                 engine.size += line.len();
+                let at = now();
                 engine.lines.push_back(Line {
+                    at,
                     number: engine.said,
                     text: line.clone(),
                     answered: false,
@@ -219,6 +226,7 @@ impl Engines {
                     number: engine.said,
                     line,
                     answered: false,
+                    at,
                 }
             }
             Event::Complaint(text) => {
@@ -228,9 +236,10 @@ impl Engines {
                 engine.complaints.drain(..cut.unwrap_or_default());
                 ToServer::Complained { id, text }
             }
-            Event::Ended(code) => {
-                engine.ended = Some(code);
-                ToServer::EngineEnded { id }
+            Event::Ended => {
+                let at = now();
+                engine.ended = Some(at);
+                ToServer::EngineEnded { id, at }
             }
         })
     }
@@ -323,9 +332,10 @@ impl Engines {
                 number: line.number,
                 line: line.text.clone(),
                 answered: line.answered,
+                at: line.at,
             }));
-            if engine.ended.is_some() {
-                told.push(ToServer::EngineEnded { id: id() });
+            if let Some(at) = engine.ended {
+                told.push(ToServer::EngineEnded { id: id(), at });
             }
         }
         told

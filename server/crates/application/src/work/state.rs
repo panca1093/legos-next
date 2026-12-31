@@ -116,6 +116,7 @@ pub async fn change_issue(
     change(&mut issue);
     issue["updated_at"] = json!(tx.now());
     tx.save(&issue).await?;
+    follow_review(tx, &issue).await?;
     let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"],
         "space_id":issue["space_id"],"agent_id":issue["agent_id"],"goal_id":issue["goal_id"]});
     tell_issue(tx, &issue, "issue.state_changed", &data).await?;
@@ -125,6 +126,39 @@ pub async fn change_issue(
 /// Fails unless the goal still works or waits for review.
 pub fn editable(goal: &Value) -> Result<()> {
     rules::editable(text(goal, "status"), text(&goal["delivery"], "state"))
+}
+
+/// The check of a review job says what became of the job; only a verdict is read by the driver,
+/// which a restart takes away.
+async fn follow_review(tx: &mut (impl Records + Events<Event>), issue: &Value) -> Result<()> {
+    let Some(check) = issue["review_check_id"].as_str() else {
+        return Ok(());
+    };
+    let state = match text(issue, "status") {
+        "in_review" => "running",
+        "todo" => "pending",
+        "blocked" if issue["report"]["status"] == "blocked" => "pending",
+        "blocked" | "cancelled" => "failed",
+        _ => return Ok(()),
+    };
+    let evidence = match text(issue, "status") {
+        "blocked" | "cancelled" => match text(issue, "reason") {
+            "" => "The review did not finish",
+            reason => reason,
+        },
+        _ => "",
+    };
+    let (found, _) = tx.get(Table::Check, check).await?;
+    let (goal, _) = tx.get(Table::Goal, text(&found, "goal_id")).await?;
+    // A check of a later review job is not this one's, and a goal that is closed keeps its checks.
+    if found["budget_issue_id"] != issue["id"] || editable(&goal).is_err() {
+        return Ok(());
+    }
+    change_check(tx, check, |check| {
+        check["state"] = json!(state);
+        check["evidence"] = json!(evidence);
+    })
+    .await
 }
 
 pub async fn change_check(

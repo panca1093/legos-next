@@ -172,6 +172,7 @@ mod tests {
                     peers: Default::default(),
                     mcp: Default::default(),
                     drivers: Default::default(),
+                    starting: Default::default(),
                     embedder: crate::embed::Embedder::new(svc.data.join("models/e5")),
                     settings: tokio::sync::Mutex::new(svc),
                     node_subscribers: Default::default(),

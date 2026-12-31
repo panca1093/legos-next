@@ -301,6 +301,7 @@ sys.exit(proc.wait())
                         peers: Default::default(),
                         mcp: Default::default(),
                         drivers: Default::default(),
+                        starting: Default::default(),
                         embedder,
                         settings: tokio::sync::Mutex::new(app_config),
                         node_subscribers: Default::default(),

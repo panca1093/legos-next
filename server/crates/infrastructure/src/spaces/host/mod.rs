@@ -209,16 +209,19 @@ impl Host {
                 number,
                 line,
                 answered,
+                at,
             } => self.heard(
                 &id,
                 Heard::Line {
                     number,
                     line,
                     answered,
+                    at,
                 },
             ),
             ToServer::Complained { id, text } => self.heard(&id, Heard::Complaint(text)),
-            ToServer::EngineEnded { id } => {
+            ToServer::EngineEnded { id, at } => {
+                self.heard(&id, Heard::Ended(at));
                 self.engines.lock().unwrap().remove(&id);
             }
             ToServer::Bye => return false,

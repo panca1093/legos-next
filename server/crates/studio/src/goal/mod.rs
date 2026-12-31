@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use serde_json::{Value, json};
@@ -14,7 +15,10 @@ use crate::{
     turn, work_area,
 };
 use application::chat::run::IssueChat;
+use application::work::ending;
 use application::work::ports::{Admission, Records};
+use domain::Kind as ErrorKind;
+use domain::chat::turn::{Ended, TurnState};
 use domain::work::blocker::Cause;
 
 pub mod handoff;
@@ -24,16 +28,18 @@ pub use plan::{propose, report};
 
 pub fn spawn(daemon: Arc<Daemon>, id: String) {
     laravel::task::spawn(async move {
+        // It fails only when the daemon is gone.
+        let _ = daemon
+            .starting
+            .subscribe()
+            .wait_for(|starting| !starting)
+            .await;
         let Some(mut driver) = daemon.drivers.claim(&id) else {
             return;
         };
         loop {
-            let cases = work_area::cases(daemon.clone());
-            if let Err(error) = cases.drive(&id).await {
-                let _ = cases
-                    .block(&id, Cause::Unexpected, &error.to_string())
-                    .await;
-            }
+            let driven = work_area::cases(daemon.clone()).drive(&id).await;
+            stand_still_on_error(&daemon, &id, driven).await;
             if !driver.again() {
                 return;
             }
@@ -41,12 +47,49 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
     });
 }
 
-pub async fn recover() -> Result<()> {
+async fn stand_still_on_error(daemon: &Arc<Daemon>, goal: &str, driven: domain::Result<()>) {
+    let Err(error) = driven else {
+        return;
+    };
+    // A server that stops changes no goal.
+    if error.kind == ErrorKind::ShuttingDown || daemon.shutting_down.load(Ordering::Acquire) {
+        return;
+    }
+    let cases = work_area::cases(daemon.clone());
+    let _ = cases
+        .block(goal, Cause::Unexpected, &error.to_string())
+        .await;
+}
+
+/// The driver of a job's turn that an earlier server began: it waits for the turn, finishes what
+/// follows it and lets the goal go on.
+pub(crate) async fn taken_up(
+    daemon: Arc<Daemon>,
+    goal: String,
+    issue: String,
+    turn: impl Future<Output = f64>,
+) {
+    // Held meanwhile, as by the driver that was waiting: nobody else commits or starts a job.
+    let driver = daemon.drivers.claim(&goal);
+    let minutes = turn.await;
+    let done = work_area::cases(daemon.clone())
+        .taken_up(&issue, minutes)
+        .await;
+    drop(driver);
+    let failed = done.is_err();
+    stand_still_on_error(&daemon, &goal, done).await;
+    if !failed {
+        spawn(daemon, goal);
+    }
+}
+
+/// Repairs what the last server left. Names the goals that may go on by themselves.
+pub async fn recover() -> Result<Vec<String>> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    work_area::within(&mut tx).repair_after_restart().await?;
+    let goals = work_area::within(&mut tx).repair_after_restart().await?;
     tx.commit().await?;
-    Ok(())
+    Ok(goals)
 }
 
 /// The place of a turn, admitted inside the caller's transaction.
@@ -68,9 +111,27 @@ pub(crate) async fn admit(
             Box::pin(async move { turn::run(&daemon, chat, reservation, &text, &trigger).await })
         } else {
             turn::start(daemon, chat, reservation, text, trigger);
-            Box::pin(async { Value::Null })
+            Box::pin(async { None })
         }
     }))
+}
+
+/// Settles the job of a turn that broke before it could record its own end.
+pub(crate) async fn issue_broke(daemon: &Daemon, chat: &Chat, error: &str) -> Result<()> {
+    let end = Ended {
+        state: TurnState::Failed,
+        error: Some(error.to_owned()),
+        usage: None,
+    };
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let run = field(&chat.data, "run_id");
+    let stopping = daemon.shutting_down.load(Ordering::Acquire);
+    let mut within = work_area::within(&mut tx);
+    ending::on_issue_turn(&mut within, chat.id(), run, &end, stopping).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
 }
 
 pub(crate) fn issue_chat(chat: &IssueChat) -> Chat {

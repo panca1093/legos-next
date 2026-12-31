@@ -24,7 +24,7 @@ pub enum Cause {
     Cancelled,
     /// A job waits for one that cannot finish.
     Waits,
-    /// The server stopped between two steps.
+    /// A restart lost a job of the task.
     Interrupted,
     /// An error that none of the above names.
     Unexpected,

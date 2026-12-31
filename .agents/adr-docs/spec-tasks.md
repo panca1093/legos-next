@@ -144,7 +144,7 @@ This is not extra work beside the [route](plan-refactor.md); it is row 11 with a
 | Row 11, Tasks: one list of all agent work (owner, 2026-12-23) | This spec. Its small task record that links to a goal or session is not built: the task is the session itself |
 | The `work` area: proposal, handoff, delegation and routine use one shared way to create work ([plan](plan-server-architecture.md)) | Three of the four share `create.rs` since row 7; the handoff stayed apart, because it opens a session. Tasks finish this |
 | Row 10, Scheduler | Keeps its own page and clock. Its runs become tasks, so it is better built after step 1. A run that needs an answer waits in *Needs you* like any task, which is the open problem of that spec |
-| Row 6, app and server apart | The rest of step 2c, goals in the host, falls away. Step 5, *This Mac* and *Other servers*, is untouched |
+| Row 6, app and server apart | Its step 2c for goals and handoffs is built as step 2a of [plan-tasks](plan-tasks.md). Step 5, *This Mac* and *Other servers*, is untouched |
 | Rows 5 and 9, memory | Untouched. They ask only whether a goal is done; that question goes to the task |
 | Backlog: handoff from a chat without a space goes to the first space; goals of the old Goals chat get no messages; repairs are counted for the life of a goal | Solved or gone with the old code |
 
@@ -158,7 +158,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 | One worktree per goal, one editor at a time ([goals](spec-goals.md)) | One worktree per task, plus one for each sub-task that edits side by side |
 | Accepting a handoff opens a session without a pull request; the lead is not woken by a result ([handoff](spec-agent-handoff.md)) | A task, with a pull request if the owner accepts one, and one report |
 | Packets `DELEGATE`, `REVIEW_REQUEST` and `CHANGE_REQUEST` ([coordination](spec-agent-coordination.md)) | Creating a sub-task, a review sub-task, and a message to a task. Escalation and memory packets stay |
-| Goals and handoffs in the host ([app and server apart](spec-app-server-split.md)) | Not built for the old goal driver: tasks get it from the chats. Until then an update asks about goals, as today |
+| Goals and handoffs in the host ([app and server apart](spec-app-server-split.md)) | Built for the old goal driver too, as step 2a of [plan-tasks](plan-tasks.md): an update no longer asks about goals |
 
 ## Risks
 

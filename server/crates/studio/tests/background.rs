@@ -9,6 +9,12 @@ use serde_json::{Value, json};
 
 #[path = "background/agents.rs"]
 mod agents;
+#[path = "background/goals.rs"]
+mod goals;
+#[path = "background/steps.rs"]
+mod steps;
+#[path = "background/stops.rs"]
+mod stops;
 
 struct Server {
     child: Child,
@@ -445,6 +451,7 @@ async fn a_device_that_was_removed_meanwhile_loses_its_terminal() {
     assert_eq!(hosts_of(home.path()), 1);
     let database = home.path().join("data/legos-rs.db");
     let removed = Command::new("sqlite3")
+        .args(["-cmd", ".timeout 20000"])
         .arg(database)
         .arg("UPDATE devices SET revoked_at='2026-01-01T00:00:00.000Z'")
         .status()
@@ -480,7 +487,9 @@ async fn terminals_that_were_switched_off_meanwhile_end() {
 }
 
 fn sql(home: &Path, statement: &str) {
+    // The server may be writing at this moment.
     let ran = Command::new("sqlite3")
+        .args(["-cmd", ".timeout 20000"])
         .arg(home.join("data/legos-rs.db"))
         .arg(statement)
         .status()

@@ -111,6 +111,8 @@ pub enum ToServer {
         number: u64,
         line: String,
         answered: bool,
+        /// When the host read it, in milliseconds. A host of an earlier version does not say.
+        at: Option<i64>,
     },
     /// What an engine wrote to its error output.
     Complained {
@@ -119,6 +121,7 @@ pub enum ToServer {
     },
     EngineEnded {
         id: String,
+        at: Option<i64>,
     },
     /// Comes with the open terminal.
     Spawned {
@@ -276,5 +279,40 @@ fn receive_part(socket: RawFd, bytes: &mut [u8]) -> io::Result<(usize, Vec<Owned
             item = libc::CMSG_NXTHDR(&header, item);
         }
         Ok((count, fds))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host goes on running over an update, and a server over a downgrade.
+    #[test]
+    fn the_time_of_a_line_is_optional_on_both_sides() {
+        for (old, new) in [
+            (
+                r#"{"op":"said","id":"e","number":1,"line":"x","answered":false}"#,
+                r#"{"op":"said","id":"e","number":1,"line":"x","answered":false,"at":7}"#,
+            ),
+            (
+                r#"{"op":"engine_ended","id":"e"}"#,
+                r#"{"op":"engine_ended","id":"e","at":7}"#,
+            ),
+        ] {
+            let at = |text| match serde_json::from_str(text).expect("read") {
+                ToServer::Said { at, .. } | ToServer::EngineEnded { at, .. } => at,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!((at(old), at(new)), (None, Some(7)));
+        }
+        // What an earlier server reads of a later host: it does not know `at`.
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        enum Earlier {
+            EngineEnded { id: String },
+        }
+        let Earlier::EngineEnded { id } =
+            serde_json::from_str(r#"{"op":"engine_ended","id":"e","at":7}"#).expect("read");
+        assert_eq!(id, "e");
     }
 }

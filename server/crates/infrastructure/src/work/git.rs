@@ -135,9 +135,51 @@ pub async fn add_tree(
     let (name, sha) = base(repo, base_branch).await?;
     let parent = data.join("worktrees");
     tokio::fs::create_dir_all(&parent).await.map_err(internal)?;
+    clear_leftover(&parent, repo, branch).await;
     let path = parent.join(id).to_string_lossy().into_owned();
     add_worktree(repo, branch, &path, &sha).await?;
     Ok((path, name, sha))
+}
+
+/// Takes away what a server that died left of this very branch, when nothing is lost with it: no
+/// commit of its own, and no worktree but one in `worktrees` without uncommitted files. What
+/// stays makes git refuse the new branch.
+async fn clear_leftover(worktrees: &Path, repo: &Path, branch: &str) {
+    let full = format!("refs/heads/{branch}");
+    let others = format!("--exclude={branch}");
+    let own = [
+        "rev-list",
+        "-n",
+        "1",
+        &full,
+        "--not",
+        &others,
+        "--branches",
+        "--remotes",
+        "--tags",
+    ];
+    // An error means that there is no such branch.
+    if !git(repo, &own).await.is_ok_and(|commit| commit.is_empty()) {
+        return;
+    }
+    let Ok(list) = git(repo, &["worktree", "list", "--porcelain"]).await else {
+        return;
+    };
+    let checked_out = format!("branch {full}");
+    let at = list.split("\n\n").find_map(|tree| {
+        let path = tree.lines().next()?.strip_prefix("worktree ")?;
+        tree.lines().any(|line| line == checked_out).then_some(path)
+    });
+    if let Some(at) = at {
+        let ours = Path::new(at).parent().map(Path::canonicalize);
+        // Without `--force`, git keeps a worktree with uncommitted files.
+        if !matches!((ours, worktrees.canonicalize()), (Some(Ok(a)), Ok(b)) if a == b)
+            || git(repo, &["worktree", "remove", "--", at]).await.is_err()
+        {
+            return;
+        }
+    }
+    let _ = git(repo, &["branch", "-D", "--", branch]).await;
 }
 
 /// The folder of an issue that works on no repository.
@@ -150,6 +192,67 @@ pub async fn scratch(data: &Path, issue: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, data) = (dir.path().join("repo"), dir.path().join("data"));
+        let trees = data.join("worktrees");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&trees).unwrap();
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "kept",
+        ];
+        git(&repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        git(&repo, &commit).await.unwrap();
+        for (n, (left, replaced)) in [
+            ("a branch alone", true),
+            ("a clean worktree", true),
+            ("a worktree whose folder is gone", true),
+            ("an uncommitted file", false),
+            ("a commit", false),
+            ("a worktree outside Studio's folder", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let branch = format!("goal/{n}");
+            let at = match left {
+                "a worktree outside Studio's folder" => dir.path().join("mine"),
+                _ => trees.join(format!("wt_old{n}")),
+            };
+            let folder = at.to_str().unwrap();
+            if left == "a branch alone" {
+                git(&repo, &["branch", &branch]).await.unwrap();
+            } else {
+                add_worktree(&repo, &branch, folder, "main").await.unwrap();
+            }
+            match left {
+                "a worktree whose folder is gone" => std::fs::remove_dir_all(&at).unwrap(),
+                "an uncommitted file" => std::fs::write(at.join("work"), "mine").unwrap(),
+                "a commit" => drop(git(&at, &commit).await.unwrap()),
+                _ => (),
+            }
+            let tip = git(&repo, &["rev-parse", &branch]).await.unwrap();
+            let new = add_tree(&data, &repo, "main", &branch, &format!("wt_new{n}")).await;
+            assert_eq!(new.is_ok(), replaced, "{left}: {new:?}");
+            if !replaced {
+                let after = git(&repo, &["rev-parse", &branch]).await.unwrap();
+                assert_eq!(after, tip, "{left}");
+                assert!(at.exists(), "{left}");
+            }
+        }
+    }
 
     #[test]
     fn pull_request_number_comes_from_the_url() {

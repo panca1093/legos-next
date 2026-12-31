@@ -150,6 +150,7 @@ enum Ends {
 struct Said {
     line: String,
     answered: bool,
+    at: Option<i64>,
 }
 
 pub struct Peer {
@@ -158,6 +159,8 @@ pub struct Peer {
     heard: Arc<AtomicU64>,
     stderr: Arc<Mutex<VecDeque<u8>>>,
     next_id: u64,
+    /// When the engine answered its request or ended, if the host tells.
+    done_at: Option<i64>,
     pub native_id: String,
     pub models: Models,
     pub available_commands: Vec<String>,
@@ -280,6 +283,7 @@ impl Peer {
             heard: Arc::default(),
             stderr: Arc::default(),
             next_id: 0,
+            done_at: None,
             native_id: String::new(),
             models: Default::default(),
             available_commands: Vec::new(),
@@ -304,6 +308,10 @@ impl Peer {
         }
     }
 
+    pub fn done_at(&self) -> Option<i64> {
+        self.done_at
+    }
+
     /// The number of the last line that was read, also while it is worked on.
     pub fn heard(&self) -> Arc<AtomicU64> {
         self.heard.clone()
@@ -316,6 +324,7 @@ impl Peer {
                 return Ok(own.lines.next_line().await?.map(|line| Said {
                     line,
                     answered: false,
+                    at: None,
                 }));
             }
             Ends::Far(far) => far,
@@ -329,11 +338,13 @@ impl Peer {
                     number,
                     line,
                     answered,
+                    at,
                 }) => {
                     self.heard.store(number, Ordering::Relaxed);
-                    return Ok(Some(Said { line, answered }));
+                    return Ok(Some(Said { line, answered, at }));
                 }
                 Some(Heard::Complaint(text)) => complain(&self.stderr, &text),
+                Some(Heard::Ended(at)) => self.done_at = at,
                 // The next server tells how it went.
                 None if far.hold.leaving() => std::future::pending().await,
                 None if far.hold.lost() => {
@@ -473,7 +484,7 @@ impl Peer {
                     })??,
                 None => self.next_line().await?,
             };
-            let Some(Said { line, answered }) = next else {
+            let Some(Said { line, answered, at }) = next else {
                 break;
             };
             if line.len() > 8 * 1024 * 1024 {
@@ -523,6 +534,7 @@ impl Peer {
                     self.write_as(reply, Some(asked), None).await?;
                 }
             } else if frame["id"] == *id {
+                self.done_at = at;
                 if let Some(error) = frame.get("error") {
                     if method == "session/new" && error["code"] == -32000 {
                         return Err(AuthRequired(redact_secrets(
