@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink, Paperclip } from 'lucide-react';
-import { Button, Composer, Segmented, Select, Status, Tag } from 'virtual:legos-design-system';
+import { Button, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
+import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
+import { ComposerEditor } from '../chat/ComposerEditor';
 import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
 import { ACCEPT_LABEL, answers, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
-import { begun, steps, threads, unready, type Entry, type Job, type Task } from '../../lib/tasks';
+import { begun, steps, threads, unready, type Entry, type Job, type JobNote, type Task } from '../../lib/tasks';
 import { Ways, type GoalAction } from './GoalCard';
 import './tasks.css';
 
@@ -43,6 +45,7 @@ export function TaskPage(props: Props) {
   const { api, task, agents, spaceName, from, permissions, onAnswer, onSession, onGoal, onError } = props;
   const [jobId, setJobId] = useState(props.startJob);
   const [choice, setChoice] = useState('');
+  const [sent, setSent] = useState(0);
   const readJob = (id: string) => { setJobId(id); setChoice(''); setTab('activity'); };
   const big = task.jobs.length > 1;
   const reviewable = Boolean(task.goal && (task.goal.checks?.length || task.goal.issues?.some((issue) => issue.review_notes?.length)));
@@ -58,8 +61,7 @@ export function TaskPage(props: Props) {
         <p>{spaceName}{task.sessionId && <> / <button type="button" className="task-link" onClick={() => onSession(task.sessionId!)}>{from || 'the chat it came from'}</button></>}</p>
         <div><h1>{task.title}</h1><Status state={task.state}>{task.label}</Status></div>
         <p>{listed([...new Set(task.jobs.map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Nobody yet'))])}{spot && <> · <code>{spot}</code></>}</p>
-        {task.goal?.files?.length ? <ul className="composer-files" aria-label="Attached files">{task.goal.files.map((file, index) =>
-          <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{file.name}</li>)}</ul> : null}
+        <Files names={task.goal?.files?.map(({ name }) => name || 'File')} />
       </header>
       {asked.map((item) => <PermissionCard key={item.id} value={item} agents={agents} onAnswer={onAnswer} />)}
       <Steps task={task} />
@@ -70,10 +72,15 @@ export function TaskPage(props: Props) {
       </div>}
       {tab === 'progress' && big ? <TaskGraph jobs={task.jobs} agents={agents} onOpen={readJob} />
         : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
-          : <Activity api={api} task={task} agents={agents} startJob={jobId} />}
+          : <Activity api={api} task={task} agents={agents} startJob={jobId} sent={sent} />}
     </div></div>
-    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} choice={choice} onChoice={setChoice} agents={agents} onGoal={onGoal} onError={onError} />}
+    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} choice={choice} onChoice={setChoice} onSent={() => { setTab('activity'); setSent((count) => count + 1); }} agents={agents} onGoal={onGoal} onError={onError} />}
   </div>;
+}
+
+function Files({ names }: { names?: string[] }) {
+  return names?.length ? <ul className="composer-files" aria-label="Attached files">{names.map((name, index) =>
+    <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{name}</li>)}</ul> : null;
 }
 
 function Steps({ task }: { task: Task }) {
@@ -144,10 +151,10 @@ const FILTERS: { value: string; label: string; has: (entry: Entry) => boolean }[
   { value: 'you', label: 'You', has: ({ from }) => from === 'you' },
 ];
 
-type Talk = { messages: Message[]; notes: Schema['IssueComment'][] };
+type Talk = { messages: Message[]; notes: JobNote[] };
 
 /** One conversation: every job from its brief to its result, one below the other. */
-function Activity({ api, task, agents, startJob }: { api: Client; task: Task; agents: Agent[]; startJob?: string }) {
+function Activity({ api, task, agents, startJob, sent }: { api: Client; task: Task; agents: Agent[]; startJob?: string; sent: number }) {
   const [filter, setFilter] = useState('all');
   const ended = useRef(new Map<string, Talk>());
   const list = useRef<HTMLElement>(null);
@@ -157,29 +164,44 @@ function Activity({ api, task, agents, startJob }: { api: Client; task: Task; ag
     const known = ended.current.get(job.id);
     if (known) return [job.id, known];
     const items = async <T,>(path: string) => (await api.request<Page<T>>(path)).data.items || [];
-    const talk = task.goal ? { messages: await items<Message>(`/issues/${job.id}/messages`), notes: await items<Schema['IssueComment']>(`/issues/${job.id}/comments`) }
+    const talk = task.goal ? { messages: await items<Message>(`/issues/${job.id}/messages`), notes: await items<JobNote>(`/issues/${job.id}/comments`) }
       : { messages: session ? await items<Message>(`/sessions/${session}/messages?limit=200&latest=true`) : [], notes: [] };
     if (task.goal && job.state === 'done') ended.current.set(job.id, talk);
     return [job.id, talk];
   }))), {} as Record<string, Talk>, `${task.id}:${session}:${withAsked(task.jobs).map(({ id, state }) => id + state).join()}`, task.column === 'working');
   const all = useMemo(() => threads(task, Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.messages])), Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk.notes]))), [task, talks]);
-  const entries = all.flatMap((thread) => thread.entries);
+  const entries = all.flatMap((thread) => thread.entries.filter(({ waiting }) => !waiting));
+  const waiting = all.flatMap((thread) => thread.entries.filter((entry) => entry.waiting));
   const has = FILTERS.find(({ value }) => value === filter)!.has;
   const loaded = Object.keys(talks).length > 0;
   useEffect(() => {
     if (startJob && loaded) list.current?.querySelector(`[data-job="${startJob}"]`)?.scrollIntoView({ block: 'start' });
   }, [startJob, loaded]);
+  // Who wrote something, or reads at the end, follows what comes.
+  const end = useRef<HTMLDivElement>(null);
+  const follows = useRef(false);
+  useEffect(() => { if (sent) follows.current = true; }, [sent]);
+  useEffect(() => {
+    const page = end.current?.closest('.task-scroll');
+    if (!page) return;
+    const look = () => { follows.current = page.scrollHeight - page.scrollTop - page.clientHeight < 80; };
+    page.addEventListener('scroll', look, { passive: true });
+    return () => page.removeEventListener('scroll', look);
+  }, []);
+  useEffect(() => { if (follows.current) end.current?.scrollIntoView({ block: 'end' }); }, [talks, sent]);
 
   return <section className="task-activity" aria-label="Activity" ref={list}>
     {all.length > 1 && <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map(({ value, label, has }) => ({ value, label: `${label} ${entries.filter(has).length}` }))} />}
     {!all.length && <Brief task={task} agents={agents} />}
     {all.map(({ job, entries }) => {
-      const shown = entries.filter(has);
+      const shown = entries.filter((entry) => !entry.waiting && has(entry));
       return shown.length > 0 && <section key={job.id} className="task-thread" data-job={job.id} aria-label={job.title}>
         {shown.map((entry) => <Said key={entry.id} entry={entry} agents={agents} name={job.agentName} about={task.jobs.length > 1 && entry === entries[0] ? job.title : undefined} />)}
       </section>;
     })}
+    {waiting.map((entry) => <QueuedMessage key={entry.id}><Markdown text={entry.text} /><Files names={entry.files} /></QueuedMessage>)}
     {all.length > 0 && !entries.some(has) && <p className="text-body-sm text-[var(--muted)]">Nothing here.</p>}
+    <div ref={end} />
   </section>;
 }
 
@@ -207,6 +229,7 @@ function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; n
       <header><strong>{who(from)}</strong>{kind !== 'Said' && <span>to {who(entry.to)}{about && ` · ${about}`}</span>}{mark && <Status state={mark}>{kind}</Status>}
         <time dateTime={entry.at}>{shortTime(entry.at)}</time></header>
       {message ? <MessageParts message={message} /> : <Markdown text={entry.text} />}
+      <Files names={entry.files} />
       {live && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
     </div>
   </article>;
@@ -253,8 +276,10 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
 }
 
 /** What the owner can say depends on where the task is; it says what happens with it. */
-function Write({ api, goal, task, startJob, choice, onChoice, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; choice: string; onChoice: (id: string) => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
+function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; choice: string; onChoice: (id: string) => void; onSent: () => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<FileSelection[]>([]);
+  const [fileError, setFileError] = useState('');
   const [busy, setBusy] = useState(false);
   const review = goal.status === 'review' && goal.delivery?.state !== 'pending';
   const blocked = answers(goal).map((blocker) => ({ id: blocker.id, agentId: blocker.agent_id, who: whose(goal, blocker, agents), title: blocker.text, state: 'needs', blocker }));
@@ -265,22 +290,40 @@ function Write({ api, goal, task, startJob, choice, onChoice, agents, onGoal, on
   const whoOf = (item: { agentId?: string; who?: string }) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
   const name = (target && whoOf(target)) || 'the agent';
 
-  async function send(words: string) {
-    if (busy) return;
+  const works = !review && !blocked.length && target?.state === 'working';
+
+  async function send(interrupt = false) {
+    const words = text.trim();
+    if (busy || (!words && !files.length)) return;
     setBusy(true);
     try {
-      if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words })).data);
+      const attachments = files.length ? await encodeAttachments(files) : undefined;
+      if (review) onGoal((await api.request<Goal>(`/goals/${goal.id}/reopen`, 'POST', { text: words, attachments })).data);
       else if (blocked.length) onGoal(await unblock(api, goal.id!, { blocker: blocked.find(({ id }) => id === target!.id)!.blocker, action: { kind: 'answer' } }, words));
-      else await api.request(`/issues/${target!.id}/comments`, 'POST', { body: words });
-      if (!review && !blocked.length) onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
+      else {
+        await api.request(`/issues/${target!.id}/comments`, 'POST', { body: words, attachments, interrupt: interrupt && works });
+        onGoal((await api.request<Goal>(`/goals/${goal.id}`)).data);
+      }
       setText('');
+      setFiles([]);
+      onSent();
     } catch (error) { onError(errorText(error)); } finally { setBusy(false); }
   }
+  const label = review ? 'Request changes' : blocked.length ? `Answer ${name}` : `Message ${name}`;
   return <div className="task-write">
-    <Composer studio value={text} onChange={setText} onSend={(words: string) => void send(words)} disabled={busy} onAttach={null}
-      ariaLabel={review ? 'Request changes' : blocked.length ? `Answer ${name}` : `Note for ${name}`}
-      placeholder={review ? 'Request changes…' : blocked.length ? `Answer ${name}…` : `Leave a note for ${name}…`} />
+    <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <div className="lx-composer-card">
+        <AttachmentList files={files} disabled={busy} onChange={setFiles} />
+        <ComposerEditor value={text} onChange={setText} label={label} maxLength={20_000}
+          placeholder={`${label}…`} onEnter={(modified) => void send(modified)} />
+        {fileError && <p role="alert" className="form-error">{fileError}</p>}
+        <div className="lx-composer-bar composer-toolbar">
+          <AttachmentPicker files={files} disabled={busy} onChange={setFiles} onError={setFileError} />
+          <div className="composer-actions"><SendButton type="submit" label={works ? 'Queue message' : 'Send message'} title={works ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'} disabled={busy || (!text.trim() && !files.length)} /></div>
+        </div>
+      </div>
+    </form>
     <div>{!review && open.length > 1 && <Select label="For" align="left" value={target!.id} onChange={onChoice} options={open.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
-      <p>{review ? 'The work goes on with this, and the checks run again.' : blocked.length ? 'The job runs again with your answer.' : `${name} reads it when the next turn of this job starts.`}</p></div>
+      <p>{review ? 'The work goes on with this, and the checks run again.' : blocked.length ? 'The job runs again with your answer.' : works ? `Enter: ${name} finishes first, then reads it. ⌘↵: ${name} stops and reads it now.` : `${name} reads it when this job starts.`}</p></div>
   </div>;
 }

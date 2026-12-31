@@ -108,7 +108,9 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: string[]; waiting?: boolean };
+/** A message to a job, unread until a turn has begun with it. */
+export type JobNote = Schema['IssueComment'] & { read?: boolean; files?: { name: string }[] };
 export type Thread = { job: Job; n: number; entries: Entry[] };
 
 const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
@@ -117,7 +119,7 @@ const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type 
 export const begun = (job: Job) => job.state !== 'queued' || job.asked.length > 0;
 
 /** What was said in every job that started, oldest job first. `you` is the owner. */
-export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Schema['IssueComment'][]>): Thread[] {
+export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, JobNote[]>): Thread[] {
   const said = (job: Job, to: string) => {
     const agent = job.agentId || '';
     const entry = (id: string, more: Omit<Entry, 'id'>): Entry => ({ id: `${job.id}:${id}`, ...more });
@@ -134,7 +136,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
         if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
         return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
       }),
-      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body })),
+      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files?.map(({ name }) => name), waiting: note.read === false })),
     ];
     return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
   };

@@ -338,7 +338,7 @@ The driver keeps waiting in memory, so it is not split into a start and an end a
 
 ## Step 2b: write to an agent that works
 
-Proposed on 2026-12-31, on top of 2a. Not approved yet, nothing is built.
+Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. The look is built in `web/` with sample data and shown to the owner; the server part is not built.
 
 ### Understand
 
@@ -350,7 +350,7 @@ Proposed on 2026-12-31, on top of 2a. Not approved yet, nothing is built.
 | Messages, pieces and "typing" of a job go out on the topic `issue:<id>` | `ChatInfo::topic` | The page can listen today; it only never subscribed |
 | Discarding a goal leaves its job `in_progress` until the turn has stopped | `discard` in `work/actions.rs` | A waiting message must not start that job again |
 
-**Not part of it:** files in a message to a job, writing to a finished job (*Request changes* does that), taking back a message, and the conversation of a handoff, which is a chat already.
+**Not part of it:** writing to a finished job (*Request changes* does that), taking back a message, and the conversation of a handoff, which is a chat already.
 
 ### Rules
 
@@ -362,8 +362,10 @@ Proposed on 2026-12-31, on top of 2a. Not approved yet, nothing is built.
 | M4 | A turn that was stopped, of a job that nobody cancelled, runs again. Cancel and *Stop* win over a waiting message |
 | M5 | A pause, a limit, a spent budget and a broken turn hold the job as without a message. The message waits and is read when the job goes on |
 | M6 | A message to a job that is done or cancelled, or whose task is over, is refused with 409, and the text stays in the editor |
-| M7 | The page shows a message as *Waiting* until a turn has read it |
+| M7 | The page shows a message as *Queued*, as a chat does, until a turn has read it. Then it stands right before the answer of that turn |
 | M8 | The page follows its jobs on the stream and does not ask every few seconds. After a reconnect it loads again. It listens to the jobs of the open page only |
+| M9 | A message, an answer to a question and *Request changes* can carry files, with the limits of a chat (six selections, 128 files, 8 MiB). They become files of the task, so its later turns get them too. A message may be files alone |
+| M10 | After sending, the page goes to *Activity* and follows the conversation, until the owner scrolls up |
 
 ### Contract Matrix
 
@@ -381,15 +383,19 @@ Proposed on 2026-12-31, on top of 2a. Not approved yet, nothing is built.
 | M-C10 | M1, M2 | The server dies while a message waits | restart | API | The turn goes on (2a), then the message is read once | background |
 | M-C11 | M4 | The server dies after the stop was asked for, before the turn ended | restart | API | The job goes on with the message | background |
 | M-C12 | M1 | Two devices write at once | race | API | Both stored with their own number, both read | server |
-| M-C13 | M7 | Waiting, read | new, reload | screen | *Waiting*, then gone | journey |
+| M-C13 | M7 | Queued, then read | new, reload | screen | *Queued*, then before the answer | journey |
 | M-C14 | M8 | Pieces of an answer | new, reconnect | screen | Appear by themselves, once, in order | journey |
 | M-C15 | M3 | A review job | new | API | The same; its verdict is the last one | server |
+| M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 422 and nothing is stored | server |
+| M-C17 | M9 | Files with an answer, and with *Request changes* | new | API | As M-C16 | server |
+| M-C18 | M9 | Files wait, the server dies | restart | API | They are there and read once | background |
+| M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 
 ### Outline
 
 - `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new.
 - `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
-- `IssueComment` gets `read`.
+- `IssueComment` gets `read_at` and `files`. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
 Two agents can build it side by side once the contract commit is there: server (`work/`, `api/`) and web (`TaskPage.tsx`, `useLiveData.ts`, `tasks.ts`).
