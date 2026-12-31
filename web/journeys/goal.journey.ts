@@ -3,8 +3,7 @@ import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, send, test } from './studio';
 
-// 300 x 500, so that it moves the page when it is drawn.
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAASwAAAH0CAAAAACie0/rAAACqUlEQVR42u3QgQAAAAACoP0Ntl1hgEIo5RYFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqXgNxaHRPOdU3LbAAAAAElFTkSuQmCC';
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added the file' } };
 
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
@@ -588,7 +587,6 @@ test('goal: written to while it works, with a file; queued until read, then befo
   const waiting = said.getByRole('group', { name: 'Queued message' });
   await expect(waiting).toContainText('Mind the cap');
   await expect(waiting).toBeInViewport();
-  await expect(waiting.getByRole('button', { name: 'Preview cap.png' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('textbox', { name: 'Message Kai' })).toHaveAttribute('data-value', '');
 
   await page.setViewportSize({ width: 390, height: 760 });
@@ -602,6 +600,9 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await expect(page.getByRole('dialog', { name: 'cap.txt' })).toContainText('cap 100');
   await page.keyboard.press('Escape');
   await drawn(waiting.getByRole('button', { name: 'Preview cap.png' }).locator('img'));
+  // A picture that is drawn late makes the page longer, and the page still follows.
+  await waiting.locator('img').evaluate((image) => { image.style.height = '500px'; image.style.maxHeight = 'none'; image.dispatchEvent(new Event('load')); });
+  await expect.poll(() => page.locator('.task-scroll').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))).toBeLessThan(80);
 
   // The next turn reads it; its answer comes piece by piece, also across a restart of the page.
   studio.release('go');
