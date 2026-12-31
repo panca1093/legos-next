@@ -201,7 +201,7 @@ Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.
 
 **Riskiest assumption:** that a job can be settled with only what the ending transaction has: the state, the error and the usage of the turn, and the stored issue with its report. `run_issue` uses nothing else today, except the engine's lack of MCP, which is stored too. The git commit cannot be in the transaction.
 
-**Decided for the build** (the owner started it on 2026-12-31 with these proposals; the matrix below still needs the owner's yes)
+**Decided for the build** (the owner started it on 2026-12-31 with these proposals; approved with the matrix the same day, with one demand: every transition is clear, so that work is never cut off halfway without a defined next step, R8)
 
 | # | Question | Answer |
 |---|---|---|
@@ -226,9 +226,30 @@ Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.
 | R4 | A job whose engine is lost is blocked with "interrupted by a daemon restart", and its whole goal stands still, as today. A delivery that was cut off is failed, as today |
 | R5 | A server that stops changes no goal: a turn it refuses and a check it cuts off are no result |
 | R6 | A step that runs again after a restart does nothing twice: a verdict that was given is used, a check runs again, a half made worktree is replaced |
+| R8 | Each transition in the table below is one transaction, or the next server finds it half done and finishes or repeats it. None leaves a job or goal `running` that nobody works on |
 | R7 | A stop for an update (`keep_terminals`) does not count goals. It still counts a turn whose engine is starting. A full stop counts both |
 
 Not covered: a push that was cut off starts again only by the owner; a second host; a turn that ended more than ten minutes before a server came back is lost (R4); the wait before a retry is not kept over a restart; when the server dies between the end of an edit and its commit, the changes go into the next commit of the goal.
+
+### Transitions of 2a (R8)
+
+| The server dies while | What is stored | The next server |
+|---|---|---|
+| The goal was started, no job yet | Goal running | Drives it |
+| Its worktree is made | Nothing, or branch and folder | Replaces them (C16, C17) |
+| The engine of a job starts, before it heard the task | Job in progress, no turn in the host | Job blocked, says why, *Try again*. An update asks first (R7) |
+| An agent works | The turn is in the host | Goes on with it (C5 to C8) |
+| The turn ends and no server is there | The host keeps the end for ten minutes | Saves it once |
+| The end of the turn is saved | All or nothing | Finds it whole, or hears the end again from the host |
+| The end is saved, the edit is not committed yet | The files in the worktree | The next commit of the goal takes them; none is lost |
+| Between two jobs, or before a retry | Next job `todo` | Starts it (C9), without the wait |
+| A command or HTTP check runs | Check running | Runs it again (C14) |
+| A check failed, the fix job is not made yet | **One transaction:** check, fix round and fix job together | Finds the fix job, or runs the check again |
+| A review job is made | **One transaction:** the job and its place in the check | Runs that job, no second one |
+| A verdict was given | The review job is done | Uses it (C15) |
+| A stuck job asks its lead or the owner | One transaction, as today | Finds the question, or asks it |
+| The goal moves to review | One transaction, as today | Finds it waiting for the owner, or moves it |
+| Push or pull request | Delivery pending | Failed, the owner delivers again (R4) |
 
 ### Contract Matrix of 2a
 
@@ -253,6 +274,8 @@ Not covered: a push that was cut off starts again only by the owner; a second ho
 | C17 | R6 | As C16, but the branch holds commits | restart | start | Nothing is deleted, the goal is blocked with the error of git | same test |
 | C18 | R7 | Goal runs a check | new | API | Update: no question. Full stop: 409 with the goal | `an_update_does_not_ask_about_a_goal` |
 | C19 | R2 | Time of a goal whose turn ran over a restart | restart | agent | The minutes of the whole turn count | `a_job_goes_on_after_a_crash` |
+| C20 | R8 | One goal with edit, failing check, fix, check and review; the server is killed at each of these steps | restart, many times | start | Ends waiting for the owner to accept; each job ran once, tokens exact, one fix round, one review job, every written file is in the last commit | `a_goal_survives_a_crash_at_every_step` |
+| C21 | R8 | A failed check, its fix job cannot be saved | new | start | Fix round and check are as before, so nothing is used up | `a_fix_round_counts_only_with_its_job` |
 
 ### Red on today's code, 2026-12-31
 
@@ -347,8 +370,8 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 ## Progress (step 2a)
 
 - Way: owner review, because an update and a restart treat running work differently
-- [ ] 1 Prove: Open questions: none in the design; the owner has not yet seen the matrix
+- [x] 1 Prove: Open questions: none. Red in "test: a job, a handoff and a goal go on over a restart", approved by the owner on 2026-12-31 with R8 added; C20 and C21 are written first in the build
 - [ ] 2 Build
 - [ ] 3 Review
 - [ ] 4 Learn
-- Next: the owner's yes to the matrix. Then step 2: build R1 first (the trial is a model for it), then R2 to R7. Update the spec rows 146 to 173 of `spec-app-server-split.md`, no longer on hold
+- Next: C20 and C21 red, then build R1 first (the trial is a model for it), then R2 to R7. Update the spec rows 146 to 173 of `spec-app-server-split.md`, no longer on hold
