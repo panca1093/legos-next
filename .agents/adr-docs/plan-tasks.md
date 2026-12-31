@@ -527,5 +527,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 | Four planted bugs left every test green | Test | A test uses values that differ, and repeats an action more often than its limit | M-C1, M-C5, M-C21, M-C30 |
 | One key with another text got the old answer | Rule | A key stands for the whole request | M-C49 |
 | The plan and the design system artifact were behind | Code | The last step before the pull request is to read the plan and to send the artifact | The documents |
+| A refusal added while repairing was not in the API contract | Code | A repair is held against the contract, the backlog and the text of the pull request again, also when it is one line | `openapi.yaml` |
+| The text of the pull request named a backlog row that was not there | Code | Who writes "it is in the backlog" looks at the row | The backlog |
 
 Kinds: caller, lost-data, weak-test, stale-doc, pr-proof
