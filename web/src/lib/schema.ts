@@ -1131,6 +1131,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messages/{message_id}/files/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        /** @description A file of a message in any chat. 404 for a folder */
+        get: operations["getMessageFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/fork": {
         parameters: {
             query?: never;
@@ -1405,6 +1425,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/goals/{goal_id}/files/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        /** @description A file of the goal, of its messages and answers too. 404 for a folder */
+        get: operations["getGoalFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals/{goal_id}/unblock": {
         parameters: {
             query?: never;
@@ -1547,6 +1587,7 @@ export interface paths {
         };
         get: operations["listIssueComments"];
         put?: never;
+        /** @description A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, or its goal is not running */
         post: operations["addIssueComment"];
         delete?: never;
         options?: never;
@@ -2970,6 +3011,16 @@ export interface components {
                 data: string;
             }[];
         }[];
+        /** @description A file that the user gave */
+        AttachedFile: {
+            /** @description Names it for good within its goal */
+            index: number;
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "folder";
+            /** @description Bytes */
+            size: number;
+        };
         SideQuestionInput: {
             question: string;
             quote?: string;
@@ -3470,6 +3521,12 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When a turn began that was told it
+             */
+            read_at: string | null;
+            files: components["schemas"]["AttachedFile"][];
         };
         /** @description An issue run or a session / agent-chat turn. Fields not yet known are null. */
         Run: {
@@ -3579,6 +3636,8 @@ export interface components {
             kind?: "edit" | "review" | "read";
             title?: string;
             brief?: string;
+            /** @description What the user attached to a follow-up; also in the files of the goal */
+            files?: components["schemas"]["AttachedFile"][];
             /** @description Issue keys; a delegating issue gains its sub-issue keys */
             blocked_by?: string[];
             /** @description The delegating issue, for sub-issues created with issue_create */
@@ -3648,15 +3707,7 @@ export interface components {
             paused?: boolean;
             delivery?: components["schemas"]["GoalDelivery"];
             proposed_by?: string;
-            /** @description What the user attached */
-            files?: {
-                index: number;
-                name: string;
-                /** @enum {string} */
-                kind: "file" | "folder";
-                /** @description Bytes */
-                size: number;
-            }[];
+            files?: components["schemas"]["AttachedFile"][];
             /** @description Links a goal to the message that prompted it */
             origin?: {
                 agent_chat_message_id?: string;
@@ -6885,6 +6936,31 @@ export interface operations {
             };
         };
     };
+    getMessageFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file as a download, with `nosniff` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     forkSession: {
         parameters: {
             query?: never;
@@ -7309,6 +7385,31 @@ export interface operations {
             409: components["responses"]["Problem"];
         };
     };
+    getGoalFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file as a download, with `nosniff` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     unblockGoal: {
         parameters: {
             query?: never;
@@ -7326,6 +7427,8 @@ export interface operations {
                     action: components["schemas"]["BlockerActionKind"];
                     /** @description For the action answer */
                     answer?: string;
+                    /** @description With an answer, which may then have no text */
+                    attachments?: components["schemas"]["Attachments"];
                 };
             };
         };
@@ -7414,8 +7517,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    text: string;
+                    text?: string;
                     agent_id?: string;
+                    attachments?: components["schemas"]["Attachments"];
                 };
             };
         };
@@ -7526,7 +7630,9 @@ export interface operations {
     addIssueComment: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 issue_id: components["parameters"]["IssueId"];
             };
@@ -7535,7 +7641,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    body: string;
+                    body?: string;
+                    attachments?: components["schemas"]["Attachments"];
+                    /**
+                     * @description Stop the running turn, so that the message is read at once
+                     * @default false
+                     */
+                    interrupt?: boolean;
                 };
             };
         };
@@ -7549,7 +7661,9 @@ export interface operations {
                     "application/json": components["schemas"]["IssueComment"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listIssueRuns: {

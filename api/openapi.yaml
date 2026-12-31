@@ -1042,6 +1042,16 @@ paths:
                   routed_to: {type: array, items: {type: string}, description: agent ids}
                   answered_card: {type: [string, "null"], description: ref of a card this text answered}
                   queued: {type: boolean, description: "true when the message was queued behind a running turn"}
+  /messages/{message_id}/files/{index}:
+    parameters: [{name: message_id, in: path, required: true, schema: {type: string}}, {name: index, in: path, required: true, schema: {type: integer}}]
+    get:
+      tags: [sessions]
+      operationId: getMessageFile
+      description: "A file of a message in any chat. 404 for a folder"
+      responses:
+        "200": {description: "The file as a download, with `nosniff`", content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        "401": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/fork:
     parameters: [{$ref: "#/components/parameters/SessionId"}]
     post:
@@ -1203,6 +1213,16 @@ paths:
       responses:
         "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/files/{index}:
+    parameters: [{$ref: "#/components/parameters/GoalId"}, {name: index, in: path, required: true, schema: {type: integer}}]
+    get:
+      tags: [goals]
+      operationId: getGoalFile
+      description: "A file of the goal, of its messages and answers too. 404 for a folder"
+      responses:
+        "200": {description: "The file as a download, with `nosniff`", content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        "401": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/unblock:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -1211,7 +1231,7 @@ paths:
       description: "The one door for a goal that stands still. Takes a blocker of the goal and one of its actions, as listed now, with the amounts of the list. Anything else is 409"
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [blocker, action], properties: {blocker: {type: string, description: "The id of the blocker"}, action: {$ref: "#/components/schemas/BlockerActionKind"}, answer: {type: string, description: "For the action answer"}}}}}
+        content: {application/json: {schema: {type: object, required: [blocker, action], properties: {blocker: {type: string, description: "The id of the blocker"}, action: {$ref: "#/components/schemas/BlockerActionKind"}, answer: {type: string, description: "For the action answer"}, attachments: {allOf: [{$ref: "#/components/schemas/Attachments"}], description: "With an answer, which may then have no text"}}}}}
       responses:
         "200": {description: Goes on, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "400": {$ref: "#/components/responses/Problem"}
@@ -1248,7 +1268,7 @@ paths:
       description: From review back to running with your follow-up as a new issue brief; all checks reset.
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}, agent_id: {type: string}}}}}
+        content: {application/json: {schema: {type: object, description: "Text, files or both", properties: {text: {type: string}, agent_id: {type: string}, attachments: {$ref: "#/components/schemas/Attachments"}}}}}
       responses:
         "200": {description: Reopened, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
@@ -1281,11 +1301,15 @@ paths:
     post:
       tags: [goals]
       operationId: addIssueComment
+      description: "A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, or its goal is not running"
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string}}}}}
+        content: {application/json: {schema: {type: object, description: "Text, files or both", properties: {body: {type: string, maxLength: 20000}, attachments: {$ref: "#/components/schemas/Attachments"}, interrupt: {type: boolean, default: false, description: "Stop the running turn, so that the message is read at once"}}}}}
       responses:
         "201": {description: Comment added, content: {application/json: {schema: {$ref: "#/components/schemas/IssueComment"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
   /issues/{issue_id}/runs:
     parameters: [{$ref: "#/components/parameters/IssueId"}]
@@ -2457,6 +2481,15 @@ components:
               properties:
                 path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
                 data: {type: string, contentEncoding: base64}
+    AttachedFile:
+      type: object
+      description: A file that the user gave
+      required: [index, name, kind, size]
+      properties:
+        index: {type: integer, description: "Names it for good within its goal"}
+        name: {type: string}
+        kind: {type: string, enum: [file, folder]}
+        size: {type: integer, description: Bytes}
     SideQuestionInput:
       type: object
       required: [question]
@@ -2882,7 +2915,7 @@ components:
     RunState: {type: string, enum: [queued, starting, running, awaiting_permission, cancelling, ended, failed, cancelled, refused]}
     IssueComment:
       type: object
-      required: [id, seq, issue_id, author, body, created_at]
+      required: [id, seq, issue_id, author, body, created_at, read_at, files]
       properties:
         id: {type: string}
         seq: {type: integer}
@@ -2891,6 +2924,8 @@ components:
         agent_id: {type: string}
         body: {type: string}
         created_at: {type: string, format: date-time}
+        read_at: {type: [string, "null"], format: date-time, description: "When a turn began that was told it"}
+        files: {type: array, items: {$ref: "#/components/schemas/AttachedFile"}}
     Run:
       type: object
       description: "An issue run or a session / agent-chat turn. Fields not yet known are null."
@@ -2973,6 +3008,7 @@ components:
         kind: {type: string, enum: [edit, review, read]}
         title: {type: string}
         brief: {type: string}
+        files: {type: array, items: {$ref: "#/components/schemas/AttachedFile"}, description: "What the user attached to a follow-up; also in the files of the goal"}
         blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
         parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
         token_budget: {type: [integer, "null"], description: "What a lead lets this job use"}
@@ -3024,7 +3060,7 @@ components:
         paused: {type: boolean, description: "No new turn starts until the goal is resumed"}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
-        files: {type: array, description: "What the user attached", items: {type: object, required: [index, name, kind, size], properties: {index: {type: integer}, name: {type: string}, kind: {type: string, enum: [file, folder]}, size: {type: integer, description: Bytes}}}}
+        files: {type: array, items: {$ref: "#/components/schemas/AttachedFile"}}
         origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, by: {type: string, enum: [user], description: The user wrote the goal}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}

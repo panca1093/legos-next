@@ -338,7 +338,7 @@ The driver keeps waiting in memory, so it is not split into a start and an end a
 
 ## Step 2b: write to an agent that works
 
-Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. The look is built in `web/` with sample data and shown to the owner; the server part is not built.
+Rules and look approved by the owner on 2026-12-31. The contract is in `api/openapi.yaml`.
 
 ### Understand
 
@@ -391,7 +391,7 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M-C13 | M7 | Queued, then read | new, reload | screen | *Queued*, then before the answer | journey |
 | M-C14 | M8 | Pieces of an answer | new, reconnect | screen | Appear by themselves, once, in order | journey |
 | M-C15 | M3 | A review job | new | API | The same; its verdict is the last one | server |
-| M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 422 and nothing is stored | server |
+| M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 400 and nothing is stored | server |
 | M-C17 | M9 | Files with an answer, and with *Request changes* | new | API | As M-C16 | server |
 | M-C18 | M9 | Files wait, the server dies | restart | API | They are there and read once | background |
 | M-C20 | M11 | Picture, text, text over 200 kB, PDF, folder, SVG, a file that cannot be read | new, reload | screen | As M11 says | unit test, journey |
@@ -400,14 +400,19 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M-C23 | M13 | A long line in code, table and permission question, 390 px and 760 px | new | screen | No sideways scroll; the button turns wrapping off for that block | seen in a browser on 2026-12-31, journey |
 | M-C24 | M14 | 13 ways of writing an address; in bold, in a label, in code, in a table | new | screen | As M14 | `links.test.ts`, seen in a browser |
 | M-C25 | M15 | Chat, job and side question | new, resume | agent | The rule is in the opening text once | `every_prompt_says_which_language_to_write_in`. Its effect: one turn of a real engine, with the owner's word |
+| M-C26 | M1 | The same message sent twice with one key: pressed twice, or sent again after a lost answer | race, repeat | API | Stored once, the same answer | server |
+| M-C27 | M1, M2, M6 | A message arrives while the end of the turn is being saved | race | API | Either the job goes on with it, or 409 and nothing stored; never stored and unread on a finished job | server |
+| M-C28 | M3 | Two devices press ⌘↵ at once | race | API | One stop, both read together in one turn | server |
+| M-C29 | M7, M8 | The loaded list arrives after a newer event of the stream | race | screen | Nothing twice, nothing lost, nothing older than shown | unit test |
+| M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | server |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 
 ### Outline
 
 - `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new.
 - `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
-- `IssueComment` gets `read_at` and `files`. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task.
-- New: `GET /goals/{id}/files/{index}` and one for the files of a chat message, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
+- `IssueComment` gets `read_at` and `files`, which name files of the goal by index. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task.
+- New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
 Two agents can build it side by side once the contract commit is there: server (`work/`, `api/`) and web (`TaskPage.tsx`, `useLiveData.ts`, `tasks.ts`).
@@ -482,3 +487,12 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 | The pull request said things that were true before the repairs | Code | After a repair the whole text is read again, not only the part that changed | The pull request |
 
 Kinds: restart, stale-doc, race, weak-test, pr-proof
+
+## Progress (step 2b)
+
+- Way: owner review; the owner approved rules, files and look on 2026-12-31
+- [x] 1 Prove: Open questions: none. The red tests are written first by each builder
+- [ ] 2 Build: server and web side by side, from the contract commit
+- [ ] 3 Review
+- [ ] 4 Learn
+- Next: build
