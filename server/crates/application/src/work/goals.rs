@@ -115,7 +115,11 @@ impl<A: Adapters> Work<A> {
         let (mut issue, _) = tx.get(Table::Issue, issue_id).await?;
         let goal_id = &text(&issue, "goal_id").to_owned();
         let (goal, _) = tx.get(Table::Goal, goal_id).await?;
-        if matches!(text(&issue, "status"), "done" | "cancelled") || goal["status"] != "running" {
+        if matches!(text(&issue, "status"), "done" | "cancelled")
+            || goal["status"] != "running"
+            // The question that a lead holds is answered, not written to.
+            || issue["escalates"].is_string()
+        {
             return Err(Error::new(
                 Kind::InvalidTransition,
                 "This job takes no more messages",

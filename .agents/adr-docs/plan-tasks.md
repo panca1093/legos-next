@@ -372,7 +372,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M14 | A bare `http` or `https` address is a link, in what the owner writes too, without the full stop or bracket of the sentence. Not inside code (owner, 2026-12-31) |
 | M15 | Every agent is told to write in the language of the owner's latest message, or of the task (owner, 2026-12-31). It is an instruction, so a model can still slip |
 | M16 | What the owner quoted is stored with the message, as parts of type `quote` before the text (`text`, `message_id`), and stands above the words wherever the message is shown: sent, queued, steered, after a reload and on another device. Messages from before keep what they have (owner, 2026-12-31) |
-| M17 | What the owner writes always reaches the agent, also while a question of the job is open (owner, 2026-12-31). The job reports *done* with a message unread: it goes on with the message, whether the question is answered or not. It reports *blocked*: it waits for the answer and reads both. An answer reaches a job that works, stands blocked or waits for its turn |
+| M17 | What the owner writes always reaches the agent, also while a question of the job is open (owner, 2026-12-31). The job reports *done* with a message unread: it goes on with the message, whether the question is answered or not. It reports *blocked*: it waits for the answer and reads both. An answer reaches a job that works, stands blocked or waits for its turn. What cannot be read is refused with 409: a message to a job or task that is over, or to the turn of a lead that was asked; an answer to a cancelled job. An answer to a job that is done already is kept with the question and moves the task on |
 
 ### Contract Matrix
 
@@ -386,7 +386,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C6 | M3, M4 | ⌘↵ just as the turn ends, so the stop meets the next turn | race | API | The job runs again, never cancelled | `a_stop_that_meets_the_next_turn_runs_the_job_again_and_never_cancels_it` |
 | M-C7 | M4 | Message waits, then the job is cancelled or the task stopped | new | API | Ends, no new turn | `cancel_and_stop_win_over_a_waiting_message`, `a_turn_that_ends_after_the_task_was_stopped_takes_no_message` |
 | M-C8 | M5 | Message waits, then pause, task limit, job tokens, broken turn | new | API | Stands still as today; read when it goes on | `a_pause_a_limit_a_spent_budget_and_a_broken_turn_hold_a_job_with_a_message` |
-| M-C9 | M6 | Job done, cancelled; task that is ready to accept, done or discarded | new | API | 409, nothing stored | `a_message_to_a_job_that_is_over_is_refused_and_not_stored` |
+| M-C9 | M6, M17 | Job done, cancelled; task that is ready to accept, done or discarded; the turn of a lead that was asked | new | API | 409, nothing stored | `a_message_to_a_job_that_is_over_is_refused_and_not_stored` |
 | M-C10 | M1, M2 | The server dies while a message waits | restart | API | The turn goes on (2a), then the message is read once | `a_message_that_waits_over_a_crash_is_read_once` (background) |
 | M-C11 | M4 | The server dies after the stop was asked for, before the turn ended | restart | API | The job goes on with the message | `a_stop_that_was_asked_for_before_a_crash_goes_on_with_the_message` (background) |
 | M-C12 | M1 | Two devices write at once | race | API | Both stored with their own number, both read | `two_writers_at_once_get_their_own_number_and_file_index` |
@@ -424,8 +424,8 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C37 | M9 | Two answers, two follow-ups with files at once | race | API | One is taken, only its files are kept | `of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files` |
 | M-C45 | M17 | A job whose question is open reports *done* with a message unread | new | agent | Goes on with the message; it is never done with a message unread | `a_job_that_is_done_with_a_question_out_reads_the_message_first` |
 | M-C46 | M17 | The question of a job that waits for its turn (stopped with ⌘↵, or sent back by a retry) is answered | race | API | The next turn is told the answer and the message, once each | `an_answer_to_a_job_that_waits_for_its_turn_is_told_and_to_a_cancelled_one_is_refused` |
-| M-C47 | M11 | The file of a message in a forked chat | repeat | API, screen | Opens as in the original | server |
-| M-C48 | M11 | A picture under the security policy of the Mac app | new | screen | Drawn in the editor, a message, a task and the dialog | journey with the policy of `tauri.conf.json` |
+| M-C47 | M11 | The file of a message in a forked chat | repeat | API, screen | Opens as in the original | `what_was_quoted_…`, which forks a message with a file |
+| M-C48 | M11 | A picture under the security policy of the Mac app | new | screen | Drawn in the editor, a message, a task and the dialog | every journey runs under the policy of `tauri.conf.json`; journey `goal` draws a picture in each place |
 | M-C49 | M1 | One key with another text, other files or another `interrupt` | repeat | API | 409, nothing stored | `the_same_message_sent_twice_with_one_key_is_stored_once` |
 
 ### Outline
@@ -516,5 +516,18 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 - [x] 1 Prove: Open questions: none. The red tests are written first by each builder
 - [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
 - [ ] 3 Review
-- [ ] 4 Learn
+- [x] 4 Learn: the table below
 - Next: step 3
+
+### Step 2b review repairs (PR 141)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| The Mac app blocked every picture, and only a browser without its policy was tested | Test | The journeys run under the rules of the app, not only of a browser | All journeys, M-C48, `checks.md` |
+| A message, and an answer, were taken and never told, while a question was open | Rule | Say for everything the owner writes where it ends in each state, or refuse it | M17, M-C9, M-C45, M-C46 |
+| Files of a fork could not be opened | Code | Who copies a record copies what is stored under its id | M-C47 |
+| Four planted bugs left every test green | Test | A test uses values that differ, and repeats an action more often than its limit | M-C1, M-C5, M-C21, M-C30 |
+| One key with another text got the old answer | Rule | A key stands for the whole request | M-C49 |
+| The plan and the design system artifact were behind | Code | The last step before the pull request is to read the plan and to send the artifact | The documents |
+
+Kinds: caller, lost-data, weak-test, stale-doc, pr-proof

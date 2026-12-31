@@ -579,16 +579,25 @@ async fn a_message_to_a_job_that_is_over_is_refused_and_not_stored() {
     let env = server().await;
     let team = team(&env).await;
     let cases = [
-        ("done", "running"),
-        ("cancelled", "running"),
-        ("done", "review"),
-        ("done", "done"),
-        ("in_progress", "discarded"),
-        ("todo", "proposed"),
+        ("done", "running", Value::Null),
+        ("cancelled", "running", Value::Null),
+        ("done", "review", Value::Null),
+        ("done", "done", Value::Null),
+        ("in_progress", "discarded", Value::Null),
+        ("todo", "proposed", Value::Null),
+        // The turn of a lead that was asked: it ends with the answer.
+        ("in_progress", "running", json!("iss_other")),
     ];
-    for (job, task) in cases {
+    for (job, task, escalates) in cases {
         let goal = json!({"status":task});
-        let id = seeded(&env, &team, goal, &[json!({"status":job})], &[]).await;
+        let id = seeded(
+            &env,
+            &team,
+            goal,
+            &[json!({"status":job,"escalates":escalates})],
+            &[],
+        )
+        .await;
         let id = get(&env, &format!("/goals/{id}")).await["issues"][0]["id"].clone();
         let id = id.as_str().unwrap();
         let body = json!({"body":"Hello","attachments":[file("tea.txt", TEA)]});

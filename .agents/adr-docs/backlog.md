@@ -57,6 +57,7 @@ The owner decided on 2026-12-31 that these are done before the next release. The
 | `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
 | The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
 | A report that an engine sends in the instant in which its turn is stopped for a message could count for the next turn of the job: the report names the job and not the turn ([plan](plan-tasks.md)) | from reading |
+| A question of a cancelled job is still listed with its answer box, and the answer is refused with 409. The app has no button that cancels a job, only the API ([plan](plan-tasks.md)) | yes |
 | A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
 | The text of a pull request lists each check by its command or address, so a secret typed into a check leaves the computer | no |
 
