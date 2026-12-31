@@ -389,14 +389,8 @@ pub async fn run() -> anyhow::Result<()> {
                 .await;
             app.scope(store::recover).await?;
             let goals = app.scope(goal::recover).await?;
-            app.scope(async || {
-                let daemon: std::sync::Arc<Daemon> = daemon.clone().into();
-                turn::left::take_up(&daemon, left);
-                for goal in goals {
-                    goal::spawn(daemon.clone(), goal);
-                }
-            })
-            .await;
+            app.scope(async || turn::left::take_up(&daemon.clone().into(), left))
+                .await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || spaces::resume(&daemon.clone().into()).await)
                 .await;
@@ -423,6 +417,10 @@ pub async fn run() -> anyhow::Result<()> {
                 }
             }
             app.scope(async || {
+                // After the harnesses are in order: these start turns by themselves.
+                for goal in goals {
+                    goal::spawn(daemon.clone(), goal);
+                }
                 routines::spawn_ticker(daemon.clone());
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
             })
