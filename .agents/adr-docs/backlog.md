@@ -4,6 +4,19 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 
 **Checked:** "yes" means confirmed as still open in the code on 2026-12-24. "no" means taken over from the old plans and not looked at again.
 
+## Before the next release
+
+The owner decided on 2026-12-31 that these are done before the next release. The release waits for them.
+
+| Point | Checked |
+|---|---|
+| A goal worktree that git left locked, as when the machine loses power inside `git worktree add`, is not replaced: the goal stands still with git's error ([plan](plan-tasks.md)) | from reading |
+| The test `a_goal_starts_no_job_before_the_start_is_done` makes the start long with 3,000 rows. On a much faster computer the start could end first, and then the test would miss the bug it is for. Better: hold the start on something that the test opens ([plan](plan-tasks.md)) | yes |
+| A command check that the server cuts off, as at an update, loses its shell but not always what the shell started, which may still run in the goal's worktree while the check runs again ([plan](plan-tasks.md)) | from reading |
+| No real engine has worked on a task over an update or a crash since step 2a of Tasks: one short turn, with an update in the middle. Spends tokens, so ask the owner first ([plan](plan-tasks.md)) | yes |
+| The drive by hand of GOL-14 (update, crash, full stop) was not repeated after the repairs of PR 139 | yes |
+| The server test `a_host_that_cannot_start_does_not_slow_every_terminal` failed once in six runs on 2026-12-31, at a high load. The cause is not proven | yes |
+
 ## Waiting for the owner
 
 | Point | Feature | Checked |
@@ -67,9 +80,6 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | The rounded conversation card is not in the prototype or the design system | no |
 | Two chats in one folder can edit at the same time; nothing holds the second one back or gives it a worktree ([workspace folders](spec-workspace-folders.md)) | yes |
 | A goal still makes its own `goal/...` branch, and is pushed under that name also when its agent renamed the branch | yes |
-| A goal worktree that git left locked, as when the machine loses power inside `git worktree add`, is not replaced: the goal stands still with git's error ([plan](plan-tasks.md)) | from reading |
-| The test `a_goal_starts_no_job_before_the_start_is_done` makes the start long with 3,000 rows. On a much faster computer the start could end first, and then the test would miss the bug it is for. Better: hold the start on something that the test opens ([plan](plan-tasks.md)) | yes |
-| A command check that the server cuts off, as at an update, loses its shell but not always what the shell started, which may still run in the goal's worktree while the check runs again ([plan](plan-tasks.md)) | from reading |
 | For a repository folder with two records from an older version, Session history filtered by worktree shows the chats of one of them | yes |
 | The sidebar's list of branches asks git once for each worktree of Studio, every five seconds; one `git worktree list` already has them all | yes |
 | When git does not know the default branch of `origin` and it is neither `main` nor `master`, changed files lose what is committed, until the next fetch or `git remote set-head origin -a` ([R13](spec-workspace-folders.md)) | yes |
