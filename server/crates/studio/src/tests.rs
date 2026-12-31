@@ -7157,9 +7157,10 @@ async fn g1_6_quotes_validated_and_formatted_in_prompt() {
         }),
     )
     .await;
-    // Stored user message stays clean (only user text).
+    // The quote is stored before the words, which stay clean.
+    assert_eq!(res["message"]["parts"][0]["type"], json!("quote"));
     assert_eq!(
-        res["message"]["parts"][0]["text"],
+        res["message"]["parts"][1]["text"],
         json!("Explain this line")
     );
 

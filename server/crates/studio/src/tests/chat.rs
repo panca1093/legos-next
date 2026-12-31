@@ -1128,3 +1128,40 @@ async fn a_queued_message_keeps_its_quote_and_the_line_of_the_list_shows_words()
     assert_eq!(read["state"], "completed");
     assert_eq!(kinds(read), ["quote", "text"]);
 }
+
+#[tokio::test]
+async fn a_quote_carried_into_a_steered_turn_is_not_told_twice_by_the_history() {
+    let env = server().await;
+    let (_, kai, _, id) = setup_proposal_session(&env).await;
+    let gate = tempfile::tempdir().unwrap();
+    let never = gate.path().join("never");
+    // Stopping ends the engine, so the next one is new, hears the history and starts over.
+    let _script = set_fake_script(json!({"Kai": [[{"wait_for": never}, {"text": "Late."}]]}));
+    let log = log_prompts();
+    probe_proposal_engines(&env).await;
+    send_session_msg(&env, &id, "qs-1", "start").await;
+    wait_for(|| async { prompts(&log).len() == 1 }, "first turn").await;
+    let body = json!({"text": "waits", "delivery": "queue", "quotes": [{"text": "carried-quote"}]});
+    send_session_body(&env, &id, "qs-2", body).await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "Steered."}]]}));
+    let body = json!({"text": "now", "delivery": "interrupt"});
+    send_session_body(&env, &id, "qs-3", body).await;
+    wait_for_session_text(&env, &id, "Steered.").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai) == "idle" },
+        "kai idle",
+    )
+    .await;
+    let prompts = prompts(&log);
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(
+        prompts[1].contains("user: start"),
+        "a new engine is told the history"
+    );
+    assert_eq!(
+        prompts[1].matches("carried-quote").count(),
+        1,
+        "{}",
+        prompts[1]
+    );
+}
