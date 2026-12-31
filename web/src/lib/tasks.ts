@@ -9,6 +9,8 @@ export type Job = {
   state: RunState; label: string; after: string[]; reason?: string; summary?: string;
   /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
   asked: Job[]; question?: string; feedback?: boolean;
+  /** The owner's own words: what they wrote with Request changes. */
+  yours?: boolean; files?: JobFile[];
 };
 /** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
 export type Task = {
@@ -34,7 +36,7 @@ function jobs(issues: Issue[]): Job[] {
     const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
     const job: Job = {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
-      feedback: generated && !key.startsWith('review-'),
+      feedback: generated && !key.startsWith('review-'), yours: generated && key.startsWith('followup-'), files: (issue as Issue & { files?: JobFile[] }).files,
       after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
       reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
     };
@@ -108,9 +110,10 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: string[]; waiting?: boolean };
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: JobFile[]; waiting?: boolean };
+export type JobFile = { name: string; size?: number; index?: number };
 /** A message to a job, unread until a turn has begun with it. */
-export type JobNote = Schema['IssueComment'] & { read?: boolean; files?: { name: string }[] };
+export type JobNote = Schema['IssueComment'] & { read?: boolean; files?: JobFile[] };
 export type Thread = { job: Job; n: number; entries: Entry[] };
 
 const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
@@ -136,7 +139,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
         if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
         return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
       }),
-      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files?.map(({ name }) => name), waiting: note.read === false })),
+      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files, waiting: note.read === false })),
     ];
     return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
   };
@@ -159,7 +162,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
       : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
     return { job, n: task.jobs.indexOf(job) + 1, entries: [
-      entry('given', { at: start, from: lead, to: agent, kind: job.feedback ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
+      entry('given', { at: start, from: job.yours ? 'you' : lead, to: agent, kind: job.yours ? 'Note' : job.feedback ? 'Feedback' : 'Task', text: brief || job.title, files: job.files }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
 }
 

@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ExternalLink, Paperclip } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
 import { Button, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
+import { FileViews, type ViewedFile } from '../chat/FileView';
 import { ComposerEditor } from '../chat/ComposerEditor';
 import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { errorText, type Client, type Page, type Schema } from '../../lib/client';
 import { shortTime, type Message } from '../../lib/conversations';
 import { ACCEPT_LABEL, answers, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
-import { begun, steps, threads, unready, type Entry, type Job, type JobNote, type Task } from '../../lib/tasks';
+import { begun, steps, threads, unready, type Entry, type Job, type JobFile, type JobNote, type Task } from '../../lib/tasks';
 import { Ways, type GoalAction } from './GoalCard';
 import './tasks.css';
 
@@ -41,6 +42,11 @@ const nameOf = (agents: Agent[], id: string) => id === 'you' ? 'You' : agents.fi
 const withAsked = (jobs: Job[]) => jobs.flatMap((job) => [job, ...job.asked]);
 const listed = (names: string[]) => names.length < 2 ? names[0] || 'An agent' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
+/** The files of a task, read from the server when they are shown. */
+const viewed = (api: Client, task: Task, files?: JobFile[]): ViewedFile[] | undefined => files?.map(({ name, size, index }) => ({
+  name, size, load: async () => (await api.request<Blob>(`/goals/${task.id}/files/${index}`)).data,
+}));
+
 export function TaskPage(props: Props) {
   const { api, task, agents, spaceName, from, permissions, onAnswer, onSession, onGoal, onError } = props;
   const [jobId, setJobId] = useState(props.startJob);
@@ -61,7 +67,7 @@ export function TaskPage(props: Props) {
         <p>{spaceName}{task.sessionId && <> / <button type="button" className="task-link" onClick={() => onSession(task.sessionId!)}>{from || 'the chat it came from'}</button></>}</p>
         <div><h1>{task.title}</h1><Status state={task.state}>{task.label}</Status></div>
         <p>{listed([...new Set(task.jobs.map((item) => item.agentId ? nameOf(agents, item.agentId) : item.agentName || 'Nobody yet'))])}{spot && <> · <code>{spot}</code></>}</p>
-        <Files names={task.goal?.files?.map(({ name }) => name || 'File')} />
+        <FileViews small files={viewed(api, task, task.goal?.files as JobFile[] | undefined)} />
       </header>
       {asked.map((item) => <PermissionCard key={item.id} value={item} agents={agents} onAnswer={onAnswer} />)}
       <Steps task={task} />
@@ -76,11 +82,6 @@ export function TaskPage(props: Props) {
     </div></div>
     {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} choice={choice} onChoice={setChoice} onSent={() => { setTab('activity'); setSent((count) => count + 1); }} agents={agents} onGoal={onGoal} onError={onError} />}
   </div>;
-}
-
-function Files({ names }: { names?: string[] }) {
-  return names?.length ? <ul className="composer-files" aria-label="Attached files">{names.map((name, index) =>
-    <li key={index} className="composer-file"><Paperclip size={12} aria-hidden />{name}</li>)}</ul> : null;
 }
 
 function Steps({ task }: { task: Task }) {
@@ -196,10 +197,10 @@ function Activity({ api, task, agents, startJob, sent }: { api: Client; task: Ta
     {all.map(({ job, entries }) => {
       const shown = entries.filter((entry) => !entry.waiting && has(entry));
       return shown.length > 0 && <section key={job.id} className="task-thread" data-job={job.id} aria-label={job.title}>
-        {shown.map((entry) => <Said key={entry.id} entry={entry} agents={agents} name={job.agentName} about={task.jobs.length > 1 && entry === entries[0] ? job.title : undefined} />)}
+        {shown.map((entry) => <Said key={entry.id} entry={entry} files={viewed(api, task, entry.files)} agents={agents} name={job.agentName} about={task.jobs.length > 1 && entry === entries[0] ? job.title : undefined} />)}
       </section>;
     })}
-    {waiting.map((entry) => <QueuedMessage key={entry.id}><Markdown text={entry.text} /><Files names={entry.files} /></QueuedMessage>)}
+    {waiting.map((entry) => <QueuedMessage key={entry.id}><Markdown text={entry.text} /><FileViews files={viewed(api, task, entry.files)} /></QueuedMessage>)}
     {all.length > 0 && !entries.some(has) && <p className="text-body-sm text-[var(--muted)]">Nothing here.</p>}
     <div ref={end} />
   </section>;
@@ -216,7 +217,7 @@ function Brief({ task, agents }: { task: Task; agents: Agent[] }) {
 const MARK = { Result: 'done', Verdict: 'done', Answer: 'done', Question: 'needs', Blocked: 'needs', Feedback: 'needs' } as const;
 
 /** One message, as in a chat: what an agent is asked stands in a bubble, what it says stands free. */
-function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; name?: string; about?: string }) {
+function Said({ entry, files, agents, name, about }: { entry: Entry; files?: ViewedFile[]; agents: Agent[]; name?: string; about?: string }) {
   const { kind, message, from } = entry;
   const face = agents.find(({ id }) => id === from);
   const who = (id: string) => id ? nameOf(agents, id) : name || 'Agent';
@@ -229,7 +230,7 @@ function Said({ entry, agents, name, about }: { entry: Entry; agents: Agent[]; n
       <header><strong>{who(from)}</strong>{kind !== 'Said' && <span>to {who(entry.to)}{about && ` · ${about}`}</span>}{mark && <Status state={mark}>{kind}</Status>}
         <time dateTime={entry.at}>{shortTime(entry.at)}</time></header>
       {message ? <MessageParts message={message} /> : <Markdown text={entry.text} />}
-      <Files names={entry.files} />
+      <FileViews files={files} />
       {live && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
     </div>
   </article>;

@@ -366,6 +366,8 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M8 | The page follows its jobs on the stream and does not ask every few seconds. After a reconnect it loads again. It listens to the jobs of the open page only |
 | M9 | A message, an answer to a question and *Request changes* can carry files, with the limits of a chat (six selections, 128 files, 8 MiB). They become files of the task, so its later turns get them too. A message may be files alone |
 | M10 | After sending, the page goes to *Activity* and follows the conversation, until the owner scrolls up |
+| M11 | A file can be looked at wherever it is shown: in the editor, a message, the head of a task, and a chat. PNG, JPEG, GIF and WebP stand as a picture, those and text files open in the page, anything else says that there is no preview. SVG and HTML are never drawn (owner, 2026-12-31) |
+| M12 | What the owner wrote with *Request changes* stands as theirs, not as the lead's (owner, 2026-12-31) |
 
 ### Contract Matrix
 
@@ -389,6 +391,9 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M-C16 | M9 | Text with files; files alone; over a limit | new | API | The next turn gets them and is told which message they came with; over a limit 422 and nothing is stored | server |
 | M-C17 | M9 | Files with an answer, and with *Request changes* | new | API | As M-C16 | server |
 | M-C18 | M9 | Files wait, the server dies | restart | API | They are there and read once | background |
+| M-C20 | M11 | Picture, text, text over 200 kB, PDF, folder, SVG, a file that cannot be read | new, reload | screen | As M11 says | unit test, journey |
+| M-C21 | M11 | The file of a task or message, without a login or of another task or chat | new | API | 401, 404 | server |
+| M-C22 | M12 | *Request changes*, with and without files | new, reload | screen | From *You*, with its files | unit test |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 
 ### Outline
@@ -396,6 +401,7 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 - `on_issue_turn` of 2a: after tokens and cancel, an unread message sends the job back to `todo` with the reason `message`. The driver needs nothing new.
 - `POST /issues/{id}/comments` takes `interrupt: true`, checks M6 in its transaction, and stops the turn after it.
 - `IssueComment` gets `read_at` and `files`. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task.
+- New: `GET /goals/{id}/files/{index}` and one for the files of a chat message, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
 Two agents can build it side by side once the contract commit is there: server (`work/`, `api/`) and web (`TaskPage.tsx`, `useLiveData.ts`, `tasks.ts`).
