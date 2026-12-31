@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use application::chat::run::{self as turn_run, Turn, Writing};
 use infrastructure::chat::listen::{self, Scene, Task};
@@ -26,6 +26,8 @@ pub struct Left {
     _lease: mcp::Lease,
     _skills: peers::Lent,
     begun: Begun,
+    /// When the engine was done, once that is heard.
+    done: Arc<OnceLock<i64>>,
 }
 
 /// What ends when the turn is saved.
@@ -72,6 +74,7 @@ pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
         let before = chrono::Utc::now()
             .timestamp_millis()
             .saturating_sub(started);
+        let done = left.done.clone();
         let begun = turn_run::Begun {
             message: left.begun.message.clone(),
             run_id: field(data, "run_id").into(),
@@ -105,9 +108,8 @@ pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
                     stop.turns.stop(&id);
                 }
                 cases.go_on(turn, begun).await;
-                let since = chrono::Utc::now()
-                    .timestamp_millis()
-                    .saturating_sub(started);
+                let now = chrono::Utc::now().timestamp_millis();
+                let since = done.get().copied().unwrap_or(now).saturating_sub(started);
                 since.max(0) as f64 / 60_000.0
             };
             crate::goal::taken_up(daemon, goal, issue, turn).await;
@@ -157,6 +159,7 @@ async fn prepare(daemon: &Arc<Daemon>, message: &str, far: acp::Far) -> Result<O
             _lease: lease,
             _skills: skills,
             begun,
+            done: Default::default(),
         },
     }))
 }
@@ -175,6 +178,7 @@ pub async fn go_on(
         _lease,
         _skills,
         begun,
+        done,
     } = left;
     // A client that was cut off gets what the last server saved but did not tell.
     {
@@ -220,6 +224,12 @@ pub async fn go_on(
         Err(error) => Err(Error::engine(error.to_string())),
     };
     writing.measured.take(stats, &reservation.engine);
+    // A server that was away hears the end long after it: that time is nobody's work.
+    if let Some(at) = peer.done_at() {
+        let _ = done.set(at);
+        let since = chrono::Utc::now().timestamp_millis().saturating_sub(at);
+        writing.measured.done_for = std::time::Duration::from_millis(since.max(0) as u64);
+    }
     // It ends when its answer is saved. The next turn starts one that loads the chat.
     daemon.left.lock().unwrap().insert(
         reservation.slot.key().clone(),

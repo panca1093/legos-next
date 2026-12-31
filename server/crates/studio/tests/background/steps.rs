@@ -1,6 +1,6 @@
 //! What a server leaves half done, the next one finishes or repeats.
 
-use super::agents::until;
+use super::agents::{text, until};
 use super::goals::*;
 use super::*;
 
@@ -436,4 +436,139 @@ async fn a_check_without_a_repair_left_fails_only_with_the_goal_standing_still()
         (&json!("blocked"), &json!(2), vec!["done"], false),
         "{now}"
     );
+}
+
+/// How a review goes on until it is at rest, and what its check then says.
+async fn review_ends(last: &Value, crash: bool, act: &str) -> (String, String, Value) {
+    let home = tempfile::tempdir().expect("tempdir");
+    let gate = home.path().join("gate");
+    let script = json!({
+        "Kai":[[report(json!({}))]],
+        "Iris":[[text("working;"), wait_for(&gate), last]],
+        "Rhea":[[report(json!({"status":"blocked","reason":"Ask the owner"}))]],
+    });
+    let mut office = office(script, json!({})).await;
+    let jobs = json!([read("a", &office.kai, json!([]))]);
+    let more = json!({"checks":[{"kind":"review","spec":{"agent":"Iris"}}]});
+    let goal = office.started(jobs, more).await;
+    let working = office
+        .goal_until(&goal, "no review", |goal| statuses(goal).len() == 2)
+        .await;
+    let key = working["issues"][1]["key"]
+        .as_str()
+        .expect("key")
+        .to_owned();
+    office.until_wrote(&goal, &key, "working;").await;
+    if crash {
+        office.desk.crash().await;
+        office.desk.back().await;
+    }
+    match act {
+        "pause" => office.act(&goal, "pause").await,
+        "cancel" => {
+            let issue = id(&working["issues"][1]);
+            made(&office.desk, &format!("/issues/{issue}/cancel"), json!({})).await;
+        }
+        _ => (),
+    }
+    open(&gate);
+    let now = if act == "pause" {
+        office
+            .goal_until(&goal, "the job was not set back", |goal| {
+                statuses(goal)[1] == "todo"
+            })
+            .await
+    } else {
+        office.at_rest(&goal).await
+    };
+    let check = &now["checks"][0];
+    let state = check["state"].as_str().expect("state").to_owned();
+    let evidence = check["evidence"].as_str().unwrap_or_default().to_owned();
+    (state, evidence, now)
+}
+
+#[tokio::test]
+async fn a_review_without_a_verdict_is_told_to_its_check() {
+    let asks = report(json!({"status":"blocked","reason":"Which colour?"}));
+    let refuses = json!({"stop":"refusal"});
+    let breaks = json!({"crash":"gone"});
+    let silent = text("I looked at it.");
+    for (last, act, state) in [
+        (&asks, "", "pending"),
+        (&refuses, "", "failed"),
+        // Tried three times before it is given up.
+        (&breaks, "", "failed"),
+        (&silent, "", "failed"),
+        (&breaks, "pause", "pending"),
+        (&silent, "cancel", "failed"),
+    ] {
+        let mut seen = vec![];
+        for crash in [false, true] {
+            let (told, evidence, now) = review_ends(last, crash, act).await;
+            let how = format!("{last} {act} crash={crash}: {now}");
+            assert_eq!(told, state, "{how}");
+            assert_eq!(evidence.is_empty(), act == "pause", "{how}");
+            seen.push(evidence);
+        }
+        assert_eq!(seen[0], seen[1], "{last} {act}");
+    }
+}
+
+#[tokio::test]
+async fn the_check_follows_a_review_that_the_owner_takes_up_again_or_closes() {
+    for act in ["retry", "cancel the job", "cancel the goal"] {
+        let home = tempfile::tempdir().expect("tempdir");
+        let gate = home.path().join("gate");
+        let waits = json!([text("working;"), wait_for(&gate), {"stop":"refusal"}]);
+        let asks = json!([report(json!({"status":"blocked","reason":"Which colour?"}))]);
+        let script = json!({
+            "Kai":[[report(json!({}))]],
+            "Iris":if act == "cancel the job" {
+                json!([asks])
+            } else {
+                json!([waits, [report(json!({"verdict":"approve"}))]])
+            },
+            "Rhea":[[report(json!({"status":"blocked","reason":"Ask the owner"}))]],
+        });
+        let office = office(script, json!({})).await;
+        let jobs = json!([read("a", &office.kai, json!([]))]);
+        let more = json!({"checks":[{"kind":"review","spec":{"agent":"Iris"}}]});
+        let goal = office.started(jobs, more).await;
+        let working = office
+            .goal_until(&goal, "no review", |goal| statuses(goal).len() > 1)
+            .await;
+        let review = id(&working["issues"][1]);
+        match act {
+            "retry" => {
+                open(&gate);
+                let now = office.at_rest(&goal).await;
+                assert_eq!(now["checks"][0]["state"], "failed", "{now}");
+                let press = json!({"blocker":now["blockers"][0]["id"],"action":"retry"});
+                made(&office.desk, &format!("/goals/{goal}/unblock"), press).await;
+                let now = office.at_rest(&goal).await;
+                assert_eq!(
+                    (&now["status"], &now["checks"][0]["state"], statuses(&now)),
+                    (&json!("review"), &json!("passed"), vec!["done", "done"]),
+                    "{now}"
+                );
+            }
+            "cancel the job" => {
+                let now = office.at_rest(&goal).await;
+                assert_eq!(now["checks"][0]["state"], "pending", "{now}");
+                made(&office.desk, &format!("/issues/{review}/cancel"), json!({})).await;
+                let now = office.read(&goal).await;
+                assert_eq!(now["checks"][0]["state"], "failed", "{now}");
+            }
+            _ => {
+                office.until_wrote(&goal, "a", "").await;
+                office.act(&goal, "cancel").await;
+                let now = office
+                    .goal_until(&goal, "the review was not stopped", |goal| {
+                        statuses(goal)[1] == "cancelled"
+                    })
+                    .await;
+                assert_eq!(now["checks"][0]["state"], "cancelled", "{now}");
+            }
+        }
+    }
 }

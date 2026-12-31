@@ -28,6 +28,12 @@ pub use plan::{propose, report};
 
 pub fn spawn(daemon: Arc<Daemon>, id: String) {
     laravel::task::spawn(async move {
+        // It fails only when the daemon is gone.
+        let _ = daemon
+            .starting
+            .subscribe()
+            .wait_for(|starting| !starting)
+            .await;
         let Some(mut driver) = daemon.drivers.claim(&id) else {
             return;
         };

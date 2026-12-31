@@ -60,6 +60,8 @@ struct Daemon {
     peers: infrastructure::chat::peers::Peers,
     mcp: std::sync::Arc<application::connections::leases::Leases<chat::Chat>>,
     drivers: application::work::drivers::Drivers,
+    /// Set while the server starts: no goal is driven before the harnesses are in order.
+    starting: watch::Sender<bool>,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
     /// How many live clients follow the node.
@@ -261,6 +263,7 @@ pub async fn run() -> anyhow::Result<()> {
                 peers: Default::default(),
                 mcp: Default::default(),
                 drivers: Default::default(),
+                starting: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
                 node_subscribers: Default::default(),
@@ -389,6 +392,7 @@ pub async fn run() -> anyhow::Result<()> {
                 .await;
             app.scope(store::recover).await?;
             let goals = app.scope(goal::recover).await?;
+            daemon.starting.send_replace(true);
             app.scope(async || turn::left::take_up(&daemon.clone().into(), left))
                 .await;
             let daemon = app.resolve::<Daemon>().await;
@@ -416,6 +420,7 @@ pub async fn run() -> anyhow::Result<()> {
                     Err(error) => eprintln!("harness reconcile failed: {error:#}"),
                 }
             }
+            daemon.starting.send_replace(false);
             app.scope(async || {
                 // After the harnesses are in order: these start turns by themselves.
                 for goal in goals {

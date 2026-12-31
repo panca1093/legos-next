@@ -17,8 +17,12 @@ pub enum Heard {
         line: String,
         /// It asked something, and an earlier server has answered.
         answered: bool,
+        /// When the engine said it, in milliseconds, if the host tells.
+        at: Option<i64>,
     },
     Complaint(String),
+    /// The engine ended, at this time.
+    Ended(Option<i64>),
 }
 
 pub trait Hold: Send + Sync {

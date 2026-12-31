@@ -141,6 +141,8 @@ pub struct Measured {
     /// The engine's running total, with the key of its session.
     pub total: Option<(String, String, i64)>,
     pub stderr_tail: Option<String>,
+    /// How long ago the engine was done, for a turn that is heard only now.
+    pub done_for: Duration,
 }
 
 pub struct Reply {
@@ -689,7 +691,8 @@ where
         run.usage = usage.map(|u| Usage::new(u.input, u.output, u.total));
         run.skills = skills;
         run.cost = measured.cost.map(dollars);
-        run.elapsed_ms = Some((before + started.elapsed()).as_millis() as u64);
+        let ran = (before + started.elapsed()).saturating_sub(measured.done_for);
+        run.elapsed_ms = Some(ran.as_millis() as u64);
         run.ttft_ms = measured.ttft_ms;
         run.permission_wait_ms = Some(measured.permission_wait_ms);
         if state == TurnState::Failed {

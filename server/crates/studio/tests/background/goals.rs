@@ -537,3 +537,103 @@ async fn a_restart_starts_only_what_may_go_on() {
     );
     assert_eq!(stood(&office).await, before);
 }
+
+/// The minutes of a goal stop when its agent is done, not when a server comes back to hear it.
+#[tokio::test]
+async fn the_time_of_a_turn_ends_with_its_work() {
+    const AWAY: std::time::Duration = std::time::Duration::from_secs(5);
+    for (how, last) in [
+        ("answers", used(200)),
+        ("dies", json!({"crash":"gone"})),
+        ("works on", used(200)),
+    ] {
+        let home = tempfile::tempdir().expect("tempdir");
+        let gate = home.path().join("gate");
+        // It reports first: a tool call would wait for the server to come back.
+        let steps = json!([report(json!({})), text("working;"), wait_for(&gate), last]);
+        let mut office = office(json!({"Kai":[steps]}), json!({})).await;
+        let jobs = json!([read("a", &office.kai, json!([]))]);
+        let goal = office.started(jobs, json!({})).await;
+        office.until_wrote(&goal, "a", "working;").await;
+        office.desk.crash().await;
+        if how != "works on" {
+            open(&gate);
+        }
+        tokio::time::sleep(AWAY).await;
+        office.desk.back().await;
+        open(&gate);
+        let now = office.at_rest(&goal).await;
+        let path = format!("/issues/{}/runs", id(job(&now, "a").expect("job")));
+        let runs = office.desk.get(&path).await;
+        // The first one: a job that died is tried again.
+        let runs = runs["items"].as_array().expect("runs");
+        let first = runs
+            .iter()
+            .min_by_key(|run| run["created_at"].as_str())
+            .expect("a run");
+        let run = first["elapsed_ms"].as_u64().expect("elapsed_ms");
+        let goal = (now["used"]["minutes"].as_f64().expect("minutes") * 60_000.0) as u64;
+        let away = AWAY.as_millis() as u64;
+        if how == "works on" {
+            assert!(run >= away && goal >= away, "{how}: {run} {goal}");
+        } else {
+            assert!(run < away && goal < away, "{how}: {run} {goal}");
+        }
+    }
+}
+
+/// A goal that goes on by itself starts its next job only once the harnesses are in order, also
+/// when a turn that was taken up leads it there.
+#[tokio::test]
+async fn a_goal_starts_no_job_before_the_start_is_done() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let gate = home.path().join("gate");
+    let steps = json!([report(json!({})), text("working;"), wait_for(&gate)]);
+    let mut office = office(json!({"Kai":[steps]}), json!({})).await;
+    let jobs = json!([
+        read("a", &office.kai, json!([])),
+        read("b", &office.kai, json!(["a"]))
+    ]);
+    let goal = office.started(jobs, json!({})).await;
+    office.until_wrote(&goal, "a", "working;").await;
+    office.desk.crash().await;
+    // Many servers make the last step of the start long. The last one has a note of an entry that
+    // is gone, which that step drops as it gets there.
+    let config = office.desk.home.path().join(".codex/config.toml");
+    for statement in [
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 40000)
+         INSERT INTO entities(id,kind,parent,data)
+         SELECT 'mcp_a'||x, 'mcp_server', '', json_object('id','mcp_a'||x) FROM n"
+            .to_owned(),
+        "INSERT INTO entities(id,kind,parent,data) VALUES ('mcp_z','mcp_server','',json_object('id','mcp_z'))"
+            .to_owned(),
+        format!(
+            "INSERT INTO harness_ledger(kind,id,harness,file,key,hash)
+             VALUES ('server','mcp_z','codex','{}','studio-mcp_z','x')",
+            config.display()
+        ),
+    ] {
+        sql(office.desk.home.path(), &statement);
+    }
+    open(&gate);
+    let db = office.desk.home.path().join("data/legos-rs.db");
+    let ask = |statement: &str| {
+        let ran = Command::new("sqlite3").arg(&db).arg(statement).output();
+        String::from_utf8_lossy(&ran.expect("sqlite3").stdout)
+            .trim()
+            .to_owned()
+    };
+    let next = format!(
+        "SELECT json_extract(data,'$.status') FROM entities WHERE kind='issue' AND parent='{goal}' \
+         AND json_extract(data,'$.key')='b'"
+    );
+    let watch = async {
+        until("the next job did not start", async || {
+            !matches!(ask(&next).as_str(), "todo" | "")
+        })
+        .await;
+        ask("SELECT count(*) FROM harness_ledger WHERE id='mcp_z'")
+    };
+    let ((), left) = tokio::join!(office.desk.back(), watch);
+    assert_eq!(left, "0", "the job started while the start still ran");
+}

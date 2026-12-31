@@ -671,20 +671,13 @@ impl<A: Adapters> Work<A> {
                 return Ok(Next::Stop);
             }
             if ended["status"] != "done" {
+                // The check was told as the job ended.
                 let reason = match text(&ended, "reason") {
                     "" => "The review did not finish".to_owned(),
                     reason => reason.to_owned(),
                 };
-                // It is run again with an answer, and then its verdict counts: no second review.
-                let stuck = ended["report"]["status"] == "blocked";
-                self.change_check(check_id, |check| {
-                    check["state"] = json!(if stuck { "pending" } else { "failed" });
-                    check["evidence"] = json!(reason);
-                    check["budget_issue_id"] = ended["id"].clone();
-                })
-                .await?;
                 // The loop asks a lead first, as for every job that is stuck.
-                return Ok(if stuck {
+                return Ok(if ended["report"]["status"] == "blocked" {
                     Next::Retry
                 } else {
                     Next::Blocked(blockers::cause_of(&ended), reason)

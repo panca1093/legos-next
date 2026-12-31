@@ -8508,7 +8508,7 @@ export interface operations {
                     may_end?: string[];
                     /** @description Any open terminal may be closed */
                     end_terminals?: boolean;
-                    /** @description For a server that comes back: terminals that live in a host of their own go on and are not counted. Without it they end too */
+                    /** @description For a server that comes back: what lives in a host of its own goes on and is not counted. That is terminals, turns of chats, jobs and handoffs, and goals. A turn whose engine is just starting, a waiting message and everything without a host still count. Without it all of these count and end, terminals too */
                     keep_terminals?: boolean;
                 };
             };
