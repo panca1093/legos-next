@@ -291,6 +291,8 @@ function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, on
         keyed.current = keyOf(keyed.current, [target.id, words, steer], sentFiles);
         await api.request(`/issues/${target.id}/comments`, 'POST', { body: words || undefined, attachments, interrupt: steer }, { 'Idempotency-Key': keyed.current.key });
         keyed.current = null;
+        // The files are files of the task from now on, which its head shows.
+        if (attachments) void api.request<Goal>(`/goals/${goal.id}`).then(({ data }) => onGoal(data)).catch(() => undefined);
       }
       setText((now) => afterSent(now, sentText));
       setFiles((now) => now === sentFiles ? [] : now);
