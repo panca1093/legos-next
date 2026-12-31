@@ -49,7 +49,7 @@ It runs on every pull request, because deleting a code file can break a link in 
 
 ## Browser journeys
 
-`scripts/check.sh journeys` builds the server and the app, and runs the nine journeys in `web/journeys/` with Playwright Test, three at a time, in Chrome ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Each one starts its own server with its own data folder and port, so nothing of yours is touched. One by name: `scripts/check.sh journeys chat`. A journey that fails leaves a trace in the temporary folder and prints its path; GitHub keeps it.
+`scripts/check.sh journeys` builds the server and the app, and runs the nine journeys in `web/journeys/` with Playwright Test, three at a time, in Chrome ([spec](../../../.agents/adr-docs/spec-browser-journeys.md)). Each one starts its own server with its own data folder and port, so nothing of yours is touched. Its pages get the security policy of the Mac app (`src-tauri/tauri.conf.json`), and a journey is red when the page is refused something. One by name: `scripts/check.sh journeys chat`. A journey that fails leaves a trace in the temporary folder and prints its path; GitHub keeps it.
 
 Every PR that changes the server or the app needs them. GitHub runs them on the PR too, on Ubuntu.
 

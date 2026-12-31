@@ -1,7 +1,9 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { expect, send, test } from './studio';
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added the file' } };
 
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
@@ -562,7 +564,8 @@ test('goal: written to while it works, with a file; queued until read, then befo
   studio.script([[{ text: 'Looking.' }, studio.hold('go'), done('First look')], [{ text: 'Now with the cap.' }, studio.hold('again'), { text: ' All of it.' }, done('Capped')]], 'Kai');
   studio.script([[done('Reviewed')]]);
   const issues = [{ key: 'one', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }, { key: 'two', agent_id: (await studio.api('/agents')).items[0].id, kind: 'read', title: 'Sum them up', brief: 'Sum.', blocked_by: ['one'] }];
-  await studio.api('/goals', { title: 'Prices', space_id: studio.space, checks: [], issues });
+  const attachments = [{ name: 'menu.png', kind: 'file', files: [{ path: 'menu.png', data: PNG }] }];
+  await studio.api('/goals', { title: 'Prices', space_id: studio.space, checks: [], issues, attachments });
 
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
@@ -574,7 +577,11 @@ test('goal: written to while it works, with a file; queued until read, then befo
 
   // Sent while Progress is open: the page goes to the message.
   await page.getByRole('tab', { name: 'Progress' }).click();
-  await page.locator('.task-write input[type=file]').first().setInputFiles({ name: 'cap.txt', mimeType: 'text/plain', buffer: Buffer.from('cap 100') });
+  await page.locator('.task-write input[type=file]').first().setInputFiles([{ name: 'cap.txt', mimeType: 'text/plain', buffer: Buffer.from('cap 100') }, { name: 'cap.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') }]);
+  // A picture is really drawn: in the head of the task, the editor, a message and the dialog.
+  const drawn = (picture: Locator) => expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await drawn(page.getByRole('button', { name: 'Preview menu.png' }).locator('img'));
+  await drawn(page.locator('.task-write').getByRole('button', { name: 'Preview cap.png' }).locator('img'));
   await page.getByRole('textbox', { name: 'Message Kai' }).fill(`Mind the cap\n\n\`\`\`\n${long}\n\`\`\``);
   await page.keyboard.press('Enter');
   const waiting = said.getByRole('group', { name: 'Queued message' });
@@ -592,6 +599,7 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await waiting.getByRole('button', { name: 'Preview cap.txt' }).click();
   await expect(page.getByRole('dialog', { name: 'cap.txt' })).toContainText('cap 100');
   await page.keyboard.press('Escape');
+  await drawn(waiting.getByRole('button', { name: 'Preview cap.png' }).locator('img'));
 
   // The next turn reads it; its answer comes piece by piece, also across a restart of the page.
   studio.release('go');
@@ -609,4 +617,8 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await expect(said.getByText('Mind the cap')).toHaveCount(1);
   await expect(said.getByText(/Now with the cap/)).toHaveCount(1);
   await expect(said.getByRole('button', { name: 'Preview cap.txt' })).toBeVisible();
+  const sent = said.getByRole('button', { name: 'Preview cap.png' });
+  await drawn(sent.locator('img'));
+  await sent.click();
+  await drawn(page.getByRole('dialog', { name: 'cap.png' }).locator('img'));
 });

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -67,7 +67,12 @@ export class Studio {
     const port = await freePort();
     const said = execFileSync(binary, ['init', '--port', String(port)], { env, encoding: 'utf8' });
     this.code = said.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)?.[1] ?? '';
-    this.serve = () => { this.server = spawn(binary, ['serve', '--web', app], { env, stdio: 'ignore' }); };
+    // The pages get the security policy of the Mac app, so that what it blocks turns a journey red.
+    const { csp } = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8')).app.security;
+    cpSync(app, at('web'), { recursive: true });
+    const index = join(at('web'), 'index.html');
+    writeFileSync(index, readFileSync(index, 'utf8').replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`));
+    this.serve = () => { this.server = spawn(binary, ['serve', '--web', at('web')], { env, stdio: 'ignore' }); };
     this.serve();
     this.origin = `http://127.0.0.1:${port}`;
     await expect.poll(() => fetch(`${this.origin}/api/v1/health`).then((answer) => answer.ok, () => false)).toBe(true);
@@ -223,6 +228,12 @@ export async function openSettings(page: Page, section: string) {
 }
 
 export const test = base.extend<{ fresh: boolean; studio: Studio }>({
+  page: async ({ page }, use) => {
+    const refused: string[] = [];
+    page.context().on('console', (said) => { if (said.text().includes('Content Security Policy')) refused.push(said.text()); });
+    await use(page);
+    expect(refused).toEqual([]);
+  },
   fresh: [false, { option: true }],
   studio: async ({ fresh }, use) => {
     const studio = new Studio();
