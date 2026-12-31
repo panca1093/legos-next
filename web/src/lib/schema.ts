@@ -1587,7 +1587,7 @@ export interface paths {
         };
         get: operations["listIssueComments"];
         put?: never;
-        /** @description A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, or its goal is not running */
+        /** @description A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request */
         post: operations["addIssueComment"];
         delete?: never;
         options?: never;
@@ -2895,6 +2895,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Answers or closes a packet that waits for the user. 409 when it is completed already, or when the issue that asked was cancelled */
         post: operations["completePacket"];
         delete?: never;
         options?: never;
@@ -7535,6 +7536,7 @@ export interface operations {
                     "application/json": components["schemas"]["Goal"];
                 };
             };
+            400: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
         };
     };

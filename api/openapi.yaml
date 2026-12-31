@@ -1271,6 +1271,7 @@ paths:
         content: {application/json: {schema: {type: object, description: "Text, files or both", properties: {text: {type: string}, agent_id: {type: string}, attachments: {$ref: "#/components/schemas/Attachments"}}}}}
       responses:
         "200": {description: Reopened, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
   /checks/{check_id}/rerun:
     parameters: [{name: check_id, in: path, required: true, schema: {type: string, pattern: "^chk_"}}]
@@ -1301,7 +1302,7 @@ paths:
     post:
       tags: [goals]
       operationId: addIssueComment
-      description: "A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, or its goal is not running"
+      description: "A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request"
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
@@ -2304,6 +2305,7 @@ paths:
     post:
       tags: [packets]
       operationId: completePacket
+      description: "Answers or closes a packet that waits for the user. 409 when it is completed already, or when the issue that asked was cancelled"
       requestBody: {content: {application/json: {schema: {type: object, properties: {answer: {type: string}}}}}}
       responses:
         "200": {description: Completed, content: {application/json: {schema: {$ref: "#/components/schemas/Packet"}}}}

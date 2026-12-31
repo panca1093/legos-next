@@ -378,7 +378,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
-| M-C1 | M1 | Message while the job waits | new | API | Read in its first turn | `messages_to_a_waiting_job_are_all_read_in_order_in_its_first_turn` |
+| M-C1 | M1 | Message while the job waits | new | API | Read in its first turn | `messages_to_a_waiting_job_are_all_read_in_order_in_its_first_turn`, `messages_sent_while_the_job_waits_for_a_busy_engine_are_in_its_first_prompt` |
 | M-C2 | M1 | Seven messages in one turn | new | API | All seven, in order | same test |
 | M-C3 | M2 | Works, then reports done | new | API | One more turn of the same job; the next job starts after it; the last report counts | `a_job_that_reports_with_a_message_unread_goes_on_with_it_and_its_last_report_counts` |
 | M-C4 | M2 | Works, then reports blocked | new | API | Goes on with the message, asks no lead | same test |
@@ -406,7 +406,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C27 | M1, M2, M6 | A message arrives while the end of the turn is being saved | race | API | Either the job goes on with it, or 409 and nothing stored; never stored and unread on a finished job | `a_message_that_arrives_while_the_turn_ends_is_read_or_refused` |
 | M-C28 | M3 | Two devices press ⌘↵ at once | race | API | One stop, both read together in one turn | `two_interrupts_at_once_are_read_together_by_the_turn_that_answers` |
 | M-C29 | M7, M8 | The loaded list arrives after a newer event of the stream | race | screen | Nothing twice, nothing lost, nothing older than shown | unit test |
-| M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | `two_writers_at_once_get_their_own_number_and_file_index` |
+| M-C30 | M9 | Two devices attach files at once | race | API | Each file has an index of its own | `two_writers_at_once_get_their_own_number_and_file_index`, `a_file_after_a_removed_one_gets_a_number_of_its_own` |
 | M-C38 | M7 | Unread note: job done or cancelled, task stopped or ready to accept, job never started | old data | screen | An ordinary message, not *Queued* | `tasks.test.ts` |
 | M-C39 | M16 | 1 and 4 quotes, with files; a quote alone (refused, as before) | new | API | Stored before the text; title and list line are the words | `what_was_quoted_…` |
 | M-C40 | M16 | The same key twice | repeat | API | Stored once, the same answer | `what_was_quoted_…` |
@@ -436,8 +436,6 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 - `IssueComment` gets `read_at` and `files`, which name files of the goal by index. The answer of `unblock` and `reopen` take `attachments`; files are stored with `keep_files`, as those of a new task, in the write that takes the message or answer. An answer names its files in a last line `(files: name in 0/)`.
 - New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
-
-Two agents can build it side by side once the contract commit is there: server (`work/`, `api/`) and web (`TaskPage.tsx`, `useLiveData.ts`, `tasks.ts`).
 
 ## Steps 3 to 8, what has to be known before
 

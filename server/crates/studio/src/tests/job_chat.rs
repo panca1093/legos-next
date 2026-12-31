@@ -516,11 +516,13 @@ async fn messages_sent_while_the_job_waits_for_a_busy_engine_are_in_its_first_pr
     let env = server().await;
     let bench = bench(&env, json!([[done("Read")]]), json!({})).await;
     let turns = &env.daemon.turns;
-    let busy = ["one", "two"].map(|chat| {
-        turns
-            .take_slot(chat, chat, false, "eng_fake".into())
-            .unwrap()
-    });
+    let slots = || -> domain::Result<Vec<_>> {
+        let slot = |chat: &&str| turns.take_slot(chat, chat, false, "eng_fake".into());
+        ["one", "two"].iter().map(slot).collect()
+    };
+    // A test that failed before may have left a turn.
+    wait_for(async || slots().is_ok(), "a free engine").await;
+    let busy = slots().unwrap();
     let jobs = json!([job("a", &bench.team.kai, json!([]))]);
     let goal = bench.goal(&env, jobs, json!({})).await;
     bench.start(&env, &goal).await;
