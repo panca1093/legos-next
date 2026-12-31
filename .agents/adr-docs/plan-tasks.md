@@ -368,6 +368,9 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M10 | After sending, the page goes to *Activity* and follows the conversation, until the owner scrolls up |
 | M11 | A file can be looked at wherever it is shown: in the editor, a message, the head of a task, and a chat. PNG, JPEG, GIF and WebP stand as a picture, those and text files open in the page, anything else says that there is no preview. SVG and HTML are never drawn (owner, 2026-12-31) |
 | M12 | What the owner wrote with *Request changes* stands as theirs, not as the lead's (owner, 2026-12-31) |
+| M13 | Nothing in a message is wider than the conversation: code wraps, with a button on each block to keep long lines on one line; words and links in a table and the command of a permission question wrap too. A table with many columns may still scroll (owner, 2026-12-31) |
+| M14 | A bare `http` or `https` address is a link, in what the owner writes too, without the full stop or bracket of the sentence. Not inside code (owner, 2026-12-31) |
+| M15 | Every agent is told to write in the language of the owner's latest message, or of the task (owner, 2026-12-31). It is an instruction, so a model can still slip |
 
 ### Contract Matrix
 
@@ -394,6 +397,9 @@ Rules approved by the owner on 2026-12-31, with files added (M9). On top of 2a. 
 | M-C20 | M11 | Picture, text, text over 200 kB, PDF, folder, SVG, a file that cannot be read | new, reload | screen | As M11 says | unit test, journey |
 | M-C21 | M11 | The file of a task or message, without a login or of another task or chat | new | API | 401, 404 | server |
 | M-C22 | M12 | *Request changes*, with and without files | new, reload | screen | From *You*, with its files | unit test |
+| M-C23 | M13 | A long line in code, table and permission question, 390 px and 760 px | new | screen | No sideways scroll; the button turns wrapping off for that block | seen in a browser on 2026-12-31, journey |
+| M-C24 | M14 | 13 ways of writing an address; in bold, in a label, in code, in a table | new | screen | As M14 | `links.test.ts`, seen in a browser |
+| M-C25 | M15 | Chat, job and side question | new, resume | agent | The rule is in the opening text once | `every_prompt_says_which_language_to_write_in`. Its effect: one turn of a real engine, with the owner's word |
 | M-C19 | M10 | Sent while *Progress* is open | new | screen | *Activity* with the message in sight | journey |
 
 ### Outline

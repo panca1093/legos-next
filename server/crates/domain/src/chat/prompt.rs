@@ -1,6 +1,7 @@
 //! The words an agent is given, apart from what the user wrote.
 
 const ASK_MODE: &str = "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n";
+const LANGUAGE: &str = "Write everything the user reads, also short progress updates and reports, in the language of their latest message, or of the task when there is none. Never drift into another language: only names, code, quotes and terms the user uses too stay as they are. Your own instructions above win when they ask for a language.\n";
 const READ_ONLY: &str = "This conversation is read-only.\n";
 const PROPOSE: &str = "Answer quick read-only requests (listing PRs, a status check, a lookup) directly with your tools. For multi-step work that changes files, work that ends in a PR, or a deep review, call `goal_propose` first and wait for the user to accept the proposal card before executing. A review goal is one issue of kind `review` with no extra `review` check. Propose only what the user asked: never add a write action or state change (marking a PR ready, pushing, merging, commenting) they did not request. Every issue and every `review` check runs a full agent session, so use the fewest issues. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n";
 const SIDE: &str = "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n";
@@ -42,7 +43,7 @@ pub struct Standing<'a> {
 }
 
 fn agent(name: &str, role: &str, identity: &str) -> String {
-    format!("Agent: {name} ({role})\n{identity}")
+    format!("Agent: {name} ({role})\n{identity}\n{LANGUAGE}")
 }
 
 pub fn preamble(it: &Standing) -> String {
@@ -160,6 +161,28 @@ mod tests {
             path: format!("/{id}"),
             url: String::new(),
             repo,
+        }
+    }
+
+    #[test]
+    fn every_prompt_says_which_language_to_write_in() {
+        let standing = Standing {
+            name: "Kai",
+            role: "dev",
+            identity: "",
+            ask_mode: false,
+            read_only: false,
+            directive: None,
+            proposes: false,
+            space: None,
+            cwd: None,
+            own_source: None,
+            roster: "",
+            reflection: "",
+        };
+        let aside = side_question("Kai", "dev", "", "Why?", None, &[]);
+        for text in [preamble(&standing), aside] {
+            assert_eq!(text.matches(LANGUAGE).count(), 1, "{text}");
         }
     }
 
