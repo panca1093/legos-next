@@ -125,6 +125,35 @@ fn listed(first: usize, files: &[Attachment]) -> Vec<Value> {
         .collect()
 }
 
+/// Keeps files that the user added to a task, inside the caller's write, so that no two get one
+/// number. Returns what was added.
+pub(super) async fn attach(
+    tx: &mut impl Records,
+    goal_id: &str,
+    files: Vec<Attachment>,
+) -> Result<Vec<Value>> {
+    if files.is_empty() {
+        return Ok(vec![]);
+    }
+    let (mut goal, _) = tx.get(Table::Goal, goal_id).await?;
+    let mut kept = goal["files"].as_array().cloned().unwrap_or_default();
+    let first = next_index(&kept);
+    let added = listed(first, &files);
+    kept.extend(added.clone());
+    goal["files"] = json!(kept);
+    tx.save(&goal).await?;
+    tx.keep_files(goal_id, first, files).await?;
+    Ok(added)
+}
+
+fn next_index(files: &[Value]) -> usize {
+    files
+        .iter()
+        .filter_map(|file| file["index"].as_u64())
+        .max()
+        .map_or(0, |last| last as usize + 1)
+}
+
 /// Whether a goal still misses who does it or where.
 pub(super) fn unfinished(space_id: &str, plan: &Value) -> bool {
     let nobody = |issue: &Value| first(issue, &["agent", "agent_id"]).is_empty();
@@ -244,11 +273,7 @@ impl<A: Adapters> Work<A> {
             tx.move_goal(id, space).await?;
         }
         let mut kept = goal["files"].as_array().cloned().unwrap_or_default();
-        let first = kept
-            .iter()
-            .filter_map(|file| file["index"].as_u64())
-            .max()
-            .map_or(0, |last| last as usize + 1);
+        let first = next_index(&kept);
         for index in input["remove_files"].as_array().into_iter().flatten() {
             kept.retain(|file| file["index"] != *index);
             tx.drop_file(id, index.as_i64().unwrap_or(-1)).await?;

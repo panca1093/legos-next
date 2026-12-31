@@ -56,6 +56,7 @@ pub(super) async fn serve_with(home: &Path, port: u16, host: &str) -> Server {
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("LEGOS_FAKE_SCRIPT", home.join("turns.json"))
         .env("LEGOS_FAKE_SKILL_DIRS", "1")
+        .env("LEGOS_FAKE_PROMPT_LOG", home.join("prompts"))
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()

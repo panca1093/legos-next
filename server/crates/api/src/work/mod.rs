@@ -10,6 +10,7 @@ use application::work::deliver::Once;
 use application::work::ports::{Adapters, PacketFilter};
 use axum::extract::Path as Params;
 use axum::http::StatusCode;
+use domain::chat::Attachment;
 use domain::work::packet;
 use domain::{Error, Kind, Result};
 use laravel::http::middleware::LimitBody;
@@ -107,9 +108,87 @@ async fn comment<A: Adapters>(
     Params(id): Params<String>,
     req: Request,
 ) -> Answer {
-    let body = body(&req)?;
-    let comment = work.comment(&id, required(&body, "body", 20_000)?).await?;
+    let device = security::device(&req)?.id;
+    let input = body(&req)?;
+    let (words, files) = written(&input, "body")?;
+    let key = key(&req);
+    let once = key.as_deref().map(|key| Once {
+        device: &device,
+        key,
+    });
+    let interrupt = input["interrupt"] == true;
+    let comment = work.comment(&id, words, files, interrupt, once).await?;
     Ok(json_response(StatusCode::CREATED, comment))
+}
+
+/// What the user writes to an agent: text, files or both.
+fn written<'a>(input: &'a Value, field: &str) -> Result<(&'a str, Vec<Attachment>)> {
+    let words = input[field].as_str().unwrap_or_default().trim();
+    if words.chars().count() > 20_000 {
+        return Err(invalid("The text exceeds 20,000 characters"));
+    }
+    let files = decode_attachments(input, true)?;
+    if words.is_empty() && files.is_empty() {
+        return Err(invalid("Text or files are required"));
+    }
+    Ok((words, files))
+}
+
+fn key(req: &Request) -> Option<String> {
+    req.headers()
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|key| !key.trim().is_empty() && key.len() <= 128)
+        .map(str::to_owned)
+}
+
+/// A stored file, only ever saved by a browser and never shown in the origin of the app.
+fn download((name, data): (String, Vec<u8>)) -> Response {
+    let plain: String = name
+        .chars()
+        .map(|c| match c {
+            ' '..='~' if c != '"' && c != '\\' => c,
+            _ => '_',
+        })
+        .collect();
+    let exact: String = name
+        .bytes()
+        .map(|b| match b {
+            b'-' | b'.' | b'_' | b'~' => char::from(b).to_string(),
+            b if b.is_ascii_alphanumeric() => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    let mut response = data.into_response();
+    let disposition = format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{exact}");
+    put_header(
+        &mut response,
+        "content-type",
+        "application/octet-stream".into(),
+    );
+    put_header(&mut response, "content-disposition", disposition);
+    put_header(&mut response, "x-content-type-options", "nosniff".into());
+    response
+}
+
+fn index(index: &str) -> Result<i64> {
+    index.parse().map_err(|_| Error::not_found())
+}
+
+async fn goal_file<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params((id, at)): Params<(String, String)>,
+    _req: Request,
+) -> Answer {
+    Ok(download(work.goal_file(&id, index(&at)?).await?))
+}
+
+async fn message_file<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params((id, at)): Params<(String, String)>,
+    _req: Request,
+) -> Answer {
+    Ok(download(work.message_file(&id, index(&at)?).await?))
 }
 
 fn filter(req: &Request) -> Result<PacketFilter> {
@@ -261,6 +340,7 @@ async fn unblock<A: Adapters>(
             required(&input, "blocker", 200)?,
             required(&input, "action", 40)?,
             answer,
+            decode_attachments(&input, true)?,
         )
         .await?;
     Ok(json_response(StatusCode::OK, goal))
@@ -272,9 +352,9 @@ async fn reopen<A: Adapters>(
     req: Request,
 ) -> Answer {
     let input = body(&req)?;
-    let follow_up = required(&input, "text", 20_000)?;
+    let (follow_up, files) = written(&input, "text")?;
     let goal = work
-        .reopen(&id, follow_up, input["agent_id"].as_str())
+        .reopen(&id, follow_up, input["agent_id"].as_str(), files)
         .await?;
     Ok(json_response(StatusCode::OK, goal))
 }
@@ -323,12 +403,7 @@ async fn finish<A: Adapters>(
     req: Request,
 ) -> Answer {
     let device = security::device(&req)?.id;
-    let key = req
-        .headers()
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok())
-        .filter(|key| !key.trim().is_empty() && key.len() <= 128)
-        .map(str::to_owned);
+    let key = key(&req);
     let action = if publishing { "publish" } else { "accept" };
     let path = format!("goal-{action}:{id}");
     let once = key.as_deref().map(|key| Once {
@@ -416,7 +491,7 @@ async fn complete_packet<A: Adapters>(
     };
     Ok(json_response(
         StatusCode::OK,
-        work.complete_packet(&id, answer).await?,
+        work.complete_packet(&id, answer, vec![]).await?,
     ))
 }
 
@@ -628,8 +703,14 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/goals/{id}/cancel", cancel::<A>);
     route.post("/goals/{id}/pause", pause::<A>);
     route.post("/goals/{id}/resume", resume::<A>);
-    route.post("/goals/{id}/unblock", unblock::<A>);
-    route.post("/goals/{id}/reopen", reopen::<A>);
+    route
+        .post("/goals/{id}/unblock", unblock::<A>)
+        .middleware(LimitBody::megabytes(12));
+    route
+        .post("/goals/{id}/reopen", reopen::<A>)
+        .middleware(LimitBody::megabytes(12));
+    route.get("/goals/{id}/files/{index}", goal_file::<A>);
+    route.get("/messages/{id}/files/{index}", message_file::<A>);
     route.post("/goals/{id}/review-notes/{note}/resolve", resolve_note::<A>);
     route.post("/checks/{id}/rerun", rerun::<A>);
     route.post("/issues/{id}/cancel", cancel_issue::<A>);
@@ -643,7 +724,9 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.get("/issues/{id}", issue::<A>);
     route.get("/issues/{id}/messages", conversation::<A>);
     route.get("/issues/{id}/comments", comments::<A>);
-    route.post("/issues/{id}/comments", comment::<A>);
+    route
+        .post("/issues/{id}/comments", comment::<A>)
+        .middleware(LimitBody::megabytes(12));
     route.get("/packets", packets::<A>);
     route.get("/packets/{id}", one_packet::<A>);
     route.get("/spaces/{id}/routines", routines::<A>);

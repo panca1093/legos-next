@@ -119,6 +119,13 @@ pub trait Records: Send {
         first: usize,
         files: Vec<Attachment>,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// The bytes of a single file of a message, or of a goal under its id.
+    fn file(
+        &mut self,
+        owner: &str,
+        index: i64,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    fn stored_message(&mut self, id: &str) -> impl Future<Output = Result<Value>> + Send;
     /// Forgets one of the files that a goal carries.
     fn drop_file(&mut self, goal: &str, index: i64) -> impl Future<Output = Result<()>> + Send;
     /// Cancels the checks of a goal that wait or run.

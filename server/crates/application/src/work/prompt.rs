@@ -13,6 +13,25 @@ pub(super) struct Told {
     pub last_comment_seq: i64,
 }
 
+/// Which files of the goal these are, by the folder that each is delivered in.
+pub(super) fn files(listed: &Value) -> String {
+    let named: Vec<String> = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|file| format!("{} in {}/", text(file, "name"), file["index"]))
+        .collect();
+    named.join(", ")
+}
+
+/// An answer of the user, naming the files that came with it.
+pub(super) fn with_files(answer: &str, added: Vec<Value>) -> String {
+    match files(&Value::Array(added)) {
+        names if names.is_empty() => answer.to_owned(),
+        names => format!("{answer}\n(files: {names})").trim().to_owned(),
+    }
+}
+
 /// Review checks are left out: a review issue satisfies them, and showing them made edit runs review too.
 fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> String {
     let mut out = String::from("\nScope: do only this issue and stop once its brief is met");
@@ -106,8 +125,12 @@ pub(super) fn told(
         "sub_issues": sub_issues,
         "packets": bounded_packets,
     });
+    let attached = match files(&issue["files"]) {
+        names if names.is_empty() => names,
+        names => format!("Attached: {names}\n"),
+    };
     let mut prompt = format!(
-        "Issue: {}\n{}\n\nWake:\n- reason: {wake_reason}\n- goal: {} ({})\n",
+        "Issue: {}\n{}\n{attached}\nWake:\n- reason: {wake_reason}\n- goal: {} ({})\n",
         text(issue, "title"),
         text(issue, "brief"),
         text(goal, "title"),
@@ -151,12 +174,17 @@ pub(super) fn told(
     }
     if !new_comments.is_empty() {
         prompt.push_str("New comments:\n");
-        for comment in new_comments.iter().rev().take(6).rev() {
-            prompt.push_str(&format!(
-                "- {}: {}\n",
-                text(comment, "author"),
-                text(comment, "body"),
-            ));
+        for comment in &new_comments {
+            prompt.push_str(&format!("- {}:", text(comment, "author")));
+            let body = text(comment, "body");
+            if !body.is_empty() {
+                prompt.push_str(&format!(" {body}"));
+            }
+            let names = files(&comment["files"]);
+            if !names.is_empty() {
+                prompt.push_str(&format!(" (files: {names})"));
+            }
+            prompt.push('\n');
         }
     }
     prompt.push_str(&scope_section(issue, all_issues, checks));

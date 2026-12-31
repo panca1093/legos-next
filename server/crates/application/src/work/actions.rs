@@ -1,11 +1,14 @@
 //! What the user does with a goal, its issues and its checks.
 
+use domain::chat::Attachment;
 use domain::work::goal::MAX_FIX_ROUNDS;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::escalate::answer_chain;
+use super::plan::attach;
 use super::ports::{Adapters, Node, Records, Table};
+use super::prompt::with_files;
 use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
 use super::{Work, blockers, create, issues_of, public, state, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
@@ -129,7 +132,14 @@ impl<A: Adapters> Work<A> {
         blocker: &str,
         kind: &str,
         answer: Option<&str>,
+        files: Vec<Attachment>,
     ) -> Result<Value> {
+        if kind != "answer" && !files.is_empty() {
+            return Err(Error::new(
+                Kind::Validation,
+                "Files come only with an answer",
+            ));
+        }
         let goal = self.current(id).await?;
         let Some((blocker, action)) = blockers::listed(&goal, blocker, kind) else {
             return Err(refused("This does not help the goal to go on any more"));
@@ -137,13 +147,17 @@ impl<A: Adapters> Work<A> {
         let job = text(blocker, "issue_id");
         match kind {
             "answer" => {
-                let answer = answer.ok_or_else(|| {
-                    Error::new(Kind::Validation, "answer is required for a question")
-                })?;
+                if answer.is_none() && files.is_empty() {
+                    let detail = "answer is required for a question";
+                    return Err(Error::new(Kind::Validation, detail));
+                }
                 match text(blocker, "packet_id") {
-                    "" => self.answer_job(job, answer).await?,
+                    "" => {
+                        let answer = answer.unwrap_or_default();
+                        self.answer_job(job, answer, files).await?;
+                    }
                     packet => {
-                        self.complete_packet(packet, Some(answer)).await?;
+                        self.complete_packet(packet, answer, files).await?;
                     }
                 }
             }
@@ -178,9 +192,11 @@ impl<A: Adapters> Work<A> {
     }
 
     /// Answers a job whose question has no packet, from before every question had one.
-    async fn answer_job(&self, id: &str, answer: &str) -> Result<()> {
+    async fn answer_job(&self, id: &str, answer: &str, files: Vec<Attachment>) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let (issue, _) = tx.get(Table::Issue, id).await?;
+        let added = attach(&mut tx, text(&issue, "goal_id"), files).await?;
+        let answer = &with_files(answer, added);
         if !answer_chain(&mut tx, &issue, answer).await? {
             state::change_issue(&mut tx, id, "todo", |issue| {
                 let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
@@ -272,7 +288,13 @@ impl<A: Adapters> Work<A> {
     }
 
     /// Sends a goal in review back to work, with one more issue.
-    pub async fn reopen(&self, id: &str, follow_up: &str, agent: Option<&str>) -> Result<Value> {
+    pub async fn reopen(
+        &self,
+        id: &str,
+        follow_up: &str,
+        agent: Option<&str>,
+        files: Vec<Attachment>,
+    ) -> Result<Value> {
         let goal = self.current(id).await?;
         if goal["status"] != "review" {
             return Err(refused("Only a goal in review can be reopened"));
@@ -288,12 +310,16 @@ impl<A: Adapters> Work<A> {
         })
         .await?;
         let key = self.new_key("followup").await?;
-        self.add_issue(
-            &goal,
-            json!({"key":key,"agent_id":agent,"kind":if candidate {"edit"} else {"read"},
-                "source_id":goal["candidate"]["source_id"],"title":"Follow-up","brief":follow_up}),
-        )
-        .await?;
+        let mut spec = json!({"key":key,"agent_id":agent,"kind":if candidate {"edit"} else {"read"},
+            "source_id":goal["candidate"]["source_id"],"title":"Follow-up","brief":follow_up});
+        let mut tx = self.db.begin().await?;
+        let added = attach(&mut tx, id, files).await?;
+        if !added.is_empty() {
+            spec["files"] = json!(added);
+        }
+        create::issue(&mut tx, &goal, spec).await?;
+        tx.commit().await?;
+        self.node.notify();
         for check in goal["checks"].as_array().into_iter().flatten() {
             self.change_check(text(check, "id"), |check| {
                 check["state"] = json!("pending");

@@ -4075,7 +4075,23 @@ async fn f7_delegation_rules_and_sub_issue_resume() {
     assert_eq!(pkts[0]["type"], "DELEGATE");
     assert_eq!(pkts[0]["status"], "completed");
 
-    // Verify @mention in comment does not wake Tess.
+    // Verify @mention in comment does not wake Tess. Only a job of a running goal takes messages.
+    for (status, id) in [
+        ("running", goal_id.as_str()),
+        ("blocked", builder_issue_id.as_str()),
+    ] {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query("UPDATE entities SET data=json_set(data,'$.status',?) WHERE id=?")
+                    .bind(status)
+                    .bind(id)
+                    .execute(&mut *db)
+                    .await
+                    .unwrap();
+            })
+            .await;
+    }
     env.call(
         Method::POST,
         &format!("/issues/{builder_issue_id}/comments"),
@@ -5247,6 +5263,7 @@ mod external_history;
 mod goals;
 mod handoff;
 mod home;
+mod job_chat;
 mod lifecycle;
 mod login;
 mod login_required;

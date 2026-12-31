@@ -1575,7 +1575,7 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
         let comment = post(&env, &format!("{path}/comments"), json!({"body":body})).await;
         assert_eq!(
             comment,
-            json!({"id":comment["id"],"seq":n + 1,"issue_id":first["id"],"author":"user","body":body,"created_at":comment["created_at"]})
+            json!({"id":comment["id"],"seq":n + 1,"issue_id":first["id"],"author":"user","body":body,"created_at":comment["created_at"],"read_at":null,"files":[]})
         );
     }
     let listed = get(&env, &format!("{path}/comments")).await;
