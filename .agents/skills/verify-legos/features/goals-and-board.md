@@ -7,6 +7,7 @@ Users propose, revise, and run multi-step goals, enforce budget/token caps (incl
 - `GOL-1` Proposing a goal and revising it in place via `goal_propose` updates the proposed goal without creating duplicates.
 - `GOL-2` Mid-turn `usage_update` exceeding workspace/space/agent budget headroom cancels the turn promptly with `stop_reason: "budget"`.
 - `GOL-3` Transient engine failures in `server/crates/application/src/work/drive.rs` retry up to 2 times; non-retryable failures (`budget`, auth/permission) block immediately.
+- `GOL-14` In the Mac app a running task goes on by itself while the server restarts, is updated or crashes: the job ends once, its tokens count once, no step runs twice and no step is left `running` with nobody on it. A task that was paused, stood still or waited for its budget stays so. After a full stop, or when the host is lost too, the job waits with *Try again*, never cancelled.
 - `GOL-4` (G5) Draft cards in the home chat: *Propose a goal from this* yields one goal card (outcome, scope, done-when), *Plan the launch* a plan of 2 to 4 ordered goals, and a specialist suggestion an agent card (purpose, engine, why). Nothing is created before Accept. Revise collects a reason, supersedes the old revision and the engine posts the next one. Decline creates nothing.
 - `GOL-5` (G5) Accept is one guarded step: a double click plus an API replay create exactly one goal; a plan creates all goals and starts only the first, *Continue plan* starts exactly one more once the previous goal is done; a stale revision is refused with *This proposal changed, so nothing was created*; a code draft without an attached repo is refused with `repo_required` and creates nothing; a code goal against an attached repo lands in that space; an agent card creates one agent and runs no turn.
 - `GOL-7` (G6) A proposal that needs code asks for its repo in the same card: *Choose folder* (native dialog, app with a local daemon) or a *Repo path* field plus *Use path* (browser, remote daemon); accept stays disabled with *Choose the repo to accept.* until a folder is set, then shows the folder with *Change* and the remote check line (`remote <name> (<url>) reachable`). Accept attaches the repo to the goal's space in the same transaction and starts the goal; with no `repo_path` the API still answers `422 repo_required`. No repo field appears on document goals or before a proposal needs one. A slow SSH remote (6 s) is reported reachable (limit `REMOTE_CHECK_SECONDS` = 30).
@@ -37,6 +38,9 @@ Preconditions: `server/target/fakeengine` is built (`server/scripts/build-fakeen
     transient_retry_budget_stops_at_two
   ```
   → exits `0` with all 4 tests passing; redirect stdout to `/tmp/legos-verify-evidence-$RUN_ID/goals-test.log`.
+
+- **Tasks across a restart (`GOL-14`)**: `cargo test --locked --manifest-path server/Cargo.toml -p studio --test background` -> all pass. `goals::`, `steps::` and `stops::` run the real server, host and fake engine, and kill or stop the server at each step.
+- **By hand on an isolated copy**: build `legos-host`, start the server with `STUDIO_HOST`, start a task whose fake turn waits for a file, then stop it with `{"keep_terminals":true}` (no question) and again with `kill -9`; after each start the job still works, and after the file it ends once.
 
 ## Driving G5
 

@@ -1,6 +1,6 @@
 # Spec: App and server apart
 
-Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3, S6 and the terminals of S7 are built, S4 and the agents of S7 are next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
+Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pairing.md)), S1 to S3, S6 and S7 are built, S4 is next · Plan: [plan-app-server-split.md](plan-app-server-split.md) · Builds on [spec-devices-and-pairing.md](spec-devices-and-pairing.md) and [spec-terminal.md](spec-terminal.md)
 
 ## Problem and behaviour
 
@@ -141,11 +141,11 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 | A message that waits behind a turn | Lives only in the server, so an update still asks about it, and a crash cancels it |
 | A host that hangs | It may hold the port, and then no server can run. The next server asks it twice, for about ten seconds, and then ends it with all it holds. The port of the host is written down (`host.port`), so a host is never ended because another program took the port |
 | The host dies | The turn ends as failed and says that the background host ended |
-| Order | Chats first, then goals and handoffs, each its own PR. Until then an update still asks about running goals |
+| Order | Chats first, then goals and handoffs, each its own PR |
 
 ### Goals and handoffs in the host (step 2c, second part)
 
-**On hold since 2026-12-27:** [Tasks](spec-tasks.md) would replace goals and handoffs, and then the driver of a goal is not worth moving. The design is taken up again as step 2 of [plan-tasks](plan-tasks.md#step-2-a-job-is-a-conversation-that-survives-for-the-next-session), since goals stay the record until its step 6. Their engines go into the host as those of chats do. The rows below are what differs.
+Built 2026-12-31 as step 2a of [plan-tasks](plan-tasks.md#step-2-a-job-is-a-conversation-that-survives-for-the-next-session), since goals stay the record until its step 6 ([Tasks](spec-tasks.md)). Their engines go into the host as those of chats do. The rows below are what differs.
 
 | Topic | Rule |
 |---|---|
@@ -156,7 +156,8 @@ engine -> host: numbers every message and keeps it -> server: saves text and num
 | Issue whose engine is lost | Blocked with "interrupted by a daemon restart", as today. This is what a restart of the Mac does. The owner decides, because nobody knows how far the agent came |
 | Command or HTTP check | Runs again from the start. Its result was not saved, and a check may run again anyway after each fix |
 | Review | A verdict that was given is used, not asked for again |
-| Server that is stopping | Starts no new turn, and the goal stays as it is. Today the refusal would block the goal |
+| Server that is stopping | Starts no new turn, and the goal stays as it is |
+| Full stop while an agent works | The turn is no result. The issue is blocked and a handoff failed with "interrupted by a daemon restart", never cancelled |
 | Time limit of a goal | Time while the server was away counts when the agent worked |
 | Delivery (push and pull request) | Not changed: one that was cut off is shown as failed, and the owner delivers again. It writes outside Studio, so it never starts again by itself |
 | Update | No longer asks about goals and handoffs. It still asks about a turn whose engine is just starting, a waiting message, and everything without a host |
@@ -177,5 +178,5 @@ Handing live work from one host to another, as Orca also does, is left out: with
 | # | Accept |
 |---|---|
 | 10 | Update while a terminal runs a command: it goes on, and its output is there afterwards |
-| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap. Built for chats; goals and handoffs follow |
+| 11 | Update in the middle of a turn: the turn finishes and is saved once, without a gap |
 | 12 | The host crashes: the server says which work was lost and goes on |

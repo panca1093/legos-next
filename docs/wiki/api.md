@@ -84,6 +84,6 @@ An engine without MCP over HTTP gets none of them. Its agents can chat and work 
 | `cancelled` | Cancelled |
 | Anything else, such as `max_tokens` or `refusal` | Failed |
 
-In the Mac app a turn of a chat goes on while the server restarts. Its message is told again with `message.created` and the same id. Otherwise, after a restart a session is loaded again if the engine can do that. Otherwise it starts new, with the context put together by Studio.
+In the Mac app a turn of a chat, a job or a handoff goes on while the server restarts, and a running goal goes on by itself. The message of the turn is told again with `message.created` and the same id. Otherwise, after a restart a session is loaded again if the engine can do that. Otherwise it starts new, with the context put together by Studio.
 
 [^old-docs]: The list of routes was dropped, because the contract has it. The list of events was dropped, because the code has 73 of them today and the old list did not match.

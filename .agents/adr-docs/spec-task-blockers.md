@@ -53,7 +53,7 @@ The server knows why a task stopped, but stores a sentence. The task page, the c
 
 ## Not part of it
 
-Going on by itself after a restart (step 2 of Tasks), and running a cancelled job again.
+Running a cancelled job again. Going on by itself after a restart is step 2 of [Tasks](plan-tasks.md), built on 2026-12-31: only a task that lost a job stands still after a restart.
 
 ## Acceptance
 
