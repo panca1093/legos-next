@@ -1681,7 +1681,7 @@ paths:
                 local_token: {type: string, description: Proof of the app on this machine}
                 may_end: {type: array, items: {type: string}, description: The `ids` of an earlier answer that the owner agreed to end. Anything newer is refused again}
                 end_terminals: {type: boolean, description: Any open terminal may be closed}
-                keep_terminals: {type: boolean, description: "For a server that comes back: terminals that live in a host of their own go on and are not counted. Without it they end too"}
+                keep_terminals: {type: boolean, description: "For a server that comes back: what lives in a host of its own goes on and is not counted. That is terminals, turns of chats, jobs and handoffs, and goals. A turn whose engine is just starting, a waiting message and everything without a host still count. Without it all of these count and end, terminals too"}
       responses:
         "202": {description: Stopping, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, const: stopping}}}}}}
         "401": {$ref: "#/components/responses/Problem"}

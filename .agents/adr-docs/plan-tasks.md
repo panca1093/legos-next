@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a is being proved, 2b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a is built ([PR 139](https://github.com/panca1093/legos-next/pull/139)), 2b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -228,8 +228,11 @@ Written on 2026-12-28 as steps 1 and 2 of [`zone-dev`](../skills/zone-dev/SKILL.
 | R6 | A step that runs again after a restart does nothing twice: a verdict that was given is used, a check runs again, a half made worktree is replaced |
 | R8 | Each transition in the table below is one transaction, or the next server finds it half done and finishes or repeats it. None leaves a job or goal `running` that nobody works on |
 | R7 | A stop for an update (`keep_terminals`) does not count goals. It still counts a turn whose engine is starting. A full stop counts both |
+| R9 | The check of a review job says what becomes of the job, in the transaction that changes the job: running while it works, pending while it waits to work or for an answer, failed once it is blocked without asking or cancelled. Only a verdict is read later |
+| R10 | The time of a turn ends when its engine is done: time without a server counts only as far as the agent worked in it |
+| R11 | No goal is driven before the start of the server is done, by whatever way it is asked for |
 
-Not covered: a push that was cut off starts again only by the owner; a second host; a turn that ended more than ten minutes before a server came back is lost (R4); the wait before a retry is not kept over a restart; when the server dies between the end of an edit and its commit, the changes go into the next commit of the goal.
+Not covered: a push that was cut off starts again only by the owner; a second host; a turn that ended more than ten minutes before a server came back is lost (R4); the wait before a retry is not kept over a restart; a host of an earlier version does not say when an engine was done, so until it has ended the time still counts until the server is back; a turn that the server stops itself (cancel, budget, silence) counts until then; when the server dies between the end of an edit and its commit, the changes go into the next commit of the goal.
 
 ### Transitions of 2a (R8)
 
@@ -286,6 +289,10 @@ Not covered: a push that was cut off starts again only by the owner; a second ho
 | C27 | R2, R8 | A lead answers a job's question during a crash | restart | agent | The answer wakes the job | `a_question_to_a_lead_goes_on_after_a_crash` |
 | C28 | R6 | Leftover branch: alone, clean worktree, folder gone, uncommitted file, commit, worktree outside Studio's folder | restart | start | Replaced only in the first three | `a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost` |
 | C29 | R8 | A failed check with no repair left, the goal cannot be saved as standing still | new | start | The check is not saved as failed by itself | `a_check_without_a_repair_left_fails_only_with_the_goal_standing_still` |
+| C30 | R9 | Review ends without a verdict: asks, refuses, breaks three times, no report, paused before its retry, cancelled | new, restart | agent, owner | The same state and evidence of the check with and without a crash | `a_review_without_a_verdict_is_told_to_its_check` |
+| C31 | R9 | A failed review is tried again; a question of a review is cancelled; the goal is cancelled while it works | repeat | API | Passed after the retry; failed; stays cancelled | `the_check_follows_a_review_that_the_owner_takes_up_again_or_closes` |
+| C32 | R10 | Engine answers, or dies, while no server is there; engine still works when the server is back | restart | agent | The time of the run and the goal ends with the engine; in the last case the time away counts | `the_time_of_a_turn_ends_with_its_work`, `the_time_of_a_line_is_optional_on_both_sides` |
+| C33 | R11 | A turn that was taken up ends while the start still runs | restart | start | The next job starts after the harnesses are in order | `a_goal_starts_no_job_before_the_start_is_done` |
 
 ### Red on today's code, 2026-12-31
 
@@ -382,6 +389,17 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 - Way: owner review, because an update and a restart treat running work differently
 - [x] 1 Prove: Open questions: none. Red in "test: a job, a handoff and a goal go on over a restart", approved by the owner on 2026-12-31 with R8 added; C20 and C21 are written first in the build
 - [x] 2 Build: R1 to R8, C1 to C29. Three assertions of older tests expected a goal between two jobs to wait after a restart; R3 replaces that
-- [ ] 3 Review
-- [ ] 4 Learn
-- Next: review
+- [ ] 3 Review: the first one found four; repaired below, the second one is left
+- [x] 4 Learn: the table below
+- Next: second review
+
+### Step 2a review repairs (PR 139)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| The check of a review that ended without a verdict after a restart stayed `running` | Rule | What a waiting caller writes after a turn is lost with the caller: write it where the turn is saved | R9, C30, C31 |
+| Documents still said that an update asks about goals | Code | A change of behaviour is searched for in every document that says the old one | The documents |
+| Time without a server counted as work of the agent | Test | A rule about time is tested with the work ending inside the gap, not only after it | R10, C32 |
+| A goal that went on by a taken-up turn did not wait for the start | Test | A rule about the start holds for every way in: it stands where all of them pass | R11, C33 |
+
+Kinds: restart, stale-doc, race

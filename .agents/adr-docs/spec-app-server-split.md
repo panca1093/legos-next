@@ -4,10 +4,10 @@ Status: agreed by the owner 2026-12-23; S5 is built ([plan](plan-devices-and-pai
 
 ## Problem and behaviour
 
-**Today** the app starts the server as its child and stops it when it quits. Closing the app therefore kills chats, goals, schedules and terminals. On the next start they are marked "interrupted by a daemon restart".
+**Before this spec** the app started the server as its child and stopped it when it quit. Closing the app therefore killed chats, goals, schedules and terminals. On the next start they were marked "interrupted by a daemon restart".
 
 ```
-Today:   App --starts and kills--> server --> agents, goals, terminals
+Before:  App --starts and kills--> server --> agents, goals, terminals
 Target:  macOS / Linux keeps the server running --> agents, goals, schedules, terminals
          App opens and closes freely, and connects to a server
 ```
@@ -150,10 +150,10 @@ Built 2026-12-31 as step 2a of [plan-tasks](plan-tasks.md#step-2-a-job-is-a-conv
 | Topic | Rule |
 |---|---|
 | Handoff | Needs nothing more: its end is saved together with the end of its turn already |
-| End of an issue | Saved together with the end of its turn, as for a handoff: tokens, report, answer, retry, done or blocked. Today these are steps of their own after the turn, and a restart between them loses the result |
-| Goal | Reads its next step from the database, as it does today. So after a restart the server drives every running goal again, except one that waits for the owner or for its budget |
+| End of an issue | Saved together with the end of its turn, as for a handoff: tokens, report, answer, retry, done or blocked. Before step 2a these were steps of their own after the turn, and a restart between them lost the result |
+| Goal | Reads its next step from the database. So after a restart the server drives every running goal again, except one that waits for the owner or for its budget |
 | Issue whose engine still works | The server goes on with the turn, then with the goal |
-| Issue whose engine is lost | Blocked with "interrupted by a daemon restart", as today. This is what a restart of the Mac does. The owner decides, because nobody knows how far the agent came |
+| Issue whose engine is lost | Blocked with "interrupted by a daemon restart". This is what a restart of the Mac does. The owner decides, because nobody knows how far the agent came |
 | Command or HTTP check | Runs again from the start. Its result was not saved, and a check may run again anyway after each fix |
 | Review | A verdict that was given is used, not asked for again |
 | Server that is stopping | Starts no new turn, and the goal stays as it is |
@@ -162,7 +162,7 @@ Built 2026-12-31 as step 2a of [plan-tasks](plan-tasks.md#step-2-a-job-is-a-conv
 | Delivery (push and pull request) | Not changed: one that was cut off is shown as failed, and the owner delivers again. It writes outside Studio, so it never starts again by itself |
 | Update | No longer asks about goals and handoffs. It still asks about a turn whose engine is just starting, a waiting message, and everything without a host |
 
-After a crash or a login a goal between two steps therefore goes on by itself and may start a new turn. Today it waits for the owner.
+After a crash or a login a goal between two steps therefore goes on by itself and may start a new turn. Before step 2a it waited for the owner.
 
 | # | Accept |
 |---|---|
