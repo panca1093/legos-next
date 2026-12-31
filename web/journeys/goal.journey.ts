@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, send, test } from './studio';
 
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// 300 x 500, so that it moves the page when it is drawn.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAASwAAAH0CAAAAACie0/rAAACqUlEQVR42u3QgQAAAAACoP0Ntl1hgEIo5RYFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqVAlixZsmTJUiBLlixZsmQpkCVLlixZshTIkiVLlixZCmTJkiVLliwFsmTJkiVLlgJZsmTJkiVLgSxZsmTJkqXgNxaHRPOdU3LbAAAAAElFTkSuQmCC';
 const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added the file' } };
 
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
@@ -587,6 +588,7 @@ test('goal: written to while it works, with a file; queued until read, then befo
   const waiting = said.getByRole('group', { name: 'Queued message' });
   await expect(waiting).toContainText('Mind the cap');
   await expect(waiting).toBeInViewport();
+  await expect(waiting.getByRole('button', { name: 'Preview cap.png' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('textbox', { name: 'Message Kai' })).toHaveAttribute('data-value', '');
 
   await page.setViewportSize({ width: 390, height: 760 });

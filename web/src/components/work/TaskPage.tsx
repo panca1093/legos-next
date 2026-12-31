@@ -165,9 +165,10 @@ function Activity({ api, task, talks: { talks, messages, notes }, agents, startJ
     page.addEventListener('scroll', look, { passive: true });
     return () => page.removeEventListener('scroll', look);
   }, []);
-  useEffect(() => { if (follows.current) end.current?.scrollIntoView({ block: 'end' }); }, [talks, sent]);
+  const follow = () => { if (follows.current) end.current?.scrollIntoView({ block: 'end' }); };
+  useEffect(follow, [talks, sent]);
 
-  return <section className="task-activity" aria-label="Activity" ref={list}>
+  return <section className="task-activity" aria-label="Activity" ref={list} onLoadCapture={follow}>
     {all.length > 1 && <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map(({ value, label, has }) => ({ value, label: `${label} ${entries.filter(has).length}` }))} />}
     {!all.length && <Brief task={task} agents={agents} />}
     {all.map(({ job, entries }) => {

@@ -195,8 +195,8 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-file-tile > small { flex: none; color: var(--muted); font-size: var(--type-label-size); }
 button:is(.lx-file-tile, .lx-file-picture):hover { border-color: var(--line-strong); }
 button:is(.lx-file-tile, .lx-file-picture):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lx-file-picture { overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-3); }
-.lx-file-picture img { display: block; max-width: min(280px, 100%); max-height: 180px; object-fit: contain; }
+.lx-file-picture { max-width: min(280px, 100%); overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-3); }
+.lx-file-picture img { display: block; max-width: 100%; max-height: 180px; object-fit: contain; }
 .lx-file-small .lx-file-picture img { width: 56px; height: 56px; object-fit: cover; }
 
 /* Diff */
