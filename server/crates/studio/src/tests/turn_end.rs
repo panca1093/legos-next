@@ -472,8 +472,8 @@ async fn the_end_of_a_job_that_cannot_be_saved_blocks_the_job() {
 
 #[tokio::test]
 async fn a_second_end_of_the_same_run_changes_nothing() {
-    use application::work::ending::{self, EndOfTurn};
-    use domain::chat::turn::EngineUsage;
+    use application::work::ending;
+    use domain::chat::turn::{Ended, EngineUsage, TurnState};
     use laravel::db::sqlx::Connection;
 
     let env = server().await;
@@ -496,8 +496,8 @@ async fn a_second_end_of_the_same_run_changes_nothing() {
                         total: Some(200),
                         cached: None,
                     };
-                    let end = EndOfTurn {
-                        state: "completed",
+                    let end = Ended {
+                        state: TurnState::Completed,
                         error: None,
                         usage: Some(usage),
                     };

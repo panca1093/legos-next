@@ -15,9 +15,10 @@ use crate::{
     turn, work_area,
 };
 use application::chat::run::IssueChat;
-use application::work::ending::{self, EndOfTurn};
+use application::work::ending;
 use application::work::ports::{Admission, Records};
 use domain::Kind as ErrorKind;
+use domain::chat::turn::{Ended, TurnState};
 use domain::work::blocker::Cause;
 
 pub mod handoff;
@@ -111,9 +112,9 @@ pub(crate) async fn admit(
 
 /// Settles the job of a turn that broke before it could record its own end.
 pub(crate) async fn issue_broke(daemon: &Daemon, chat: &Chat, error: &str) -> Result<()> {
-    let end = EndOfTurn {
-        state: "failed",
-        error: Some(error),
+    let end = Ended {
+        state: TurnState::Failed,
+        error: Some(error.to_owned()),
         usage: None,
     };
     let mut db = store::connection().await?;

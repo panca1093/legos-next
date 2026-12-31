@@ -1,7 +1,7 @@
 //! How a job is settled when its turn ends, inside the transaction of that end.
 
 use domain::Result;
-use domain::chat::turn::EngineUsage;
+use domain::chat::turn::{Ended, TurnState};
 use domain::work::blocker::Cause;
 use domain::work::goal::{self as rules, MAX_TRANSIENT_RETRIES};
 use serde_json::{Value, json};
@@ -14,19 +14,13 @@ use super::{issues_of, publish, text};
 use crate::chat::ports::ChatStore;
 use crate::ports::{Events, Moment};
 
-pub struct EndOfTurn<'a> {
-    pub state: &'a str,
-    pub error: Option<&'a str>,
-    pub usage: Option<EngineUsage>,
-}
-
 /// Changes nothing when `run` is not the run that the job works on. While the server stops, a turn
 /// that did not complete is no result: the next server finds the job lost and says so.
 pub async fn on_issue_turn(
     tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
     id: &str,
     run: &str,
-    end: &EndOfTurn<'_>,
+    end: &Ended,
     stopping: bool,
 ) -> Result<()> {
     let (mut latest, _) = tx.get(Table::Issue, id).await?;
@@ -49,7 +43,7 @@ pub async fn on_issue_turn(
     let goal_id = text(&latest, "goal_id").to_owned();
     let (mut goal, _) = tx.get(Table::Goal, &goal_id).await?;
     let unwanted = status == "cancelled" || goal["status"] == "discarded";
-    if stopping && end.state != "completed" && !unwanted {
+    if stopping && end.state != TurnState::Completed && !unwanted {
         return Ok(());
     }
     goal["used"]["tokens"] = json!(goal["used"]["tokens"].as_i64().unwrap_or(0) + used);
@@ -61,7 +55,7 @@ pub async fn on_issue_turn(
     if status == "cancelled" {
         return Ok(());
     }
-    if end.state == "cancelled" {
+    if end.state == TurnState::Cancelled {
         change_issue(tx, id, "cancelled", |_| {}).await?;
         return Ok(());
     }
@@ -91,7 +85,7 @@ pub async fn on_issue_turn(
                 && other["status"] != "done"
         })
     };
-    if end.state == "completed" && waiting_subs && report["status"] != "blocked" {
+    if end.state == TurnState::Completed && waiting_subs && report["status"] != "blocked" {
         change_issue(tx, id, "todo", |issue| {
             issue["wake_reason"] = json!("unblocked");
             issue["reason"] = Value::Null;
@@ -100,11 +94,11 @@ pub async fn on_issue_turn(
         .await?;
         return Ok(());
     }
-    let error = end.error.unwrap_or("");
+    let error = end.error.as_deref().unwrap_or("");
     let budget_exceeded = latest["token_budget"]
         .as_i64()
         .filter(|&limit| rules::budget_exceeded(used_issue_tokens, limit));
-    if budget_exceeded.is_none() && end.state == "failed" {
+    if budget_exceeded.is_none() && end.state == TurnState::Failed {
         let retries = latest["transient_retries"].as_i64().unwrap_or(0);
         if rules::retries(text(&latest, "kind"), retries, error) {
             let attempt = retries + 1;
@@ -136,7 +130,7 @@ pub async fn on_issue_turn(
     }
     let over = rules::end_of_issue(&rules::Turn {
         over_budget: budget_exceeded.map(|limit| (used_issue_tokens, limit)),
-        state: end.state,
+        state: end.state.name(),
         error,
         report: text(report, "status"),
         reason: text(report, "reason"),

@@ -20,7 +20,6 @@ use super::prompt::Composed;
 use super::send::{self, Desk, Gate, Refusal};
 use crate::memory;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
-use crate::work::ending::EndOfTurn;
 
 // Not `run/tests.rs`: `server/.gitignore` ignores every folder of that name.
 #[cfg(test)]
@@ -257,7 +256,7 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         chat: &Self::Chat,
         agent: &str,
         run: &str,
-        end: &EndOfTurn<'_>,
+        end: &Ended,
         words: &str,
     ) -> impl Future<Output = std::result::Result<(), Self::Error>> + Send;
     /// The same by itself, when the end could not be saved.
@@ -666,19 +665,13 @@ where
             })
             .collect();
         let words = domain::chat::turn::final_text(&parts);
+        let ended = Ended {
+            state,
+            error: failure,
+            usage: outcome.as_ref().and_then(|outcome| outcome.usage),
+        };
         self.node
-            .turn_over(
-                &mut tx,
-                under.origin,
-                &under.agent,
-                &run.id,
-                &EndOfTurn {
-                    state: state.name(),
-                    error: failure.as_deref(),
-                    usage: outcome.as_ref().and_then(|outcome| outcome.usage),
-                },
-                &words,
-            )
+            .turn_over(&mut tx, under.origin, &under.agent, &run.id, &ended, &words)
             .await?;
         tx.drop_old_pieces().await?;
         tx.publish(&Event::MessageCompleted {
@@ -715,11 +708,7 @@ where
         tx.commit().await?;
         self.node.settled(&under.info.id, &under.agent);
         self.node.notify();
-        Ok(Ended {
-            state,
-            error: failure,
-            usage,
-        })
+        Ok(ended)
     }
 
     async fn headroom(&self, under: &Under<'_, ChatOf<A>>) -> Result<Option<i64>> {

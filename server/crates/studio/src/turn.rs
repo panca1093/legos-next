@@ -12,7 +12,7 @@ use application::chat::run::{
     TurnChat, Writing,
 };
 use domain::chat::prompt::{Source, Space};
-use domain::chat::turn::EngineUsage;
+use domain::chat::turn::{Ended, EngineUsage, TurnState};
 use infrastructure::chat::listen::{self, Listener, Progress, RunStats, Scene, Task};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
 use infrastructure::chat::running;
@@ -25,7 +25,7 @@ pub mod left;
 #[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
 
-use application::work::ending::{self, EndOfTurn};
+use application::work::ending;
 use left::Left;
 
 use crate::{
@@ -620,7 +620,7 @@ impl Stage<Tx> for Running {
         chat: &Chat,
         agent: &str,
         run: &str,
-        end: &EndOfTurn<'_>,
+        end: &Ended,
         words: &str,
     ) -> Result<()> {
         let stopping = self.0.shutting_down.load(Ordering::Acquire);
@@ -629,10 +629,11 @@ impl Stage<Tx> for Running {
             return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end, stopping).await?);
         }
         // A turn that a stop broke off is no result: the next server finds the handoff lost.
-        if stopping && end.state != "completed" {
+        if stopping && end.state != TurnState::Completed {
             return Ok(());
         }
-        crate::goal::handoff::on_turn(tx.conn(), chat, agent, end.state, end.error, words).await
+        let (state, error) = (end.state.name(), end.error.as_deref());
+        crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await
     }
 
     async fn broke(&self, chat: &Chat, agent: &str, error: &str) {

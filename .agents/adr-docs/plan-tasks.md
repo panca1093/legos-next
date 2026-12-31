@@ -307,10 +307,9 @@ The tests are in `studio/tests/background/`, with a real server and host: `goals
 ```rust
 // application/src/work/ending.rs, called from `turn_over` inside the transaction that ends the turn,
 // and from `broke` in one of its own.
-pub struct EndOfTurn<'a> { pub state: &'a str, pub error: Option<&'a str>, pub usage: Option<EngineUsage> }
 /// Settles a job. Changes nothing when `run` is not the run that the job works on, nor for a turn
 /// that did not complete while the server stops.
-pub async fn on_issue_turn(tx, issue: &str, run: &str, end: &EndOfTurn<'_>, stopping: bool) -> Result<()>;
+pub async fn on_issue_turn(tx, issue: &str, run: &str, end: &Ended, stopping: bool) -> Result<()>;
 
 // application/src/work/drive.rs: `run_issue` still waits for the turn, then reads what was stored,
 // waits before a retry and commits. For a turn that an earlier server began:
