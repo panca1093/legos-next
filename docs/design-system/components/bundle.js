@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"FileTile"},{"name":"Quote"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"FileTile"},{"name":"Quote"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -545,30 +545,5 @@
       p.children);
   }
 
-  function Composer(p) {
-    var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
-    R.useLayoutEffect(function () { var el = area.current; if ((p.autoGrow || p.studio) && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow, p.studio]);
-    function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
-    function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
-    var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
-    var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
-    var access = typeof p.access === "string" ? p.studio
-      ? h("span", { className: "lx-chip lx-chip-icon", role: "img", "aria-label": p.access, title: p.access }, h(Icon, { name: "shield", size: 14 }))
-      : h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
-    var attach = p.onAttach !== null && (p.onAttach !== undefined || !p.studio)
-      && h("button", { type: "button", className: cx("lx-chip lx-chip-icon", p.studio && "attachment-toggle"), onClick: p.onAttach, "aria-label": p.studio ? "Attachments" : "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: p.studio ? 18 : 15 }));
-    var submit = h(SendButton, { disabled: !v.trim() || p.disabled, onClick: send, onStop: v.trim() ? undefined : p.onStop, label: p.sendLabel, size: p.studio ? 17 : 15 });
-    return h("div", { className: cx("lx-composer", (p.autoGrow || p.studio) && "lx-composer-grow", p.studio && "studio-composer") },
-      !p.studio && ctx && h("div", { className: "lx-composer-ctx" }, ctx),
-      h("div", { className: "lx-composer-card" },
-        h("textarea", { ref: area, value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.autoGrow || p.studio ? 1 : p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
-        p.studio
-          ? h("div", { className: "lx-composer-bar lx-studio-toolbar" }, attach, submit)
-          : h("div", { className: "lx-composer-bar" }, attach, model, h("span", { style: { flex: 1 } }), access, submit)),
-      p.studio && (ctx || model || access) && h("div", { className: "lx-studio-meta" },
-        h("div", { className: "lx-studio-scope" }, ctx),
-        h("div", { className: "lx-studio-pickers" }, model, access)));
-  }
-
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

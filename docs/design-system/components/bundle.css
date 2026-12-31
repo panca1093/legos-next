@@ -226,7 +226,6 @@ button:is(.lx-file-tile, .lx-file-picture):focus-visible { outline: 2px solid va
 .lx-reply { border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; padding: 4px 12px; font: inherit; font-size: 11.5px; line-height: 16px; color: var(--ink-2); cursor: pointer; transition: background-color 120ms, color 120ms; }
 .lx-reply:hover { background: var(--surface-3); color: var(--ink); }
 .lx-composer { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-2); padding: 8px; }
-.lx-composer-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 2px 6px; }
 .lx-composer-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); padding: 12px 8px 8px; box-shadow: var(--shadow-frame); display: flex; flex-direction: column; gap: 6px; }
 .lx-composer-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
 .lx-composer textarea { border: 0; outline: 0; resize: none; background: transparent; min-height: 40px; padding: 0 4px; font-size: 13.5px; line-height: 21px; color: var(--ink); }
@@ -304,12 +303,6 @@ button:is(.lx-file-tile, .lx-file-picture):focus-visible { outline: 2px solid va
 .studio-composer .attachment-toggle svg { transition: transform .16s; }
 .studio-composer .attachment-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
 
-.lx-studio-toolbar { display: contents; }
-.lx-studio-toolbar .attachment-toggle { grid-column: 1; grid-row: 1; }
-.lx-studio-toolbar .lx-send { grid-column: 3; grid-row: 1; }
-.lx-studio-meta, .lx-studio-scope, .lx-studio-pickers { display: flex; align-items: center; min-width: 0; flex-wrap: wrap; gap: var(--space-1); }
-.lx-studio-meta { justify-content: space-between; margin-top: var(--space-1); }
-.lx-studio-pickers { margin-left: auto; }
 .lx-tour { width: 288px; max-width: 100%; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-pop); }
 .lx-tour-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .lx-tour-body { margin: var(--space-1) 0 0; font-size: 12.5px; line-height: 18px; color: var(--ink-2); }
@@ -325,7 +318,6 @@ button:is(.lx-file-tile, .lx-file-picture):focus-visible { outline: 2px solid va
 .lx-chip svg { flex: none; color: var(--muted); }
 .lx-chip-label, .lx-chip-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lx-chip-detail { color: var(--muted); }
-.lx-chip-icon { width: 28px; padding: 0; justify-content: center; }
 .lx-send { flex: none; margin-left: 4px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .lx-send:disabled { background: var(--surface-3); color: var(--muted); cursor: default; }
 /* Morph: the arrow's stem widens into the stop square while the arrow lifts away. */

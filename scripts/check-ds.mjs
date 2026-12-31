@@ -55,7 +55,7 @@ for (const file of tsx) {
   const filled = (t) => FILLED.test(t.body) || [...t.body.matchAll(/className=\{(\w+)\}/g)].some((m) => filledNames.has(m[1]));
   for (const t of openingTags(text, 'button')) if (!raw(t) && filled(t)) at(file, line(t.index), 'element <button> with a filled background: use Button from virtual:legos-design-system');
   for (const t of openingTags(text, 'input')) if (!raw(t) && TEXT_INPUT.has(t.body.match(/\btype="([a-z]+)"/)?.[1])) at(file, line(t.index), 'element <input>: use Field, or add data-ds-raw="<reason>"');
-  for (const t of openingTags(text, 'textarea')) if (!raw(t)) at(file, line(t.index), 'element <textarea>: use Composer or Field, or add data-ds-raw="<reason>"');
+  for (const t of openingTags(text, 'textarea')) if (!raw(t)) at(file, line(t.index), 'element <textarea>: use Field, or add data-ds-raw="<reason>"');
 }
 
 const CSS_RULES = [
