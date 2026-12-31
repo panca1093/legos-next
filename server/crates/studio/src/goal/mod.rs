@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use laravel::db::sqlx::{Connection, SqliteConnection};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use crate::{
 use application::chat::run::IssueChat;
 use application::work::ending::{self, EndOfTurn};
 use application::work::ports::{Admission, Records};
+use domain::Kind as ErrorKind;
 use domain::work::blocker::Cause;
 
 pub mod handoff;
@@ -29,12 +31,8 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
             return;
         };
         loop {
-            let cases = work_area::cases(daemon.clone());
-            if let Err(error) = cases.drive(&id).await {
-                let _ = cases
-                    .block(&id, Cause::Unexpected, &error.to_string())
-                    .await;
-            }
+            let driven = work_area::cases(daemon.clone()).drive(&id).await;
+            stand_still_on_error(&daemon, &id, driven).await;
             if !driver.again() {
                 return;
             }
@@ -42,12 +40,49 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
     });
 }
 
-pub async fn recover() -> Result<()> {
+async fn stand_still_on_error(daemon: &Arc<Daemon>, goal: &str, driven: domain::Result<()>) {
+    let Err(error) = driven else {
+        return;
+    };
+    // A server that stops changes no goal.
+    if error.kind == ErrorKind::ShuttingDown || daemon.shutting_down.load(Ordering::Acquire) {
+        return;
+    }
+    let cases = work_area::cases(daemon.clone());
+    let _ = cases
+        .block(goal, Cause::Unexpected, &error.to_string())
+        .await;
+}
+
+/// The driver of a job's turn that an earlier server began: it waits for the turn, finishes what
+/// follows it and lets the goal go on.
+pub(crate) async fn taken_up(
+    daemon: Arc<Daemon>,
+    goal: String,
+    issue: String,
+    turn: impl Future<Output = f64>,
+) {
+    // Held meanwhile, as by the driver that was waiting: nobody else commits or starts a job.
+    let driver = daemon.drivers.claim(&goal);
+    let minutes = turn.await;
+    let done = work_area::cases(daemon.clone())
+        .taken_up(&issue, minutes)
+        .await;
+    drop(driver);
+    let failed = done.is_err();
+    stand_still_on_error(&daemon, &goal, done).await;
+    if !failed {
+        spawn(daemon, goal);
+    }
+}
+
+/// Repairs what the last server left. Names the goals that may go on by themselves.
+pub async fn recover() -> Result<Vec<String>> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    work_area::within(&mut tx).repair_after_restart().await?;
+    let goals = work_area::within(&mut tx).repair_after_restart().await?;
     tx.commit().await?;
-    Ok(())
+    Ok(goals)
 }
 
 /// The place of a turn, admitted inside the caller's transaction.
@@ -84,7 +119,9 @@ pub(crate) async fn issue_broke(daemon: &Daemon, chat: &Chat, error: &str) -> Re
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let run = field(&chat.data, "run_id");
-    ending::on_issue_turn(&mut work_area::within(&mut tx), chat.id(), run, &end).await?;
+    let stopping = daemon.shutting_down.load(Ordering::Acquire);
+    let mut within = work_area::within(&mut tx);
+    ending::on_issue_turn(&mut within, chat.id(), run, &end, stopping).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(())

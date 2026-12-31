@@ -640,15 +640,16 @@ async fn g5_restart_between_commit_and_spawn_is_recovered_by_goal_recovery() {
             goal["status"] = json!("running");
             goal["phase"] = json!("working");
             store::save(&mut db, &goal).await.unwrap();
-            crate::goal::recover().await.unwrap();
+            let drives = crate::goal::recover().await.unwrap();
+            assert!(drives.contains(&id), "{drives:?}");
         })
         .await;
     let goal = env
         .call(Method::GET, &format!("/goals/{id}"), None, 200)
         .await;
     assert_eq!(goal["status"], "running");
-    assert_eq!(goal["phase"], "blocked");
-    assert_eq!(goal["reason"], "interrupted by a daemon restart");
+    assert_eq!(goal["phase"], "working");
+    assert_eq!(goal["reason"], Value::Null);
     assert_eq!(accept(&env, &made, 200).await["result"], accepted["result"]);
     assert_eq!(items(&env, "/goals").await.len(), 1);
 }

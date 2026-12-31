@@ -145,7 +145,8 @@ async fn stop(
     let allowed = daemon.turns.close(keep, |turns| {
         running = Running {
             turns,
-            goals: daemon.drivers.ids(),
+            // A server that comes back drives them again.
+            goals: if keep { vec![] } else { daemon.drivers.ids() },
             terminals: if keep {
                 daemon.terminals.ids_without_host()
             } else {

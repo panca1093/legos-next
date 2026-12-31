@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use application::memory::Caller;
@@ -94,6 +95,9 @@ impl Node for Running {
     }
     fn stop_turn(&self, issue: &str) {
         self.0.turns.stop(issue);
+    }
+    fn is_stopping(&self) -> bool {
+        self.0.shutting_down.load(Ordering::Acquire)
     }
     fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source> {
         let turn = self.0.turns.memory(&chat.id, agent)?;

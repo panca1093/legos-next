@@ -13,6 +13,8 @@ mod agents;
 mod goals;
 #[path = "background/steps.rs"]
 mod steps;
+#[path = "background/stops.rs"]
+mod stops;
 
 struct Server {
     child: Child,

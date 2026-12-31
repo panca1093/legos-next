@@ -506,6 +506,7 @@ async fn a_second_end_of_the_same_run_changes_nothing() {
                         &issue,
                         run,
                         &end,
+                        false,
                     )
                     .await
                     .unwrap();

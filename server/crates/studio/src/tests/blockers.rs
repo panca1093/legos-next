@@ -162,6 +162,9 @@ fn cases(lonely: &str, pia: &str) -> Vec<Case> {
             ..case("a job waits for one that does not exist", Cause::Waits, &[])
         },
         Case {
+            // As an earlier server left it: now such a goal goes on by itself.
+            goal: json!({"phase":"blocked","cause":"interrupted",
+                "reason":"interrupted by a daemon restart"}),
             restart: true,
             ..case(
                 "a restart between two jobs",

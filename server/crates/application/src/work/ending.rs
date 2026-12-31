@@ -20,12 +20,14 @@ pub struct EndOfTurn<'a> {
     pub usage: Option<EngineUsage>,
 }
 
-/// Changes nothing when `run` is not the run that the job works on.
+/// Changes nothing when `run` is not the run that the job works on. While the server stops, a turn
+/// that did not complete is no result: the next server finds the job lost and says so.
 pub async fn on_issue_turn(
     tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
     id: &str,
     run: &str,
     end: &EndOfTurn<'_>,
+    stopping: bool,
 ) -> Result<()> {
     let (mut latest, _) = tx.get(Table::Issue, id).await?;
     let status = text(&latest, "status").to_owned();
@@ -46,6 +48,10 @@ pub async fn on_issue_turn(
     });
     let goal_id = text(&latest, "goal_id").to_owned();
     let (mut goal, _) = tx.get(Table::Goal, &goal_id).await?;
+    let unwanted = status == "cancelled" || goal["status"] == "discarded";
+    if stopping && end.state != "completed" && !unwanted {
+        return Ok(());
+    }
     goal["used"]["tokens"] = json!(goal["used"]["tokens"].as_i64().unwrap_or(0) + used);
     tx.save(&goal).await?;
     let used_issue_tokens = latest["used_tokens"].as_i64().unwrap_or(0) + used;

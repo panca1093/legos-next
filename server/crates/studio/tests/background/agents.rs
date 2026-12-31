@@ -37,6 +37,11 @@ fn program(home: &Path, name: &str, body: &str) {
 }
 
 pub(super) async fn serve(home: &Path, port: u16) -> Server {
+    serve_with(home, port, env!("CARGO_BIN_EXE_legos-host")).await
+}
+
+/// With `host` as the program that holds engines; one that does not exist leaves them in the server.
+pub(super) async fn serve_with(home: &Path, port: u16, host: &str) -> Server {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fakeengine");
     assert!(engine.exists(), "run server/scripts/build-fakeengine.sh");
     let bin = home.join("bin");
@@ -47,7 +52,7 @@ pub(super) async fn serve(home: &Path, port: u16) -> Server {
         symlink(&engine, bin.join("codex-acp")).expect("engine");
     }
     let child = studio(home, port)
-        .env("STUDIO_HOST", env!("CARGO_BIN_EXE_legos-host"))
+        .env("STUDIO_HOST", host)
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("LEGOS_FAKE_SCRIPT", home.join("turns.json"))
         .env("LEGOS_FAKE_SKILL_DIRS", "1")

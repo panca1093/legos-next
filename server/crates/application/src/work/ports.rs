@@ -104,8 +104,9 @@ pub trait Records: Send {
     fn queue(&mut self, waiting: &Waiting) -> impl Future<Output = Result<()>> + Send;
     /// Whether the last test of this engine said that it cannot use MCP.
     fn lacks_mcp(&mut self, engine: &str) -> impl Future<Output = Result<bool>> + Send;
-    /// Ends what was running when the daemon stopped.
-    fn repair_after_restart(&mut self) -> impl Future<Output = Result<()>> + Send;
+    /// Ends what was running when the daemon stopped, but for the turns that go on. Names the
+    /// running goals that may go on by themselves.
+    fn repair_after_restart(&mut self) -> impl Future<Output = Result<Vec<String>>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Puts a goal under another space.
@@ -201,6 +202,7 @@ pub trait Node: Changes {
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
     fn stop_turn(&self, issue: &str);
+    fn is_stopping(&self) -> bool;
     /// Where a note that the running turn of this agent saves comes from.
     fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source>;
     /// Makes a new note findable.

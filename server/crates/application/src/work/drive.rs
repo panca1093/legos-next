@@ -15,10 +15,10 @@ use super::plan::{agent_for, strings};
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
-    change_check, change_issue, drive_state, limit_reached, stand_still, tell_changes, tell_chat,
-    tell_parts,
+    change_check, change_goal, change_issue, drive_state, limit_reached, stand_still, tell_changes,
+    tell_chat, tell_parts,
 };
-use super::{Work, blockers, comments_of, issues_of, open_space, text, view};
+use super::{Work, blockers, comments_of, create, issues_of, open_space, text, view};
 use crate::chat::Part;
 use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
@@ -469,23 +469,60 @@ impl<A: Adapters> Work<A> {
             }
         };
         let outcome = turn(prompt, String::new()).await;
-        let (latest, _) = self.db.read().await?.get(Table::Issue, &id).await?;
-        // Neither the end of the turn nor its failure could be saved.
-        if latest["run_id"] == run.as_str()
-            && matches!(text(&latest, "status"), "in_progress" | "in_review")
-        {
-            return Err(Error::new(Kind::Internal, text(&outcome, "error")));
-        }
+        let latest = self.turn_saved(&id, text(&outcome, "error")).await?;
         if latest["transient_retries"].as_i64() > issue["transient_retries"].as_i64() {
             let delay = self.node.retry_delay();
             if !delay.is_zero() {
                 self.node.pause(delay).await;
             }
         }
-        if latest["status"] == "done" && latest["run_id"] == run.as_str() && kind == "edit" {
-            self.commit_candidate(goal, text(&latest, "title")).await?;
-        }
+        self.keep_work(goal, &latest).await?;
         Ok(true)
+    }
+
+    /// The job as the end of its turn left it.
+    async fn turn_saved(&self, issue: &str, error: &str) -> Result<Value> {
+        let (job, _) = self.db.read().await?.get(Table::Issue, issue).await?;
+        // Neither the end of the turn nor its failure was saved.
+        if matches!(text(&job, "status"), "in_progress" | "in_review") {
+            return Err(Error::new(Kind::Internal, error));
+        }
+        Ok(job)
+    }
+
+    /// Commits what a finished edit changed.
+    async fn keep_work(&self, goal: &Value, job: &Value) -> Result<()> {
+        if job["status"] == "done" && job["kind"] == "edit" {
+            self.commit_candidate(goal, text(job, "title")).await?;
+        }
+        Ok(())
+    }
+
+    /// Whether the turn of this job works for nobody any more.
+    pub async fn unwanted(&self, issue: &str) -> bool {
+        let Ok(mut tx) = self.db.read().await else {
+            return false;
+        };
+        let Ok((job, _)) = tx.get(Table::Issue, issue).await else {
+            return false;
+        };
+        let goal = tx.get(Table::Goal, text(&job, "goal_id")).await;
+        job["status"] == "cancelled" || goal.is_ok_and(|(goal, _)| goal["status"] == "discarded")
+    }
+
+    /// What a driver does after a turn that an earlier server began, once it is over.
+    pub async fn taken_up(&self, issue: &str, minutes: f64) -> Result<()> {
+        let (job, _) = self.db.read().await?.get(Table::Issue, issue).await?;
+        let goal = self
+            .change_goal(text(&job, "goal_id"), None, |goal| {
+                goal["used"]["minutes"] =
+                    json!(goal["used"]["minutes"].as_f64().unwrap_or(0.0) + minutes);
+            })
+            .await?;
+        let job = self
+            .turn_saved(issue, "The turn could not be saved")
+            .await?;
+        self.keep_work(&goal, &job).await
     }
 
     async fn check_all(&self, goal: &Value) -> Result<Next> {
@@ -530,6 +567,9 @@ impl<A: Adapters> Work<A> {
             self.change_check(check_id, |check| check["state"] = json!("running"))
                 .await?;
             let spec = &check["spec"];
+            if self.node.is_stopping() {
+                return Ok(Next::Stop);
+            }
             let (ok, evidence) = match (&cwd, text(check, "kind")) {
                 (None, kind) => (
                     false,
@@ -551,17 +591,20 @@ impl<A: Adapters> Work<A> {
                     self.node.shell(text(spec, "run"), cwd, seconds).await
                 }
             };
-            if self.current(id).await?["status"] != "running" {
+            // A check that the stop cut off has no result.
+            if self.current(id).await?["status"] != "running" || self.node.is_stopping() {
                 return Ok(Next::Stop);
             }
+            if !ok {
+                return self
+                    .autofix(&goal, check_id, check_name(check), &evidence)
+                    .await;
+            }
             self.change_check(check_id, |check| {
-                check["state"] = json!(if ok { "passed" } else { "failed" });
+                check["state"] = json!("passed");
                 check["evidence"] = json!(evidence);
             })
             .await?;
-            if !ok {
-                return self.autofix(&goal, check_name(check), &evidence).await;
-            }
         }
         for check in checks
             .iter()
@@ -591,17 +634,13 @@ impl<A: Adapters> Work<A> {
                 None
             };
             let ended = if let Some(issue) = previous {
-                self.change_check(check_id, |check| check["budget_issue_id"] = Value::Null)
-                    .await?;
                 issue
             } else {
-                let mut issue = self.add_issue(
-                &goal,
-                json!({"key":self.new_key("review").await?,"agent_id":reviewer,"kind":"review",
+                let spec = json!({"key":self.new_key("review").await?,"agent_id":reviewer,"kind":"review",
                     "review_check_id":check_id,"candidate_sha":sha,
                     "source_id":goal["candidate"]["source_id"],"title":format!("Review: {}", text(&goal, "title")),
-                    "brief":"Review the candidate against the goal and its checks."}),
-            ).await?;
+                    "brief":"Review the candidate against the goal and its checks."});
+                let mut issue = self.add_review(&goal, check_id, spec).await?;
                 loop {
                     if !self.run_issue(&goal, &issue).await? {
                         return Ok(Next::Stop);
@@ -668,14 +707,15 @@ impl<A: Adapters> Work<A> {
                     notes.join("\n")
                 )
             };
+            if !approved {
+                return self.autofix(&goal, check_id, "review", &evidence).await;
+            }
             self.change_check(check_id, |check| {
-                check["state"] = json!(if approved { "passed" } else { "failed" });
+                check["state"] = json!("passed");
                 check["evidence"] = json!(evidence);
+                check["budget_issue_id"] = Value::Null;
             })
             .await?;
-            if !approved {
-                return self.autofix(&goal, "review", &evidence).await;
-            }
         }
         Ok(Next::Review)
     }
@@ -685,32 +725,55 @@ impl<A: Adapters> Work<A> {
         blockers::reviewer_of(&mut self.db.read().await?, &goal).await
     }
 
-    async fn autofix(&self, goal: &Value, name: &str, evidence: &str) -> Result<Next> {
-        let rounds = goal["fix_rounds"].as_i64().unwrap_or(0);
-        if rounds >= MAX_FIX_ROUNDS {
-            return Ok(Next::Blocked(
-                Cause::Checks,
-                "auto-fix rounds used up".into(),
-            ));
-        }
-        let Some(agent) = last_editor(&self.current(text(goal, "id")).await?) else {
-            return Ok(Next::Blocked(
-                Cause::NoFixer,
-                "no editing agent to fix the failed check".into(),
-            ));
-        };
-        self.change_goal(text(goal, "id"), None, |goal| {
-            goal["fix_rounds"] = json!(rounds + 1);
-            drive_state(goal, Some("working"));
+    /// The review job and its place in the check, so that a restart finds the one by the other.
+    async fn add_review(&self, goal: &Value, check: &str, spec: Value) -> Result<Value> {
+        let mut tx = self.db.begin().await?;
+        let issue = create::issue(&mut tx, goal, spec).await?;
+        change_check(&mut tx, check, |check| {
+            check["budget_issue_id"] = issue["id"].clone();
         })
         .await?;
-        self.add_issue(
-            goal,
-            json!({"key":self.new_key("fix").await?,"agent_id":agent,"kind":"edit",
-            "source_id":goal["candidate"]["source_id"],"title":format!("Fix: {name}"),
-            "brief":format!("Check failed: {name}\n\n{evidence}")}),
-        )
+        tx.commit().await?;
+        self.node.notify();
+        Ok(issue)
+    }
+
+    /// The failed check, its fix round and the fix job, all or nothing: a round is used up only
+    /// with its job. The verdict of a review is forgotten with it.
+    async fn autofix(&self, goal: &Value, check: &str, name: &str, evidence: &str) -> Result<Next> {
+        let id = text(goal, "id");
+        let rounds = goal["fix_rounds"].as_i64().unwrap_or(0);
+        let fixer = if rounds >= MAX_FIX_ROUNDS {
+            Err((Cause::Checks, "auto-fix rounds used up"))
+        } else {
+            last_editor(&self.current(id).await?)
+                .ok_or((Cause::NoFixer, "no editing agent to fix the failed check"))
+        };
+        let key = self.new_key("fix").await?;
+        let mut tx = self.db.begin().await?;
+        change_check(&mut tx, check, |check| {
+            check["state"] = json!("failed");
+            check["evidence"] = json!(evidence);
+            check["budget_issue_id"] = Value::Null;
+        })
         .await?;
-        Ok(Next::Retry)
+        let next = match fixer {
+            Ok(agent) => {
+                change_goal(&mut tx, id, None, |goal| {
+                    goal["fix_rounds"] = json!(rounds + 1);
+                    drive_state(goal, Some("working"));
+                })
+                .await?;
+                let spec = json!({"key":key,"agent_id":agent,"kind":"edit",
+                    "source_id":goal["candidate"]["source_id"],"title":format!("Fix: {name}"),
+                    "brief":format!("Check failed: {name}\n\n{evidence}")});
+                create::issue(&mut tx, goal, spec).await?;
+                Next::Retry
+            }
+            Err((cause, reason)) => Next::Blocked(cause, reason.into()),
+        };
+        tx.commit().await?;
+        self.node.notify();
+        Ok(next)
     }
 }

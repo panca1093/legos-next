@@ -12,9 +12,9 @@ pub(super) struct Office {
     pub(super) desk: Desk,
     pub(super) space: String,
     pub(super) kai: String,
-    iris: String,
+    pub(super) iris: String,
     /// A chat with Rhea.
-    chat: String,
+    pub(super) chat: String,
 }
 
 pub(super) async fn made(desk: &Desk, path: &str, body: Value) -> Value {
@@ -134,7 +134,7 @@ impl Office {
     }
 
     /// What the job's agent wrote, one entry for each message, with the state.
-    async fn wrote(&self, goal: &str, key: &str) -> Vec<(String, String)> {
+    pub(super) async fn wrote(&self, goal: &str, key: &str) -> Vec<(String, String)> {
         let goal = self.read(goal).await;
         let Some(job) = job(&goal, key) else {
             return vec![];

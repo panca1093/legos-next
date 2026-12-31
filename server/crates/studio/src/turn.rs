@@ -279,11 +279,6 @@ impl Tools for Around<'_> {
     }
 }
 
-/// Goals and handoffs follow their agents in memory, so their turns still end with the server.
-fn outlives(chat: &Chat) -> bool {
-    chat.kind != Kind::Issue && chat.data["handoff_id"].is_null()
-}
-
 async fn acquire(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -331,7 +326,7 @@ async fn acquire(
         read_only,
         chat_read_only: chat.read_only(),
         model,
-        host: outlives(chat).then_some(&daemon.terminals),
+        host: Some(&daemon.terminals),
     };
     daemon.peers.acquire(seat, &around, stderr).await
 }
@@ -636,9 +631,14 @@ impl Stage<Tx> for Running {
         end: &EndOfTurn<'_>,
         words: &str,
     ) -> Result<()> {
+        let stopping = self.0.shutting_down.load(Ordering::Acquire);
         if chat.kind == Kind::Issue {
             let mut tx = work_area::within(tx.conn());
-            return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end).await?);
+            return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end, stopping).await?);
+        }
+        // A turn that a stop broke off is no result: the next server finds the handoff lost.
+        if stopping && end.state != "completed" {
+            return Ok(());
         }
         crate::goal::handoff::on_turn(tx.conn(), chat, agent, end.state, end.error, words).await
     }
@@ -648,7 +648,9 @@ impl Stage<Tx> for Running {
             let _ = crate::goal::issue_broke(&self.0, chat, error).await;
             return;
         }
-        let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
+        if !self.0.shutting_down.load(Ordering::Acquire) {
+            let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
+        }
     }
 
     async fn metrics_changed(&self, tx: &mut Tx) -> Result<()> {

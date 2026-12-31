@@ -206,32 +206,47 @@ where
             .is_some_and(|probe| probe["mcp_http"] == false))
     }
 
-    async fn repair_after_restart(&mut self) -> Result<()> {
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','blocked','$.cause','failed','$.reason','interrupted by a daemon restart') WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review')")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed','$.evidence','interrupted by a daemon restart') WHERE kind='check' AND json_extract(data,'$.state')='running'")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running' AND id NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.phase') IS NOT 'blocked' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        sqlx::query("UPDATE entities SET data=json_set(data,'$.status','failed','$.error','interrupted by a daemon restart') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending')")
-        .execute(self.conn())
-        .await
-        .map_err(internal)?;
-        Ok(())
+    async fn repair_after_restart(&mut self) -> Result<Vec<String>> {
+        const WHY: &str = "interrupted by a daemon restart";
+        // A job without a turn that goes on.
+        const LOST: &str = "kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review') AND COALESCE(json_extract(data,'$.run_id'),'') NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)";
+        const GOES_ON: &str = "kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.phase') IS NOT 'blocked' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)";
+        let lost_goals = format!("SELECT parent FROM entities WHERE {LOST}");
+        // The jobs are blocked after the goals and checks, which ask which of them are lost.
+        let statements = [
+            format!(
+                "UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','{WHY}') WHERE {GOES_ON} AND id IN ({lost_goals})"
+            ),
+            format!(
+                "UPDATE entities SET data=json_set(data,'$.state','failed','$.evidence','{WHY}') WHERE kind='check' AND json_extract(data,'$.state')='running' AND parent IN ({lost_goals})"
+            ),
+            // Any other check runs again. A review goes on with its turn.
+            "UPDATE entities SET data=json_set(data,'$.state','pending') WHERE kind='check' AND json_extract(data,'$.state')='running' AND COALESCE(json_extract(data,'$.budget_issue_id'),'') NOT IN (SELECT json_extract(data,'$.chat.id') FROM running_turns)".to_owned(),
+            format!(
+                "UPDATE entities SET data=json_set(data,'$.status','blocked','$.cause','failed','$.reason','{WHY}') WHERE {LOST}"
+            ),
+            "UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running' AND id NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)".to_owned(),
+            format!(
+                "UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','{WHY}') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'"
+            ),
+            format!(
+                "UPDATE entities SET data=json_set(data,'$.status','failed','$.error','{WHY}') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND id NOT IN (SELECT COALESCE(json_extract(data,'$.chat.handoff_id'),'') FROM running_turns) AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending')"
+            ),
+        ];
+        for statement in &statements {
+            sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+                .execute(self.conn())
+                .await
+                .map_err(internal)?;
+        }
+        // A job still at work has a turn that goes on: its goal is driven when that is over.
+        let goals = format!(
+            "SELECT id FROM entities WHERE {GOES_ON} AND id NOT IN (SELECT parent FROM entities WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review'))"
+        );
+        sqlx::query_scalar(sqlx::AssertSqlSafe(goals.as_str()))
+            .fetch_all(self.conn())
+            .await
+            .map_err(internal)
     }
 
     async fn cancel_checks(&mut self, goal: &str) -> Result<()> {
