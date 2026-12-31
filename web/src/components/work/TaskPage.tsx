@@ -268,10 +268,9 @@ function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, ag
   const open: Target[] = review ? [{ mode: 'review', id: 'review', title: '', state: 'needs' }] : blocked.length ? blocked
     : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working').map((job) => ({ mode: 'message', id: job.id, job: job.id, agentId: job.agentId, title: job.title, state: job.state })) : [];
   const target = targetOf(open, { held: held?.target, refused: held?.refused, choice, startJob });
-  // Who picks another in For, or opens another job, means the draft to go there.
   const drafted = Boolean(text.trim() || files.length);
-  // Opening a job is a choice of the user, as the list For is.
-  useEffect(() => { if (opened) setHeld(undefined); }, [opened]);
+  // Who picks one in For, or opens a job, means the draft to go there.
+  useEffect(() => setHeld(undefined), [choice, startJob, opened]);
   useEffect(() => {
     if (!drafted) setHeld(undefined);
     else if (target && (!held || held.refused)) setHeld({ target });
