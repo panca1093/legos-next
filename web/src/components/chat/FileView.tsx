@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
-import { FileText, Folder, Image as ImageIcon } from 'lucide-react';
-import { IconButton } from 'virtual:legos-design-system';
+import { FileTile, IconButton } from 'virtual:legos-design-system';
 import type { Client } from '../../lib/client';
 import { contentOf, isImage, isPicture } from '../../lib/files';
 import './composer.css';
@@ -43,14 +42,11 @@ export function FileView({ file, small, onRemove }: { file: ViewedFile; small?: 
   // A file that only has the name of a picture stays a named tile.
   const [broken, setBroken] = useState('');
   const shown = picture && content.state === 'ready' && content.url !== broken && content.url;
-  const Mark = file.kind === 'folder' ? Folder : isImage(file.name) ? ImageIcon : FileText;
-  const words = <><Mark size={14} aria-hidden /><span>{file.name}</span>{file.size !== undefined && <small>{sizeOf(file.size)}</small>}</>;
-  return <li className="file-view" data-small={small || undefined}>
-    {file.load && file.kind !== 'folder' ? <button type="button" data-ds-raw="the picture or name of a file is the button" className={shown ? 'file-view-picture' : 'file-view-tile'} aria-label={`Preview ${file.name}`} title={file.name} onClick={() => { if (content.state === 'failed') setAttempt((count) => count + 1); setOpen(true); }}>
-      {shown ? <img src={shown} alt="" onError={() => setBroken(shown)} /> : words}</button> : <span className="file-view-tile">{words}</span>}
-    {onRemove && <IconButton icon="x" label={`Remove ${file.name}`} size="sm" onClick={onRemove} />}
+  return <FileTile name={file.name} size={file.size === undefined ? undefined : sizeOf(file.size)} small={small} onRemove={onRemove}
+    kind={file.kind === 'folder' ? 'folder' : isImage(file.name) ? 'image' : 'file'} src={shown || undefined} onBroken={() => setBroken(shown || '')}
+    onOpen={file.load && file.kind !== 'folder' ? () => { if (content.state === 'failed') setAttempt((count) => count + 1); setOpen(true); } : undefined}>
     {open && <FileDialog file={file} content={content} onClose={() => setOpen(false)} />}
-  </li>;
+  </FileTile>;
 }
 
 function FileDialog({ file, content, onClose }: { file: ViewedFile; content: Content; onClose: () => void }) {
