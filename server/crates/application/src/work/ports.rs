@@ -184,6 +184,8 @@ pub trait Node: Changes {
         source: Option<&Repo>,
         prepared: Option<&PreparedWorktree>,
     ) -> impl Future<Output = ()> + Send;
+    /// Stands for a request, so that a key is not taken for another one.
+    fn fingerprint(&self, request: &str) -> String;
     /// How long a failed turn waits before it is tried again.
     fn retry_delay(&self) -> Duration;
     /// A new worktree of the repository on a new branch: its path, the base branch and its commit.

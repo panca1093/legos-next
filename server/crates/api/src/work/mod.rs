@@ -112,11 +112,15 @@ async fn comment<A: Adapters>(
     let input = body(&req)?;
     let (words, files) = written(&input, "body")?;
     let key = key(&req);
-    let once = key.as_deref().map(|key| Once {
-        device: &device,
-        key,
-    });
     let interrupt = input["interrupt"] == true;
+    let request = json!([words, input.get("attachments"), interrupt]).to_string();
+    let once = key.as_deref().map(|key| {
+        let once = Once {
+            device: &device,
+            key,
+        };
+        (once, request.as_str())
+    });
     let comment = work.comment(&id, words, files, interrupt, once).await?;
     Ok(json_response(StatusCode::CREATED, comment))
 }

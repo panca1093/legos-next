@@ -19,6 +19,7 @@ use laravel::prelude::Router;
 use crate::{
     Daemon,
     hub::{ActivityLog, Running},
+    security,
 };
 
 pub struct Wired;
@@ -61,6 +62,9 @@ impl Node for Running {
     }
     async fn discard_worktree(&self, source: Option<&Repo>, prepared: Option<&PreparedWorktree>) {
         worktrees::discard_worktree(source, prepared).await
+    }
+    fn fingerprint(&self, request: &str) -> String {
+        security::hash(request)
     }
     fn retry_delay(&self) -> Duration {
         retry_delay()
@@ -122,6 +126,8 @@ impl Node for Running {
         crate::memory::of(&self.0).settle(goal, done).await;
     }
     async fn pause(&self, time: Duration) {
+        #[cfg(test)]
+        self.0.waits.fetch_add(1, Ordering::AcqRel);
         tokio::time::sleep(time).await;
     }
     async fn clean_up(&self, worktree: &str) {

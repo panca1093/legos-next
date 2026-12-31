@@ -318,6 +318,16 @@ impl<A: Adapters> Work<A> {
                 "Packet is already completed",
             ));
         }
+        // Nobody would ever read it.
+        if let Some(job) = current["escalates_issue_id"].as_str()
+            && let Ok((job, _)) = tx.get(Table::Issue, job).await
+            && job["status"] == "cancelled"
+        {
+            return Err(refused(
+                Kind::InvalidTransition,
+                "This job takes no more messages",
+            ));
+        }
         let goal_id = text(&current, "goal_id").to_owned();
         let added = attach(&mut tx, &goal_id, files).await?;
         let answer = (answer.is_some() || !added.is_empty())

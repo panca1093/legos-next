@@ -5,6 +5,7 @@ use super::spaces::{get, sql, stored};
 use super::*;
 use domain::chat::turn::{Ended, TurnState};
 use laravel::db::sqlx::Connection;
+use std::sync::atomic::Ordering;
 
 /// What one test works with: the team, the folder of its gates and what the engines were asked.
 struct Bench {
@@ -253,13 +254,21 @@ async fn a_job_that_reports_with_a_message_unread_goes_on_with_it_and_its_last_r
 #[tokio::test]
 async fn interrupting_stops_the_turn_and_the_job_goes_on_with_the_message() {
     let env = server().await;
-    let kai = json!([held(), [done("Second")]]);
-    let bench = bench(&env, kai, json!({})).await;
+    // A stopped engine starts its script again, so every turn waits at the gate.
+    let bench = bench(&env, json!([held()]), json!({})).await;
     let (goal, job) = bench.working(&env).await;
-    let (status, answer) = say(&env, &job, json!({"body":"Stop that","interrupt":true})).await;
-    assert_eq!(status, 201, "{answer}");
-    let prompts = bench.asked(2).await;
-    assert!(prompts[1].contains("- user: Stop that\n"), "{}", prompts[1]);
+    // More often than an engine that stops by itself is run again.
+    for n in 1..=3 {
+        let body = json!({"body":format!("Stop {n}"),"interrupt":true});
+        let (status, answer) = say(&env, &job, body).await;
+        assert_eq!(status, 201, "{answer}");
+        let prompts = bench.asked(n + 1).await;
+        assert!(
+            prompts[n].contains(&format!("- user: Stop {n}\n")),
+            "{}",
+            prompts[n]
+        );
+    }
     bench.open("go");
     assert_eq!(at_rest(&env, &goal).await["status"], "review");
     assert_eq!(statuses(&env, &goal).await, ["done"]);
@@ -382,15 +391,31 @@ async fn a_message_told_to_a_turn_that_never_finished_is_told_again() {
     assert_eq!(at_rest(&env, &goal).await["status"], "review");
 }
 
+/// Answers a question the way the list of them does.
+async fn answer(env: &Env, question: &Value, words: &str) -> u16 {
+    let path = format!("/packets/{}/complete", store::field(question, "packet_id"));
+    let body = Some(json!({ "answer": words }));
+    env.call_raw(Method::POST, &path, body, &[]).await.0
+}
+
+async fn questions(env: &Env) -> Vec<Value> {
+    get(env, "/questions").await["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn ask(words: &str) -> Value {
+    json!({"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","summary":words}})
+}
+
 #[tokio::test]
 async fn a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message_with_the_answer() {
     let env = server().await;
-    let ask =
-        json!({"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","summary":"Which shade?"}});
     let kai = json!([
         [
             gate("go"),
-            ask,
+            ask("Which shade?"),
             report("blocked", json!({"reason":"Which shade?"}))
         ],
         [done("Read")]
@@ -418,6 +443,135 @@ async fn a_job_that_waits_for_the_owner_keeps_its_question_and_reads_the_message
         "{}",
         prompts[1]
     );
+}
+
+#[tokio::test]
+async fn a_job_that_is_done_with_a_question_out_reads_the_message_first() {
+    let env = server().await;
+    let kai = json!([
+        [gate("go"), ask("Which shade?"), done("First")],
+        [ask("Which size?"), gate("second"), done("Second")],
+        [done("Third")]
+    ]);
+    let bench = bench(&env, kai, json!({})).await;
+    super::goals::lead_takes_no_questions(&env, &bench.team).await;
+    let (goal, job) = bench.working(&env).await;
+    said(&env, &job, "And the size").await;
+    bench.open("go");
+    bench.asked(2).await;
+    wait_for(async || questions(&env).await.len() == 2, "both questions").await;
+    for question in questions(&env).await {
+        let words = store::field(&question, "question").replace("Which ", "My ");
+        assert_eq!(answer(&env, &question, &words).await, 200);
+    }
+    bench.open("second");
+    assert_eq!(at_rest(&env, &goal).await["status"], "review");
+    let prompts = bench.prompts();
+    assert_eq!(prompts.len(), 3);
+    assert!(prompts[1].contains("- user: And the size\n"), "{prompts:?}");
+    // Both answers, given while it worked, and the message is not told again.
+    assert!(
+        prompts[2].contains("Answer: My shade?\nMy size?"),
+        "{}",
+        prompts[2]
+    );
+    assert!(!prompts[2].contains("And the size"), "{}", prompts[2]);
+}
+
+#[tokio::test]
+async fn an_answer_to_a_job_that_waits_for_its_turn_is_told_and_to_a_cancelled_one_is_refused() {
+    for job_is in ["todo", "cancelled"] {
+        let env = server().await;
+        let kai = json!([[ask("Which shade?"), gate("go"), done("Read")]]);
+        let bench = bench(&env, kai, json!({})).await;
+        super::goals::lead_takes_no_questions(&env, &bench.team).await;
+        let (goal, job) = bench.working(&env).await;
+        wait_for(async || !questions(&env).await.is_empty(), "the question").await;
+        let question = questions(&env).await.remove(0);
+        if job_is == "cancelled" {
+            env.call(Method::POST, &format!("/issues/{job}/cancel"), None, 202)
+                .await;
+            assert_eq!(answer(&env, &question, "Blue").await, 409);
+            assert_eq!(questions(&env).await.len(), 1);
+            continue;
+        }
+        env.call(Method::POST, &format!("/goals/{goal}/pause"), None, 200)
+            .await;
+        say(&env, &job, json!({"body":"Stop that","interrupt":true})).await;
+        wait_for(async || !env.daemon.drivers.is_driven(&goal), "the driver").await;
+        assert_eq!(statuses(&env, &goal).await, ["todo"]);
+        bench.open("go");
+        // The answer also ends the pause.
+        assert_eq!(answer(&env, &question, "Blue").await, 200);
+        let prompts = bench.asked(2).await;
+        for told in ["Answer: Blue", "- user: Stop that\n"] {
+            assert_eq!(prompts[1].matches(told).count(), 1, "{}", prompts[1]);
+        }
+        at_rest(&env, &goal).await;
+    }
+}
+
+#[tokio::test]
+async fn messages_sent_while_the_job_waits_for_a_busy_engine_are_in_its_first_prompt() {
+    let env = server().await;
+    let bench = bench(&env, json!([[done("Read")]]), json!({})).await;
+    let turns = &env.daemon.turns;
+    let busy = ["one", "two"].map(|chat| {
+        turns
+            .take_slot(chat, chat, false, "eng_fake".into())
+            .unwrap()
+    });
+    let jobs = json!([job("a", &bench.team.kai, json!([]))]);
+    let goal = bench.goal(&env, jobs, json!({})).await;
+    bench.start(&env, &goal).await;
+    let waited = async || env.daemon.waits.load(Ordering::Acquire) > 0;
+    wait_for(waited, "a turn that was refused").await;
+    let id = issue(&env, &goal, "a").await;
+    said(&env, store::field(&id, "id"), "Before you start").await;
+    drop(busy);
+    let prompts = bench.asked(1).await;
+    assert!(
+        prompts[0].contains("- user: Before you start\n"),
+        "{}",
+        prompts[0]
+    );
+    at_rest(&env, &goal).await;
+}
+
+#[tokio::test]
+async fn a_file_after_a_removed_one_gets_a_number_of_its_own() {
+    let env = server().await;
+    let bench = bench(&env, json!([held()]), json!({})).await;
+    let jobs = json!([job("a", &bench.team.kai, json!([]))]);
+    let files = json!({"attachments":[file("gone.txt", TEA), file("kept.txt", TEA)]});
+    let goal = bench.goal(&env, jobs.clone(), files).await;
+    let plan = json!({"title":"Read the shop","type":"research","checks":[],"issues":jobs,
+        "remove_files":[0]});
+    let path = format!("/goals/{goal}");
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let headers = [("If-Match", etag.as_deref().unwrap())];
+    let (status, edited, _) = env
+        .call_raw(Method::PATCH, &path, Some(plan), &headers)
+        .await;
+    assert_eq!(status, 200, "{edited}");
+    bench.start(&env, &goal).await;
+    bench.asked(1).await;
+    let id = issue(&env, &goal, "a").await;
+    // "other"
+    let body = json!({"attachments":[file("new.txt", "b3RoZXI=")]});
+    let (status, sent) = say(&env, store::field(&id, "id"), body).await;
+    assert_eq!(
+        (status, &sent["files"][0]["index"]),
+        (201, &json!(2)),
+        "{sent}"
+    );
+    for (index, want) in [(1, "tea 12345"), (2, "other")] {
+        let path = format!("/goals/{goal}/files/{index}");
+        let (_, _, bytes) = download(&env, &path, Some(&env.token)).await;
+        assert_eq!(bytes, want.as_bytes(), "{index}");
+    }
+    env.call(Method::POST, &format!("/goals/{goal}/cancel"), None, 202)
+        .await;
 }
 
 #[tokio::test]
@@ -638,6 +792,20 @@ async fn the_same_message_sent_twice_with_one_key_is_stored_once() {
     assert_eq!((first.0, second.0), (201, 201), "{} {}", first.1, second.1);
     assert_eq!(first.1, second.1);
     assert_eq!(send(&path).await.1, first.1);
+    // The key is of this request: other words, other files or another way of sending are refused.
+    let tea = file("tea.txt", TEA);
+    for other in [
+        json!({"body":"Twice","attachments":[tea]}),
+        json!({"body":"Once"}),
+        json!({"body":"Once","attachments":[file("tea.txt", "b3RoZXI=")]}),
+        json!({"body":"Once","attachments":[tea],"interrupt":true}),
+    ] {
+        let headers = [("Idempotency-Key", "one")];
+        let (status, ..) = env
+            .call_raw(Method::POST, &path, Some(other.clone()), &headers)
+            .await;
+        assert_eq!(status, 409, "{other}");
+    }
     assert_eq!(comments(&env, &job).await.len(), 1);
     let files = get(&env, &format!("/goals/{goal}")).await["files"].clone();
     assert_eq!(files.as_array().unwrap().len(), 1);
@@ -813,7 +981,7 @@ async fn a_file_is_a_download_of_its_own_task_or_message_only_and_only_with_a_lo
         &env,
         &session,
         "f-1",
-        json!({"attachments":[file("t.txt", TEA)]}),
+        json!({"attachments":[file("t.txt", "b3RoZXI=")]}),
     )
     .await;
     let message = sent["message"]["id"].as_str().unwrap();
@@ -827,7 +995,7 @@ async fn a_file_is_a_download_of_its_own_task_or_message_only_and_only_with_a_lo
         (200, headers, &b"tea 12345"[..])
     );
     let (status, _, bytes) = download(&env, &format!("/messages/{message}/files/0"), token).await;
-    assert_eq!((status, bytes.as_slice()), (200, &b"tea 12345"[..]));
+    assert_eq!((status, bytes.as_slice()), (200, &b"other"[..]));
     for path in [
         format!("/goals/{goal}/files/1"),
         format!("/goals/{goal}/files/2"),

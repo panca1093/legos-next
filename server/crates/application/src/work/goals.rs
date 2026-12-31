@@ -85,19 +85,23 @@ impl<A: Adapters> Work<A> {
     }
 
     /// A message of the user to the agent of a job, read in its next turn. A request with the key
-    /// of an earlier one gets its answer.
+    /// of an earlier one gets its answer; `request` is what makes two requests the same one.
     pub async fn comment(
         &self,
         issue_id: &str,
         body: &str,
         files: Vec<Attachment>,
         interrupt: bool,
-        once: Option<Once<'_>>,
+        once: Option<(Once<'_>, &str)>,
     ) -> Result<Value> {
-        let path = format!("issue-comment:{issue_id}");
+        let request = once.as_ref().map_or("", |(_, request)| request);
+        let path = format!(
+            "issue-comment:{issue_id}:{}",
+            self.node.fingerprint(request)
+        );
         // Everything in one write: the job cannot end, and no key is used twice, meanwhile.
         let mut tx = self.db.begin().await?;
-        if let Some(once) = &once
+        if let Some((once, _)) = &once
             && let Some((target, answer)) = Records::replay(&mut tx, once.device, once.key).await?
         {
             if target != path {
@@ -123,7 +127,7 @@ impl<A: Adapters> Work<A> {
             "body":body,"created_at":tx.now(),"read_at":null,"files":files});
         tx.add(Table::Comment, issue_id, &comment).await?;
         tell_issue(&mut tx, &issue, "issue.comment_added", &comment).await?;
-        if let Some(once) = &once {
+        if let Some((once, _)) = &once {
             Records::remember(&mut tx, once.device, once.key, &path, &comment.to_string()).await?;
         }
         // Before the commit, so that the turn that is stopped is the one that was running.

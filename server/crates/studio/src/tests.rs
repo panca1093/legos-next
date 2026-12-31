@@ -297,6 +297,8 @@ sys.exit(proc.wait())
                         engines,
                         changed,
                         turns: Default::default(),
+                        #[cfg(test)]
+                        waits: Default::default(),
                         left: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),

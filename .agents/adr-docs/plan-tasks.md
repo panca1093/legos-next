@@ -422,11 +422,11 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C35 | M1, M3 | A message with ⌘↵ sent again with its key | repeat | API | Stops nothing more | `an_interrupt_that_is_sent_again_stops_nothing_more` |
 | M-C36 | M4 | The engine ends a turn as cancelled and nobody asked, again and again | repeat | agent | Twice more, then the job is blocked | `an_engine_that_stops_by_itself_again_and_again_is_not_run_for_ever` |
 | M-C37 | M9 | Two answers, two follow-ups with files at once | race | API | One is taken, only its files are kept | `of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files` |
-| M-C45 | M17 | A job whose question is open reports *done* with a message unread | new | agent | Goes on with the message; it is never done with a message unread | server |
-| M-C46 | M17 | The question of a job that waits for its turn (stopped with ⌘↵, or sent back by a retry) is answered | race | API | The next turn is told the answer and the message, once each | server |
+| M-C45 | M17 | A job whose question is open reports *done* with a message unread | new | agent | Goes on with the message; it is never done with a message unread | `a_job_that_is_done_with_a_question_out_reads_the_message_first` |
+| M-C46 | M17 | The question of a job that waits for its turn (stopped with ⌘↵, or sent back by a retry) is answered | race | API | The next turn is told the answer and the message, once each | `an_answer_to_a_job_that_waits_for_its_turn_is_told_and_to_a_cancelled_one_is_refused` |
 | M-C47 | M11 | The file of a message in a forked chat | repeat | API, screen | Opens as in the original | server |
 | M-C48 | M11 | A picture under the security policy of the Mac app | new | screen | Drawn in the editor, a message, a task and the dialog | journey with the policy of `tauri.conf.json` |
-| M-C49 | M1 | One key with another text, other files or another `interrupt` | repeat | API | 409, nothing stored | server |
+| M-C49 | M1 | One key with another text, other files or another `interrupt` | repeat | API | 409, nothing stored | `the_same_message_sent_twice_with_one_key_is_stored_once` |
 
 ### Outline
 

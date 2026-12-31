@@ -162,14 +162,15 @@ pub async fn on_issue_turn(
         let (agent, _) = tx.get(Table::Agent, text(&latest, "agent_id")).await?;
         tx.lacks_mcp(text(&agent, "engine_id")).await?
     };
-    let reported = silent_is_done
-        || matches!(
-            over,
-            rules::End::Done | rules::End::Blocked(Cause::Question, _)
-        );
-    // A question that is already out, to a lead or the owner, keeps the job waiting for its answer.
+    let done = silent_is_done || matches!(over, rules::End::Done);
+    let reported = done || matches!(over, rules::End::Blocked(Cause::Question, _));
+    // A question that is already out keeps only a blocked job waiting; a done one reads on first.
     let asked = latest["escalation"].is_string() || latest["human_packet_id"].is_string();
-    if end.state == TurnState::Completed && reported && !asked && goal["status"] != "discarded" {
+    if end.state == TurnState::Completed
+        && reported
+        && (done || !asked)
+        && goal["status"] != "discarded"
+    {
         let read = latest["last_comment_seq"].as_i64().unwrap_or(0);
         let comments = comments_of(tx, id).await?;
         if comments.iter().any(|c| c["seq"].as_i64() > Some(read)) {
