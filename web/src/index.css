@@ -1483,6 +1483,11 @@ a.explorer-source:hover { background: var(--surface-3); }
   line-height: var(--type-label-line);
 }
 .quote-chip > svg { flex: none; color: var(--accent); }
+.quote-said { align-self: stretch; display: flex; align-items: flex-start; margin-block: var(--space-1); text-align: left; font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.quote-said > svg { margin-top: var(--space-1); }
+.quote-said .quote-chip-text { display: -webkit-box; max-width: none; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.quote-said[aria-expanded="true"] .quote-chip-text { display: block; }
+.quote-said:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .quote-chip-text {
   max-width: var(--sidebar-width);
   overflow: hidden;

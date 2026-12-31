@@ -267,11 +267,13 @@ function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, on
   const open: Target[] = review ? [{ mode: 'review', id: 'review', title: '', state: 'needs' }] : blocked.length ? blocked
     : task.column === 'working' ? task.jobs.filter(({ state }) => state === 'queued' || state === 'working').map((job) => ({ mode: 'message', id: job.id, job: job.id, agentId: job.agentId, title: job.title, state: job.state })) : [];
   const target = targetOf(open, { held: held?.target, refused: held?.refused, choice, startJob });
+  // Who picks another in For, or opens another job, means the draft to go there.
+  useEffect(() => setHeld(undefined), [choice, startJob]);
   const drafted = Boolean(text.trim() || files.length);
   useEffect(() => {
     if (!drafted) setHeld(undefined);
     else if (target && (!held || held.refused)) setHeld({ target });
-  }, [drafted, target?.id]);
+  }, [drafted, target?.id, held === undefined]);
   if (!target) return null;
   const whoOf = (item: Target) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
   const name = whoOf(target) || 'the agent';
@@ -318,7 +320,7 @@ function Write({ api, goal, task, startJob, choice, onChoice, onSent, agents, on
         </div>
       </div>
     </form>
-    <div>{choices.length > 0 && <Select label="For" align="left" value={target.id} onChange={(id) => { onChoice(id); setHeld(undefined); }} options={choices.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
+    <div>{choices.length > 0 && <Select label="For" align="left" value={target.id} onChange={onChoice} options={choices.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
       <p>{target.mode === 'review' ? 'The work goes on with this, and the checks run again.' : target.mode === 'answer' ? 'The job runs again with your answer.' : works ? `Enter: ${name} finishes first, then reads it. ⌘↵: ${name} stops and reads it now.` : `${name} reads it when this job starts.`}</p></div>
   </div>;
 }

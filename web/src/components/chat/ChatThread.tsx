@@ -4,11 +4,12 @@ import { Button, ChatCorner, Icon, IconButton, Kbd, MessageActions, QueuedMessag
 import { AgentIcon, agentMarkProps } from '../agents/AgentIcon';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
 import { SentFiles } from './FileView';
+import { QuoteView } from './QuoteView';
 import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from '../ui/ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import { morphed, type Schema } from '../../lib/client';
-import type { Message, Tab } from '../../lib/conversations';
+import { quotesOf, type Message, type Tab } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
 import { GoalCard, type GoalAction } from '../work/GoalCard';
 import { HandoffCard } from './HandoffCard';
@@ -203,6 +204,7 @@ export function MessageParts({ message, card }: { message: Message; card?: (part
     }
     const drawn = card?.(part, index);
     if (drawn !== undefined) return drawn;
+    if (part.type === 'quote') return <QuoteView key={index} text={part.text || ''} />;
     if (part.type === 'text') return <Markdown key={index} text={part.text} />;
     // All files of a message stand together, where the first one is.
     if (part.type === 'attachment') return message.parts.findIndex(({ type }) => type === 'attachment') === index ? <SentFiles key={index} message={message} /> : null;
@@ -245,7 +247,8 @@ type Props = {
 };
 
 // Outside the component, so switching tabs does not lose them before Edit.
-const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
+// The quotes of a message are stored with it; the files of one that waits only here.
+const queuedExtras = new Map<string, FileSelection[]>();
 
 export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onTask, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
   const [draft, setDraft] = useState('');
@@ -402,7 +405,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
         : undefined;
       const sent = await onSend(text, key, encoded, options);
       if (sent) {
-        if (delivery === 'queue' && (picked.length || cited.length)) queuedExtras.set(sent, { files: picked, quotes: cited });
+        if (delivery === 'queue' && picked.length) queuedExtras.set(sent, picked);
         if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
@@ -414,9 +417,12 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
 
   const replies = home && !busy ? homeReplies(home, goals, messages, (text) => void send(undefined, text)) : [];
 
-  function restoreDraft(text: string) {
+  /** The words and quotes of a sent or waiting message, back in the editor. */
+  function restoreDraft(message: Message) {
     request.current = null;
-    setDraft((prev) => [text, prev].filter((value) => value.trim()).join('\n\n'));
+    setDraft((prev) => [messageText(message), prev].filter((value) => value.trim()).join('\n\n'));
+    const cited = quotesOf(message);
+    setQuotes((prev) => [...cited, ...prev.filter((quote) => !cited.some(({ text, message_id }) => text === quote.text && message_id === quote.message_id))]);
     requestAnimationFrame(() => composerRef.current?.focusEnd());
   }
 
@@ -427,10 +433,9 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
     const taken = await onCancelQueued(message.id);
     withdrawing.current = false;
     if (!taken) return;
-    restoreDraft(messageText(message));
+    restoreDraft(message);
     if (extras) {
-      setFiles((prev) => [...extras.files, ...prev]);
-      setQuotes((prev) => [...extras.quotes, ...prev]);
+      setFiles((prev) => [...extras, ...prev]);
     } else if (message.parts.some((part) => part.type === 'attachment')) {
       setFileError('Attach the files again. They are not kept after Studio reloads.');
     }
@@ -558,7 +563,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
               {!user && message.state !== 'streaming' && <MessageActions align="start" time={time} />}
             </div>
             {user && <MessageActions time={time} copyText={messageText(message)}
-              onEdit={!archived && messageText(message) ? () => restoreDraft(messageText(message)) : undefined}
+              onEdit={!archived && messageText(message) ? () => restoreDraft(message) : undefined}
               onFork={onFork && (() => onFork(message.id))} />}
           </article>;
         })}
@@ -574,7 +579,8 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           onEdit={onCancelQueued && (() => void editQueued(message))}
           onSteer={busy && index === queuedMessages.length - 1 ? onStop : undefined}
           steerLabel={queuedMessages.length > 1 ? 'Steer all' : undefined}>
-          {message.parts.map((part, at) => part.type === 'text' ? <Markdown key={at} text={part.text} /> : null)}
+          {message.parts.map((part, at) => part.type === 'quote' ? <QuoteView key={at} text={part.text || ''} />
+            : part.type === 'text' ? <Markdown key={at} text={part.text} /> : null)}
           <SentFiles message={message} />
         </QueuedMessage>)}
       </div>
@@ -655,19 +661,10 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             {quotes.length > 0 && (
               <ul className="quote-chips" aria-label="Attached quotes">
                 {quotes.map((quote, index) => (
-                  <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
-                    <QuoteIcon size={12} aria-hidden />
-                    <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
-                    <IconButton
-                      icon="x"
-                      label="Remove quote"
-                      size="sm"
-                      onClick={() => {
-                        setQuotes((prev) => prev.filter((_, i) => i !== index));
-                        request.current = null;
-                      }}
-                    />
-                  </li>
+                  <QuoteView key={`${quote.message_id || ''}:${quote.text}`} text={quote.text} onRemove={() => {
+                    setQuotes((prev) => prev.filter((_, i) => i !== index));
+                    request.current = null;
+                  }} />
                 ))}
               </ul>
             )}

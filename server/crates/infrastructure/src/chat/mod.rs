@@ -21,7 +21,7 @@ pub use sqlite::{
 use crate::db::{connection, internal, now, save};
 use crate::events::{Activity, emit};
 use application::chat::send::{AgentFacts, Post};
-use domain::chat::{ChatInfo, ChatKind, Repo};
+use domain::chat::{ChatInfo, ChatKind, Quote, Repo};
 use domain::ops::Level;
 use domain::{Error, Kind, Result};
 use laravel::db::sqlx::{Connection, SqliteConnection};
@@ -194,6 +194,14 @@ pub async fn announce(
     Ok(())
 }
 
+fn quote_part(quote: &Quote) -> Value {
+    let mut part = json!({"type":"quote","text":quote.text});
+    if let Some(id) = &quote.message_id {
+        part["message_id"] = json!(id);
+    }
+    part
+}
+
 /// Writes what was sent to a chat; the answer is the message's id and the message.
 pub async fn post(
     db: &mut SqliteConnection,
@@ -203,7 +211,23 @@ pub async fn post(
 ) -> Result<(String, String)> {
     let (author, state) = (post.author(), post.state());
     let parts = match post {
-        Post::User { text, files, .. } => attachments::parts(text, files),
+        Post::User {
+            text,
+            quotes,
+            files,
+            ..
+        } => {
+            // What was quoted stands above the words.
+            let mut parts: Vec<Value> = quotes.iter().map(quote_part).collect();
+            parts.extend(
+                attachments::parts(text, files)
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+            json!(parts)
+        }
         Post::System(text) => json!([{"type":"text","text":text}]),
     };
     let message = write_message(db, activity, chat, author, parts, state).await?;

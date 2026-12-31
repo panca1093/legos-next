@@ -329,7 +329,7 @@ where
     async fn summary(&mut self, id: &str) -> Result<Summary> {
         let (messages, snippet, last_message_at): (i64, Option<String>, Option<String>) = sqlx::query_as(
             "WITH shown AS (SELECT seq,data FROM messages WHERE chat_id=? AND json_extract(data,'$.withdrawn') IS NOT 1)
-             SELECT count(*),(SELECT json_extract(data,'$.parts[0].text') FROM shown ORDER BY seq DESC LIMIT 1),
+             SELECT count(*),(SELECT (SELECT json_extract(part.value,'$.text') FROM json_each(shown.data,'$.parts') part WHERE json_extract(part.value,'$.type')!='quote' LIMIT 1) FROM shown ORDER BY seq DESC LIMIT 1),
              (SELECT json_extract(data,'$.created_at') FROM shown ORDER BY seq DESC LIMIT 1) FROM shown")
             .bind(id)
             .fetch_one(self.conn())

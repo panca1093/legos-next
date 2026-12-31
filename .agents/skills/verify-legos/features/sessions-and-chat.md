@@ -18,6 +18,7 @@ Users open a session in a space, exchange multi-turn messages with an ACP engine
 - `SES-11` A file without content attaches (`202`). The Effort picker asks again when a running turn refused its levels (by hand; daemon side `cargo test a_file_without_content_is_attached`).
 - `SES-12` When the server goes away while a chat loads, the app tries again by itself: it connects, shows the chat and new replies, and takes its error message away.
 - `SES-13` In the Mac app a turn of a session or an agent chat goes on while the server restarts, is updated or crashes: its answer is saved once and whole, an open permission question is asked again, and a tool call of Studio waits. An update does not ask about it, nor about goals and handoffs (`GOL-14`); it still asks about a turn whose engine is just starting, a waiting message, and everything without a host. The engine lives in the host (`server/crates/infrastructure/src/spaces/host/engines.rs`).
+- `SES-15` Words quoted in a message are stored with it and stand above its words, also after a reload, while it waits, and in a fork; Edit brings them back into the editor; the agent gets each once. Journey `chat`, server tests `what_was_quoted_…` and `a_queued_message_keeps_its_quote_…`.
 
 ## How to get to it (user POV)
 

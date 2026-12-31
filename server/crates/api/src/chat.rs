@@ -13,8 +13,8 @@ use application::spaces::ports::SpaceStore;
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::chat::{
-    Access, Attachment, ChatKind, Delivery, ExternalFilter, Permission, RunFilter, Search, Summary,
-    WorktreeAsk,
+    Access, Attachment, ChatKind, Delivery, ExternalFilter, Permission, Quote, RunFilter, Search,
+    Summary, WorktreeAsk,
 };
 use domain::ops::parse_level;
 use domain::{Error, Kind};
@@ -424,7 +424,7 @@ fn invalid(detail: &str) -> Error {
     Error::new(Kind::Validation, detail)
 }
 
-fn parse_quotes(data: &Value) -> domain::Result<Vec<String>> {
+fn parse_quotes(data: &Value) -> domain::Result<Vec<Quote>> {
     let Some(raw) = data.get("quotes").filter(|v| !v.is_null()) else {
         return Ok(vec![]);
     };
@@ -439,14 +439,18 @@ fn parse_quotes(data: &Value) -> domain::Result<Vec<String>> {
         if !row.is_object() {
             return Err(invalid("Each quote must be an object"));
         }
-        if let Some(mid) = row.get("message_id").filter(|v| !v.is_null()) {
-            let mid = mid
-                .as_str()
-                .ok_or_else(|| invalid("quote message_id must be a string"))?;
-            if mid.chars().count() > 128 {
-                return Err(invalid("quote message_id exceeds 128 characters"));
+        let message_id = match row.get("message_id").filter(|v| !v.is_null()) {
+            None => None,
+            Some(id) => {
+                let id = id
+                    .as_str()
+                    .ok_or_else(|| invalid("quote message_id must be a string"))?;
+                if id.chars().count() > 128 {
+                    return Err(invalid("quote message_id exceeds 128 characters"));
+                }
+                Some(id.to_owned())
             }
-        }
+        };
         let text = row
             .get("text")
             .and_then(Value::as_str)
@@ -456,7 +460,10 @@ fn parse_quotes(data: &Value) -> domain::Result<Vec<String>> {
         if text.chars().count() > 4000 {
             return Err(invalid("Quote text exceeds 4,000 characters"));
         }
-        quotes.push(text.to_owned());
+        quotes.push(Quote {
+            text: text.to_owned(),
+            message_id,
+        });
     }
     Ok(quotes)
 }

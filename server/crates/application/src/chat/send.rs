@@ -4,7 +4,9 @@
 use std::future::Future;
 
 use domain::chat::turn::can_start;
-use domain::chat::{Attachment, ChatKind, Delivery, batch, quoted, strict_read_only, title_of};
+use domain::chat::{
+    Attachment, ChatKind, Delivery, Quote, batch, quoted, strict_read_only, title_of,
+};
 use domain::ops::Card;
 use domain::{Error, Kind, Result};
 
@@ -36,6 +38,7 @@ mod post_tests {
         let user = |queued| Post::User {
             device: "d",
             text: "t",
+            quotes: &[],
             files: &[],
             queued,
         };
@@ -98,6 +101,7 @@ pub enum Post<'a> {
     User {
         device: &'a str,
         text: &'a str,
+        quotes: &'a [Quote],
         files: &'a [Attachment],
         queued: bool,
     },
@@ -347,7 +351,7 @@ pub struct Incoming {
     pub request: String,
     pub text: String,
     pub delivery: Delivery,
-    pub quotes: Vec<String>,
+    pub quotes: Vec<Quote>,
     pub files: Vec<Attachment>,
 }
 
@@ -438,7 +442,8 @@ where
         files,
     } = incoming;
     let text = text.as_str();
-    let prompt_text = quoted(text, &quotes);
+    let words: Vec<String> = quotes.iter().map(|quote| quote.text.clone()).collect();
+    let prompt_text = quoted(text, &words);
     let fingerprint = desk.fingerprint(&request);
     let path = format!("{}:{external}", kind.name());
     let mut tx = db.begin().await?;
@@ -540,6 +545,7 @@ where
     let post = Post::User {
         device: &device,
         text,
+        quotes: &quotes,
         files: &files,
         queued,
     };

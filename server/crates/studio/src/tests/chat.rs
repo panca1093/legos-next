@@ -975,3 +975,156 @@ async fn a_file_without_content_is_attached() {
     let (status, answer) = send(&env, &path, attach("file", vec![file("a", "")])).await;
     assert_eq!(status, 202, "{answer}");
 }
+
+/// Each line is the prompt of one turn.
+fn prompts(dir: &tempfile::TempDir) -> Vec<String> {
+    let path = dir.path().join("prompts.log");
+    let log = fs::read_to_string(path).unwrap_or_default();
+    log.lines().map(str::to_owned).collect()
+}
+
+fn log_prompts() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", dir.path().join("prompts.log"));
+    }
+    dir
+}
+
+fn kinds(message: &Value) -> Vec<&str> {
+    let parts = message["parts"].as_array().unwrap().iter();
+    parts.map(|part| part["type"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn what_was_quoted_is_stored_with_the_message_and_told_to_an_agent_once() {
+    let env = server().await;
+    let (space, kai, tess, _) = setup_proposal_session(&env).await;
+    let id = session(&env, &space, &kai, "").await;
+    let path = format!("/sessions/{id}/messages");
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "Seen."}]],
+        "Tess": [[{"text": "Told."}]],
+    }));
+    let log = log_prompts();
+    probe_proposal_engines(&env).await;
+
+    // A quote alone is no message, as before.
+    let (status, _) = send(&env, &path, json!({"quotes": [{"text": "alone"}]})).await;
+    assert_eq!(status, 400);
+
+    let body = json!({
+        "text": "What about these?",
+        "quotes": [{"message_id": "msg_1", "text": "quote-one\nsecond line"}, {"text": "quote-two"},
+                   {"text": "quote-three"}, {"text": "quote-four"}],
+        "attachments": [{"name": "a.txt", "kind": "file", "files": [{"path": "a.txt", "data": "aGk="}]}],
+    });
+    let sent = send_session_body(&env, &id, "q-once", body.clone()).await;
+    let message = &sent["message"];
+    assert_eq!(
+        kinds(message),
+        ["quote", "quote", "quote", "quote", "text", "attachment"]
+    );
+    assert_eq!(message["parts"][0]["text"], "quote-one\nsecond line");
+    assert_eq!(message["parts"][0]["message_id"], "msg_1");
+    assert_eq!(message["parts"][1].get("message_id"), None);
+
+    // The same key again: the same answer, stored once.
+    assert_eq!(send_session_body(&env, &id, "q-once", body).await, sent);
+    wait_for_session_text(&env, &id, "Seen.").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai) == "idle" },
+        "kai idle",
+    )
+    .await;
+    let stored = items(&env, &path).await;
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0]["parts"], message["parts"]);
+
+    // The title and the line in the list are the words, not what was quoted.
+    let listed = items(&env, &format!("/spaces/{space}/sessions")).await;
+    let row = listed.iter().find(|row| row["id"] == id.as_str()).unwrap();
+    assert_eq!(row["title"], "What about these?");
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{id}"),
+        Some(json!({"lead_agent_id": tess})),
+        200,
+    )
+    .await;
+
+    // A fork keeps them.
+    let fork = env
+        .call(
+            Method::POST,
+            &format!("/sessions/{id}/fork"),
+            Some(json!({"message_id": message["id"]})),
+            201,
+        )
+        .await;
+    let fork = fork["id"].as_str().unwrap();
+    let forked = items(&env, &format!("/sessions/{fork}/messages")).await;
+    assert_eq!(forked[0]["parts"], message["parts"]);
+
+    // Another agent is told the history, with each quote once.
+    send_session_msg(&env, &id, "q-tess", "And now?").await;
+    wait_for_session_text(&env, &id, "Told.").await;
+    let prompts = prompts(&log);
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    for prompt in &prompts {
+        for quote in ["quote-one", "quote-two", "quote-three", "quote-four"] {
+            assert_eq!(prompt.matches(quote).count(), 1, "{quote} in {prompt}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_queued_message_keeps_its_quote_and_the_line_of_the_list_shows_words() {
+    let env = server().await;
+    let (space, kai, _, id) = setup_proposal_session(&env).await;
+    let gate = tempfile::tempdir().unwrap();
+    let go = gate.path().join("go");
+    let _script = set_fake_script(json!({
+        "Kai": [[{"wait_for": go}, {"text": "First."}], [{"text": "Second."}]],
+    }));
+    let log = log_prompts();
+    probe_proposal_engines(&env).await;
+    send_session_msg(&env, &id, "qq-1", "start").await;
+    wait_for(|| async { env.daemon.turns.busy(&id) }, "busy").await;
+
+    let queued = send_session_body(
+        &env,
+        &id,
+        "qq-2",
+        json!({"text": "later", "delivery": "queue", "quotes": [{"text": "held-quote"}]}),
+    )
+    .await;
+    assert_eq!(queued["message"]["state"], "queued");
+    assert_eq!(kinds(&queued["message"]), ["quote", "text"]);
+    let listed = items(&env, &format!("/spaces/{space}/sessions")).await;
+    let row = listed.iter().find(|row| row["id"] == id.as_str()).unwrap();
+    assert_eq!(row["snippet"], "later", "{row}");
+
+    fs::write(&go, "").unwrap();
+    wait_for_session_text(&env, &id, "Second.").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai) == "idle" },
+        "kai idle",
+    )
+    .await;
+    let prompts = prompts(&log);
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(
+        prompts[1].matches("held-quote").count(),
+        1,
+        "{}",
+        prompts[1]
+    );
+    let read = items(&env, &format!("/sessions/{id}/messages")).await;
+    let read = read
+        .iter()
+        .find(|message| message["id"] == queued["message"]["id"])
+        .unwrap();
+    assert_eq!(read["state"], "completed");
+    assert_eq!(kinds(read), ["quote", "text"]);
+}

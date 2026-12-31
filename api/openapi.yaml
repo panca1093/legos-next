@@ -2828,11 +2828,12 @@ components:
       type: object
       required: [type]
       properties:
-        type: {type: string, enum: [text, thought, tool, card, attachment]}
+        type: {type: string, enum: [text, thought, tool, card, attachment, quote]}
         name: {type: string, description: Display name for an attachment}
         index: {type: integer, minimum: 0, description: Attachment index in the message}
         size: {type: integer, minimum: 0, description: Attachment size in bytes}
         text: {type: string}
+        message_id: {type: string, description: "For a quote, the message it was taken from, if the app named one"}
         duration_ms: {type: number}
         tool_call_id: {type: string}
         kind: {type: string, description: ACP tool kind or attachment kind file or folder}
