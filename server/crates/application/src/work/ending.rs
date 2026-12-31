@@ -80,8 +80,22 @@ pub async fn on_issue_turn(
         .await?;
         return Ok(());
     }
-    // Nobody cancelled the job, so its turn was stopped for a message: it runs again.
+    // Nobody cancelled the job, so its turn was stopped for a message: it runs again. An engine
+    // that stops with nobody asking is not run for ever.
     if end.state == TurnState::Cancelled {
+        let asked = latest["stopped_run"] == run;
+        let alone = latest["lone_stops"].as_i64().unwrap_or(0) + i64::from(!asked);
+        if alone > MAX_TRANSIENT_RETRIES {
+            change_issue(tx, id, "blocked", |issue| {
+                issue["lone_stops"] = json!(0);
+                issue["reason"] = json!("The engine stopped the turn");
+                issue["cause"] = json!(Cause::Failed.name());
+            })
+            .await?;
+            return Ok(());
+        }
+        latest["lone_stops"] = json!(alone);
+        tx.save(&latest).await?;
         return go_on(tx, id).await;
     }
     let report = &latest["report"];

@@ -911,3 +911,106 @@ async fn the_page_learns_from_the_stream_and_the_lists_that_a_message_was_read()
         assert!(seq > 0 && seq >= newest as i64, "{path}: {seq} {newest}");
     }
 }
+
+#[tokio::test]
+async fn an_interrupt_holds_under_a_pause_and_a_review_keeps_its_check() {
+    let env = server().await;
+    let verdict = json!({"summary":"Fine","verdict":"approve"});
+    let iris = json!([[gate("review"), report("done", verdict)]]);
+    let kai = json!([held(), [done("Second")]]);
+    let bench = bench(&env, kai, json!({ "Iris": iris })).await;
+    let jobs = json!([job("a", &bench.team.kai, json!([]))]);
+    let review = json!({"checks":[{"kind":"review","spec":{"agent":"Iris"}}]});
+    let goal = bench.goal(&env, jobs, review).await;
+    bench.start(&env, &goal).await;
+    bench.asked(1).await;
+    let id = issue(&env, &goal, "a").await;
+    let id = store::field(&id, "id");
+    env.call(Method::POST, &format!("/goals/{goal}/pause"), None, 200)
+        .await;
+    say(&env, id, json!({"body":"Stop","interrupt":true})).await;
+    wait_for(async || !env.daemon.drivers.is_driven(&goal), "the driver").await;
+    assert_eq!(statuses(&env, &goal).await, ["todo"]);
+    assert_eq!(bench.prompts().len(), 1);
+    bench.open("go");
+    env.call(Method::POST, &format!("/goals/{goal}/resume"), None, 200)
+        .await;
+    bench.asked(3).await;
+    let now = get(&env, &format!("/goals/{goal}")).await;
+    let reviewer = store::field(&now["issues"][1], "id");
+    say(
+        &env,
+        reviewer,
+        json!({"body":"Look again","interrupt":true}),
+    )
+    .await;
+    bench.asked(4).await;
+    bench.open("review");
+    let ended = at_rest(&env, &goal).await;
+    assert_eq!(ended["status"], "review", "{ended}");
+    assert_eq!(ended["checks"][0]["state"], "passed");
+    assert_eq!(ended["issues"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_interrupt_that_is_sent_again_stops_nothing_more() {
+    let env = server().await;
+    let bench = bench(&env, json!([held(), [done("Second")]]), json!({})).await;
+    let (goal, job) = bench.working(&env).await;
+    let path = format!("/issues/{job}/comments");
+    let send = async || {
+        let body = Some(json!({"body":"Stop","interrupt":true}));
+        env.call_raw(Method::POST, &path, body, &[("Idempotency-Key", "stop")])
+            .await
+    };
+    let first = send().await;
+    bench.asked(2).await;
+    assert_eq!(send().await, first);
+    bench.open("go");
+    at_rest(&env, &goal).await;
+    assert_eq!(issue(&env, &goal, "a").await["attempt"], 2);
+}
+
+#[tokio::test]
+async fn an_engine_that_stops_by_itself_again_and_again_is_not_run_for_ever() {
+    let env = server().await;
+    let bench = bench(&env, json!([[{"stop":"cancelled"}]]), json!({})).await;
+    let jobs = json!([job("a", &bench.team.kai, json!([]))]);
+    let goal = bench.goal(&env, jobs, json!({})).await;
+    bench.start(&env, &goal).await;
+    let ended = at_rest(&env, &goal).await;
+    assert_eq!(statuses(&env, &goal).await, ["blocked"], "{ended}");
+    assert_eq!(ended["issues"][0]["reason"], "The engine stopped the turn");
+    assert_eq!(bench.prompts().len(), 3);
+}
+
+#[tokio::test]
+async fn of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files() {
+    let env = server().await;
+    let kai = json!([
+        [report("blocked", json!({"reason":"Which list?"}))],
+        [done("Read")]
+    ]);
+    let bench = bench(&env, kai, json!({"Rhea":[[gate("go"), done("Again")]]})).await;
+    super::goals::lead_takes_no_questions(&env, &bench.team).await;
+    let jobs = json!([job("a", &bench.team.kai, json!([]))]);
+    let goal = bench.goal(&env, jobs, json!({})).await;
+    bench.start(&env, &goal).await;
+    let now = at_rest(&env, &goal).await;
+    let files = json!([file("tea.txt", TEA)]);
+    let answer = json!({"blocker":now["blockers"][0]["id"],"action":"answer","attachments":files});
+    let follow_up = json!({"agent_id":bench.team.rhea,"attachments":files});
+    for (path, body, kept) in [("unblock", answer, 1), ("reopen", follow_up, 2)] {
+        let path = format!("/goals/{goal}/{path}");
+        let send = || env.call_raw(Method::POST, &path, Some(body.clone()), &[]);
+        let (one, two) = while_held(&env, async { tokio::join!(send(), send()) }).await;
+        let mut codes = [one.0, two.0];
+        codes.sort();
+        assert_eq!(codes, [200, 409], "{path}: {} {}", one.1, two.1);
+        let now = get(&env, &format!("/goals/{goal}")).await;
+        assert_eq!(now["files"].as_array().unwrap().len(), kept, "{path}");
+        bench.open("go");
+        at_rest(&env, &goal).await;
+        fs::remove_file(bench.dir.path().join("go")).unwrap();
+    }
+}
