@@ -1,7 +1,9 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { expect, send, test } from './studio';
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added the file' } };
 
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
@@ -93,7 +95,7 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
 
   await expect(page.getByText('I read the shop.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Attached files' })).toHaveText('prices.txt');
+  await expect(page.getByRole('button', { name: 'Preview prices.txt' })).toBeVisible();
   await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
   // The owner wrote it, so there is no chat to open: Needs you leads to its page.
   await page.getByRole('button', { name: 'Needs you & activity' }).click();
@@ -515,7 +517,7 @@ for (const via of ['Tasks', 'Progress']) test(`goal: opening the second asking j
     await expect(page.getByRole('textbox', { name: 'Answer Kai' })).toBeVisible();
     await page.getByRole('tab', { name: 'Progress' }).click();
     await page.getByRole('button', { name: /Choose a door/ }).click();
-    await expect(iris).toHaveValue('The red door');
+    await expect(iris).toHaveAttribute('data-value', 'The red door');
   }
   await iris.press('Enter');
   const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
@@ -553,4 +555,78 @@ test('goal: two asking jobs of the same agent are distinguished in For and only 
   const jobs = async () => (await studio.api(`/goals/${id}`)).issues;
   await expect.poll(async () => (await jobs())[1].brief).toContain('Rupiah');
   expect((await jobs())[0].brief).not.toContain('Rupiah');
+});
+
+test('goal: written to while it works, with a file; queued until read, then before the answer', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const done = (summary: string) => ({ mcp: 'issue_report', args: { status: 'done', summary } });
+  const long = 'x'.repeat(300);
+  studio.script([[{ text: 'Starting.' }, studio.hold('never')]], 'Kai');
+  studio.script([[done('Reviewed')]]);
+  const issues = [{ key: 'one', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }, { key: 'two', agent_id: (await studio.api('/agents')).items[0].id, kind: 'read', title: 'Sum them up', brief: 'Sum.', blocked_by: ['one'] }];
+  const attachments = [{ name: 'menu.png', kind: 'file', files: [{ path: 'menu.png', data: PNG }] }];
+  await studio.api('/goals', { title: 'Prices', space_id: studio.space, checks: [], issues, attachments });
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByText('Prices', { exact: true }).click();
+  const said = page.getByRole('region', { name: 'Activity' });
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(said).toContainText('Starting.');
+  // The first turn never ends by itself: only the shortcut brings the next one, whose engine starts its script again.
+  studio.script([[{ text: 'Looking.' }, studio.hold('go'), done('First look')], [{ text: 'Now with the cap.' }, studio.hold('again'), { text: ' All of it.' }, done('Capped')]], 'Kai');
+  await page.getByRole('textbox', { name: 'Message Kai' }).fill('Read the menu first');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(said).toContainText(/Read the menu first.*Looking\./s);
+
+  // Sent while Progress is open: the page goes to the message.
+  await page.getByRole('tab', { name: 'Progress' }).click();
+  await page.locator('.task-write input[type=file]').first().setInputFiles([{ name: 'cap.txt', mimeType: 'text/plain', buffer: Buffer.from('cap 100') }, { name: 'cap.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') }]);
+  // A picture is really drawn: in the head of the task, the editor, a message and the dialog.
+  const drawn = (picture: Locator) => expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await drawn(page.getByRole('button', { name: 'Preview menu.png' }).locator('img'));
+  await drawn(page.locator('.task-write').getByRole('button', { name: 'Preview cap.png' }).locator('img'));
+  await page.getByRole('textbox', { name: 'Message Kai' }).fill(`Mind the cap\n\n\`\`\`\n${long}\n\`\`\``);
+  await page.keyboard.press('Enter');
+  const waiting = said.getByRole('group', { name: 'Queued message' });
+  await expect(waiting).toContainText('Mind the cap');
+  await expect(waiting).toBeInViewport();
+  await expect(page.getByRole('textbox', { name: 'Message Kai' })).toHaveAttribute('data-value', '');
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  expect(await page.locator('.task-scroll').evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+  await page.getByRole('button', { name: 'Wrap long lines' }).click();
+  await expect(page.getByRole('button', { name: 'Wrap long lines' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.locator('.task-scroll').evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await waiting.getByRole('button', { name: 'Preview cap.txt' }).click();
+  await expect(page.getByRole('dialog', { name: 'cap.txt' })).toContainText('cap 100');
+  await page.keyboard.press('Escape');
+  await drawn(waiting.getByRole('button', { name: 'Preview cap.png' }).locator('img'));
+  // A picture that is drawn late makes the page longer, and the page still follows.
+  await waiting.locator('img').evaluate((image) => { image.style.height = '500px'; image.style.maxHeight = 'none'; image.dispatchEvent(new Event('load')); });
+  await expect.poll(() => page.locator('.task-scroll').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))).toBeLessThan(80);
+
+  // The next turn reads it; its answer comes piece by piece, also across a restart of the page.
+  studio.release('go');
+  await expect(said).toContainText('Now with the cap.');
+  await expect(waiting).toBeHidden();
+  const inOrder = /Looking\..*Mind the cap.*Now with the cap\./s;
+  await expect(said).toContainText(inOrder);
+  await page.reload();
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByText('Prices', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(said).toContainText(inOrder);
+  studio.release('again');
+  await expect(said).toContainText('Now with the cap. All of it.');
+  await expect(said.getByText('Mind the cap')).toHaveCount(1);
+  await expect(said.getByText(/Now with the cap/)).toHaveCount(1);
+  await expect(said.getByRole('button', { name: 'Preview cap.txt' })).toBeVisible();
+  const sent = said.getByRole('button', { name: 'Preview cap.png' });
+  await drawn(sent.locator('img'));
+  await sent.click();
+  await drawn(page.getByRole('dialog', { name: 'cap.png' }).locator('img'));
 });

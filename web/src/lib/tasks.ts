@@ -9,6 +9,8 @@ export type Job = {
   state: RunState; label: string; after: string[]; reason?: string; summary?: string;
   /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
   asked: Job[]; question?: string; feedback?: boolean;
+  /** The owner's own words: what they wrote with Request changes. */
+  yours?: boolean; files?: Schema['AttachedFile'][];
 };
 /** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
 export type Task = {
@@ -34,7 +36,7 @@ function jobs(issues: Issue[]): Job[] {
     const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
     const job: Job = {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
-      feedback: generated && !key.startsWith('review-'),
+      feedback: generated && !key.startsWith('review-'), yours: generated && key.startsWith('followup-'), files: issue.files,
       after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
       reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
     };
@@ -108,8 +110,27 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message };
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: Schema['AttachedFile'][] };
+/** A message to a job, unread until a turn has begun with it. */
+export type Note = Schema['IssueComment'];
 export type Thread = { job: Job; n: number; entries: Entry[] };
+
+/** A note waits only while its job can still read it; else it is an ordinary message. */
+const waits = (task: Task, job: Job, { author, read_at }: Note) => author === 'user' && !read_at && task.goal?.status === 'running' && job.state !== 'done' && job.state !== 'failed';
+
+/** A message that a turn has read stands where that turn's answer begins, however close the two times are. */
+function placeOf(note: Note, own: Message[]) {
+  if (!note.read_at) return note.created_at;
+  const read = Date.parse(note.read_at);
+  const answer = own.find(({ author, state, completed_at, created_at }) => author.kind === 'agent' && (state === 'streaming' || Date.parse(completed_at || created_at || '') > read));
+  return answer?.created_at && Date.parse(answer.created_at) < read ? answer.created_at : note.read_at;
+}
+
+/** The messages that no turn has read yet, oldest first. */
+export function queued(task: Task, notes: Record<string, Note[]>) {
+  return task.jobs.flatMap((job) => [job, ...job.asked]).flatMap((job) => (notes[job.id] || []).filter((note) => waits(task, job, note)).map((note) => ({ id: `${job.id}:${note.id}`, at: note.created_at, from: 'you', text: note.body, files: note.files })))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
 
 const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type === 'text' && part.text || []).join('\n').trim();
 
@@ -117,7 +138,7 @@ const wordsOf = (message: Message) => message.parts.flatMap((part) => part.type 
 export const begun = (job: Job) => job.state !== 'queued' || job.asked.length > 0;
 
 /** What was said in every job that started, oldest job first. `you` is the owner. */
-export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Schema['IssueComment'][]>): Thread[] {
+export function threads(task: Task, messages: Record<string, Message[]>, notes: Record<string, Note[]>): Thread[] {
   const said = (job: Job, to: string) => {
     const agent = job.agentId || '';
     const entry = (id: string, more: Omit<Entry, 'id'>): Entry => ({ id: `${job.id}:${id}`, ...more });
@@ -125,7 +146,9 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const last = own.at(-1);
     const start = own[0]?.created_at || task.goal?.started_at || task.handoff?.created_at || '';
     const end = last?.completed_at || last?.created_at || start;
+    // Notes first: at the same time as an answer, the note stands before it.
     const entries = [
+      ...(notes[job.id] || []).filter((note) => !waits(task, job, note)).map((note) => entry(note.id, { at: placeOf(note, own), from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body, files: note.files })),
       ...own.flatMap((message): Entry[] => {
         const by = message.author.kind;
         const text = wordsOf(message);
@@ -134,14 +157,16 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
         if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
         return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
       }),
-      ...(notes[job.id] || []).map((note) => entry(note.id, { at: note.created_at, from: note.author === 'user' ? 'you' : note.agent_id || agent, to: agent, kind: 'Note', text: note.body })),
     ];
     return { agent, entry, entries, start, end, repeats: (text: string) => Boolean(last) && wordsOf(last!) === text };
   };
   const byTime = (entries: Entry[]) => entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return task.jobs.filter(begun).map((job): Thread => {
+  // A job that never started is shown only for what was written to it and will not be read.
+  const left = (job: Job) => (notes[job.id] || []).some((note) => !waits(task, job, note));
+  return task.jobs.filter((job) => begun(job) || left(job)).map((job): Thread => {
     const lead = task.leadId || '';
     const { agent, entry, entries, start, end, repeats } = said(job, lead);
+    if (!begun(job)) return { job, n: task.jobs.indexOf(job) + 1, entries: byTime(entries) };
     let asker = agent;
     const hops = job.asked.filter(begun).flatMap((ask) => {
       const hop = said(ask, asker);
@@ -157,8 +182,27 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     const answer = job.state === 'needs' ? [entry('end', { at: end, from: stuck?.state === 'needs' ? stuck.agentId || '' : agent, to: 'you', kind: 'Blocked', text: stuck?.state === 'needs' ? stuck.reason || 'Blocked' : job.reason || task.need || 'Blocked' })]
       : job.state !== 'queued' && summary && !repeats(summary) ? [entry('end', { at: end, from: agent, to: lead, kind: job.kind === 'review' ? 'Verdict' : 'Result', text: summary })] : [];
     return { job, n: task.jobs.indexOf(job) + 1, entries: [
-      entry('given', { at: start, from: lead, to: agent, kind: job.feedback ? 'Feedback' : 'Task', text: brief || job.title }), ...byTime([...entries, ...hops]), ...answer] };
+      entry('given', { at: start, from: job.yours ? 'you' : lead, to: agent, kind: job.yours ? 'Note' : job.feedback ? 'Feedback' : 'Task', text: brief || job.title, files: job.files }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
+}
+
+/** Whom the box of a task page writes to: a job, a blocker of the task, or the review. */
+export type Target = { mode: 'message' | 'answer' | 'review'; id: string; job?: string; title: string; agentId?: string; who?: string; state: string; blocker?: Schema['Blocker'] };
+
+/** A draft stays with whom it was written for, also when that has ended, until the server refuses it and there is another. */
+export function targetOf(targets: Target[], { held, refused, choice, startJob }: { held?: Target; refused?: boolean; choice?: string; startJob?: string }): Target | undefined {
+  if (held && !(refused && targets.length)) return targets.find(({ mode, id }) => mode === held.mode && id === held.id) || held;
+  return targets.find(({ id }) => id === choice) || targets.find(({ job }) => job && job === startJob) || targets.find(({ state }) => state === 'working') || targets[0];
+}
+
+/** What stays in the editor after `sent` went out: only what was typed since. */
+export const afterSent = (now: string, sent: string) => !sent ? now : now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;
+
+type Keyed = { signature: string; files: unknown; key: string };
+/** One key per message: the same words and files to the same target keep it, so that a retry is stored once. */
+export function keyOf(last: Keyed | null, parts: unknown[], files: unknown): Keyed {
+  const signature = JSON.stringify(parts);
+  return last?.signature === signature && last.files === files ? last : { signature, files, key: crypto.randomUUID() };
 }
 
 /** A title from the first words of a brief, without the marks of markdown. */

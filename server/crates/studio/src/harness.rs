@@ -168,6 +168,8 @@ mod tests {
                     }],
                     changed: tokio::sync::watch::channel(()).0,
                     turns: Default::default(),
+                    #[cfg(test)]
+                    waits: Default::default(),
                     left: Default::default(),
                     peers: Default::default(),
                     mcp: Default::default(),

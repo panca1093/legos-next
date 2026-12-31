@@ -42,7 +42,7 @@ No hex, `rgb()` or pixel literal for type, spacing, radius, colour or shadow, in
 
 The design system is the one standard; every new look goes into it, not only into a screen.
 
-1. **Build it in `web/` on a branch**, with sample data and with tokens only, and show it to the owner before you build the rest. Reuse what exists (`Composer`, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
+1. **Build it in `web/` on a branch**, with sample data and with tokens only, and show it to the owner before you build the rest. Reuse what exists (the composer card, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
 2. **Put it in the design system in the same change**, in `docs/design-system/`: the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`. After a change of `tokens.json` run `npm --prefix web run tokens`. A component that `web/` no longer uses is deleted, not kept.
 3. **Send the same files to the artifact**, under `project/`. Three things exist only there: images as uploads, `tokens.css`, and the index `design-system.json`, which goes last with `lastChange`. Agent characters are made by `docs/design-system/agent-lineup` (see its README), never edited by hand.
 4. **Retake the screenshots** of every changed screen in light and dark and put them in the PR. No screenshot goes into git; test scripts save to `/tmp/legos-shots`.

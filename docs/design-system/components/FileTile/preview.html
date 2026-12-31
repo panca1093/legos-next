@@ -1,0 +1,16 @@
+<!-- @dsCard group="Chat" height=200 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>FileTile — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement, none = function(){};
+  var src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="gray"/></svg>');
+  var row = {display:'flex',flexWrap:'wrap',alignItems:'flex-end',gap:8,margin:0,padding:0};
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',null,
+    h('ul',{style:row},h(L.FileTile,{name:'screen.png',kind:'image',src:src,onOpen:none}),h(L.FileTile,{name:'notes.md',size:'900 B',onOpen:none}),h(L.FileTile,{name:'assets',kind:'folder'})),
+    h('ul',{style:Object.assign({marginTop:16},row)},h(L.FileTile,{name:'screen.png',kind:'image',src:src,small:true,onOpen:none,onRemove:none}),h(L.FileTile,{name:'plan.pdf',size:'3.2 MB',small:true,onOpen:none,onRemove:none}))));
+</script>
+</body>
+</html>

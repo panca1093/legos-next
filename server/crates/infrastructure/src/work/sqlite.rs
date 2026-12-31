@@ -167,6 +167,21 @@ where
         attachments::save(self.conn(), goal, first, files).await
     }
 
+    async fn file(&mut self, owner: &str, index: i64) -> Result<Option<Vec<u8>>> {
+        sqlx::query_scalar("SELECT data FROM attachments WHERE message_id=? AND group_index=?")
+            .bind(owner)
+            .bind(index)
+            .fetch_optional(self.conn())
+            .await
+            .map_err(internal)
+    }
+
+    async fn stored_message(&mut self, id: &str) -> Result<Value> {
+        crate::chat::message(self.conn(), id, None)
+            .await?
+            .ok_or_else(Error::not_found)
+    }
+
     async fn drop_file(&mut self, goal: &str, index: i64) -> Result<()> {
         sqlx::query("DELETE FROM attachments WHERE message_id=? AND group_index=?")
             .bind(goal)
@@ -211,9 +226,14 @@ where
         // A job without a turn that goes on.
         const LOST: &str = "kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review') AND COALESCE(json_extract(data,'$.run_id'),'') NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)";
         const GOES_ON: &str = "kind='goal' AND json_extract(data,'$.status')='running' AND json_extract(data,'$.phase') IS NOT 'blocked' AND json_extract(data,'$.paused') IS NOT 1 AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)";
+        // A job that the owner stopped for a message was to run again, whatever became of its engine.
+        let stopped = format!(
+            "UPDATE entities SET data=json_set(data,'$.status','todo','$.wake_reason','message','$.report',NULL) WHERE {LOST} AND json_extract(data,'$.stopped_run')=json_extract(data,'$.run_id') AND parent IN (SELECT id FROM entities WHERE kind='goal' AND json_extract(data,'$.status')='running')"
+        );
         let lost_goals = format!("SELECT parent FROM entities WHERE {LOST}");
         // The jobs are blocked after the goals and checks, which ask which of them are lost.
         let statements = [
+            stopped,
             format!(
                 "UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','{WHY}') WHERE {GOES_ON} AND id IN ({lost_goals})"
             ),

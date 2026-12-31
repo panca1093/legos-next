@@ -58,7 +58,22 @@ export class Client {
     this.token = token;
   }
 
+  /** A stored file, read with the login. */
+  async file(path: string) {
+    return (await this.answer(path)).blob();
+  }
+
   async request<T>(path: string, method = 'GET', body?: unknown, headers?: HeadersInit, keepalive?: boolean): Promise<Snapshot<T>> {
+    const response = await this.answer(path, method, body, headers, keepalive);
+    const text = await response.text();
+    return {
+      data: text ? JSON.parse(text) : undefined,
+      seq: Number(response.headers.get('x-event-seq') || 0),
+      etag: response.headers.get('etag'),
+    };
+  }
+
+  private async answer(path: string, method = 'GET', body?: unknown, headers?: HeadersInit, keepalive?: boolean) {
     const options = new Headers(headers);
     if (this.token) options.set('authorization', `Bearer ${this.token}`);
     if (body !== undefined) options.set('content-type', 'application/json');
@@ -70,12 +85,7 @@ export class Client {
       const problem = await response.json().catch(() => ({}));
       throw new ApiError(response.status, problem);
     }
-    const text = await response.text();
-    return {
-      data: text ? JSON.parse(text) : undefined,
-      seq: Number(response.headers.get('x-event-seq') || 0),
-      etag: response.headers.get('etag'),
-    };
+    return response;
   }
 }
 

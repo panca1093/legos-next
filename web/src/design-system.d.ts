@@ -31,9 +31,10 @@ declare module 'virtual:legos-design-system' {
   export const AgentCharacter: Component<import('../../docs/design-system/components').AgentCharacterProps>;
   export const ChatCorner: Component<import('../../docs/design-system/components').ChatCornerProps>;
   export const Checklist: Component<import('../../docs/design-system/components').ChecklistProps>;
-  export const Composer: Component<import('../../docs/design-system/components').ComposerProps>;
   export const MessageActions: Component<import('../../docs/design-system/components').MessageActionsProps>;
   export const QueuedMessage: Component<import('../../docs/design-system/components').QueuedMessageProps>;
+  export const Quote: Component<import('../../docs/design-system/components').QuoteProps>;
+  export const FileTile: Component<import('../../docs/design-system/components').FileTileProps>;
   export const SendButton: Component<import('../../docs/design-system/components').SendButtonProps>;
   export const ComposerChip: Component<import('../../docs/design-system/components').ComposerChipProps>;
   export const AgentPicker: Component<import('../../docs/design-system/components').AgentPickerProps>;

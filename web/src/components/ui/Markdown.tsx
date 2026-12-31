@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Copy, WrapText } from 'lucide-react';
 import { parseFileLink, type FileLink } from '../../lib/fileLinks';
+import { linkIn } from '../../lib/links';
 import { highlightedCode } from '../work/CodeEditor';
 
 /** Gives the action that opens a file, or nothing when it is outside the open workspace. */
@@ -14,10 +15,16 @@ function MdFile({ file, raw, children }: { file: FileLink; raw?: string; childre
     onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}>{children}</a>;
 }
 
-const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:|file:\/\/\/|\/(?!\/))(?:[^()\s]|\([^()\s]*\))+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
+const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:|file:\/\/\/|\/(?!\/))(?:[^()\s]|\([^()\s]*\))+\)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>"'`|]+|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
 
-const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map((part, index, parts) => {
+const inline = (text: string, scope = '', linked = false): ReactNode[] => text.split(TOKEN).map((part, index, parts) => {
   if (index % 2 === 0) return part;
+  if (/^<?https?:/i.test(part)) {
+    const written = part.startsWith('<') ? part.slice(1, -1) : part;
+    const href = linkIn(written);
+    if (!href || linked) return part;
+    return <Fragment key={`${scope}${index}`}><a href={href} target="_blank" rel="noreferrer">{href}</a>{inline(written.slice(href.length), `${scope}${index}:`)}</Fragment>;
+  }
   const loose = !part.startsWith('**') && !part.startsWith('`') && !part.startsWith('~~') && !part.startsWith('[');
   const inner = part.slice(part.startsWith('__') ? 2 : 1, part.startsWith('__') ? -2 : -1);
   if (loose && (/[\w/]/.test(parts[index - 1].slice(-1)) || /[\w/]/.test(parts[index + 1].charAt(0)) || /^[./]/.test(inner))) return part;
@@ -26,9 +33,9 @@ const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map(
   if (part.startsWith('```')) return <code key={key}>{part.slice(3, -3)}</code>;
   if (part.startsWith('``')) return <code key={key}>{part.slice(2, -2)}</code>;
   if (part.startsWith('`')) return <code key={key}>{part.slice(1, -1)}</code>;
-  if (part.startsWith('**')) return <strong key={key}>{inline(part.slice(2, -2), deeper)}</strong>;
-  if (part.startsWith('__')) return <strong key={key}>{inline(part.slice(2, -2), deeper)}</strong>;
-  if (part.startsWith('~~')) return <del key={key}>{inline(part.slice(2, -2), deeper)}</del>;
+  if (part.startsWith('**')) return <strong key={key}>{inline(part.slice(2, -2), deeper, linked)}</strong>;
+  if (part.startsWith('__')) return <strong key={key}>{inline(part.slice(2, -2), deeper, linked)}</strong>;
+  if (part.startsWith('~~')) return <del key={key}>{inline(part.slice(2, -2), deeper, linked)}</del>;
   if (part.startsWith('[')) {
     const split = part.lastIndexOf('](');
     const href = part.slice(split + 2, -1);
@@ -42,9 +49,9 @@ const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map(
         {name ?? <>{inline(label, deeper)}{/(?::|#L)\d/.test(label) ? '' : file.range}</>}
       </MdFile>;
     }
-    return <a key={key} href={href} target="_blank" rel="noreferrer">{inline(label, deeper)}</a>;
+    return <a key={key} href={href} target="_blank" rel="noreferrer">{inline(label, deeper, true)}</a>;
   }
-  return <em key={key}>{inline(part.slice(1, -1), deeper)}</em>;
+  return <em key={key}>{inline(part.slice(1, -1), deeper, linked)}</em>;
 });
 
 const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
@@ -78,6 +85,7 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
 
 function MdCode({ code, lang }: { code: string; lang: string }) {
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   async function copy() {
@@ -93,12 +101,14 @@ function MdCode({ code, lang }: { code: string; lang: string }) {
   return <figure className="md-code">
     <figcaption>
       <span>{lang || 'code'}</span>
+      <button type="button" className="icon-button md-code-copy md-code-wrap" aria-label="Wrap long lines" aria-pressed={wrap} title={wrap ? 'Keep long lines on one line' : 'Wrap long lines'}
+        onClick={() => setWrap(!wrap)}><WrapText size={13} aria-hidden /></button>
       <button type="button" className="icon-button md-code-copy" aria-label={copied ? 'Copied code' : 'Copy code'} title={copied ? 'Copied' : 'Copy'}
         onClick={() => void copy()}>
         {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
       </button>
     </figcaption>
-    <pre><code>{highlightedCode(code, lang)}</code></pre>
+    <pre data-wrap={wrap || undefined}><code>{highlightedCode(code, lang)}</code></pre>
   </figure>;
 }
 

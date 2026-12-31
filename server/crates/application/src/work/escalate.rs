@@ -304,9 +304,9 @@ pub(super) async fn complete_chain(
     let Ok((mut issue, _)) = tx.get(Table::Issue, root).await else {
         return Ok(());
     };
-    if issue["status"] == "blocked" {
+    if matches!(text(&issue, "status"), "blocked" | "todo") {
         let label = if by == "you" { "Answer" } else { "Lead" };
-        change_issue(tx, root, "todo", |issue| {
+        let wake = |issue: &mut Value| {
             if let Some(answer) = answer {
                 let brief = format!("{}\n\n{label}: {answer}", text(issue, "brief"));
                 issue["brief"] = json!(brief);
@@ -318,13 +318,20 @@ pub(super) async fn complete_chain(
             issue["human_packet_id"] = Value::Null;
             issue["escalation_requested"] = Value::Null;
             issue["pending_answer"] = Value::Null;
-        })
-        .await?;
+        };
+        if issue["status"] == "blocked" {
+            change_issue(tx, root, "todo", wake).await?;
+        } else {
+            wake(&mut issue);
+            tx.save(&issue).await?;
+        }
     } else if matches!(text(&issue, "status"), "in_progress" | "in_review")
         && let Some(answer) = answer
     {
         // The issue still runs: the driver takes the answer when its turn ends.
-        issue["pending_answer"] = json!(answer);
+        // A job can have two questions out, and both may be answered within one turn.
+        let earlier = issue["pending_answer"].as_str().map(|a| format!("{a}\n"));
+        issue["pending_answer"] = json!(earlier.unwrap_or_default() + answer);
         tx.save(&issue).await?;
     }
     Ok(())

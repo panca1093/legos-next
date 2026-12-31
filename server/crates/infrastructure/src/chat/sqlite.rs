@@ -329,7 +329,7 @@ where
     async fn summary(&mut self, id: &str) -> Result<Summary> {
         let (messages, snippet, last_message_at): (i64, Option<String>, Option<String>) = sqlx::query_as(
             "WITH shown AS (SELECT seq,data FROM messages WHERE chat_id=? AND json_extract(data,'$.withdrawn') IS NOT 1)
-             SELECT count(*),(SELECT json_extract(data,'$.parts[0].text') FROM shown ORDER BY seq DESC LIMIT 1),
+             SELECT count(*),(SELECT (SELECT json_extract(part.value,'$.text') FROM json_each(shown.data,'$.parts') part WHERE json_extract(part.value,'$.type')!='quote' LIMIT 1) FROM shown ORDER BY seq DESC LIMIT 1),
              (SELECT json_extract(data,'$.created_at') FROM shown ORDER BY seq DESC LIMIT 1) FROM shown")
             .bind(id)
             .fetch_one(self.conn())
@@ -463,12 +463,19 @@ where
                 }
             }
             let copy = new_id("msg");
+            let original = field(&message, "id").to_owned();
             message["id"] = json!(copy);
             message["session_id"] = json!(id);
             sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)")
-                .bind(copy)
+                .bind(&copy)
                 .bind(id)
                 .bind(message.to_string())
+                .execute(self.conn())
+                .await
+                .map_err(internal)?;
+            sqlx::query("INSERT INTO attachments(message_id,group_index,path,data) SELECT ?,group_index,path,data FROM attachments WHERE message_id=?")
+                .bind(&copy)
+                .bind(original)
                 .execute(self.conn())
                 .await
                 .map_err(internal)?;

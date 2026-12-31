@@ -53,6 +53,9 @@ struct Daemon {
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
     turns: turn::Turns,
+    /// How often a driver has waited, so that a test can act while it does.
+    #[cfg(test)]
+    waits: std::sync::atomic::AtomicUsize,
     /// Engines of an earlier server whose turn is over but not saved yet.
     left: std::sync::Mutex<
         std::collections::HashMap<infrastructure::chat::turns::Key, turn::left::Kept>,
@@ -259,6 +262,8 @@ pub async fn run() -> anyhow::Result<()> {
                 engines,
                 changed,
                 turns: Default::default(),
+                #[cfg(test)]
+                waits: Default::default(),
                 left: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),

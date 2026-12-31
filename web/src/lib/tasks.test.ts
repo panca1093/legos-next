@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { cronOf, graph, repeatOf, steps, taskOf, tasksOf, threads, titleOf, unready, whenOf } from './tasks.ts';
+import { afterSent, cronOf, graph, keyOf, queued, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Target } from './tasks.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
 const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
@@ -81,7 +81,7 @@ it('tells job by job who said what to whom', () => {
     iss_code: [message('m1', 'agent', 'I look first', '2026-01-01T00:00:00Z'), message('m2', 'agent', 'I write it', '2026-01-01T00:01:00Z')],
     'iss_fix-01KAZ1B2': [message('m3', 'agent', '', '2026-01-01T00:05:00Z')],
   };
-  const notes = { iss_code: [{ id: 'cmt_1', seq: 1, issue_id: 'iss_code', author: 'user' as const, body: 'Mind the cap', created_at: '2026-01-01T00:00:30Z' }] };
+  const notes = { iss_code: [{ id: 'cmt_1', seq: 1, issue_id: 'iss_code', author: 'user' as const, body: 'Mind the cap', created_at: '2026-01-01T00:00:30Z', read_at: '2026-01-01T00:00:30Z', files: [] }] };
   const told = threads(taskOf(goal({ issues })), said, notes);
   assert.deepEqual(told.map(({ job, n, entries }) => [n, job.key, entries.map(({ kind, text }) => `${kind}: ${text}`)]), [
     [2, 'code', ['Task: Do code', 'Said: I look first', 'Note: Mind the cap', 'Said: I write it', 'Result: Written']],
@@ -137,4 +137,83 @@ it('knows when a task cannot start yet', () => {
   const planned = (more: Partial<Schema['Goal']>) => unready(taskOf(goal({ status: 'proposed', space_id: 'spc_1', ...more })));
   assert.deepEqual([planned({}), planned({ space_id: '' }), planned({ issues: [issue('code', { agent_id: '' })] })], [false, true, true]);
   assert.equal(unready(taskOf(handoff({ state: 'pending', status: null }))), false);
+});
+
+const note = (id: string, more: Partial<Schema['IssueComment']> = {}): Schema['IssueComment'] => ({ id, seq: 1, issue_id: 'iss_code', author: 'user', body: id, created_at: '2026-01-01T00:00:30.000Z', read_at: null, files: [], ...more });
+const answered = (id: string, from: string, to?: string): Message => ({ ...message(id, 'agent', id, from), completed_at: to, state: to ? 'completed' : 'streaming' }) as Message;
+
+it('M-C13: a message is queued until a turn has read it, then stands right before the answer of that turn', () => {
+  const task = taskOf(goal({ issues: [issue('code', { status: 'in_progress' })] }));
+  const messages = { iss_code: [answered('first', '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'), answered('second', '2026-01-01T00:01:00.100Z')] };
+  const order = (notes: Schema['IssueComment'][]) => threads(task, messages, { iss_code: notes })[0].entries.slice(1).map(({ text }) => text);
+
+  assert.deepEqual(order([note('n')]), ['first', 'second']);
+  assert.deepEqual(queued(task, { iss_code: [note('n')] }).map(({ text }) => text), ['n']);
+  // Sent while the first answer was written, read when the second turn began.
+  for (const read_at of ['2026-01-01T00:01:00.050Z', '2026-01-01T00:01:00.100Z', '2026-01-01T00:01:00.900Z'])
+    assert.deepEqual(order([note('n', { read_at }), note('m', { read_at, seq: 2 })]), ['first', 'n', 'm', 'second'], read_at);
+  assert.deepEqual(queued(task, { iss_code: [note('n', { read_at: '2026-01-01T00:01:00.050Z' })] }), []);
+});
+
+it('M-C13: a message to a job that has not started is shown too', () => {
+  const task = taskOf(goal({ issues: [issue('code')] }));
+  assert.deepEqual(threads(task, {}, { iss_code: [note('n')] }), []);
+  assert.deepEqual(queued(task, { iss_code: [note('n', { files: [{ index: 3, name: 'a.txt', kind: 'file', size: 1 }] })] }).map(({ from, text, files }) => [from, text, files?.[0].index]), [['you', 'n', 3]]);
+});
+
+it('M-C22: what the owner wrote with Request changes stands as theirs, with its files', () => {
+  const file = { index: 0, name: 'shot.png', kind: 'file' as const, size: 9 };
+  for (const [brief, files] of [['Again, please', []], ['Again, please', [file]], ['', [file]]] as const) {
+    const task = taskOf(goal({ issues: [issue('code', { status: 'done' }), issue('followup-01KAZ1B2', { status: 'in_progress', brief, files: [...files] })] }));
+    const [given] = threads(task, {}, {})[1].entries;
+    assert.deepEqual([given.from, given.kind, given.files], ['you', 'Note', [...files]]);
+  }
+});
+
+const to = (id: string, more: Partial<Target> = {}): Target => ({ mode: 'message', id, job: id, title: id, state: 'working', ...more });
+
+it('keeps a draft with whom it was written for, until that is refused', () => {
+  const [kai, nova] = [to('kai'), to('nova')];
+  const review = to('review', { mode: 'review' });
+  assert.equal(targetOf([nova, kai], {})?.id, 'nova');
+  assert.equal(targetOf([nova, kai], { choice: 'kai' })?.id, 'kai');
+  assert.equal(targetOf([to('nova', { state: 'queued' }), kai], {})?.id, 'kai');
+  assert.equal(targetOf([nova, kai], { startJob: 'kai' })?.id, 'kai');
+  // The job ends, or the task goes to review, while the owner types.
+  assert.equal(targetOf([nova], { held: kai })?.id, 'kai');
+  assert.equal(targetOf([], { held: kai })?.id, 'kai');
+  assert.equal(targetOf([review], { held: kai })?.mode, 'message');
+  assert.equal(targetOf([review], { held: kai, refused: true })?.mode, 'review');
+  assert.equal(targetOf([], { held: kai, refused: true })?.id, 'kai');
+  assert.equal(targetOf([], {}), undefined);
+});
+
+it('takes out of the editor only what was sent', () => {
+  assert.equal(afterSent('Mind the cap', 'Mind the cap'), '');
+  assert.equal(afterSent('Mind the cap\nand more', 'Mind the cap'), 'and more');
+  assert.equal(afterSent('Something else', 'Mind the cap'), 'Something else');
+  assert.equal(afterSent('typed while files were sent', ''), 'typed while files were sent');
+});
+
+it('keeps one key for one message over a retry', () => {
+  const files: never[] = [];
+  const first = keyOf(null, ['kai', 'Mind the cap', false], files);
+  assert.equal(keyOf(first, ['kai', 'Mind the cap', false], files).key, first.key);
+  for (const [parts, picked] of [[['nova', 'Mind the cap', false], files], [['kai', 'Mind it', false], files], [['kai', 'Mind the cap', true], files], [['kai', 'Mind the cap', false], []]] as const)
+    assert.notEqual(keyOf(first, [...parts], picked as never[]).key, first.key);
+});
+
+it('M-C38: a note is queued only while its job can still read it, else it is an ordinary message', () => {
+  const cases: [string, Partial<Schema['Goal']>, Partial<Schema['Issue']>, boolean][] = [
+    ['works', {}, { status: 'in_progress' }, true], ['waits', {}, { status: 'todo' }, true], ['blocked', { phase: 'blocked' }, { status: 'blocked' }, true],
+    ['job done', {}, { status: 'done' }, false], ['job cancelled', {}, { status: 'cancelled' }, false],
+    ['task stopped', { status: 'discarded', outcome: 'cancelled' }, { status: 'cancelled' }, false], ['task stopped, job not started', { status: 'discarded', outcome: 'cancelled' }, { status: 'todo' }, false],
+    ['ready to accept', { status: 'review' }, { status: 'done' }, false],
+  ];
+  for (const [name, more, job, waits] of cases) {
+    const task = taskOf(goal({ ...more, issues: [issue('code', job)] }));
+    const notes = { iss_code: [note('n')] };
+    const told = threads(task, {}, notes).flatMap(({ entries }) => entries).filter(({ text }) => text === 'n');
+    assert.deepEqual([queued(task, notes).length, told.map(({ at }) => at)], waits ? [1, []] : [0, ['2026-01-01T00:00:30.000Z']], name);
+  }
 });

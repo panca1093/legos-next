@@ -10,7 +10,7 @@ use super::escalate::on_issue_done;
 use super::plan::strings;
 use super::ports::{Event, Records, Table};
 use super::state::{change_issue, tell_chat};
-use super::{issues_of, publish, text};
+use super::{comments_of, issues_of, publish, text};
 use crate::chat::ports::ChatStore;
 use crate::ports::{Events, Moment};
 
@@ -51,11 +51,15 @@ pub async fn on_issue_turn(
     let used_issue_tokens = latest["used_tokens"].as_i64().unwrap_or(0) + used;
     latest["used_tokens"] = json!(used_issue_tokens);
     latest["ended_run"] = json!(run);
+    // Only a turn that ran to its end has read what it was told; else the next one is told again.
+    if end.state == TurnState::Completed && latest["told_seq"].is_i64() {
+        latest["last_comment_seq"] = latest["told_seq"].clone();
+    }
     tx.save(&latest).await?;
     if status == "cancelled" {
         return Ok(());
     }
-    if end.state == TurnState::Cancelled {
+    if end.state == TurnState::Cancelled && goal["status"] == "discarded" {
         change_issue(tx, id, "cancelled", |_| {}).await?;
         return Ok(());
     }
@@ -75,6 +79,24 @@ pub async fn on_issue_turn(
         })
         .await?;
         return Ok(());
+    }
+    // Nobody cancelled the job, so its turn was stopped for a message: it runs again. An engine
+    // that stops with nobody asking is not run for ever.
+    if end.state == TurnState::Cancelled {
+        let asked = latest["stopped_run"] == run;
+        let alone = latest["lone_stops"].as_i64().unwrap_or(0) + i64::from(!asked);
+        if alone > MAX_TRANSIENT_RETRIES {
+            change_issue(tx, id, "blocked", |issue| {
+                issue["lone_stops"] = json!(0);
+                issue["reason"] = json!("The engine stopped the turn");
+                issue["cause"] = json!(Cause::Failed.name());
+            })
+            .await?;
+            return Ok(());
+        }
+        latest["lone_stops"] = json!(alone);
+        tx.save(&latest).await?;
+        return go_on(tx, id).await;
     }
     let report = &latest["report"];
     let waiting_subs = {
@@ -140,6 +162,21 @@ pub async fn on_issue_turn(
         let (agent, _) = tx.get(Table::Agent, text(&latest, "agent_id")).await?;
         tx.lacks_mcp(text(&agent, "engine_id")).await?
     };
+    let done = silent_is_done || matches!(over, rules::End::Done);
+    let reported = done || matches!(over, rules::End::Blocked(Cause::Question, _));
+    // A question that is already out keeps only a blocked job waiting; a done one reads on first.
+    let asked = latest["escalation"].is_string() || latest["human_packet_id"].is_string();
+    if end.state == TurnState::Completed
+        && reported
+        && (done || !asked)
+        && goal["status"] != "discarded"
+    {
+        let read = latest["last_comment_seq"].as_i64().unwrap_or(0);
+        let comments = comments_of(tx, id).await?;
+        if comments.iter().any(|c| c["seq"].as_i64() > Some(read)) {
+            return go_on(tx, id).await;
+        }
+    }
     let stop = match over {
         rules::End::Done => None,
         rules::End::Blocked(cause, reason) => Some((cause, reason)),
@@ -161,5 +198,15 @@ pub async fn on_issue_turn(
     if to == "done" {
         on_issue_done(tx, &ended).await?;
     }
+    Ok(())
+}
+
+async fn go_on(tx: &mut (impl Records + Events<Event> + Moment), id: &str) -> Result<()> {
+    change_issue(tx, id, "todo", |issue| {
+        issue["wake_reason"] = json!("message");
+        issue["reason"] = Value::Null;
+        issue["report"] = Value::Null;
+    })
+    .await?;
     Ok(())
 }

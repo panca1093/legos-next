@@ -13,7 +13,7 @@ The owner decided on 2026-12-31 that these are done before the next release. The
 | A goal worktree that git left locked, as when the machine loses power inside `git worktree add`, is not replaced: the goal stands still with git's error ([plan](plan-tasks.md)) | from reading |
 | The test `a_goal_starts_no_job_before_the_start_is_done` makes the start long with 3,000 rows. On a much faster computer the start could end first, and then the test would miss the bug it is for. Better: hold the start on something that the test opens ([plan](plan-tasks.md)) | yes |
 | A command check that the server cuts off, as at an update, loses its shell but not always what the shell started, which may still run in the goal's worktree while the check runs again ([plan](plan-tasks.md)) | from reading |
-| No real engine has worked on a task over an update or a crash since step 2a of Tasks: one short turn, with an update in the middle. Spends tokens, so ask the owner first ([plan](plan-tasks.md)) | yes |
+| No real engine has worked on a task over an update or a crash since step 2a of Tasks: one short turn, with an update in the middle. In the same turn see that the agent answers in the language of the owner (M15, M-C25), which was only tested as an instruction. Spends tokens, so ask the owner first ([plan](plan-tasks.md)) | yes |
 | The drive by hand of GOL-14 (update, crash, full stop) was not repeated after the repairs of PR 139 | yes |
 | The server test `a_host_that_cannot_start_does_not_slow_every_terminal` failed once in six runs on 2026-12-31, at a high load. The cause is not proven | yes |
 
@@ -56,6 +56,8 @@ The owner decided on 2026-12-31 that these are done before the next release. The
 | Copying a harness skill folder that holds `.git` is stored without it, then answers 409 and stays in the library (seen by reading the code, not run) | yes |
 | `studio` still opens transactions itself (`BEGIN IMMEDIATE` in `store.rs`, `agents.rs`, `node.rs`, `goal/mod.rs`, `goal/handoff.rs`), where spec rule 2 gives a transaction to the use case. Found by the review of PR 4 of Phase 5; moved as it was | yes |
 | The two automatic repairs are counted for the life of a goal: *Reopen* gives no new ones, so a goal that had used both stops at its first failed check | no |
+| A report that an engine sends in the instant in which its turn is stopped for a message could count for the next turn of the job: the report names the job and not the turn ([plan](plan-tasks.md)) | from reading |
+| A question of a cancelled job is still listed with its answer box, and the answer is refused with 409. The app has no button that cancels a job, only the API ([plan](plan-tasks.md)) | yes |
 | A routine is made, changed and fired without an event, and its title is measured in bytes | yes |
 | The text of a pull request lists each check by its command or address, so a secret typed into a check leaves the computer | no |
 

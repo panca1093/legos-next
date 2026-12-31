@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Choice"},{"name":"Combobox"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"FileTile"},{"name":"Quote"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -45,6 +45,9 @@
     link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
     server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
     plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
+    fileText: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8",
+    quote: "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+    image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
     paperclip: "M20 11.5 12 19.5a5 5 0 0 1-7-7l8-8a3.3 3.3 0 0 1 4.7 4.7l-8 8a1.7 1.7 0 0 1-2.4-2.4L14.5 7.5",
     eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
     more: "M5 12h.01M12 12h.01M19 12h.01",
@@ -525,30 +528,22 @@
       p.copyText && h(MessageAction, { icon: copied === "Copied" ? "check" : "copy", label: copied || "Copy", onClick: copy }));
   }
 
-  function Composer(p) {
-    var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
-    R.useLayoutEffect(function () { var el = area.current; if ((p.autoGrow || p.studio) && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow, p.studio]);
-    function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
-    function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
-    var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
-    var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
-    var access = typeof p.access === "string" ? p.studio
-      ? h("span", { className: "lx-chip lx-chip-icon", role: "img", "aria-label": p.access, title: p.access }, h(Icon, { name: "shield", size: 14 }))
-      : h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
-    var attach = p.onAttach !== null && (p.onAttach !== undefined || !p.studio)
-      && h("button", { type: "button", className: cx("lx-chip lx-chip-icon", p.studio && "attachment-toggle"), onClick: p.onAttach, "aria-label": p.studio ? "Attachments" : "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: p.studio ? 18 : 15 }));
-    var submit = h(SendButton, { disabled: !v.trim() || p.disabled, onClick: send, onStop: v.trim() ? undefined : p.onStop, label: p.sendLabel, size: p.studio ? 17 : 15 });
-    return h("div", { className: cx("lx-composer", (p.autoGrow || p.studio) && "lx-composer-grow", p.studio && "studio-composer") },
-      !p.studio && ctx && h("div", { className: "lx-composer-ctx" }, ctx),
-      h("div", { className: "lx-composer-card" },
-        h("textarea", { ref: area, value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.autoGrow || p.studio ? 1 : p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
-        p.studio
-          ? h("div", { className: "lx-composer-bar lx-studio-toolbar" }, attach, submit)
-          : h("div", { className: "lx-composer-bar" }, attach, model, h("span", { style: { flex: 1 } }), access, submit)),
-      p.studio && (ctx || model || access) && h("div", { className: "lx-studio-meta" },
-        h("div", { className: "lx-studio-scope" }, ctx),
-        h("div", { className: "lx-studio-pickers" }, model, access)));
+  function Quote(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1];
+    var words = [h(Icon, { key: "mark", name: "quote", size: 12 }), h("span", { key: "words", title: p.onRemove && p.children }, p.children)];
+    if (p.onRemove) return h("li", { className: cx("lx-quote", p.className), style: p.style }, words, h(IconButton, { icon: "x", label: "Remove quote", size: "sm", onClick: p.onRemove }));
+    return h("button", { type: "button", className: cx("lx-quote lx-quote-said", p.className), style: p.style, "aria-expanded": open, onClick: function () { setOpen(!open); } }, words);
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
+  function FileTile(p) {
+    var mark = p.kind === "folder" ? "folder" : p.kind === "image" ? "image" : "fileText";
+    var words = [h(Icon, { key: "mark", name: mark, size: 14 }), h("span", { key: "name" }, p.name), p.size && h("small", { key: "size" }, p.size)];
+    return h("li", { className: cx("lx-file", p.small && "lx-file-small", p.className), style: p.style },
+      p.onOpen ? h("button", { type: "button", className: p.src ? "lx-file-picture" : "lx-file-tile", "aria-label": "Preview " + p.name, title: p.name, onClick: p.onOpen },
+        p.src ? h("img", { src: p.src, alt: "", onError: p.onBroken }) : words) : h("span", { className: "lx-file-tile" }, words),
+      p.onRemove && h(IconButton, { icon: "x", label: "Remove " + p.name, onClick: p.onRemove }),
+      p.children);
+  }
+
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

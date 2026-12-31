@@ -125,7 +125,7 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
           history(),
           EditorView.lineWrapping,
           hint.current.of(placeholder(latest.current.placeholder)),
-          EditorView.contentAttributes.of({ 'aria-label': latest.current.label }),
+          EditorView.contentAttributes.of(() => ({ 'aria-label': latest.current.label })),
           EditorView.contentAttributes.compute(['doc'], (state) => ({ 'data-value': state.doc.toString() })),
           EditorState.transactionFilter.of((tr) => {
             let overflow = tr.docChanged ? tr.newDoc.length - latest.current.maxLength : 0;
@@ -186,7 +186,7 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
 
   useEffect(() => {
     view.current?.dispatch({ effects: hint.current.reconfigure(placeholder(props.placeholder)) });
-  }, [props.placeholder]);
+  }, [props.placeholder, props.label]);
 
   return <div className="composer-editor" ref={host} />;
 });

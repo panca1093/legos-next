@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::actions::last_editor;
 use super::deliver::check_name;
 use super::escalate::on_issue_started;
+use super::goals::shown;
 use super::plan::{agent_for, strings};
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
@@ -18,7 +19,7 @@ use super::state::{
     change_check, change_goal, change_issue, drive_state, limit_reached, stand_still, tell_changes,
     tell_chat, tell_parts,
 };
-use super::{Work, blockers, comments_of, create, issues_of, open_space, text, view};
+use super::{Work, blockers, comments_of, create, issues_of, open_space, tell_issue, text, view};
 use crate::chat::Part;
 use crate::chat::ports::ChatStore;
 use crate::chat::run::IssueChat;
@@ -46,6 +47,23 @@ async fn keep_review(
             check["budget_issue_id"] = issue["id"].clone();
         })
         .await?;
+    }
+    Ok(())
+}
+
+/// Says on each message that the turn now starting is told, when it was first told.
+async fn mark_read(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    issue: &Value,
+    comments: Vec<Value>,
+) -> Result<()> {
+    let read = issue["last_comment_seq"].as_i64().unwrap_or(0);
+    for mut comment in comments {
+        if comment["seq"].as_i64() > Some(read) && !comment["read_at"].is_string() {
+            comment["read_at"] = json!(tx.now());
+            tx.save(&comment).await?;
+            tell_issue(tx, issue, "issue.comment_added", &shown(comment, read)).await?;
+        }
     }
     Ok(())
 }
@@ -340,7 +358,7 @@ impl<A: Adapters> Work<A> {
     async fn run_issue(&self, goal: &Value, issue: &Value) -> Result<bool> {
         let id = text(issue, "id").to_owned();
         let kind = text(issue, "kind");
-        let (agent, checks, all_issues, packets, comments) = {
+        let (agent, checks, all_issues, packets) = {
             let mut tx = self.db.read().await?;
             let goal_id = text(goal, "id");
             (
@@ -348,7 +366,6 @@ impl<A: Adapters> Work<A> {
                 Records::list(&mut tx, Table::Check, Some(goal_id)).await?,
                 issues_of(&mut tx, goal_id).await?,
                 tx.packets_to(goal_id, text(issue, "agent_id")).await?,
-                comments_of(&mut tx, &id).await?,
             )
         };
         if let Some(limit) = issue["token_budget"].as_i64()
@@ -384,27 +401,9 @@ impl<A: Adapters> Work<A> {
             "in_progress"
         };
         let worktree = goal["candidate"]["worktree_id"].clone();
-        let Told {
-            prompt,
-            wake_reason,
-            wake,
-            last_comment_seq,
-        } = prompt::told(goal, issue, &all_issues, &checks, &packets, &comments);
         let owned = |value: &Value| value.as_str().map(str::to_owned);
-        let chat = IssueChat {
-            issue_id: id.clone(),
-            space_id: text(goal, "space_id").to_owned(),
-            goal_id: text(goal, "id").to_owned(),
-            session_id: owned(&goal["session_id"]),
-            source_id: owned(&issue["source_id"]),
-            kind: kind.to_owned(),
-            cwd,
-            run_id: run.clone(),
-            wake_reason,
-            wake,
-        };
         let mut tries = 0;
-        let turn = loop {
+        let (turn, prompt) = loop {
             let mut tx = self.db.begin().await?;
             let (current, _) = tx.get(Table::Goal, text(goal, "id")).await?;
             let (latest, _) = tx.get(Table::Issue, &id).await?;
@@ -417,6 +416,26 @@ impl<A: Adapters> Work<A> {
                 return Ok(false);
             }
             let (agent, _) = tx.get(Table::Agent, text(&agent, "id")).await?;
+            // Read in the write that starts the turn, so that no message slips between.
+            let comments = comments_of(&mut tx, &id).await?;
+            let Told {
+                prompt,
+                wake_reason,
+                wake,
+                last_comment_seq,
+            } = prompt::told(goal, &latest, &all_issues, &checks, &packets, &comments);
+            let chat = IssueChat {
+                issue_id: id.clone(),
+                space_id: text(goal, "space_id").to_owned(),
+                goal_id: text(goal, "id").to_owned(),
+                session_id: owned(&goal["session_id"]),
+                source_id: owned(&issue["source_id"]),
+                kind: kind.to_owned(),
+                cwd: cwd.clone(),
+                run_id: run.clone(),
+                wake_reason,
+                wake,
+            };
             match self.node.admit_issue(&mut tx, &chat, &agent).await {
                 Ok(turn) => {
                     let started_issue = change_issue(&mut tx, &id, active, |issue| {
@@ -432,17 +451,18 @@ impl<A: Adapters> Work<A> {
                         issue["reason"] = Value::Null;
                         issue["report"] = Value::Null;
                         issue["review_notes"] = json!([]);
-                        issue["last_comment_seq"] = json!(last_comment_seq);
+                        issue["told_seq"] = json!(last_comment_seq);
                         if kind != "read" {
-                            issue["worktree_id"] = worktree;
+                            issue["worktree_id"] = worktree.clone();
                         }
                     })
                     .await?;
                     on_issue_started(&mut tx, &started_issue).await?;
                     tx.stop_waiting(&id).await?;
+                    mark_read(&mut tx, &latest, comments).await?;
                     tx.commit().await?;
                     self.node.notify();
-                    break turn;
+                    break (turn, prompt);
                 }
                 Err(Refusal::Budget(_)) => {
                     let waiting = Waiting {

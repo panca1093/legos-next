@@ -1,6 +1,6 @@
 //! Sending a packet, by the user or by an agent, and completing the ones for the user.
 
-use domain::chat::{ChatInfo, ChatKind};
+use domain::chat::{Attachment, ChatInfo, ChatKind};
 use domain::memory::{Draft, Evidence};
 use domain::work::{packet as rules, plan::can_review};
 use domain::{Error, Kind, Result};
@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 
 use super::actions::last_editor;
 use super::escalate::{self, Answer, NewPacket, Outcome, Question, allowed, can_receive};
+use super::plan::attach;
 use super::ports::{Adapters, Node, Records, Table};
+use super::prompt::with_files;
 use super::state::{drive_state, editable, limit_reached, tell_changes};
 use super::{Work, create, issues_of, open_space, packets, text};
 use crate::memory::{self, current_goal};
@@ -296,7 +298,12 @@ impl<A: Adapters> Work<A> {
     }
 
     /// The user answers or closes a packet that was sent to them.
-    pub async fn complete_packet(&self, id: &str, answer: Option<&str>) -> Result<Value> {
+    pub async fn complete_packet(
+        &self,
+        id: &str,
+        answer: Option<&str>,
+        files: Vec<Attachment>,
+    ) -> Result<Value> {
         let mut tx = self.db.begin().await?;
         let current = tx.packet(id).await?;
         if current["to"]["kind"] != "human" {
@@ -311,7 +318,21 @@ impl<A: Adapters> Work<A> {
                 "Packet is already completed",
             ));
         }
+        // Nobody would ever read it.
+        if let Some(job) = current["escalates_issue_id"].as_str()
+            && let Ok((job, _)) = tx.get(Table::Issue, job).await
+            && job["status"] == "cancelled"
+        {
+            return Err(refused(
+                Kind::InvalidTransition,
+                "This job takes no more messages",
+            ));
+        }
         let goal_id = text(&current, "goal_id").to_owned();
+        let added = attach(&mut tx, &goal_id, files).await?;
+        let answer = (answer.is_some() || !added.is_empty())
+            .then(|| with_files(answer.unwrap_or_default(), added));
+        let answer = answer.as_deref();
         let escalation = current["type"] == "ESCALATE_APPROVAL";
         if escalation && answer.is_none() {
             return Err(invalid(

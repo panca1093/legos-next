@@ -34,8 +34,7 @@
 .composer-files,
 .composer-meta,
 .composer-scope,
-.composer-pickers,
-.composer-file {
+.composer-pickers {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -58,24 +57,10 @@
   margin-left: auto;
 }
 
-.composer-file {
-  min-width: 0;
-  padding-inline: var(--space-2);
-  font-size: var(--type-body-sm-size);
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
 .composer-files {
   padding: 0;
   margin: 0;
   list-style: none;
-}
-
-.composer-file {
-  padding-block: var(--space-1);
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
 }
 
 .studio-composer .composer-meta :is(.lx-chip, .access-trigger) {
@@ -252,3 +237,11 @@
 .composer-editor .cm-code { padding: 0 var(--space-1); border-radius: var(--ds-radius-radius-sm); background: var(--surface-3); color: var(--accent); font-family: var(--font-mono); font-size: var(--type-mono-size); }
 .composer-editor .cm-bold { font-weight: 600; }
 .composer-editor .cm-fence { background: var(--surface-3); font-family: var(--font-mono); font-size: var(--type-mono-size); }
+
+.file-views { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.file-dialog { width: min(860px, calc(100vw - 2 * var(--space-4))); }
+.file-dialog .workspace-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.file-dialog .workspace-dialog-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-dialog-body { max-height: 70vh; padding: var(--space-4); overflow: auto; }
+.file-dialog-body img { display: block; max-width: 100%; max-height: 64vh; margin-inline: auto; object-fit: contain; }
+.file-dialog-body pre { font-family: var(--font-mono); font-size: var(--type-mono-size); white-space: pre-wrap; overflow-wrap: anywhere; }
