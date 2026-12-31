@@ -401,5 +401,8 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 | Documents still said that an update asks about goals | Code | A change of behaviour is searched for in every document that says the old one | The documents |
 | Time without a server counted as work of the agent | Test | A rule about time is tested with the work ending inside the gap, not only after it | R10, C32 |
 | A goal that went on by a taken-up turn did not wait for the start | Test | A rule about the start holds for every way in: it stands where all of them pass | R11, C33 |
+| A test of the order of the start ran out of its 30 seconds on GitHub | Test | A test that proves an order by a long wait is tried on a slow computer too | C33, backlog |
+| A test wrote to the database while the server did, and failed at once | Test | What a test does to a live database waits for the lock, as the server does | `sql` and the other direct calls in `tests/background` |
+| The pull request said things that were true before the repairs | Code | After a repair the whole text is read again, not only the part that changed | The pull request |
 
-Kinds: restart, stale-doc, race
+Kinds: restart, stale-doc, race, weak-test, pr-proof

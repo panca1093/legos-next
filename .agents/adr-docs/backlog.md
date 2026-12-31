@@ -68,6 +68,7 @@ Open points without a plan of their own, by feature. Whoever starts one moves it
 | Two chats in one folder can edit at the same time; nothing holds the second one back or gives it a worktree ([workspace folders](spec-workspace-folders.md)) | yes |
 | A goal still makes its own `goal/...` branch, and is pushed under that name also when its agent renamed the branch | yes |
 | A goal worktree that git left locked, as when the machine loses power inside `git worktree add`, is not replaced: the goal stands still with git's error ([plan](plan-tasks.md)) | from reading |
+| The test `a_goal_starts_no_job_before_the_start_is_done` makes the start long with 3,000 rows. On a much faster computer the start could end first, and then the test would miss the bug it is for. Better: hold the start on something that the test opens ([plan](plan-tasks.md)) | yes |
 | A command check that the server cuts off, as at an update, loses its shell but not always what the shell started, which may still run in the goal's worktree while the check runs again ([plan](plan-tasks.md)) | from reading |
 | For a repository folder with two records from an older version, Session history filtered by worktree shows the chats of one of them | yes |
 | The sidebar's list of branches asks git once for each worktree of Studio, every five seconds; one `git worktree list` already has them all | yes |

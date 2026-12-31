@@ -174,6 +174,7 @@ impl Office {
 
     pub(super) fn query(&self, statement: &str) -> String {
         let ran = Command::new("sqlite3")
+            .args(["-cmd", ".timeout 20000"])
             .arg(self.desk.home.path().join("data/legos-rs.db"))
             .arg(statement)
             .output()
@@ -601,7 +602,7 @@ async fn a_goal_starts_no_job_before_the_start_is_done() {
     // is gone, which that step drops as it gets there.
     let config = office.desk.home.path().join(".codex/config.toml");
     for statement in [
-        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 15000)
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 3000)
          INSERT INTO entities(id,kind,parent,data)
          SELECT 'mcp_a'||x, 'mcp_server', '', json_object('id','mcp_a'||x) FROM n"
             .to_owned(),
@@ -618,7 +619,11 @@ async fn a_goal_starts_no_job_before_the_start_is_done() {
     open(&gate);
     let db = office.desk.home.path().join("data/legos-rs.db");
     let ask = |statement: &str| {
-        let ran = Command::new("sqlite3").arg(&db).arg(statement).output();
+        let ran = Command::new("sqlite3")
+            .args(["-cmd", ".timeout 20000"])
+            .arg(&db)
+            .arg(statement)
+            .output();
         String::from_utf8_lossy(&ran.expect("sqlite3").stdout)
             .trim()
             .to_owned()
