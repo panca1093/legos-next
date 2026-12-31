@@ -427,6 +427,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 | M-C47 | M11 | The file of a message in a forked chat | repeat | API, screen | Opens as in the original | `what_was_quoted_…`, which forks a message with a file |
 | M-C48 | M11 | A picture under the security policy of the Mac app | new | screen | Drawn in the editor, a message, a task and the dialog | every journey runs under the policy of `tauri.conf.json`; journey `goal` draws a picture in each place |
 | M-C49 | M1 | One key with another text, other files or another `interrupt` | repeat | API | 409, nothing stored | `the_same_message_sent_twice_with_one_key_is_stored_once` |
+| M-C50 | M3 | ⌘↵ on the page of the task, in a turn that never ends by itself | new | screen | The next turn starts and answers the message | journey `goal` |
 
 ### Outline
 
@@ -528,6 +529,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 | One key with another text got the old answer | Rule | A key stands for the whole request | M-C49 |
 | The plan and the design system artifact were behind | Code | The last step before the pull request is to read the plan and to send the artifact | The documents |
 | A refusal added while repairing was not in the API contract | Code | A repair is held against the contract, the backlog and the text of the pull request again, also when it is one line | `openapi.yaml` |
+| No test pressed ⌘↵ on the page of the task, so a broken shortcut stayed green | Test | A rule about a key has a case with the entry "screen", not only "API" | M-C50 |
 | The text of the pull request named a backlog row that was not there | Code | Who writes "it is in the backlog" looks at the row | The backlog |
 
 Kinds: caller, lost-data, weak-test, stale-doc, pr-proof

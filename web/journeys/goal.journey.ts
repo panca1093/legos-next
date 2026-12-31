@@ -561,7 +561,7 @@ test('goal: written to while it works, with a file; queued until read, then befo
   const kai = await studio.agent('Kai', 'Builder');
   const done = (summary: string) => ({ mcp: 'issue_report', args: { status: 'done', summary } });
   const long = 'x'.repeat(300);
-  studio.script([[{ text: 'Looking.' }, studio.hold('go'), done('First look')], [{ text: 'Now with the cap.' }, studio.hold('again'), { text: ' All of it.' }, done('Capped')]], 'Kai');
+  studio.script([[{ text: 'Starting.' }, studio.hold('never')]], 'Kai');
   studio.script([[done('Reviewed')]]);
   const issues = [{ key: 'one', agent_id: kai.id, kind: 'read', title: 'Read the prices', brief: 'Read them.' }, { key: 'two', agent_id: (await studio.api('/agents')).items[0].id, kind: 'read', title: 'Sum them up', brief: 'Sum.', blocked_by: ['one'] }];
   const attachments = [{ name: 'menu.png', kind: 'file', files: [{ path: 'menu.png', data: PNG }] }];
@@ -573,7 +573,12 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await page.getByRole('region', { name: 'Running' }).getByText('Prices', { exact: true }).click();
   const said = page.getByRole('region', { name: 'Activity' });
   await page.getByRole('tab', { name: 'Activity' }).click();
-  await expect(said).toContainText('Looking.');
+  await expect(said).toContainText('Starting.');
+  // The first turn never ends by itself: only the shortcut brings the next one, whose engine starts its script again.
+  studio.script([[{ text: 'Looking.' }, studio.hold('go'), done('First look')], [{ text: 'Now with the cap.' }, studio.hold('again'), { text: ' All of it.' }, done('Capped')]], 'Kai');
+  await page.getByRole('textbox', { name: 'Message Kai' }).fill('Read the menu first');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(said).toContainText(/Read the menu first.*Looking\./s);
 
   // Sent while Progress is open: the page goes to the message.
   await page.getByRole('tab', { name: 'Progress' }).click();
