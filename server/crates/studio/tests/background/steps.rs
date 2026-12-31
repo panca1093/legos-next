@@ -67,6 +67,7 @@ async fn a_check_that_was_cut_off_runs_again() {
     for how in ["killed", "stopped"] {
         let home = tempfile::tempdir().expect("tempdir");
         let (ran, finish) = (home.path().join("ran"), home.path().join("finish"));
+        let cut = home.path().join("cut");
         let repo = home.path().join("repo");
         repo_at(&repo);
         let steps = json!([{"write":{"path":"shop.txt","content":"open"}}, report(json!({}))]);
@@ -75,9 +76,11 @@ async fn a_check_that_was_cut_off_runs_again() {
         let body = json!({"kind":"repo","name":"shop","path":repo});
         let source = id(&made(&office.desk, &path, body).await);
         let check = format!(
-            "echo x >> '{}'; i=0; while [ ! -f '{}' ] && [ $i -lt 1200 ]; do i=$((i+1)); sleep 0.05; done; test -f shop.txt",
+            "echo x >> '{0}'; i=0; while [ ! -f '{1}' ] && [ ! -f '{2}' ] && [ $i -lt 1200 ]; do \
+             i=$((i+1)); sleep 0.05; done; if [ -f '{2}' ]; then rm '{2}'; exit 1; fi; test -f shop.txt",
             ran.display(),
-            finish.display()
+            finish.display(),
+            cut.display()
         );
         let jobs = json!([{"key":"a","agent_id":office.kai,"kind":"edit","title":"a","brief":"Write","source_id":source}]);
         let more = json!({"type":"code","checks":[{"kind":"command","spec":{"run":check}}]});
@@ -90,9 +93,13 @@ async fn a_check_that_was_cut_off_runs_again() {
             let (status, answer) = office.stop(json!({})).await;
             assert_eq!(status, 409, "{answer}");
             let agreed = json!({"may_end":answer["running"]["ids"]});
+            let held = linger(&office.desk);
             let (status, answer) = office.stop(agreed).await;
             assert_eq!(status, 202, "{answer}");
+            // The check fails as the stop cuts it off.
+            open(&cut);
             office.desk.server.exit_code().await;
+            drop(held);
         }
         office.desk.back().await;
         until("the check does not run again", async || {

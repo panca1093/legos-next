@@ -1,6 +1,5 @@
 //! What the owner ends stays ended, and what a stop breaks off waits to be tried again.
 
-use std::io::Write;
 use std::path::Path;
 
 use super::agents::{Desk, pieces, serve_with, text, until};
@@ -19,16 +18,7 @@ async fn without_host(desk: &mut Desk) {
 /// there when the engine ends its turn, which it does once that file is there, and saves the end.
 /// Without, the server is gone before anything is saved.
 async fn full_stop(desk: &mut Desk, ends: Option<&Path>) {
-    let held = ends.map(|_| {
-        let address = desk.server.base.trim_start_matches("http://");
-        let address = address.split('/').next().expect("address").to_owned();
-        let mut half = std::net::TcpStream::connect(address).expect("connect");
-        half.write_all(
-            b"POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{",
-        )
-        .expect("half a request");
-        half
-    });
+    let held = ends.map(|_| linger(desk));
     let (status, answer) = desk.server.post(&desk.token, "/node/stop", json!({})).await;
     assert_eq!(status, 409, "{answer}");
     let agreed = json!({"may_end":answer["running"]["ids"],"end_terminals":true});

@@ -7,6 +7,16 @@ use super::*;
 
 pub(super) const RESTARTED: &str = "interrupted by a daemon restart";
 
+/// A request that never ends, which keeps a server that was told to stop a few seconds longer.
+pub(super) fn linger(desk: &Desk) -> std::net::TcpStream {
+    let address = desk.server.base.trim_start_matches("http://");
+    let address = address.split('/').next().expect("address");
+    let mut half = std::net::TcpStream::connect(address).expect("connect");
+    let request = b"POST /api/v1/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{";
+    std::io::Write::write_all(&mut half, request).expect("half a request");
+    half
+}
+
 /// A space with a lead (Rhea) and two workers (Kai and Iris), all on the fake engine.
 pub(super) struct Office {
     pub(super) desk: Desk,
@@ -479,6 +489,11 @@ async fn a_restart_starts_only_what_may_go_on() {
     let mut office = office(script, json!({"budget_monthly_usd":1})).await;
     let paused = between_jobs(&office, &gate).await;
     let goes_on = between_jobs(&office, &gate).await;
+    let stands = between_jobs(&office, &gate).await;
+    office.query(&format!(
+        "UPDATE entities SET data=json_set(data,'$.paused',json('false'),'$.phase','blocked',\
+         '$.cause','unexpected','$.reason','It broke') WHERE id='{stands}'"
+    ));
     let two = |agent: &str| json!([read("a", agent, json!([])), read("b", agent, json!(["a"]))]);
     let over = office
         .started(two(&office.kai), json!({"limits":{"minutes":5,"tokens":1}}))
@@ -495,7 +510,7 @@ async fn a_restart_starts_only_what_may_go_on() {
     })
     .await;
     let proposed = office.goal(two(&office.kai), json!({})).await;
-    let others = [&paused, &over, &waits, &proposed];
+    let others = [&paused, &stands, &over, &waits, &proposed];
     let stood = async |office: &Office| {
         let mut all = vec![];
         for goal in others {
