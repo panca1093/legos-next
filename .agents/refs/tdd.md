@@ -71,7 +71,12 @@ A green test proves little until it was red. So in every full review of changed 
 - Did the change touch an order, a lock or two things at once? Then at least one of the bugs is a race: take the wait or the lock out.
 - The review lists each bug and the test that caught it.
 
-This is a sample: a weak test outside it can get through.
+Later rounds: only in the repairs, and 5 at most.
+
+This is a sample: a weak test outside it can get through. So **the builder does the same before the PR is opened,** for every new rule of the change:
+
+- First the test is green on the real code, then red with the bug. A test that is red in both proves nothing.
+- A rule about a button or a key is broken in the screen too, not only in the server. A journey or web test has to turn red.
 
 ## What the fake engine cannot prove
 

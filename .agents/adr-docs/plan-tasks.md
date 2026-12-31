@@ -514,7 +514,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 - Way: owner review; the owner approved rules, files and look on 2026-12-31
 - [x] 1 Prove: Open questions: none. The red tests are written first by each builder
 - [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
-- [ ] 3 Review
+- [x] 3 Review: three rounds, merged as 8625ceff on 2026-12-31, [PR 141](https://github.com/panca1093/legos-next/pull/141)
 - [x] 4 Learn: the table below
 - Next: step 3
 

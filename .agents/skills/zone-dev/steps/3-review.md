@@ -25,7 +25,9 @@ Start when the mechanical checks, self-audit and PR body are complete. Two revie
    - Re-run the mechanical gate and Pass A/B/C on the repair diff, rebase if `main` moved, and push. What an earlier approval still covers is in the workflow ("When findings keep coming").
 5. Wait for CI on the last commit. Rerun a failed job once only if the failure is unrelated to the change, and name it in the PR.
 
-Not approved after Round 2: stop, show the Review Ledger (including any `REOPENED`, `CONFLICT_WITH_R1`, or `MISSED_IN_R1` rows), and ask the owner how to proceed.
+Not approved, but only documents are left to repair: repair them, wait for green CI, and ask the owner for the merge. No new round.
+
+Otherwise not approved after Round 2: stop, show the Review Ledger (including any `REOPENED`, `CONFLICT_WITH_R1`, or `MISSED_IN_R1` rows), and ask the owner how to proceed.
 
 When `pr-review` says `APPROVE`, item 3 is done for its `BACKLOG` rows, and CI is green:
 

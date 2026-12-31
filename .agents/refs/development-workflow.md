@@ -43,7 +43,9 @@ architecture (big ideas only, discussed outside this workflow)
 
 ## When findings keep coming
 
-- **One full review (Round 1),** then one of the repairs (Round 2): Round 2 receives the **Review Ledger** and `<last_reviewed_commit>`, closes every Round 1 finding that is not `BACKLOG` or `NIT` (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`), and runs the shared [audit-checklist.md](audit-checklist.md) on the repair delta and its callers. Still not approved: stop and ask the owner.
+- **One full review (Round 1),** then one of the repairs (Round 2): Round 2 receives the **Review Ledger** and `<last_reviewed_commit>`, closes every Round 1 finding that is not `BACKLOG` or `NIT` (`VERIFIED` / `REOPENED` / `CONFLICT_WITH_R1`), and runs the shared [audit-checklist.md](audit-checklist.md) on the repair delta and its callers. Still not approved: stop and ask the owner, except for findings about documents alone.
+- **Findings about documents alone start no new round.** When every finding that still blocks is repaired in documents only (Markdown, the PR body, descriptions in `api/openapi.yaml` with the generated `schema.ts`), they are still repaired before the merge, and green CI is enough. A changed route, field or status in the contract is not a document.
+- **A review takes 15 minutes at most.** After that the reviewer reports what is there, and lists under `Not checked` what is left.
 - **Not every finding blocks.** Which one does is in [audit-checklist.md](audit-checklist.md#deterministic-severity-rules). The others are `BACKLOG` rows: one line each in the backlog, and no later round checks them again.
 - **Any `CONFLICT_WITH_R1` (Round 2 reverses Round 1's direction): stop.** Do not ping-pong between reviewers; escalate to the owner.
 - **Two blocking findings that break the same rule: stop.** The design is wrong, not the case. Write that rule, go back to step 1, part B, and ask the owner.
@@ -57,6 +59,7 @@ architecture (big ideas only, discussed outside this workflow)
 | A rebase that leaves the diff the same (`git range-diff`) | Green CI |
 | Only new lines in `.agents/adr-docs/backlog.md`, for the `BACKLOG` rows of that review | Green CI |
 | A repair of findings that did not block, with or without such lines | Green CI, and the owner confirms the merge |
+| A repair in documents only of findings that blocked | Green CI, and the owner confirms the merge |
 | Anything else | The second review; when that is used up, the owner decides |
 
 ## Learn
@@ -78,7 +81,7 @@ Every call of a long session reads the whole session again. So work with a spec 
 **An agent may merge when all of these are true:**
 
 1. The plan was approved, or the work could go on directly, and the result matches it.
-2. `pr-review` says APPROVE and CI is green, both on the last commit, or the approval still covers it ("When findings keep coming"). `BACKLOG` rows are fine when they are in the backlog.
+2. `pr-review` says APPROVE and CI is green, both on the last commit, or the approval still covers it, or only documents were left to repair ("When findings keep coming"). `BACKLOG` rows are fine when they are in the backlog.
 3. The branch is up to date with `main`, and no comment is open.
 4. Every acceptance point has proof.
 5. The documents and the wiki are up to date.
@@ -88,7 +91,7 @@ Every call of a long session reads the whole session again. So work with a spec 
 - It touches login, tokens, what an agent may do, a data migration, or an API change that breaks an older client.
 - It changes CI, the installer, app updates, `AGENTS.md`, a skill, or this workflow.
 - The result looks different from the approved design.
-- A finding that did not block was repaired after the approval.
+- A finding was repaired after the last review.
 - Something could not be tested, a rule is left open in the plan, or is still not green after two reviews.
 
 Releases and tags are always the owner's.

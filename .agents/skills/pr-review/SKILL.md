@@ -5,6 +5,8 @@ description: "Read-only review of a Legos Studio PR or branch using the shared a
 
 # PR review
 
+**15 minutes at most.** Then report what you have, with the rest under `Not checked:`. A check that was not reached is ⚠️.
+
 Observe and report. No edits, no commits, no PR comments. The one exception: the bugs of check 5, planted in a detached worktree and taken out again. `git status` must be unchanged at the end.
 
 Follow the exact passes and severity rules in [audit-checklist.md](../../refs/audit-checklist.md) so every reviewer and engine checks the same list in the same order.
@@ -38,7 +40,7 @@ Every finding needs a concrete case: this input or state gives this wrong result
 2. **Spec:** read the feature's `spec-` and `plan-` in `.agents/adr-docs/`. Every `R#`/`C#` in Pass A is `HELD` or `DEFERRED` (openly left for later in the plan), nothing outside the plan was added, and no red test was weakened.
 3. **Repo rules** (`AGENTS.md` and standards): OpenAPI changed in same PR; engine env drops `gh` tokens; no per-feature folders; replaced code deleted; no AI attribution; DS changes published to artifact.
 4. **Docs:** spec, plan, `.agents/refs/` and `docs/wiki/` match code (or PR states why not needed); no spec decision changed without owner; open points in `.agents/adr-docs/backlog.md`; `verify-legos` feature entry; PR body has real check output as `docs/wiki/standards/review-and-merge.md`, "Results in the pull request" says.
-5. **Missing tests:** in Round 1, plant 3 to 5 bugs as `tdd.md`, "Bugs that the reviewer plants" says, in a detached worktree of the head that you remove at the end, and list each with the test that caught it. Later rounds: only in the repairs. No code changed: ➖. Each `TEST` finding names the test file, input and assertion.
+5. **Missing tests:** in Round 1, plant 3 to 5 bugs as `tdd.md`, "Bugs that the reviewer plants" says, in a detached worktree of the head that you remove at the end, and list each with the test that caught it. Later rounds: only in the repairs, and 5 at most. No code changed: ➖. Each `TEST` finding names the test file, input and assertion.
 6. **UI** (only if `web/` changed): matches Pass C `D5` in [audit-checklist.md](../../refs/audit-checklist.md).
 7. **Security** (only if any Pass C `D3` path changed): matches Pass C `D3` in [audit-checklist.md](../../refs/audit-checklist.md).
 

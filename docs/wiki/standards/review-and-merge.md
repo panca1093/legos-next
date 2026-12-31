@@ -5,7 +5,7 @@ description: Why some work waits for the owner, what the review page looks like,
 tags: [review, merge, standard]
 sources:
   - {id: owner, resource: "decisions of the owner in the planning session of 2026-12-24"}
-generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-24T01:00:00+07:00"}
+generated: {by: "claude-code/claude-opus-5-6", at: "2026-12-31T23:00:00+07:00"}
 ---
 
 # Review and merge standard
@@ -91,7 +91,7 @@ Details: <spec> · <plan>
 - Write this part last. When a file that a check reads changes after that, run the check again and replace its result. A change of only documents needs only `scripts/check.sh docs` again.
 - Results from GitHub are not copied; the pull request shows them.
 - Every review stays in the text: its findings are rows of the Review Ledger, and none is taken out.
-- Right before the review and before the merge, compare the commits in the text with the last commit.
+- Right before every push that a review or the merge follows, also when the change is one line, compare the text of the pull request with the last commit, a changed refusal or answer with `api/openapi.yaml`, and each "it is in the backlog" with the row in the backlog.
 
 A result that is missing, or older than a change to what it checked, is a finding of the kind `pr-proof`.
 

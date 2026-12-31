@@ -17,6 +17,7 @@ When all steps are done:
    - **Pass A (Contract Matrix):** fill in the proof for every `C1..Cm` row. `DEFERRED` is allowed only when openly deferred in the plan, and means the owner confirms the merge.
    - **Pass B (Caller & Boundary Closure):** grep every changed signature, route, event, schema, DB column, CLI flag or doc format across the paths in `audit-checklist.md` and record `Target | Callers found | Inspected | Result`.
    - **Pass C (Domain Checklists):** verify every triggered section (`D1..D5`) and fix any gap before opening the PR.
+   - **Planted bugs:** break every new rule once, as `.agents/refs/tdd.md`, "Bugs that the reviewer plants" says, and list each with the test that caught it.
 5. Try it in the app with the `verify-legos` skill, and add or update its feature entry. Include a phone width and light and dark when the UI changed.
 6. Update the documents: spec, plan, refs and wiki. Note each as updated, or "not needed" and why. Write the plan as it will be true after the merge.
 7. Push and open the PR. The body has the review page in Markdown, the Contract Matrix proof table, the Self-Audit summary (Pass B caller counts + Pass C triggered checks), the real output of the mechanical checks (`docs/wiki/standards/review-and-merge.md`, "Results in the pull request"), screenshots for UI, and the list of documents.

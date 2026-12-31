@@ -76,6 +76,7 @@ A repair helps one case. The question "what let it through?" helps the next feat
 | 2026-12-29 | Understand and Prove became one step | They ran in one session and only Prove had an approval. The order inside stays strict: questions are answered before the first test. Parallel work saves time, and subagents cost tokens, so it is for large work |
 | 2026-12-29 | Review rounds and engines still diverged on PRs #132, #134 and #135 | Prose rules, open-ended bug hunting, missing builder self-audit and stateless Round 2 caused drift. Added Contract Matrix, shared forced-answer `audit-checklist.md`, cumulative Review Ledger, deterministic `BLOCKER`/`FIX`/`TEST`/`NIT` verdict rules, and kept shared standard edits out of mid-review feature PRs |
 | 2026-12-30 | Reviews of PRs #127, #132, #134 and #135 did not end | Every finding blocked, however rare, and rules promised things without an end ("any", "however"). Now the level and whether it blocks are two questions ([the rule](../../../.agents/refs/audit-checklist.md#deterministic-severity-rules)), and a rule names what it covers |
+| 2026-12-31 | PR #141 took three rounds: the second blocked on two sentences in documents, the third on a key that no test pressed. The second took 34 minutes | Findings about documents alone start no new round, a review takes 15 minutes at most, and the builder breaks every new rule before the PR, in the screen too (owner) |
 
 [^pr-74]: Task list of its workflow run.
 [^pr-75]: Review and test results of its workflow run.
