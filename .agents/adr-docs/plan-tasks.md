@@ -389,9 +389,9 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 - Way: owner review, because an update and a restart treat running work differently
 - [x] 1 Prove: Open questions: none. Red in "test: a job, a handoff and a goal go on over a restart", approved by the owner on 2026-12-31 with R8 added; C20 and C21 are written first in the build
 - [x] 2 Build: R1 to R8, C1 to C29. Three assertions of older tests expected a goal between two jobs to wait after a restart; R3 replaces that
-- [ ] 3 Review: the first one found four; repaired below, the second one is left
+- [x] 3 Review: approved in the third round, merged as c0ca6014 on 2026-12-31, [PR 139](https://github.com/panca1093/legos-next/pull/139)
 - [x] 4 Learn: the table below
-- Next: second review
+- Next: step 2b. What is left of 2a is in the [backlog](backlog.md#before-the-next-release)
 
 ### Step 2a review repairs (PR 139)
 
