@@ -40,12 +40,14 @@ export function FileView({ file, small, onRemove }: { file: ViewedFile; small?: 
   const [attempt, setAttempt] = useState(0);
   const picture = isPicture(file.name, file.kind) && Boolean(file.load);
   const content = useContent(file, picture || open, attempt);
-  const shown = picture && content.state === 'ready' && content.url;
+  // A file that only has the name of a picture stays a named tile.
+  const [broken, setBroken] = useState('');
+  const shown = picture && content.state === 'ready' && content.url !== broken && content.url;
   const Mark = file.kind === 'folder' ? Folder : isImage(file.name) ? ImageIcon : FileText;
   const words = <><Mark size={14} aria-hidden /><span>{file.name}</span>{file.size !== undefined && <small>{sizeOf(file.size)}</small>}</>;
   return <li className="file-view" data-small={small || undefined}>
     {file.load && file.kind !== 'folder' ? <button type="button" data-ds-raw="the picture or name of a file is the button" className={shown ? 'file-view-picture' : 'file-view-tile'} aria-label={`Preview ${file.name}`} title={file.name} onClick={() => { if (content.state === 'failed') setAttempt((count) => count + 1); setOpen(true); }}>
-      {shown ? <img src={shown} alt="" /> : words}</button> : <span className="file-view-tile">{words}</span>}
+      {shown ? <img src={shown} alt="" onError={() => setBroken(shown)} /> : words}</button> : <span className="file-view-tile">{words}</span>}
     {onRemove && <IconButton icon="x" label={`Remove ${file.name}`} size="sm" onClick={onRemove} />}
     {open && <FileDialog file={file} content={content} onClose={() => setOpen(false)} />}
   </li>;
