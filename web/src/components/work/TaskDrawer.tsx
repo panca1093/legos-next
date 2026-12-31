@@ -4,6 +4,7 @@ import type { IconName } from '../../../../docs/design-system/components';
 import { AgentIcon } from '../agents/AgentIcon';
 import { type Tree } from '../app/WorkspaceSidebar';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
+import { FileView } from '../chat/FileView';
 import { ComposerEditor } from '../chat/ComposerEditor';
 import { errorText, type Client, type Schema } from '../../lib/client';
 import { isVisibleAgent } from '../../lib/conversations';
@@ -302,8 +303,9 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
         <input data-ds-raw="the title, written as a heading" className="task-title" type="text" aria-label="Title" placeholder={suggested || 'What is the task called?'} maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
         {whole ? <p className="text-body-sm text-[var(--muted)]">{task?.jobs.length} jobs. Each is changed in its own row of the list.</p>
           : <div className="lx-composer lx-composer-grow studio-composer task-brief"><div className="lx-composer-card">
-            {kept.length > 0 && <ul className="composer-files" aria-label="Files it has">{kept.map((file) => <li key={file.index} className="composer-file"><span>{file.name}</span>
-              <IconButton icon="x" size="sm" label={`Remove ${file.name}`} disabled={Boolean(busy)} onClick={() => setRemoved([...removed, file.index])} /></li>)}</ul>}
+            {kept.length > 0 && <ul className="composer-files" aria-label="Files it has">{kept.map((file) => <FileView key={file.index} small
+              file={{ id: `${goal!.id}/${file.index}`, name: file.name, kind: file.kind, size: file.size, load: () => api.file(`/goals/${goal!.id}/files/${file.index}`) }}
+              onRemove={busy ? undefined : () => setRemoved([...removed, file.index])} />)}</ul>}
             <AttachmentList files={files} disabled={Boolean(busy)} onChange={setFiles} />
             <ComposerEditor lines value={brief} onChange={setBrief} label="What should be done" maxLength={20_000} placeholder="What should be done, and when is it good?" onEnter={() => void save(!scheduled && !edit)} />
             <div className="lx-composer-bar composer-toolbar">

@@ -47,12 +47,16 @@ export function useGrowingComposer(draft: string) {
   return ref;
 }
 
+// Two pasted pictures may carry the same name, so a selection is told apart by itself.
+const ids = new WeakMap<FileSelection, string>();
+const idOf = (file: FileSelection) => ids.get(file) || (ids.set(file, crypto.randomUUID()), ids.get(file)!);
+
 export function AttachmentList({ files, disabled, onChange }: {
   files: FileSelection[]; disabled: boolean; onChange: (files: FileSelection[]) => void;
 }) {
   return files.length > 0 && <ul className="composer-files" aria-label="Attached files">
-    {files.map((file, index) => <FileView key={`${index}:${file.name}`} small
-      file={{ name: file.name, kind: file.kind, size: file.files.reduce((total, entry) => total + entry.file.size, 0), load: async () => file.files[0].file }}
+    {files.map((file, index) => <FileView key={idOf(file)} small
+      file={{ id: idOf(file), name: file.name, kind: file.kind, size: file.files.reduce((total, entry) => total + entry.file.size, 0), load: async () => file.files[0].file }}
       onRemove={disabled ? undefined : () => onChange(files.filter((_, i) => i !== index))} />)}
   </ul>;
 }

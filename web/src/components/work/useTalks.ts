@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { errorText, type Client, type Page } from '../../lib/client';
+import type { Message } from '../../lib/conversations';
+import type { StreamEvent } from '../../lib/stream';
+import { applyMessage, applyNote, heard, loaded, unread, type Live } from '../../lib/talk';
+import type { Note, Task } from '../../lib/tasks';
+import type { Watch } from '../app/useLiveData';
+
+type Talk = { messages: Live<Message>; notes: Live<Note> };
+const SILENT: Talk = { messages: unread(), notes: unread() };
+/** Leaves room among the 128 topics of the stream for those of the workspace. */
+const MOST = 100;
+
+/** The conversations of the jobs of a task: loaded, then followed on the stream while the page is open. */
+export function useTalks(api: Client, task: Task, watch: Watch, onError: (message: string) => void) {
+  const [talks, setTalks] = useState<Record<string, Talk>>({});
+  const jobs = task.jobs.flatMap((job) => [job, ...job.asked]);
+  const session = task.handoff?.session_id;
+  // A job that is over says nothing more.
+  const open = jobs.filter(({ state }) => state !== 'done').slice(0, MOST);
+  const topics = task.goal ? open.map(({ id }) => `issue:${id}`) : session ? [`session:${session}`] : [];
+  const key = `${task.id}:${session}:${jobs.map(({ id, state }) => id + state).join()}`;
+  const latest = useRef({ jobs, goal: Boolean(task.goal), session, onError });
+  latest.current = { jobs, goal: Boolean(task.goal), session, onError };
+  /** Jobs that were loaded after they were over. */
+  const over = useRef(new Set<string>());
+
+  const change = useCallback((id: string, next: (talk: Talk) => Talk) => setTalks((all) => ({ ...all, [id]: next(all[id] || SILENT) })), []);
+  const items = useCallback(<T,>(path: string) => api.request<Page<T>>(path).then(({ data, seq }) => ({ items: data.items || [], seq })), [api]);
+  const fail = useCallback((error: unknown) => latest.current.onError(errorText(error)), []);
+  const loadNotes = useCallback((id: string) => items<Note>(`/issues/${id}/comments`)
+    .then(({ items, seq }) => change(id, (talk) => ({ ...talk, notes: loaded(talk.notes, items, seq, applyNote) }))), [items, change]);
+  const load = useCallback(() => {
+    const { jobs, goal, session } = latest.current;
+    for (const { id, state } of jobs) {
+      if (over.current.has(id)) continue;
+      const path = goal ? `/issues/${id}/messages` : session && `/sessions/${session}/messages?limit=200&latest=true`;
+      void Promise.all([
+        path && items<Message>(path).then(({ items, seq }) => change(id, (talk) => ({ ...talk, messages: loaded(talk.messages, items, seq, applyMessage) }))),
+        goal && loadNotes(id),
+      ]).then(() => { if (state === 'done') over.current.add(id); }).catch(fail);
+    }
+  }, [items, change, loadNotes, fail]);
+
+  // Listens before it loads, so that nothing falls between the two.
+  const listening = topics.join();
+  useEffect(() => {
+    if (!listening) return;
+    return watch({
+      topics: listening.split(','),
+      reload: load,
+      event: (frame: StreamEvent) => {
+        const id = latest.current.goal ? frame.topic.slice('issue:'.length) : latest.current.jobs[0]?.id;
+        if (!id) return;
+        change(id, (talk) => ({ messages: heard(talk.messages, frame, applyMessage), notes: heard(talk.notes, frame, applyNote) }));
+        // A turn that begins has read what waited.
+        if (frame.type === 'issue.state_changed') void loadNotes(id).catch(fail);
+      },
+    });
+  }, [listening, watch, load, loadNotes, change, fail]);
+  useEffect(load, [key, load]);
+
+  const of = <K extends keyof Talk>(name: K) => Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk[name].items || []])) as Record<string, NonNullable<Talk[K]['items']>>;
+  return { talks, messages: of('messages'), notes: of('notes') };
+}

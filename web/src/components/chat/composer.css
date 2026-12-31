@@ -34,8 +34,7 @@
 .composer-files,
 .composer-meta,
 .composer-scope,
-.composer-pickers,
-.composer-file {
+.composer-pickers {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -58,24 +57,10 @@
   margin-left: auto;
 }
 
-.composer-file {
-  min-width: 0;
-  padding-inline: var(--space-2);
-  font-size: var(--type-body-sm-size);
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
 .composer-files {
   padding: 0;
   margin: 0;
   list-style: none;
-}
-
-.composer-file {
-  padding-block: var(--space-1);
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
 }
 
 .studio-composer .composer-meta :is(.lx-chip, .access-trigger) {

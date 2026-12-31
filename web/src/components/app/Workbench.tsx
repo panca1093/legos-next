@@ -37,6 +37,7 @@ import { chooseFolder, Client, errorText, type PairedNode, type Schema } from '.
 import { endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, topic, type Tab } from '../../lib/conversations';
 import { folderTarget } from '../../lib/repoTree';
 import { FileOpener } from '../ui/Markdown';
+import { FilesFrom } from '../chat/FileView';
 import { column, needsText, upsert, type Goal } from '../../lib/goals';
 import { taskOf, tasksOf, unready, type Task } from '../../lib/tasks';
 import { isPhone, usePhone } from '../../lib/pwa';
@@ -125,7 +126,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   }
   const {
     usage, budgetCards, packetQuestions, homeTick, setHomeTick, permissions, goals, setGoals, handoffs, setHandoffs,
-    packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy,
+    packets, packetsCursor, home, setHome, drafts, setDrafts, showWork, setShowWork, messages, setMessages, connection, busy, watch,
     pairTick, settingsRevision, setSettingsRevision, memoryTick, codeTick, terminalTick, terminalAccess, terminalAllowed, terminalAvailable, refreshTerminal,
     refreshHome, answer, refreshUsage, packetsChanged, loadMorePackets,
   } = useLiveData({ api, node, trees, loadWorkspace, channel, path, setError, onStart: openFirstChat });
@@ -431,7 +432,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const leftPanel = activity && !phone ? <ActivityPanel width={width} sessions={sessions} goals={goals} spaces={spaces} feed={feed} retry={retry}
     openGoal={openGoal} openStudio={openStudio} onClose={() => setActivity(false)}>{pendingWork}</ActivityPanel> : library;
 
-  return <main className="studio-frame">
+  return <FilesFrom value={api}><main className="studio-frame">
     {taskDrawer && <TaskDrawer api={api} trees={trees} agents={agents} edit={taskDrawer.edit} defaultSpaceId={taskDrawer.spaceId} onClose={() => setTaskDrawer(undefined)}
       onGoal={keepGoal} onHandoff={keepHandoff} onSchedule={() => setHomeTick((value) => value + 1)} onStart={(id, handoff) => handoff ? acceptHandoff(id).catch((error) => setError(errorText(error))) : goalAction(id, 'start')} />}
     <div className="workbench">
@@ -551,7 +552,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} task={shownTask} startJob={tab.jobId}
+              {tab?.kind === 'task' && (shownTask ? <TaskPage key={`${tab.key}:${tab.jobId || ''}`} api={api} watch={watch} task={shownTask} startJob={tab.jobId}
                 back={tab.from === 'board' ? 'Work Items' : tab.from || !canBack ? 'Tasks' : 'Back to chat'} onBack={() => { if (tab.from || !canBack) setView(tab.from || 'tasks'); else navigate('back'); }} agents={agents} permissions={permissions || []}
                 spaceName={spaces.find(({ id }) => id === shownTask.spaceId)?.name} from={sessions.find(({ id }) => id === shownTask.sessionId)?.title}
                 onAction={goalAction} onStart={startTask} onEdit={() => editTask({ task: shownTask, job: shownTask.jobs.length > 1 ? undefined : shownTask.jobs[0] })} onDecline={(task) => task.handoff ? declineHandoff(task.id).catch((error) => setError(errorText(error))) : goalAction(task.id, 'decline')}
@@ -662,5 +663,5 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={customAgents} defaultSpaceId={spaceModal.defaultSpaceId}
       chooseFolder={isTauri() && node.kind === 'local' ? chooseFolder : undefined}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
-  </main>;
+  </main></FilesFrom>;
 }
