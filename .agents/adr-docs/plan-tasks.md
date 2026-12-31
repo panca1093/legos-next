@@ -289,7 +289,10 @@ The driver keeps waiting in memory, so it is not split into a start and an end a
 
 ### Before the build
 
-1. **Riskiest assumption:** a job can be settled inside the ending transaction with only the state, error and usage of the turn and what is stored. Tried outside the branch; the result stands here before the build.
+1. **Riskiest assumption:** a job can be settled inside the ending transaction with only the state, error and usage of the turn and what is stored. **It holds** (tried on 2026-12-31 with R1 alone, in a throw-away worktree): the server tests ran unchanged, 718 passed and 1 failed. The one is the order of events named above. What the trial showed for the build:
+   - A cancelled job would count its tokens twice if its end were told twice, so the job keeps the run that was settled (`ended_run`).
+   - An error while a job is settled takes the saved message back too. `broke` then blocks the job in a transaction of its own (C4).
+   - The engine and the goal are read at the end of the turn, no longer at its start.
 2. Mutations that a test must catch: settle outside the transaction, drop the check on the run, drive every goal at the start, save a check that the stop cut off.
 3. Way: **owner review**, because an update and a restart now treat running work differently.
 
@@ -348,4 +351,4 @@ The eighth review found that this repair had made a dead end: a job that asked, 
 - [ ] 2 Build
 - [ ] 3 Review
 - [ ] 4 Learn
-- Next: the trial of the riskiest assumption, then the owner's review of the matrix
+- Next: the owner's yes to the matrix. Then step 2: build R1 first (the trial is a model for it), then R2 to R7. Update the spec rows 146 to 173 of `spec-app-server-split.md`, no longer on hold
