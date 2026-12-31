@@ -1014,3 +1014,25 @@ async fn of_two_answers_or_follow_ups_at_once_only_one_keeps_its_files() {
         fs::remove_file(bench.dir.path().join("go")).unwrap();
     }
 }
+
+#[tokio::test]
+async fn a_turn_that_ends_after_the_task_was_stopped_takes_no_message() {
+    let env = server().await;
+    let team = team(&env).await;
+    let at_work = json!({"status":"in_progress","run_id":"run_1","report":{"status":"done","summary":"Read"}});
+    let goal = seeded(&env, &team, json!({"status":"discarded"}), &[at_work], &[]).await;
+    let id = get(&env, &format!("/goals/{goal}")).await["issues"][0]["id"].clone();
+    let id = id.as_str().unwrap();
+    let note = json!({"id":"cmt_late","seq":1,"issue_id":id,"author":"user","body":"Late",
+        "created_at":"2026-12-01T00:00:00.000Z"});
+    super::spaces::put(&env, "comment", id, note).await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            end_turn(&mut tx, id).await;
+            tx.commit().await.unwrap();
+        })
+        .await;
+    assert_eq!(stored(&env, "issue", id).await["status"], "done");
+}
