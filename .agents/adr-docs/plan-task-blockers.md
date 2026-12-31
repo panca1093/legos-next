@@ -8,7 +8,7 @@ Status: built · Started 2026-12-29 · Spec: [spec-task-blockers.md](spec-task-b
 - [x] 1 Understand
 - [x] 2 Prove: red in "test: a task that stands still says why", approved by the owner on 2026-12-29
 - [x] 3 Build
-- [ ] 4 Review: one full review of this pull request, then only what changed
+- [x] 4 Review: merged as 50d6dcdd on 2026-12-30, [PR 130](https://github.com/panca1093/legos-next/pull/130)
 
 ## Found
 
