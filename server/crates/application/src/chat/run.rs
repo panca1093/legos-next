@@ -20,6 +20,7 @@ use super::prompt::Composed;
 use super::send::{self, Desk, Gate, Refusal};
 use crate::memory;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
+use crate::work::ending::EndOfTurn;
 
 // Not `run/tests.rs`: `server/.gitignore` ignores every folder of that name.
 #[cfg(test)]
@@ -255,8 +256,8 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         tx: &mut Tx,
         chat: &Self::Chat,
         agent: &str,
-        state: &str,
-        error: Option<&str>,
+        run: &str,
+        end: &EndOfTurn<'_>,
         words: &str,
     ) -> impl Future<Output = std::result::Result<(), Self::Error>> + Send;
     /// The same by itself, when the end could not be saved.
@@ -670,8 +671,12 @@ where
                 &mut tx,
                 under.origin,
                 &under.agent,
-                state.name(),
-                failure.as_deref(),
+                &run.id,
+                &EndOfTurn {
+                    state: state.name(),
+                    error: failure.as_deref(),
+                    usage: outcome.as_ref().and_then(|outcome| outcome.usage),
+                },
                 &words,
             )
             .await?;

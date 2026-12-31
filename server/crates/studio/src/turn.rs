@@ -25,6 +25,7 @@ pub mod left;
 #[cfg(test)]
 pub(crate) use infrastructure::chat::files::file_request;
 
+use application::work::ending::{self, EndOfTurn};
 use left::Left;
 
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
     hub::{self, ActivityLog, Running},
     mcp, ops, permission,
     store::{self, field},
+    work_area,
 };
 
 /// The registry of `infrastructure`, with what old code asks of it in its own types.
@@ -630,14 +632,22 @@ impl Stage<Tx> for Running {
         tx: &mut Tx,
         chat: &Chat,
         agent: &str,
-        state: &str,
-        error: Option<&str>,
+        run: &str,
+        end: &EndOfTurn<'_>,
         words: &str,
     ) -> Result<()> {
-        crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await
+        if chat.kind == Kind::Issue {
+            let mut tx = work_area::within(tx.conn());
+            return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end).await?);
+        }
+        crate::goal::handoff::on_turn(tx.conn(), chat, agent, end.state, end.error, words).await
     }
 
     async fn broke(&self, chat: &Chat, agent: &str, error: &str) {
+        if chat.kind == Kind::Issue {
+            let _ = crate::goal::issue_broke(&self.0, chat, error).await;
+            return;
+        }
         let _ = crate::goal::handoff::turn_failed(&self.0, chat, agent, error).await;
     }
 

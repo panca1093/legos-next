@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use domain::work::blocker::Cause;
-use domain::work::goal::{self as rules, MAX_FIX_ROUNDS, MAX_TRANSIENT_RETRIES};
+use domain::work::goal::{self as rules, MAX_FIX_ROUNDS};
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::actions::last_editor;
 use super::deliver::check_name;
-use super::escalate::{on_issue_done, on_issue_started};
+use super::escalate::on_issue_started;
 use super::plan::{agent_for, strings};
 use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
@@ -18,7 +18,7 @@ use super::state::{
     change_check, change_issue, drive_state, limit_reached, stand_still, tell_changes, tell_chat,
     tell_parts,
 };
-use super::{Work, blockers, comments_of, issues_of, open_space, publish, text, view};
+use super::{Work, blockers, comments_of, issues_of, open_space, text, view};
 use crate::chat::Part;
 use crate::chat::run::IssueChat;
 use crate::chat::send::Refusal;
@@ -469,161 +469,21 @@ impl<A: Adapters> Work<A> {
             }
         };
         let outcome = turn(prompt, String::new()).await;
-        let usage = &outcome["usage"];
-        let used = rules::tokens(
-            usage["totalTokens"].as_i64(),
-            usage["inputTokens"].as_i64().unwrap_or(0),
-            usage["outputTokens"].as_i64().unwrap_or(0),
-            usage["cachedReadTokens"].as_f64().unwrap_or(0.0) as i64,
-        );
-        let state = text(&outcome, "state").to_owned();
-        let used_issue_tokens = {
-            let mut tx = self.db.begin().await?;
-            let (mut stored, _) = tx.get(Table::Goal, text(goal, "id")).await?;
-            stored["used"]["tokens"] = json!(stored["used"]["tokens"].as_i64().unwrap_or(0) + used);
-            tx.save(&stored).await?;
-            let (mut stored_issue, _) = tx.get(Table::Issue, &id).await?;
-            let next_tokens = stored_issue["used_tokens"].as_i64().unwrap_or(0) + used;
-            stored_issue["used_tokens"] = json!(next_tokens);
-            tx.save(&stored_issue).await?;
-            tx.commit().await?;
-            next_tokens
-        };
-        let (latest, latest_all) = {
-            let mut tx = self.db.read().await?;
-            (
-                tx.get(Table::Issue, &id).await?.0,
-                issues_of(&mut tx, text(goal, "id")).await?,
-            )
-        };
-        if latest["status"] == "cancelled" || state == "cancelled" {
-            let _ = self.change_issue(&id, "cancelled", |_| {}).await;
-            return Ok(true);
+        let (latest, _) = self.db.read().await?.get(Table::Issue, &id).await?;
+        // Neither the end of the turn nor its failure could be saved.
+        if latest["run_id"] == run.as_str()
+            && matches!(text(&latest, "status"), "in_progress" | "in_review")
+        {
+            return Err(Error::new(Kind::Internal, text(&outcome, "error")));
         }
-        // If a fast human/lead answer arrived while this issue was still running, restart it with that answer.
-        if let Some(pending) = latest["pending_answer"].as_str() {
-            let ans = pending.to_owned();
-            self.change_issue(&id, "todo", |issue| {
-                let brief = format!("{}\n\nAnswer: {ans}", text(issue, "brief"));
-                issue["brief"] = json!(brief);
-                issue["wake_reason"] = json!("answered");
-                issue["reason"] = Value::Null;
-                issue["report"] = Value::Null;
-                issue["pending_answer"] = Value::Null;
-                issue["escalation"] = Value::Null;
-                issue["human_packet_id"] = Value::Null;
-                issue["escalation_requested"] = Value::Null;
-            })
-            .await?;
-            return Ok(true);
-        }
-        let report = &latest["report"];
-        let waiting_subs = {
-            let needs = strings(&latest["blocked_by"]);
-            latest_all.iter().any(|other| {
-                other["parent_id"] == latest["id"]
-                    && needs.iter().any(|k| k == text(other, "key"))
-                    && other["status"] != "done"
-            })
-        };
-        if state == "completed" && waiting_subs && report["status"] != "blocked" {
-            self.change_issue(&id, "todo", |issue| {
-                issue["wake_reason"] = json!("unblocked");
-                issue["reason"] = Value::Null;
-                issue["report"] = Value::Null;
-            })
-            .await?;
-            return Ok(true);
-        }
-        let budget_exceeded = latest["token_budget"]
-            .as_i64()
-            .filter(|&limit| rules::budget_exceeded(used_issue_tokens, limit));
-        if budget_exceeded.is_none() && state == "failed" {
-            let error = text(&outcome, "error");
-            let retries = latest["transient_retries"].as_i64().unwrap_or(0);
-            if rules::retries(text(&latest, "kind"), retries, error) {
-                let attempt = retries + 1;
-                let payload = json!({
-                    "issue_id": id,
-                    "goal_id": text(goal, "id"),
-                    "attempt": attempt,
-                    "max_attempts": MAX_TRANSIENT_RETRIES,
-                    "reason": error,
-                });
-                {
-                    let mut tx = self.db.begin().await?;
-                    change_issue(&mut tx, &id, "todo", |issue| {
-                        issue["transient_retries"] = json!(attempt);
-                        issue["reason"] = Value::Null;
-                        issue["report"] = Value::Null;
-                    })
-                    .await?;
-                    let topics = [
-                        format!("goal:{}", text(goal, "id")),
-                        format!("space:{}", text(goal, "space_id")),
-                    ];
-                    publish(&mut tx, topics, "issue.retried", &payload).await?;
-                    let words = format!(
-                        "Retrying {} ({attempt}/{MAX_TRANSIENT_RETRIES}): {error}",
-                        text(issue, "key")
-                    );
-                    tell_chat(&mut tx, goal, &words).await?;
-                    tx.commit().await?;
-                    self.node.notify();
-                }
-                let delay = self.node.retry_delay();
-                if !delay.is_zero() {
-                    self.node.pause(delay).await;
-                }
-                return Ok(true);
+        if latest["transient_retries"].as_i64() > issue["transient_retries"].as_i64() {
+            let delay = self.node.retry_delay();
+            if !delay.is_zero() {
+                self.node.pause(delay).await;
             }
         }
-        let end = rules::end_of_issue(&rules::Turn {
-            over_budget: budget_exceeded.map(|limit| (used_issue_tokens, limit)),
-            state: &state,
-            error: text(&outcome, "error"),
-            report: text(report, "status"),
-            reason: text(report, "reason"),
-            escalation: latest["escalation_requested"].as_str(),
-        });
-        let silent_is_done = matches!(end, rules::End::Silent)
-            && self
-                .db
-                .read()
-                .await?
-                .lacks_mcp(text(&agent, "engine_id"))
-                .await?;
-        let stop = match end {
-            rules::End::Done => None,
-            rules::End::Blocked(cause, reason) => Some((cause, reason)),
-            rules::End::Silent if silent_is_done => None,
-            rules::End::Silent => Some((Cause::Failed, "no issue_report".to_owned())),
-        };
-        // A lead whose turn broke has not answered: the user needs the question, not the error.
-        let stop = stop.map(|stop| match latest["question"].as_str() {
-            Some(question) if report["status"] != "blocked" => {
-                (Cause::Question, question.to_owned())
-            }
-            _ => stop,
-        });
-        let to = if stop.is_some() { "blocked" } else { "done" };
-        let (cause, reason) = stop.unzip();
-        let ended = {
-            let mut tx = self.db.begin().await?;
-            let ended = change_issue(&mut tx, &id, to, |issue| {
-                issue["reason"] = json!(reason);
-                issue["cause"] = json!(cause.map(Cause::name));
-            })
-            .await?;
-            if to == "done" {
-                on_issue_done(&mut tx, &ended).await?;
-            }
-            tx.commit().await?;
-            self.node.notify();
-            ended
-        };
-        if to == "done" && kind == "edit" {
-            self.commit_candidate(goal, text(&ended, "title")).await?;
+        if latest["status"] == "done" && latest["run_id"] == run.as_str() && kind == "edit" {
+            self.commit_candidate(goal, text(&latest, "title")).await?;
         }
         Ok(true)
     }

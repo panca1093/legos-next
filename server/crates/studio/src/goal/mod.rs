@@ -14,6 +14,7 @@ use crate::{
     turn, work_area,
 };
 use application::chat::run::IssueChat;
+use application::work::ending::{self, EndOfTurn};
 use application::work::ports::{Admission, Records};
 use domain::work::blocker::Cause;
 
@@ -71,6 +72,22 @@ pub(crate) async fn admit(
             Box::pin(async { Value::Null })
         }
     }))
+}
+
+/// Settles the job of a turn that broke before it could record its own end.
+pub(crate) async fn issue_broke(daemon: &Daemon, chat: &Chat, error: &str) -> Result<()> {
+    let end = EndOfTurn {
+        state: "failed",
+        error: Some(error),
+        usage: None,
+    };
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let run = field(&chat.data, "run_id");
+    ending::on_issue_turn(&mut work_area::within(&mut tx), chat.id(), run, &end).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
 }
 
 pub(crate) fn issue_chat(chat: &IssueChat) -> Chat {

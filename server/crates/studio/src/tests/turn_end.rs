@@ -2,7 +2,7 @@
 
 use super::chat::{edit, items, seed, send};
 use super::goals::{at_rest, report, seeded, team};
-use super::spaces::{sql, stored};
+use super::spaces::{get, sql, stored};
 use super::*;
 
 /// Events by topic and kind from this one on, without the pieces of a reply.
@@ -363,8 +363,8 @@ async fn a_goal_goes_on_only_when_the_turn_of_its_issue_is_over() {
     let issue = &goal["issues"][0];
     let own = store::field(issue, "id");
     let mut told = told(&env, start).await;
-    let done = format!("space:{} issue.state_changed done", team.space);
-    told.truncate(told.iter().position(|event| *event == done).unwrap() + 1);
+    let idle = "node agent.status idle";
+    told.truncate(told.iter().position(|event| event == idle).unwrap() + 1);
     assert_eq!(
         told,
         named(
@@ -379,6 +379,9 @@ async fn a_goal_goes_on_only_when_the_turn_of_its_issue_is_over() {
                 "ISS run.state_changed running",
                 "GOL run.state_changed running",
                 "SPC run.state_changed running",
+                "ISS issue.state_changed done",
+                "GOL issue.state_changed done",
+                "SPC issue.state_changed done",
                 "ISS message.completed completed",
                 "node run.state_changed ended",
                 "ISS run.state_changed ended",
@@ -386,9 +389,6 @@ async fn a_goal_goes_on_only_when_the_turn_of_its_issue_is_over() {
                 "SPC run.state_changed ended",
                 "ISS session.typing false",
                 "node agent.status idle",
-                "ISS issue.state_changed done",
-                "GOL issue.state_changed done",
-                "SPC issue.state_changed done",
             ],
             &[
                 ("ISS", &format!("issue:{own}")),
@@ -468,4 +468,57 @@ async fn the_end_of_a_job_that_cannot_be_saved_blocks_the_job() {
         "{goal}"
     );
     assert_eq!(env.daemon.turns.status(&team.kai), "idle");
+}
+
+#[tokio::test]
+async fn a_second_end_of_the_same_run_changes_nothing() {
+    use application::work::ending::{self, EndOfTurn};
+    use domain::chat::turn::EngineUsage;
+    use laravel::db::sqlx::Connection;
+
+    let env = server().await;
+    let team = team(&env).await;
+    let running = json!({"status": "running", "phase": "working"});
+    // A cancelled job keeps its state after its end, so its state does not say that it was counted.
+    for status in ["in_progress", "cancelled"] {
+        let job = json!({"status": status, "run_id": "run_1"});
+        let id = seeded(&env, &team, running.clone(), &[job], &[]).await;
+        let read = async || get(&env, &format!("/goals/{id}")).await;
+        let issue = store::field(&read().await["issues"][0], "id").to_owned();
+        let end = async |run: &str| {
+            env.app
+                .scope(async || {
+                    let mut db = store::connection().await.unwrap();
+                    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+                    let usage = EngineUsage {
+                        input: None,
+                        output: None,
+                        total: Some(200),
+                        cached: None,
+                    };
+                    let end = EndOfTurn {
+                        state: "completed",
+                        error: None,
+                        usage: Some(usage),
+                    };
+                    ending::on_issue_turn(
+                        &mut crate::work_area::within(&mut tx),
+                        &issue,
+                        run,
+                        &end,
+                    )
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                })
+                .await
+        };
+        end("run_0").await;
+        assert_eq!(read().await["used"]["tokens"], 0, "another run: {status}");
+        end("run_1").await;
+        let once = read().await;
+        assert_eq!(once["used"]["tokens"], 200, "{status}");
+        end("run_1").await;
+        assert_eq!(read().await, once, "{status}");
+    }
 }
