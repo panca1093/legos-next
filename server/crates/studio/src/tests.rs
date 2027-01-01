@@ -6152,10 +6152,12 @@ async fn goal_propose_creates_lists_in_prompt_and_revises_in_place() {
         "Kai": [[
             {"mcp": "goal_propose", "args": {
                 "title": "Goal One",
+                "done_criteria": ["First area inspected"],
                 "issues": [{"key": "i1", "agent": "Tess", "kind": "read", "title": "Inspect one"}]
             }},
             {"mcp": "goal_propose", "args": {
                 "title": "Goal Two",
+                "done_criteria": ["Second area inspected"],
                 "issues": [{"key": "i2", "agent": "Tess", "kind": "read", "title": "Inspect two"}]
             }},
             {"text": "Proposed two independent goals."}
@@ -6220,6 +6222,7 @@ async fn goal_propose_creates_lists_in_prompt_and_revises_in_place() {
                 {"mcp": "goal_propose", "args": {
                     "goal_id": goal1,
                     "title": "Goal One Revised",
+                    "done_criteria": ["Both ordered steps complete"],
                     "issues": [
                         {"key": "step-a", "agent": "Tess", "kind": "read", "title": "First step"},
                         {"key": "step-b", "agent": "Tess", "kind": "read", "title": "Second step", "blocked_by": ["step-a"]}
@@ -6414,6 +6417,7 @@ async fn goal_propose_running_conflict_and_chat_while_running() {
             {"mcp": "goal_propose", "args": {
                 "goal_id": goal1,
                 "title": "Should Conflict",
+                "done_criteria": ["Still rejected because running"],
                 "issues": [{"key": "x", "agent": "Tess", "kind": "read", "title": "Nope"}]
             }},
             {"text": "Lead heard you while goal is running."}

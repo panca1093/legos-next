@@ -39,6 +39,8 @@ fn proposal(issues: Vec<Issue<'static>>) -> Proposal<'static> {
         minutes: 30,
         tokens: 80_000,
         kind: "",
+        done_criteria: vec!["Meets the brief"],
+        criteria_mode: CriteriaMode::Required,
         checks: vec![],
         issues,
     }
@@ -257,4 +259,66 @@ fn review_must_need_every_edit_issue() {
         issue("r", "review", &["b"]),
     ]);
     assert!(run(&through_another, REPOS).is_ok());
+}
+
+#[test]
+fn done_criteria_are_required_and_bounded_when_mode_is_required() {
+    let want = "done_criteria needs 1-12 non-empty items describing when the task is done";
+    let long: &'static str = Box::leak("x".repeat(501).into_boxed_str());
+    let one = || vec![issue("a", "read", &[])];
+    for (name, items) in [
+        ("empty", vec![]),
+        ("spaces", vec![" ", "\t\n"]),
+        ("overlong", vec![long]),
+        ("thirteen", vec!["ok"; 13]),
+    ] {
+        let bad = Proposal {
+            done_criteria: items,
+            ..proposal(one())
+        };
+        assert_eq!(
+            refused(&bad, REPOS),
+            (Kind::PlanInvalid, want.into()),
+            "{name}"
+        );
+    }
+    let trimmed = run(
+        &Proposal {
+            done_criteria: vec![" First ", "", long],
+            ..proposal(one())
+        },
+        REPOS,
+    )
+    .unwrap();
+    assert_eq!(trimmed.done_criteria, vec!["First"]);
+    let twelve = run(
+        &Proposal {
+            done_criteria: vec!["ok"; 12],
+            ..proposal(one())
+        },
+        REPOS,
+    )
+    .unwrap();
+    assert_eq!(twelve.done_criteria.len(), 12);
+
+    // Optional mode allows empty criteria (owner-written tasks) but still rejects invalid non-empty lists.
+    let optional_empty = run(
+        &Proposal {
+            done_criteria: vec![],
+            criteria_mode: CriteriaMode::Optional,
+            ..proposal(one())
+        },
+        REPOS,
+    )
+    .unwrap();
+    assert!(optional_empty.done_criteria.is_empty());
+    let optional_spaces = Proposal {
+        done_criteria: vec![" "],
+        criteria_mode: CriteriaMode::Optional,
+        ..proposal(one())
+    };
+    assert_eq!(
+        refused(&optional_spaces, REPOS),
+        (Kind::PlanInvalid, want.into())
+    );
 }

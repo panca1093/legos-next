@@ -33,7 +33,7 @@ pub(super) fn with_files(answer: &str, added: Vec<Value>) -> String {
 }
 
 /// Review checks are left out: a review issue satisfies them, and showing them made edit runs review too.
-fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> String {
+fn scope_section(goal: &Value, issue: &Value, all_issues: &[Value], checks: &[Value]) -> String {
     let mut out = String::from("\nScope: do only this issue and stop once its brief is met");
     out.push_str(if text(issue, "kind") == "review" {
         ".\n"
@@ -54,12 +54,23 @@ fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> Strin
             out.push_str(&format!("- {}\n", text(other, "title")));
         }
     }
+    let criteria: Vec<&str> = goal["done_criteria"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect();
     let checks: Vec<&Value> = checks
         .iter()
         .filter(|check| text(check, "kind") != "review")
         .collect();
-    if !checks.is_empty() {
+    if !criteria.is_empty() || !checks.is_empty() {
         out.push_str("\nDone when:\n");
+        for item in criteria {
+            out.push_str(&format!("- {item}\n"));
+        }
         for check in checks {
             out.push_str(&format!("- {}: {}\n", text(check, "kind"), check["spec"]));
         }
@@ -187,7 +198,7 @@ pub(super) fn told(
             prompt.push('\n');
         }
     }
-    prompt.push_str(&scope_section(issue, all_issues, checks));
+    prompt.push_str(&scope_section(goal, issue, all_issues, checks));
     if kind == "review" {
         prompt.push_str("\nReview the candidate in the current directory without changing it. Report verdict approve, or changes with notes.\n");
     }
@@ -216,7 +227,8 @@ mod tests {
             json!({"kind":"command","spec":{"run":"gh pr view 71"}}),
             json!({"kind":"review","spec":{"agent":"Alfred"}}),
         ];
-        let out = scope_section(&ready, &issues, &checks);
+        let empty = json!({});
+        let out = scope_section(&empty, &ready, &issues, &checks);
         assert!(out.contains("- Review the diff\n"));
         assert!(!out.contains("Old work") && !out.contains("- Mark PR ready"));
         assert!(out.contains("- command: ") && !out.contains("review: "));
@@ -224,10 +236,51 @@ mod tests {
         assert!(out.contains("no extra reads"));
         let review = json!({"id":"b","kind":"review","parent_id":"p","status":"todo"});
         let parent = json!({"id":"p","title":"Parent","status":"in_progress"});
-        let out = scope_section(&review, &[review.clone(), parent], &checks);
+        let out = scope_section(&empty, &review, &[review.clone(), parent], &checks);
         assert!(!out.contains("no extra reads") && !out.contains("Parent"));
 
-        let lone = scope_section(&ready, std::slice::from_ref(&ready), &checks[1..]);
+        let lone = scope_section(&empty, &ready, std::slice::from_ref(&ready), &checks[1..]);
         assert!(!lone.contains("Other issues") && !lone.contains("Done when"));
+    }
+
+    #[test]
+    fn criteria_are_included_in_worker_and_reviewer_prompts_above_checks() {
+        let goal = json!({
+            "id": "gol_1",
+            "title": "Compare prices",
+            "done_criteria": ["List all three shops", "Quote currency"],
+        });
+        let worker = json!({"id": "a", "kind": "read", "title": "Read", "brief": "Read shops", "status": "todo"});
+        let reviewer = json!({"id": "r", "kind": "review", "title": "Review", "brief": "Review it", "status": "todo"});
+        let checks = vec![
+            json!({"kind": "command", "spec": {"run": "npm test"}}),
+            json!({"kind": "review", "spec": {"agent": "Iris"}}),
+        ];
+        for issue in [&worker, &reviewer] {
+            let prompt = told(
+                &goal,
+                issue,
+                &[worker.clone(), reviewer.clone()],
+                &checks,
+                &[],
+                &[],
+            )
+            .prompt;
+            let expected = "\nDone when:\n- List all three shops\n- Quote currency\n- command: ";
+            assert!(prompt.contains(expected), "{prompt}");
+            let review_only = told(
+                &goal,
+                issue,
+                std::slice::from_ref(&worker),
+                &checks[1..],
+                &[],
+                &[],
+            )
+            .prompt;
+            assert!(
+                review_only.contains("\nDone when:\n- List all three shops\n- Quote currency\n"),
+                "{review_only}"
+            );
+        }
     }
 }

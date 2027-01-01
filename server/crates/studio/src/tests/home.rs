@@ -401,7 +401,7 @@ async fn g5_home_chat_only_drafts_and_other_chats_keep_their_tools() {
         &env,
         scope,
         "tools/call",
-        json!({"name":"goal_propose","arguments":{"title":"Normal","issues":[{"key":"a","agent":"Kai",
+        json!({"name":"goal_propose","arguments":{"title":"Normal","done_criteria":["Summary reported"],"issues":[{"key":"a","agent":"Kai",
             "kind":"read","title":"Look"}]}}),
     )
     .await;

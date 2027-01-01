@@ -39,6 +39,7 @@ pub async fn goal(
         "id": tx.new_id("gol"), "space_id": from.space_id, "session_id": from.session_id,
         "title": plan["title"], "type": plan["type"], "status": "proposed", "phase": null,
         "proposed_by": from.proposed_by, "origin": from.origin, "limits": plan["limits"],
+        "done_criteria": plan.get("done_criteria").cloned().unwrap_or_else(|| json!([])),
         "used": {"minutes": 0, "tokens": 0}, "outcome": null, "candidate": null,
         "delivery": null, "fix_rounds": 0, "reason": null, "started_at": null,
         "closed_at": null, "created_at": tx.now(),

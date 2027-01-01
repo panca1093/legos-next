@@ -67,3 +67,24 @@ export const unblock = async (api: Client, goalId: string, { blocker, action }: 
 export function upsert(goals: Goal[], goal: Goal) {
   return goals.some((item) => item.id === goal.id) ? goals.map((item) => item.id === goal.id ? goal : item) : [...goals, goal];
 }
+
+export type DoneItem = { text: string; state: 'pending' | 'running' | 'met' | 'failed'; by: string };
+
+/** Acceptance criteria of a task, falling back to draft criteria for older goals. */
+export function criteriaOf(goal: Goal, fallback?: string[]): string[] {
+  return goal.done_criteria?.length ? goal.done_criteria : fallback?.length ? fallback : [];
+}
+
+/** Items shown under "Done when" on a card: criteria (or "No criteria written") above its checks. */
+export function doneWhenItems(goal: Goal, fallback?: string[]): DoneItem[] {
+  const criteria = criteriaOf(goal, fallback);
+  const done: DoneItem[] = criteria.length
+    ? criteria.map((text) => ({ text, state: goal.status === 'done' ? 'met' : 'pending', by: '' }))
+    : [{ text: 'No criteria written', state: 'pending', by: '' }];
+  const checks: DoneItem[] = (goal.checks || []).map((check) => ({
+    text: check.title || (check.spec?.run as string) || (check.spec?.url as string) || `${check.kind} check`,
+    state: check.state === 'passed' ? 'met' : check.state === 'failed' ? 'failed' : check.state === 'running' ? 'running' : 'pending',
+    by: check.kind || '',
+  }));
+  return [...done, ...checks];
+}

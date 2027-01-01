@@ -3,7 +3,7 @@ import { expect, send, test } from './studio';
 test('budget: work stops at the limit, asks, and goes on once when the limit is raised', async ({ page, studio }) => {
   const kai = await studio.agent('Kai', 'Builder');
   studio.script([[{ mcp: 'goal_propose', args: {
-    title: 'Add a hello file', type: 'code', limits: { minutes: 5, tokens: 100000 },
+    title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists with greeting'], limits: { minutes: 5, tokens: 100000 },
     checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
     issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
   } }, { cost: 0.75 }]]);

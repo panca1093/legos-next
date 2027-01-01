@@ -1281,7 +1281,7 @@ async fn a_handoff_is_told_to_its_chat_to_who_must_decide_and_to_its_space() {
 async fn new_work_is_stored_with_every_field() {
     let env = server().await;
     let team = team(&env).await;
-    let plan = json!({"title":"Docs","type":"doc","issues":[read_issue("a", "Kai", json!([]))],
+    let plan = json!({"title":"Docs","type":"doc","done_criteria":["Docs updated"],"issues":[read_issue("a", "Kai", json!([]))],
         "checks":[{"kind":"review","title":"Tests","spec":{"agent":"Rhea"}}]});
     let made = tool(
         &env,
@@ -1297,6 +1297,7 @@ async fn new_work_is_stored_with_every_field() {
         goal,
         json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Docs","type":"doc",
             "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
+            "done_criteria":["Docs updated"],
             "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,
             "candidate":null,"delivery":null,"fix_rounds":0,"reason":null,"started_at":null,
             "closed_at":null,"created_at":goal["created_at"]})

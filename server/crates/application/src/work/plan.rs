@@ -61,8 +61,22 @@ fn asked_check(check: &Value) -> rules::Check<'_> {
     }
 }
 
+fn criteria_of(input: &Value) -> Vec<&str> {
+    input["done_criteria"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
 /// What an agent or a draft asks for, checked, with names turned into ids.
-pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
+pub async fn normalize(
+    tx: &mut impl Records,
+    space_id: &str,
+    input: &Value,
+    criteria_mode: rules::CriteriaMode,
+) -> Result<Value> {
     let space = open_space(tx, space_id).await?;
     let mut repos = tx.list(Table::Source, Some(space_id)).await?;
     repos.retain(|source| source["kind"] == "repo");
@@ -73,6 +87,8 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         minutes: input["limits"]["minutes"].as_i64().unwrap_or(30),
         tokens: input["limits"]["tokens"].as_i64().unwrap_or(80_000),
         kind: text(input, "type"),
+        done_criteria: criteria_of(input),
+        criteria_mode,
         checks: listed("checks").map(asked_check).collect(),
         issues: listed("issues")
             .map(|issue| rules::Issue {
@@ -109,6 +125,7 @@ pub async fn normalize(tx: &mut impl Records, space_id: &str, input: &Value) -> 
         })
         .collect();
     Ok(json!({"title":proposal.title,"type":plan.kind,
+        "done_criteria":plan.done_criteria,
         "limits":{"minutes":proposal.minutes,"tokens":proposal.tokens},
         "checks":checks,"issues":issues}))
 }
@@ -163,13 +180,19 @@ pub(super) fn unfinished(space_id: &str, plan: &Value) -> bool {
 /// A plan of the user, who may leave open who does it and where until the start.
 async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Result<Value> {
     if !unfinished(space_id, input) {
-        return normalize(tx, space_id, input).await;
+        return normalize(tx, space_id, input, rules::CriteriaMode::Optional).await;
     }
     let title = input["title"].as_str().unwrap_or_default().trim();
     let issues = input["issues"].as_array().map_or(&[][..], Vec::as_slice);
     let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
     let (minutes, tokens) = (limit("minutes", 30), limit("tokens", 80_000));
     rules::check_size(title, issues.len(), minutes, tokens)?;
+    let raw_criteria = criteria_of(input);
+    let done_criteria = if raw_criteria.is_empty() {
+        vec![]
+    } else {
+        rules::criteria(raw_criteria.into_iter())?
+    };
     for check in input["checks"].as_array().into_iter().flatten() {
         rules::check_kind(&asked_check(check))?;
     }
@@ -208,12 +231,18 @@ async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Res
         .any(|issue| matches!(text(issue, "kind"), "" | "edit"));
     Ok(
         json!({"title":title,"type":rules::plan_type(text(input, "type"), edits),
+        "done_criteria":done_criteria,
         "limits":{"minutes":minutes,"tokens":tokens},"checks":checks,"issues":kept}),
     )
 }
 
 /// Replaces the plan of a goal that is still proposed.
-async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Result<Value> {
+async fn replace(
+    tx: &mut impl Records,
+    mut goal: Value,
+    input: &Value,
+    criteria_mode: rules::CriteriaMode,
+) -> Result<Value> {
     if goal["status"] != "proposed" {
         return Err(Error::new(
             Kind::InvalidTransition,
@@ -228,18 +257,24 @@ async fn replace(tx: &mut impl Records, mut goal: Value, input: &Value) -> Resul
     if merged.get("type").is_none() {
         merged["type"] = goal["type"].clone();
     }
+    if criteria_mode == rules::CriteriaMode::Optional
+        && merged.get("done_criteria").is_none()
+        && goal.get("done_criteria").is_some()
+    {
+        merged["done_criteria"] = goal["done_criteria"].clone();
+    }
     let of_user = goal["origin"]["by"] == "user";
-    let plan = if of_user {
+    let plan = if of_user && criteria_mode == rules::CriteriaMode::Optional {
         users_plan(tx, text(&goal, "space_id"), &merged).await?
     } else {
-        normalize(tx, text(&goal, "space_id"), &merged).await?
+        normalize(tx, text(&goal, "space_id"), &merged, criteria_mode).await?
     };
     if of_user {
         goal["proposed_by"] = plan["issues"][0]["agent_id"].clone();
     }
     tx.clear_plan(&id).await?;
     create::contents(tx, &goal, &plan).await?;
-    for key in ["title", "type", "limits"] {
+    for key in ["title", "type", "limits", "done_criteria"] {
         goal[key] = plan[key].clone();
     }
     tx.save(&goal).await?;
@@ -285,7 +320,7 @@ impl<A: Adapters> Work<A> {
         if !files.is_empty() {
             tx.keep_files(id, first, files).await?;
         }
-        let goal = replace(&mut tx, goal, input).await?;
+        let goal = replace(&mut tx, goal, input, rules::CriteriaMode::Optional).await?;
         let (_, version) = tx.get(Table::Goal, id).await?;
         let body = view(&mut tx, goal.clone()).await?;
         let mut told = body.clone();
@@ -342,7 +377,7 @@ impl<A: Adapters> Work<A> {
                     "goal does not belong to this conversation",
                 ));
             }
-            let goal = replace(&mut tx, goal, args).await?;
+            let goal = replace(&mut tx, goal, args, rules::CriteriaMode::Required).await?;
             let mut data = view(&mut tx, goal.clone()).await?;
             data["by"] = json!(format!("agent:{agent_id}"));
             tell_goal(&mut tx, &goal, "goal.proposed", &data).await?;
@@ -350,7 +385,7 @@ impl<A: Adapters> Work<A> {
             self.node.notify();
             return Ok(json!({"goal_id":goal["id"],"status":"proposed"}));
         }
-        let plan = normalize(&mut tx, &chat.space_id, args).await?;
+        let plan = normalize(&mut tx, &chat.space_id, args, rules::CriteriaMode::Required).await?;
         let from = create::Proposal {
             space_id: &chat.space_id,
             session_id: in_session.then_some(chat.id.as_str()),

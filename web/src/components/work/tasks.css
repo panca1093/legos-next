@@ -96,6 +96,8 @@ dialog.task-drawer .task-time input { min-height: 0; padding: 0; border: 0; box-
 .task-now > div:first-child { display: flex; align-items: center; gap: var(--space-3); }
 .task-now h2 { font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: 600; }
 .task-now > p { color: var(--ink-2); overflow-wrap: anywhere; }
+.task-done-when { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--ds-radius-radius-md); background: var(--surface-2); }
+.task-done-when h2 { color: var(--ink-2); font-size: var(--type-body-sm-size); font-weight: 600; }
 .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--type-body-sm-size); }
 .task-tabs { display: flex; gap: var(--space-5); border-bottom: 1px solid var(--line); }
 .task-tabs button { margin-bottom: -1px; padding-block: var(--space-2); border-bottom: 2px solid transparent; color: var(--muted); font-size: var(--type-body-size); font-weight: 500; }
