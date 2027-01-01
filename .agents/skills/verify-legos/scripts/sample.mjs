@@ -6,13 +6,15 @@ import { join } from 'node:path';
 
 const report = (more) => ({ mcp: 'issue_report', quiet: true, args: { status: 'done', summary: 'Added it and ran the check.', ...more } });
 const goal = (title, file, more = []) => [{ mcp: 'goal_propose', quiet: true, args: {
-  title, type: 'code', limits: { minutes: 30, tokens: 200000 },
+  title, type: 'code', done_criteria: [`${file} is created and passes checks`], limits: { minutes: 30, tokens: 200000 },
   checks: [{ kind: 'command', spec: { run: `test -f ${file}` } }, ...more],
   issues: [{ key: 'build', agent: 'Kai', kind: 'edit', source: 'payments-api', title, brief: `Create ${file}.` }],
 } }, { text: 'Here is a goal for it. Nothing starts until you say so.' }];
 const job = (key, agent, title, brief, blocked_by = []) => ({ key, agent, kind: 'edit', source: 'payments-api', title, brief, blocked_by });
 const COUPONS = [{ mcp: 'goal_propose', quiet: true, args: {
-  title: 'Accept coupons at checkout', type: 'code', limits: { minutes: 60, tokens: 400000 },
+  title: 'Accept coupons at checkout', type: 'code',
+  done_criteria: ['A coupon takes off at most half of the price', 'Unknown and expired coupons return clear error texts', 'Tests cover the half-price cap and both errors'],
+  limits: { minutes: 60, tokens: 400000 },
   checks: [{ kind: 'command', spec: { run: 'test -f coupon.go' } }, { kind: 'review', spec: { agent: 'Rhea' } }],
   issues: [
     job('rules', 'Kai', 'Coupon rules', 'Write coupon.go. A coupon takes off at most half of the price.'),

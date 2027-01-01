@@ -156,7 +156,7 @@ fn wrote(content: &str) -> Value {
 }
 
 fn edit_plan(checks: Value) -> Value {
-    json!({"title":"Ship it: now!","checks":checks,
+    json!({"title":"Ship it: now!","done_criteria":["shop.txt is written"],"checks":checks,
         "issues":[{"key":"build","agent":"Kai","title":"Build it","brief":"Write shop.txt"}]})
 }
 
@@ -238,7 +238,7 @@ async fn a_plan_is_checked_before_it_becomes_a_goal() {
     agent(&env, "Out", json!({})).await;
 
     let plan = |more: Value| {
-        let mut plan = json!({"title":"Plan","issues":[read_issue("a", "Kai", json!([]))]});
+        let mut plan = json!({"title":"Plan","done_criteria":["Plan is complete"],"issues":[read_issue("a", "Kai", json!([]))]});
         lay(&mut plan, &more);
         plan
     };
@@ -368,6 +368,7 @@ async fn a_goal_is_proposed_revised_and_edited() {
         goal,
         json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Ship it: now!","type":"code",
             "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
+            "done_criteria":["shop.txt is written"],
             "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
             "delivery":null,"fix_rounds":0,"blockers":[],"reason":null,"started_at":null,"closed_at":null,
             "created_at":goal["created_at"],"progress":0.0,"issues":[issue],"checks":[check]})
@@ -389,7 +390,7 @@ async fn a_goal_is_proposed_revised_and_edited() {
     assert_eq!(topics(proposed), everyone);
 
     // Revising replaces the issues and checks, and posts no second card.
-    let revised = json!({"goal_id":id,"title":"Read it","limits":{"minutes":5,"tokens":10},
+    let revised = json!({"goal_id":id,"title":"Read it","done_criteria":["Notes are read"],"limits":{"minutes":5,"tokens":10},
         "issues":[read_issue("look", "Iris", json!([]))]});
     assert_eq!(propose(&env, &team, revised.clone()).await, Ok(made));
     let goal = get(&env, &path).await;
@@ -475,7 +476,7 @@ async fn goals_are_listed_started_declined_and_cancelled() {
     let _script = set_fake_script(json!({"Kai":[[{"sleep_ms":20000}]]}));
     let mut ids = vec![];
     for title in ["Declined", "Cancelled"] {
-        let plan = json!({"title":title,"type":"doc","issues":[read_issue("a", "Kai", json!([])), read_issue("b", "Kai", json!(["a"]))]});
+        let plan = json!({"title":title,"type":"doc","done_criteria":["Document reviewed"],"issues":[read_issue("a", "Kai", json!([])), read_issue("b", "Kai", json!(["a"]))]});
         let made = propose(&env, &team, plan).await.unwrap();
         ids.push(store::field(&made, "goal_id").to_owned());
     }
@@ -1389,7 +1390,7 @@ async fn a_goal_stops_at_its_limits_and_goes_on_when_they_are_raised() {
     let usage = json!({"usage":{"totalTokens":1000,"cachedReadTokens":500}});
     let _script =
         set_fake_script(json!({"Kai":[[report("done", json!({"summary":"Read"})), usage]]}));
-    let plan = json!({"title":"Read all","limits":{"minutes":5,"tokens":550},
+    let plan = json!({"title":"Read all","done_criteria":["All items read"],"limits":{"minutes":5,"tokens":550},
         "issues":[read_issue("a", "Kai", json!([])), read_issue("b", "Kai", json!(["a"]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
@@ -1506,7 +1507,7 @@ async fn an_engine_that_breaks_is_tried_again_twice_but_never_for_an_edit() {
     // The fake engine exits when it finds the file.
     let _script = set_fake_script(json!({"Kai":[[{"absent":"bait"}]]}));
     for (kind, attempts) in [("read", 3), ("edit", 1)] {
-        let plan = json!({"title":kind,"issues":[{"key":"a","agent":"Kai","kind":kind,"title":"A","source":source}]});
+        let plan = json!({"title":kind,"done_criteria":["Task finished"],"issues":[{"key":"a","agent":"Kai","kind":kind,"title":"A","source":source}]});
         let id = started(&env, &team, plan).await;
         let goal = at_rest(&env, &id).await;
         let issue = &goal["issues"][0];
@@ -1552,7 +1553,7 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
     let _script = set_fake_script(
         json!({"Kai":[[report("blocked", json!({"reason":"Which one?"}))],[report("blocked", json!({"reason":"Which shade?"}))],[report("done", json!({"summary":"Read"}))]]}),
     );
-    let plan = json!({"title":"In order","issues":[read_issue("second", "Kai", json!(["first"])), read_issue("first", "Kai", json!([]))]});
+    let plan = json!({"title":"In order","done_criteria":["First then second"],"issues":[read_issue("second", "Kai", json!(["first"])), read_issue("first", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(column(&goal, "issues", "status"), ["todo", "blocked"]);
@@ -1629,6 +1630,7 @@ async fn an_issue_waits_for_others_and_is_told_what_happened() {
             "Issue: first\nRead first\n\nWake:\n- reason: assigned\n- goal: In order ({id})\n\n\
              Scope: do only this issue and stop once its brief is met; no extra reads or checks.\n\
              Other issues own this work; leave it to them:\n- second\n\n\
+             Done when:\n- First then second\n\n\
              Before you end your turn, call issue_report: status done with a short summary, or status blocked with the reason. The issue fails if you end without it.\n"
         )
     );
@@ -1826,7 +1828,7 @@ async fn an_issue_over_the_monthly_budget_waits_and_starts_when_there_is_money()
     let id = started(
         &env,
         &team,
-        json!({"title":"Later","issues":[read_issue("a", "Kai", json!([]))]}),
+        json!({"title":"Later","done_criteria":["Done later"],"issues":[read_issue("a", "Kai", json!([]))]}),
     )
     .await;
     let queued = async || {
@@ -1889,7 +1891,7 @@ async fn an_issue_waits_for_a_free_turn_on_its_engine() {
                 .unwrap()
         })
         .collect();
-    let plan = json!({"title":"Queued","issues":[read_issue("only", "Kai", json!([]))]});
+    let plan = json!({"title":"Queued","done_criteria":["Queued job completes"],"issues":[read_issue("only", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let goal = get(&env, &format!("/goals/{id}")).await;
@@ -2142,8 +2144,7 @@ async fn a_blocked_job_asks_the_lead_before_the_user() {
         "Kai":[[blocked("Which currency?")],[blocked("Which key?")],[done("Written")]],
         "Rhea":[[done("Use rupiah")]],
     }));
-    let plan =
-        json!({"title":"Prices","type":"research","issues":[read_issue("one", "Kai", json!([]))]});
+    let plan = json!({"title":"Prices","type":"research","done_criteria":["Prices listed"],"issues":[read_issue("one", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
 
@@ -2174,7 +2175,7 @@ async fn a_blocked_reviewer_asks_the_lead_and_its_review_counts() {
         "Iris":[[report("blocked", json!({"reason":"Which norm?"}))],[report("done", approve)]],
         "Rhea":[[report("done", json!({"summary":"The new one"}))]],
     }));
-    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+    let plan = json!({"title":"Norms","type":"research","done_criteria":["Norms checked"],"checks":[{"kind":"review","spec":{"agent":"Iris"}}],
         "issues":[read_issue("one", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
@@ -2200,7 +2201,7 @@ async fn an_answer_to_a_blocked_reviewer_starts_no_second_review() {
         "Kai":[[report("done", json!({"summary":"Read"}))]],
         "Iris":[[report("blocked", json!({"reason":"Which norm?"}))],[report("done", approve)]],
     }));
-    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+    let plan = json!({"title":"Norms","type":"research","done_criteria":["Norms checked"],"checks":[{"kind":"review","spec":{"agent":"Iris"}}],
         "issues":[read_issue("one", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
@@ -2228,8 +2229,7 @@ async fn a_manager_outside_the_space_is_skipped_for_the_lead() {
         "Kai":[[report("blocked", json!({"reason":"Which key?"}))],[report("done", json!({"summary":"Read"}))]],
         "Rhea":[[report("done", json!({"summary":"The blue one"}))]],
     }));
-    let plan =
-        json!({"title":"Keys","type":"research","issues":[read_issue("one", "Kai", json!([]))]});
+    let plan = json!({"title":"Keys","type":"research","done_criteria":["Key chosen"],"issues":[read_issue("one", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["status"], "review", "{}", goal["reason"]);
@@ -2248,7 +2248,7 @@ async fn a_pause_during_the_last_review_does_not_hold_the_work_after_it() {
         "Iris":[[{"wait_for":go}, approve]],
         "Rhea":[[report("done", json!({"summary":"Looked"}))]],
     }));
-    let plan = json!({"title":"Norms","type":"research","checks":[{"kind":"review","spec":{"agent":"Iris"}}],
+    let plan = json!({"title":"Norms","type":"research","done_criteria":["Norms checked"],"checks":[{"kind":"review","spec":{"agent":"Iris"}}],
         "issues":[read_issue("one", "Kai", json!([]))]});
     let id = started(&env, &team, plan).await;
     let path = format!("/goals/{id}");
@@ -2332,7 +2332,7 @@ async fn a_written_goal_moves_to_another_space_but_one_of_a_chat_does_not() {
     assert_eq!(listed(&from).await, 0);
     assert_eq!(listed(&format!("/spaces/{other}/goals")).await, 1);
 
-    let of_chat = json!({"title":"Read","issues":[read_issue("one", "Kai", json!([]))]});
+    let of_chat = json!({"title":"Read","done_criteria":["Read complete"],"issues":[read_issue("one", "Kai", json!([]))]});
     let made = propose(&env, &team, of_chat).await.unwrap();
     let id = store::field(&made, "goal_id");
     assert_eq!(moved(id, &nova).await.0, 409);
@@ -2461,7 +2461,7 @@ async fn a_paused_goal_finishes_its_turn_and_starts_nothing_until_it_is_resumed(
     let id = started(
         &env,
         &team,
-        json!({"title":"Two steps","type":"research","checks":review,
+        json!({"title":"Two steps","type":"research","done_criteria":["Both steps finished"],"checks":review,
             "issues":[read_issue("one", "Kai", json!([])), read_issue("two", "Kai", json!(["one"]))]}),
     )
     .await;
@@ -2664,7 +2664,7 @@ async fn a_goal_that_is_blocked_with_no_blocked_job_goes_on_when_resumed() {
 async fn an_edit_is_logged_as_whoever_made_it() {
     let env = server().await;
     let team = team(&env).await;
-    let plan = json!({"title":"Read","issues":[read_issue("a", "Kai", json!([]))]});
+    let plan = json!({"title":"Read","done_criteria":["Read complete"],"issues":[read_issue("a", "Kai", json!([]))]});
     let made = propose(&env, &team, plan.clone()).await.unwrap();
     let id = store::field(&made, "goal_id").to_owned();
     let path = format!("/goals/{id}");
@@ -2829,7 +2829,10 @@ async fn a_proposed_goal_needs_acceptance_criteria_and_keeps_them() {
     let made = propose(&env, &team, good).await.unwrap();
     let id = store::field(&made, "goal_id").to_owned();
     let path = format!("/goals/{id}");
-    assert_eq!(get(&env, &path).await["done_criteria"], json!(["List all prices"]));
+    assert_eq!(
+        get(&env, &path).await["done_criteria"],
+        json!(["List all prices"])
+    );
     assert_eq!(told(&env, &team.session).await, ["[goal_proposal]"]);
 
     // A-C4: revising without criteria is refused and keeps the card and criteria unchanged.
@@ -2864,7 +2867,9 @@ async fn a_proposed_goal_needs_acceptance_criteria_and_keeps_them() {
         "checks": [],
         "issues": [{"key": "a", "agent_id": team.kai, "kind": "read", "title": "Read", "brief": "Read it"}],
     });
-    let (status, edited, _) = env.call_raw(Method::PATCH, &path, Some(edit), &headers).await;
+    let (status, edited, _) = env
+        .call_raw(Method::PATCH, &path, Some(edit), &headers)
+        .await;
     assert_eq!(status, 200, "{edited}");
     assert_eq!(
         edited["done_criteria"],
@@ -2878,7 +2883,9 @@ async fn a_proposed_goal_needs_acceptance_criteria_and_keeps_them() {
         "checks": [],
         "issues": [{"key": "job", "agent_id": team.kai, "kind": "read", "title": "Owner task", "brief": "Check it"}],
     });
-    let (status, owned, _) = env.call_raw(Method::POST, "/goals", Some(written), &[]).await;
+    let (status, owned, _) = env
+        .call_raw(Method::POST, "/goals", Some(written), &[])
+        .await;
     assert_eq!(status, 201, "{owned}");
 }
 
@@ -2905,10 +2912,28 @@ async fn criteria_reach_both_the_job_and_the_reviewer() {
     unsafe { std::env::remove_var("LEGOS_FAKE_PROMPT_LOG") };
     assert_eq!(goal["status"], "review", "{goal}");
     let asked = std::fs::read_to_string(&log).unwrap();
+    let prompts: Vec<String> = asked
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            entry["prompt"][0]["text"].as_str().unwrap().to_owned()
+        })
+        .collect();
     let block = "Done when:\n- Check every price\n- Quote currency\n";
-    let count = asked.matches(block).count();
     assert_eq!(
-        count, 2,
-        "expected criteria in both job and reviewer prompts (found {count}):\n{asked}"
+        prompts.len(),
+        2,
+        "expected 2 prompts (job + reviewer): {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("Agent: Kai") && prompts[0].contains(block),
+        "job prompt missing criteria:\n{}",
+        prompts[0]
+    );
+    assert!(
+        prompts[1].contains("Agent: Iris") && prompts[1].contains(block),
+        "reviewer prompt missing criteria:\n{}",
+        prompts[1]
     );
 }

@@ -4,8 +4,21 @@ use crate::{Error, Kind, Result};
 
 pub const TYPES: &[&str] = &["code", "doc", "research", "decision", "ops", "data"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CriteriaMode {
+    Required,
+    Optional,
+}
+
 fn invalid(detail: impl Into<String>) -> Error {
     Error::new(Kind::PlanInvalid, detail)
+}
+
+/// Acceptance criteria for a proposed task, reusing the draft bounds (1-12 non-empty items).
+pub fn criteria<'a>(items: impl Iterator<Item = &'a str>) -> Result<Vec<String>> {
+    super::draft::criteria(items).map_err(|_| {
+        invalid("done_criteria needs 1-12 non-empty items describing when the task is done")
+    })
 }
 
 /// Pi talks to Studio's tools only over stdio, so it cannot report a review.
@@ -62,6 +75,8 @@ pub struct Proposal<'a> {
     pub minutes: i64,
     pub tokens: i64,
     pub kind: &'a str,
+    pub done_criteria: Vec<&'a str>,
+    pub criteria_mode: CriteriaMode,
     pub checks: Vec<Check<'a>>,
     pub issues: Vec<Issue<'a>>,
 }
@@ -77,6 +92,7 @@ pub struct Assigned<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan<'a> {
     pub kind: String,
+    pub done_criteria: Vec<String>,
     pub issues: Vec<Assigned<'a>>,
 }
 
@@ -126,6 +142,11 @@ pub fn check<'a>(
         proposal.minutes,
         proposal.tokens,
     )?;
+    let done_criteria = match proposal.criteria_mode {
+        CriteriaMode::Required => criteria(proposal.done_criteria.iter().copied())?,
+        CriteriaMode::Optional if proposal.done_criteria.is_empty() => vec![],
+        CriteriaMode::Optional => criteria(proposal.done_criteria.iter().copied())?,
+    };
     for check in &proposal.checks {
         check_kind(check)?;
         if check.kind == "review" && !check.agent.is_empty() {
@@ -187,6 +208,7 @@ pub fn check<'a>(
     }
     Ok(Plan {
         kind: plan_type(proposal.kind, edited.is_some()).to_owned(),
+        done_criteria,
         issues,
     })
 }

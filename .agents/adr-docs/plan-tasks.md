@@ -563,12 +563,12 @@ Found by the owner on 2027-01-01 in 0.5.5: a card with *Done when* and nothing u
 
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
-| A-C1 | A1 | No criteria; an empty list; only spaces; 13 of them | new | agent | Refused with what is missing, no task and no card | `plan_tests.rs`, `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
-| A-C2 | A1, A2 | A task that only reads, without checks, with criteria | new | agent, screen | Stored on the task; the card and task page show them under *Done when* | `goals.rs`, `goals.test.ts`, `goal.journey.ts` |
-| A-C3 | A2 | Criteria and checks | new | screen | Both stand under *Done when*, criteria above checks | `goals.test.ts`, `goal.journey.ts` |
+| A-C1 | A1 | No criteria; an empty list; only spaces; 13 of them; >500 chars | new | agent | Refused with what is missing, no task and no card | `plan_tests.rs` `done_criteria_are_required_and_bounded_when_mode_is_required`, `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
+| A-C2 | A1, A2 | A task that only reads, without checks, with criteria | new | agent, screen | Stored on the task; the card and task page show them under *Done when* | `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them`, `goals.test.ts`, `goal.journey.ts` |
+| A-C3 | A2 | Criteria and checks | new | screen | Both stand under *Done when*, criteria above checks | `goals.test.ts`, `goal.journey.ts`, `verify-legos` (`card-light/dark.png`, `task-criteria-light/dark.png`) |
 | A-C4 | A1 | A revision without criteria; with other ones | repeat | agent | Refused, the card and criteria stay; replaced when valid; owner `PATCH` without criteria keeps stored ones | `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
-| A-C5 | A3 | A job and a review run | new | agent | The criteria are in both prompts | `prompt.rs`, `goals.rs` `criteria_reach_both_the_job_and_the_reviewer` |
-| A-C6 | A4 | A task stored before; one line written by the owner | restart, new | screen | *No criteria written* on card and task page; owner is not forced to write criteria | `goals.test.ts`, `goal.journey.ts` |
+| A-C5 | A3 | A job and a review run | new | agent | The criteria are in both prompts | `prompt.rs` `criteria_are_included_in_worker_and_reviewer_prompts_above_checks`, `goals.rs` `criteria_reach_both_the_job_and_the_reviewer` |
+| A-C6 | A4 | A task stored before; one line written by the owner | restart, new | screen | *No criteria written* on card and task page; owner is not forced to write criteria | `goals.rs`, `goals.test.ts`, `goal.journey.ts`, `verify-legos` (`task-no-criteria-light/dark.png`) |
 
 No new `race` rows: `goal_propose` validates and writes or replaces `done_criteria` atomically inside its existing single SQLite write transaction, and owner edits via `PATCH /goals/{id}` remain guarded by `If-Match` optimistic locking.
 
@@ -580,11 +580,20 @@ No new `race` rows: `goal_propose` validates and writes or replaces `done_criter
 | `studio::tests::goals::a_proposed_goal_needs_acceptance_criteria_and_keeps_them` | `missing: expected refusal, got {"goal_id":...,"status":"proposed"}` |
 | `studio::tests::goals::criteria_reach_both_the_job_and_the_reviewer` | `expected criteria in both job and reviewer prompts (found 0)` |
 
+### Planted bugs verified before opening the PR
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| A1 | `domain/src/work/plan.rs`: return `vec![]` in `CriteriaMode::Required` instead of calling `criteria(...)` | `domain::work::plan::tests::done_criteria_are_required_and_bounded_when_mode_is_required` |
+| A2 | `web/src/lib/goals.ts`: return `checks.length ? checks : done` instead of `[...done, ...checks]` | `web/src/lib/goals.test.ts` (`A-C2, A-C3, A-C6`) |
+| A3 | `application/src/work/prompt.rs`: ignore `goal["done_criteria"]` in `scope_section` | `application::work::prompt::tests::criteria_are_included_in_worker_and_reviewer_prompts_above_checks` |
+| A4 | `web/src/lib/goals.ts`: return `[]` instead of `No criteria written` when criteria are empty | `web/src/lib/goals.test.ts` (`A-C2, A-C3, A-C6`) |
+
 ### Progress (bug: missing acceptance criteria)
 
 - Way: direct, because it is a bug whose rules (A1–A4), Contract Matrix (A-C1–A-C6) and spec update were approved by the owner on 2027-01-01, and red tests show the bug
 - [x] 1 Prove: Open questions: none. Red in "test: proposed task requires acceptance criteria and sends them to jobs and reviewers"
-- [ ] 2 Build: PR pending
+- [x] 2 Build: implemented A1–A4 across server, OpenAPI contract, web UI, tests, journeys, sample data, and `verify-legos` (`GOL-16`); PR opened from `agy/proposed-task-criteria`
 - [ ] 3 Review: results and merge are in the PR
 - [ ] 4 Learn: lessons are in the PR
-- Next: implement A1–A4 across server, OpenAPI contract, web UI, tests, journeys, and sample data, then self-audit and open the PR
+- Next: review the PR (`pr-review`) and merge once approved

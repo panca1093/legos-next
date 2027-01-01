@@ -2901,6 +2901,7 @@ components:
       required: [title, checks, issues]
       properties:
         title: {type: string}
+        done_criteria: {type: array, items: {type: string}, description: "1-12 acceptance criteria saying when the task is done"}
         checks: {type: array, items: {$ref: "#/components/schemas/CheckSpec"}}
         issues: {type: array, items: {$ref: "#/components/schemas/IssuePlan"}}
         limits: {$ref: "#/components/schemas/Limits"}
@@ -3065,6 +3066,7 @@ components:
         proposed_by: {type: string}
         files: {type: array, items: {$ref: "#/components/schemas/AttachedFile"}}
         origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, by: {type: string, enum: [user], description: The user wrote the goal}}}
+        done_criteria: {type: array, items: {type: string}, description: "Acceptance criteria saying when the task is done"}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}

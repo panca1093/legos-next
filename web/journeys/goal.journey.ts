@@ -9,7 +9,7 @@ const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added th
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
   await studio.agent('Kai', 'Builder');
   studio.script([[{ text: 'Ready.' }], [{ mcp: 'goal_propose', args: {
-    title: 'Add a hello file', type: 'code', limits: { minutes: 5, tokens: 100000 },
+    title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists with greeting'], limits: { minutes: 5, tokens: 100000 },
     checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
     issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
   } }]]);
@@ -333,7 +333,7 @@ for (const [kind, repo] of [['read', false], ['review', false], ['review', true]
   const other = (await studio.api('/spaces', { name: 'Research' })).id;
   await studio.api('/agents', { name: 'Nova', role: 'Reader', engine_id: 'eng_codex', can_lead: true, character: 'flyer', space_ids: [other] });
   if (repo) await studio.api(`/spaces/${other}/sources`, { kind: 'repo', name: 'samples', path: join(studio.dir, 'repo'), base_branch: 'main' });
-  studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Name the teas', type: 'doc', done_criteria: ['Every tea is named'], limits: { minutes: 7, tokens: 90000 }, checks: [{ kind: 'review', spec: {} }],
     issues: [{ key: 'one', agent: 'Kai', kind, title: 'Check every tea', brief: 'All of them.' }] } }]]);
   await studio.open(page);
   await studio.startSession(page, 'name them');
@@ -361,7 +361,7 @@ test('goal: the card in the chat and home say that a task is paused', async ({ p
   const go = join(studio.dir, 'go');
   await studio.agent('Kai', 'Builder');
   const job = (key: string, blocked_by: string[]) => ({ key, agent: 'Kai', kind: 'read', title: `Part ${key}`, brief: 'Read it.', blocked_by });
-  studio.script([[{ mcp: 'goal_propose', args: { title: 'Read the shop', type: 'research', checks: [], issues: [job('one', []), job('two', ['one'])] } }]]);
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Read the shop', type: 'research', done_criteria: ['Shop inventory summarized'], checks: [], issues: [job('one', []), job('two', ['one'])] } }]]);
   studio.script([[{ wait_for: go }, { mcp: 'issue_report', args: { status: 'done', summary: 'Read' } }]], 'Kai');
   await studio.open(page);
   await studio.startSession(page, 'read it');
@@ -428,7 +428,7 @@ for (const who of ['the lead that works alone', 'a worker whose lead cannot answ
 test('goal: the card in the chat goes on with a task that its check blocked', async ({ page, studio }) => {
   const cause = join(studio.dir, 'fixed');
   await studio.agent('Kai', 'Builder');
-  studio.script([[{ mcp: 'goal_propose', args: { title: 'Add a hello file', type: 'code', checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }],
+  studio.script([[{ mcp: 'goal_propose', args: { title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists'], checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }],
     issues: [{ key: 'job', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }] } }]]);
   studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
   await studio.open(page);
@@ -629,4 +629,59 @@ test('goal: written to while it works, with a file; queued until read, then befo
   await drawn(sent.locator('img'));
   await sent.click();
   await drawn(page.getByRole('dialog', { name: 'cap.png' }).locator('img'));
+});
+
+test('goal: acceptance criteria stand under Done when on cards and task pages, above checks, or say No criteria written', async ({ page, studio }) => {
+  await studio.agent('Kai', 'Builder');
+  studio.script([[
+    { mcp: 'goal_propose', args: {
+      title: 'Audit tea prices', type: 'research',
+      done_criteria: ['Every tea has a price', 'Currency is noted'],
+      checks: [],
+      issues: [{ key: 'read', agent: 'Kai', kind: 'read', title: 'Read menu', brief: 'Read all prices.' }],
+    } },
+    { mcp: 'goal_propose', args: {
+      title: 'Add price list', type: 'code',
+      done_criteria: ['prices.md lists all teas'],
+      checks: [{ kind: 'command', spec: { run: 'test -f prices.md' } }],
+      issues: [{ key: 'edit', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Write prices.md', brief: 'Create prices.md.' }],
+    } },
+    { text: 'Proposed both tasks.' },
+  ]]);
+
+  await studio.open(page);
+  await studio.startSession(page, 'propose both tasks');
+  await expect(page.getByText('Proposed both tasks.')).toBeVisible();
+
+  // A-C2: read-only task without checks shows its acceptance criteria under Done when on its card.
+  const readCard = page.getByRole('region', { name: 'Audit tea prices' });
+  await expect(readCard).toContainText(/Done when.*Every tea has a price.*Currency is noted/s);
+
+  // A-C3: task with criteria and checks shows both under Done when, criteria above checks.
+  const codeCard = page.getByRole('region', { name: 'Add price list' });
+  await expect(codeCard).toContainText(/Done when.*prices\.md lists all teas.*test -f prices\.md/s);
+
+  // Open both on the task page via Tasks to verify TaskPage shows Done when above Checks.
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'To do' }).getByRole('button', { name: 'Audit tea prices', exact: true }).click();
+  const readDoneWhen = page.getByRole('region', { name: 'Done when' });
+  await expect(readDoneWhen).toContainText(/Every tea has a price.*Currency is noted/s);
+
+  await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
+  await page.getByRole('region', { name: 'To do' }).getByRole('button', { name: 'Add price list', exact: true }).click();
+  const codeDoneWhen = page.getByRole('region', { name: 'Done when' });
+  await expect(codeDoneWhen).toContainText('prices.md lists all teas');
+  await page.getByRole('tab', { name: 'Review' }).click();
+  await expect(page.getByRole('region', { name: 'Review' })).toContainText('test -f prices.md');
+  const doneWhenBox = await codeDoneWhen.boundingBox();
+  const reviewBox = await page.getByRole('region', { name: 'Review' }).boundingBox();
+  expect(doneWhenBox!.y).toBeLessThan(reviewBox!.y);
+
+  // A-C6: one line written by the owner shows No criteria written without forcing criteria.
+  await page.getByRole('button', { name: 'Tasks', exact: true }).last().click();
+  const todo = page.getByRole('region', { name: 'To do' });
+  await todo.getByRole('textbox', { name: 'Add task' }).fill('Check supplier hours');
+  await page.keyboard.press('Enter');
+  await todo.getByRole('button', { name: 'Check supplier hours', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Done when' })).toContainText('No criteria written');
 });

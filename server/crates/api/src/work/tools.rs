@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 pub fn tools(kind: ChatKind) -> Vec<Value> {
     let ask = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
         "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
-    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place. Use it for deep reviews and for work that changes files or ends in a PR; answer quick read-only requests directly. A review is one `review` issue. Do not add issues or checks that change anything the user did not ask for.",
-        "inputSchema":{"type":"object","required":["title","issues"],"properties":{
+    let propose = json!({"name":"goal_propose","description":"Propose a goal: done_criteria, issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place. Always include 1-12 concrete done_criteria saying when the task is done. Use it for deep reviews and for work that changes files or ends in a PR; answer quick read-only requests directly. A review is one `review` issue. Do not add issues or checks that change anything the user did not ask for.",
+        "inputSchema":{"type":"object","required":["title","done_criteria","issues"],"properties":{
         "goal_id":{"type":"string","description":"Optional id of an existing proposed goal to revise in place instead of creating a new one"},
         "title":{"type":"string"},
         "type":{"enum":["code","doc","research","decision","ops","data"]},
+        "done_criteria":{"type":"array","items":{"type":"string"},"description":"1-12 concrete acceptance criteria saying when the task is done"},
         "checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},
             "spec":{"type":"object","description":"command: {run (required), timeout_s}; http: {url (required), method, expect_status}; review: {agent}"}}}},
         "issues":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},

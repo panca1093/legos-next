@@ -479,9 +479,16 @@ async fn make_goal(
         text(spec, "outcome"),
         text(spec, "scope")
     );
-    let wanted = json!({"title":spec["title"],"type":kind,"issues":[{"key":"main","agent":agent,
+    let wanted = json!({"title":spec["title"],"type":kind,"done_criteria":spec["done_criteria"],
+        "issues":[{"key":"main","agent":agent,
         "kind":if kind == "code" {"edit"} else {"read"},"title":spec["title"],"brief":brief}]});
-    let plan = plan::normalize(tx, space, &wanted).await?;
+    let plan = plan::normalize(
+        tx,
+        space,
+        &wanted,
+        domain::work::plan::CriteriaMode::Required,
+    )
+    .await?;
     let origin = json!({"home_chat_id":draft["chat_id"],"draft_id":draft["id"],"step":step,
         "outcome":spec["outcome"],"scope":spec["scope"],"done_criteria":spec["done_criteria"]});
     let from = create::Proposal {
