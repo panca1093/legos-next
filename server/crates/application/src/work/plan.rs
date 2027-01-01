@@ -1,6 +1,7 @@
 //! Plans of goals: checked, proposed by an agent, edited by the user, and the report of an issue.
 
 use domain::chat::{Attachment, ChatInfo, ChatKind};
+use domain::work::goal::{DEFAULT_MINUTES, DEFAULT_TOKENS};
 use domain::work::plan as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
@@ -84,8 +85,10 @@ pub async fn normalize(
     let listed = |key: &str| input[key].as_array().into_iter().flatten();
     let proposal = rules::Proposal {
         title: input["title"].as_str().map(str::trim).unwrap_or_default(),
-        minutes: input["limits"]["minutes"].as_i64().unwrap_or(30),
-        tokens: input["limits"]["tokens"].as_i64().unwrap_or(80_000),
+        minutes: input["limits"]["minutes"]
+            .as_i64()
+            .unwrap_or(DEFAULT_MINUTES),
+        tokens: input["limits"]["tokens"].as_i64().unwrap_or(DEFAULT_TOKENS),
         kind: text(input, "type"),
         done_criteria: criteria_of(input),
         criteria_mode,
@@ -185,7 +188,10 @@ async fn users_plan(tx: &mut impl Records, space_id: &str, input: &Value) -> Res
     let title = input["title"].as_str().unwrap_or_default().trim();
     let issues = input["issues"].as_array().map_or(&[][..], Vec::as_slice);
     let limit = |key: &str, usual: i64| input["limits"][key].as_i64().unwrap_or(usual);
-    let (minutes, tokens) = (limit("minutes", 30), limit("tokens", 80_000));
+    let (minutes, tokens) = (
+        limit("minutes", DEFAULT_MINUTES),
+        limit("tokens", DEFAULT_TOKENS),
+    );
     rules::check_size(title, issues.len(), minutes, tokens)?;
     let raw_criteria = criteria_of(input);
     let done_criteria = if raw_criteria.is_empty() {

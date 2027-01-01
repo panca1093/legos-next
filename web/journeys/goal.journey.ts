@@ -687,3 +687,64 @@ test('goal: acceptance criteria stand under Done when on cards and task pages, a
   await todo.getByRole('button', { name: 'Check supplier hours', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Done when' })).toContainText('No criteria written');
 });
+
+test('goal: context popover under the composer shows per-job context, cache and tokens and fits at 390 px in light and dark', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const iris = await studio.agent('Iris', 'Reviewer');
+  studio.script([[
+    { tool: { sessionUpdate: 'usage_update', used: 33105, size: 258400 } },
+    { mcp: 'issue_report', args: { status: 'done', summary: 'Rules checked.' } },
+    { usage: { inputTokens: 33045, outputTokens: 56, totalTokens: 65685, cachedReadTokens: 32584 } },
+  ]], 'Kai');
+  studio.script([[
+    { tool: { sessionUpdate: 'usage_update', size: 200000 } },
+    { mcp: 'issue_report', args: { status: 'done', summary: 'Texts checked.' } },
+    { usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 } },
+  ]], 'Iris');
+
+  const { id } = await studio.api('/goals', {
+    title: 'Measure tokens',
+    space_id: studio.space,
+    checks: [],
+    issues: [
+      { key: 'rules', agent_id: kai.id, kind: 'read', title: 'Check rules', brief: 'Read rules.' },
+      { key: 'texts', agent_id: iris.id, kind: 'read', title: 'Check texts', brief: 'Read texts.' },
+    ],
+  });
+  await studio.api(`/goals/${id}/start`, {});
+  await expect.poll(async () => (await studio.api(`/goals/${id}`)).status).toBe('review');
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /^Measure tokens/ }).click();
+
+  const trigger = page.locator('.task-page .lx-ctx-trigger');
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const panel = page.getByRole('dialog', { name: 'Task tokens and context' });
+  await expect(panel).toContainText('Check rules');
+  await expect(panel).toContainText('Context 33.1k / 258k (13%)');
+  await expect(panel).toContainText('Cache 50%');
+  await expect(panel).toContainText('36,359');
+  await expect(panel).toContainText('Check texts');
+  await expect(panel).toContainText('Context unknown / 200k');
+  await expect(panel).toContainText('Cache unknown');
+  await expect(panel).toContainText('1,000');
+
+  // Expand a job row to inspect its own breakdown.
+  await panel.locator('.lx-ctx-job-btn').first().click();
+  await expect(panel).toContainText('Cached tokens');
+  await expect(panel).toContainText('Uncached input');
+
+  // U-C8: fits at 390 px in both light and dark with nothing wider than the page.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    const box = await panel.boundingBox();
+    expect(box, colorScheme).not.toBeNull();
+    expect(box!.x, colorScheme).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width, colorScheme).toBeLessThanOrEqual(390);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, colorScheme).toBe(0);
+  }
+});

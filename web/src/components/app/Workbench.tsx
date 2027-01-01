@@ -13,6 +13,7 @@ import { NewSessionView } from '../chat/NewSessionView';
 import { ChatThread, PermissionCard } from '../chat/ChatThread';
 import { AccessPicker } from '../chat/AccessPicker';
 import { ChatAgentPicker, ChatEffortPicker } from '../chat/ChatAgentPicker';
+import { ChatContextControl } from '../chat/ChatContextControl';
 import { BudgetEditor, type BudgetTarget } from '../settings/BudgetEditor';
 import { HistoryPanel, HomeDashboard, type HistoryTarget } from './HomeDashboard';
 import { SessionHistoryPanel } from '../chat/SessionHistoryPanel';
@@ -407,6 +408,10 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                   effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
                     value={sessionEffort(activeSession, lead)}
                     modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
+                  contextControl={(conversation.kind === 'session' || conversation.kind === 'agent') && <ChatContextControl key={conversation.key} api={api} watch={watch}
+                    kind={conversation.kind} id={conversation.id}
+                    chatId={conversation.kind === 'agent' && home?.agent_id === conversation.id ? home.chat_id : undefined}
+                    refreshKey={`${lastReply?.id}:${lastReply?.state}:${busy}`} />}
                   onStop={() => void api.request(conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/stop` : `/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
     ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>

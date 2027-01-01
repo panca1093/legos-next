@@ -3555,7 +3555,13 @@ export interface components {
                 input_tokens?: number | null;
                 output_tokens?: number | null;
                 total_tokens?: number | null;
+                /** @description Cached tokens sent by the engine; null when not sent */
+                cached_tokens?: number | null;
             } | null;
+            /** @description Last context tokens used reported by the engine in this turn */
+            context_used?: number | null;
+            /** @description Last context window size reported by the engine in this turn */
+            context_size?: number | null;
             /** @description This turn's share of the engine's cumulative usage_update cost */
             cost?: number | null;
             ttft_ms?: number | null;
@@ -3649,6 +3655,8 @@ export interface components {
             parent_id?: string | null;
             /** @description What a lead lets this job use */
             token_budget?: number | null;
+            /** @description Counted tokens used by this job so far */
+            used_tokens?: number | null;
             /** @description The blocked issue this issue asks a lead to resolve */
             escalates?: string | null;
             /** @description What the agent of `escalates` asked */
@@ -8475,6 +8483,8 @@ export interface operations {
                 agent_id?: string;
                 issue_id?: string;
                 session_id?: string;
+                chat_id?: string;
+                chat_kind?: "session" | "agent_chat" | "issue";
                 /** @description Inclusive */
                 from?: string;
                 /** @description Exclusive */

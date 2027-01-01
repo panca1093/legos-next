@@ -13,10 +13,20 @@ pub fn usage(raw: &Value) -> Value {
     if !raw.is_object() {
         return Value::Null;
     }
+    let cached = raw["cachedReadTokens"]
+        .as_i64()
+        .or_else(|| {
+            raw["cachedReadTokens"]
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(|v| v as i64)
+        })
+        .filter(|&n| n >= 0);
     json!(Usage::new(
         raw["inputTokens"].as_i64(),
         raw["outputTokens"].as_i64(),
         raw["totalTokens"].as_i64(),
+        cached,
     ))
 }
 
@@ -27,6 +37,13 @@ pub fn run_view(mut row: Value) -> Value {
     }
     if !row["usage"].is_null() && row["usage"].get("total_tokens").is_none() {
         row["usage"] = usage(&row["usage"]);
+    }
+    if let Some(usage) = row["usage"].as_object_mut() {
+        usage.entry("cached_tokens").or_insert(Value::Null);
+    }
+    if let Some(object) = row.as_object_mut() {
+        object.entry("context_used").or_insert(Value::Null);
+        object.entry("context_size").or_insert(Value::Null);
     }
     row
 }
@@ -61,6 +78,8 @@ pub async fn save_run(
         "engine": engine,
         "stop_reason": stop_reason,
         "usage": usage.cloned().unwrap_or(Value::Null),
+        "context_used": Value::Null,
+        "context_size": Value::Null,
         "skills": skills,
         "elapsed_ms": elapsed_ms,
         "started_at": now,

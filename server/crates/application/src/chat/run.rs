@@ -103,6 +103,8 @@ pub struct Run {
     pub wake: Value,
     pub cost: Option<f64>,
     pub usage: Option<Usage>,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
     pub skills: Vec<Value>,
     pub stop_reason: Option<String>,
     pub ttft_ms: Option<u64>,
@@ -140,6 +142,8 @@ pub struct Measured {
     pub cost: Option<i64>,
     /// The engine's running total, with the key of its session.
     pub total: Option<(String, String, i64)>,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
     pub stderr_tail: Option<String>,
     /// How long ago the engine was done, for a turn that is heard only now.
     pub done_for: Duration,
@@ -405,6 +409,8 @@ fn new_run(under: &TurnChat, info: &ChatInfo, agent: &str, engine: String, now: 
         wake: issue.map_or(Value::Null, |issue| issue.wake.clone()),
         cost: None,
         usage: None,
+        context_used: None,
+        context_size: None,
         skills: vec![],
         stop_reason: None,
         ttft_ms: None,
@@ -688,7 +694,9 @@ where
         };
         run.state = state.run_name();
         run.stop_reason = Some(stop_reason.unwrap_or_else(|| "error".into()));
-        run.usage = usage.map(|u| Usage::new(u.input, u.output, u.total));
+        run.usage = usage.map(|u| Usage::new(u.input, u.output, u.total, u.cached));
+        run.context_used = measured.context_used;
+        run.context_size = measured.context_size;
         run.skills = skills;
         run.cost = measured.cost.map(dollars);
         let ran = (before + started.elapsed()).saturating_sub(measured.done_for);

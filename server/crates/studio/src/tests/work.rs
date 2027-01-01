@@ -1298,7 +1298,7 @@ async fn new_work_is_stored_with_every_field() {
         json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Docs","type":"doc",
             "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
             "done_criteria":["Docs updated"],
-            "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,
+            "limits":{"minutes":30,"tokens":250000},"used":{"minutes":0,"tokens":0},"outcome":null,
             "candidate":null,"delivery":null,"fix_rounds":0,"reason":null,"started_at":null,
             "closed_at":null,"created_at":goal["created_at"]})
     );

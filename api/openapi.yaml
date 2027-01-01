@@ -1641,6 +1641,8 @@ paths:
         - {name: agent_id, in: query, schema: {type: string}}
         - {name: issue_id, in: query, schema: {type: string}}
         - {name: session_id, in: query, schema: {type: string}}
+        - {name: chat_id, in: query, schema: {type: string}}
+        - {name: chat_kind, in: query, schema: {type: string, enum: [session, agent_chat, issue]}}
         - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive}
         - {name: until, in: query, schema: {type: string, format: date-time}, description: Exclusive}
         - {$ref: "#/components/parameters/Limit"}
@@ -2949,7 +2951,13 @@ components:
         stop_reason: {type: [string, "null"]}
         usage:
           type: [object, "null"]
-          properties: {input_tokens: {type: [integer, "null"]}, output_tokens: {type: [integer, "null"]}, total_tokens: {type: [integer, "null"]}}
+          properties:
+            input_tokens: {type: [integer, "null"]}
+            output_tokens: {type: [integer, "null"]}
+            total_tokens: {type: [integer, "null"]}
+            cached_tokens: {type: [integer, "null"], description: "Cached tokens sent by the engine; null when not sent"}
+        context_used: {type: [integer, "null"], description: "Last context tokens used reported by the engine in this turn"}
+        context_size: {type: [integer, "null"], description: "Last context window size reported by the engine in this turn"}
         cost: {type: [number, "null"], description: "This turn's share of the engine's cumulative usage_update cost"}
         ttft_ms: {type: [number, "null"]}
         permission_wait_ms: {type: [number, "null"]}
@@ -3016,6 +3024,7 @@ components:
         blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
         parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
         token_budget: {type: [integer, "null"], description: "What a lead lets this job use"}
+        used_tokens: {type: [integer, "null"], description: "Counted tokens used by this job so far"}
         escalates: {type: [string, "null"], description: "The blocked issue this issue asks a lead to resolve"}
         question: {type: string, description: "What the agent of `escalates` asked"}
         source_id: {type: [string, "null"]}

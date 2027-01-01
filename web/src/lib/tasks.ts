@@ -6,7 +6,7 @@ export type RunState = 'working' | 'needs' | 'done' | 'failed' | 'queued';
 export type Issue = Schema['Issue'];
 export type Job = {
   id: string; key: string; title: string; brief: string; agentId?: string; agentName?: string; kind: 'edit' | 'review' | 'read';
-  state: RunState; label: string; after: string[]; reason?: string; summary?: string;
+  state: RunState; label: string; after: string[]; reason?: string; summary?: string; usedTokens?: number | null;
   /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
   asked: Job[]; question?: string; feedback?: boolean;
   /** The owner's own words: what they wrote with Request changes. */
@@ -38,7 +38,7 @@ function jobs(issues: Issue[]): Job[] {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
       feedback: generated && !key.startsWith('review-'), yours: generated && key.startsWith('followup-'), files: issue.files,
       after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
-      reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, question: issue.question, asked: [],
+      reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, usedTokens: issue.used_tokens ?? null, question: issue.question, asked: [],
     };
     if (!asker) { all.push(job); continue; }
     asker.asked.push(job);
@@ -234,4 +234,121 @@ export function whenOf(cron: string) {
   const [, minute, hour, days] = match;
   const name = days === '*' ? 'Every day' : days === '1-5' ? 'Every weekday' : `Every ${DAYS[Number(days)]}`;
   return `${name} at ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+}
+
+export type Run = Schema['Run'];
+export type JobUsage = {
+  context: string;
+  contextShort: string;
+  contextUsed: number | null;
+  contextSize: number | null;
+  contextPercent: number | null;
+  freeContext: number | null;
+  freeContextPercent: number | null;
+  contextDetail?: string;
+  cache: string;
+  cachePercent: number | null;
+  cacheDetail?: string;
+  cachedTokens: number | null;
+  uncachedTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  tokens: string;
+  counted: number | null;
+  turns: number;
+  contextKnown: boolean;
+  cacheKnown: boolean;
+  tokensKnown: boolean;
+};
+
+export function shortCount(n: number) {
+  if (n < 1000) return String(n);
+  if (n < 100_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+function countedOf(usage: NonNullable<Run['usage']>) {
+  const { total_tokens: total, input_tokens: input, output_tokens: output, cached_tokens: cached } = usage;
+  if (total == null && input == null && output == null) return null;
+  const c = cached ?? 0;
+  if (total != null && total > 0) return Math.max(0, total - c + Math.trunc(c / 10));
+  return (input ?? 0) + (output ?? 0) + Math.trunc(c / 10);
+}
+
+/** Context of the last settled turn, cache share over turns that sent one, and tokens counted (U4, U5). */
+export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
+  const ordered = [...runs].sort((a, b) => Date.parse(a.created_at || '') - Date.parse(b.created_at || '') || a.id.localeCompare(b.id));
+  const settled = ordered.filter(({ state }) => !['queued', 'starting', 'running', 'cancelling'].includes(state || ''));
+  const last = settled.at(-1);
+  const used = last?.context_used ?? null;
+  const size = last?.context_size ?? null;
+  const contextKnown = used != null || size != null;
+  const pct = used != null && size != null && size > 0 ? Math.min(100, Math.round((used / size) * 100)) : null;
+  const freeContext = used != null && size != null && size > 0 ? Math.max(0, size - used) : null;
+  const freeContextPercent = freeContext != null && size != null && size > 0 ? Math.round((freeContext / size) * 100) : null;
+  const context = used != null && size != null ? `${shortCount(used)} / ${shortCount(size)}${pct != null ? ` (${pct}%)` : ''}`
+    : used != null ? `${shortCount(used)} / unknown`
+      : size != null ? `unknown / ${shortCount(size)}` : 'unknown';
+  const contextShort = used != null && size != null ? `${shortCount(used)} / ${shortCount(size)}` : context;
+  const contextDetail = used != null && size != null ? `${used.toLocaleString()} / ${size.toLocaleString()} tokens`
+    : used != null ? `${used.toLocaleString()} tokens used, window size unknown`
+      : size != null ? `Used unknown, window size ${size.toLocaleString()} tokens` : undefined;
+
+  let cachedSum = 0;
+  let cacheTotal = 0;
+  let cacheTurns = 0;
+  let uncachedSum = 0;
+  let hasUncached = false;
+  let outputSum = 0;
+  let hasOutput = false;
+  let totalSum = 0;
+  let hasTotal = false;
+  let countedSum = 0;
+  let hasCounted = false;
+  for (const item of ordered) {
+    const u = item.usage;
+    if (!u) continue;
+    if (u.cached_tokens != null && u.total_tokens != null && u.total_tokens > 0) {
+      cachedSum += u.cached_tokens;
+      cacheTotal += u.total_tokens;
+      cacheTurns += 1;
+    }
+    if (u.output_tokens != null) {
+      outputSum += u.output_tokens;
+      hasOutput = true;
+    }
+    if (u.total_tokens != null) {
+      totalSum += u.total_tokens;
+      hasTotal = true;
+    }
+    if (u.input_tokens != null || (u.total_tokens != null && u.cached_tokens != null)) {
+      const unc = u.total_tokens != null && u.cached_tokens != null
+        ? Math.max(0, u.total_tokens - u.cached_tokens - (u.output_tokens ?? 0))
+        : (u.input_tokens ?? 0);
+      uncachedSum += unc;
+      hasUncached = true;
+    }
+    const c = countedOf(u);
+    if (c != null) {
+      countedSum += c;
+      hasCounted = true;
+    }
+  }
+  const cacheKnown = cacheTurns > 0 && cacheTotal > 0;
+  const cachePercent = cacheKnown ? Math.round((Math.min(cachedSum, cacheTotal) / cacheTotal) * 100) : null;
+  const cache = cachePercent != null ? `${cachePercent}%` : 'unknown';
+  const cacheDetail = cacheKnown ? `${cachedSum.toLocaleString()} / ${cacheTotal.toLocaleString()} tokens from cache (${cacheTurns} ${cacheTurns === 1 ? 'turn' : 'turns'})` : undefined;
+  const counted = hasCounted ? countedSum : fallbackUsed != null && fallbackUsed > 0 ? fallbackUsed : null;
+  const tokensKnown = counted != null;
+  const tokens = tokensKnown ? counted.toLocaleString() : 'unknown';
+  return {
+    context, contextShort, contextUsed: used, contextSize: size, contextPercent: pct, freeContext, freeContextPercent, contextDetail,
+    cache, cachePercent, cacheDetail,
+    cachedTokens: cacheKnown ? cachedSum : null,
+    uncachedTokens: hasUncached ? uncachedSum : null,
+    outputTokens: hasOutput ? outputSum : null,
+    totalTokens: hasTotal ? totalSum : null,
+    tokens, counted, turns: settled.length, contextKnown, cacheKnown, tokensKnown,
+  };
 }

@@ -46,3 +46,41 @@ test('handoff: the Activity of a long conversation ends with its newest message'
   await page.getByRole('button', { name: /Audit the login/ }).first().click();
   await expect(page.getByRole('region', { name: 'Activity' })).toContainText('question 26');
 });
+
+test('handoff: an open handoff TaskPage refreshes its Context popover when a new turn finishes', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  studio.script([
+    [
+      { tool: { sessionUpdate: 'usage_update', used: 10000, size: 200000 } },
+      { text: 'First audit pass.' },
+      { usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000, cachedReadTokens: 0 } },
+    ],
+    [
+      { tool: { sessionUpdate: 'usage_update', used: 42000, size: 200000 } },
+      { text: 'Follow-up pass done.' },
+      { usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 6200, cachedReadTokens: 5000 } },
+    ],
+  ], 'Kai');
+  const from = await studio.api(`/spaces/${studio.space}/sessions`, { mode: 'none' });
+  const { id } = await studio.api('/handoffs', { chat_kind: 'session', chat_id: from.id, title: 'Live handoff usage', brief: 'Audit live.', agent_id: kai.id });
+  await studio.api(`/handoffs/${id}/accept`, {});
+  const session = (await studio.api(`/handoffs/${id}`)).session_id;
+  await expect.poll(async () => (await studio.api(`/sessions/${session}`)).busy).toBeFalsy();
+
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: /Live handoff usage/ }).first().click();
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText('First audit pass.');
+
+  // Trigger a second turn in the handoff's session while the TaskPage stays open.
+  await studio.api(`/sessions/${session}/messages`, { text: 'check one more endpoint' });
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText('Follow-up pass done.');
+
+  const trigger = page.locator('.task-page .lx-ctx-trigger');
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const panel = page.getByRole('dialog', { name: 'Context usage' });
+  await expect(panel).toContainText('21% used');
+  await expect(panel).toContainText('42k / 200k');
+  await expect(panel).toContainText('2,700');
+});

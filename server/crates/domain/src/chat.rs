@@ -369,6 +369,8 @@ pub struct RunFilter {
     pub agent_id: Option<String>,
     pub issue_id: Option<String>,
     pub session_id: Option<String>,
+    pub chat_id: Option<String>,
+    pub chat_kind: Option<String>,
     pub from: Option<String>,
     pub until: Option<String>,
     pub limit: i64,
@@ -380,19 +382,31 @@ pub struct Usage {
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub total_tokens: Option<i64>,
+    pub cached_tokens: Option<i64>,
 }
 
 impl Usage {
     /// An engine that names no total has the sum of what it names.
-    pub fn new(input: Option<i64>, output: Option<i64>, total: Option<i64>) -> Self {
+    /// Missing cached tokens stay `None` (never turned into `0`).
+    pub fn new(
+        input: Option<i64>,
+        output: Option<i64>,
+        total: Option<i64>,
+        cached: Option<i64>,
+    ) -> Self {
         let total = total.or_else(|| {
-            (input.is_some() || output.is_some())
-                .then(|| input.unwrap_or(0).saturating_add(output.unwrap_or(0)))
+            (input.is_some() || output.is_some() || cached.is_some()).then(|| {
+                input
+                    .unwrap_or(0)
+                    .saturating_add(output.unwrap_or(0))
+                    .saturating_add(cached.unwrap_or(0))
+            })
         });
         Self {
             input_tokens: input,
             output_tokens: output,
             total_tokens: total,
+            cached_tokens: cached,
         }
     }
 }
@@ -781,13 +795,22 @@ mod tests {
     #[test]
     fn a_total_is_made_from_the_parts_when_it_is_missing() {
         let cases = [
-            ((Some(3), Some(4), None), Some(7)),
-            ((Some(3), None, None), Some(3)),
-            ((Some(3), Some(4), Some(9)), Some(9)),
-            ((None, None, None), None),
+            ((Some(3), Some(4), None, None), (Some(7), None)),
+            ((Some(3), None, None, Some(0)), (Some(3), Some(0))),
+            (
+                (Some(800), Some(200), None, Some(1000)),
+                (Some(2000), Some(1000)),
+            ),
+            ((None, None, None, Some(50)), (Some(50), Some(50))),
+            ((Some(3), Some(4), Some(9), Some(5)), (Some(9), Some(5))),
+            ((None, None, None, None), (None, None)),
         ];
-        for ((input, output, total), want) in cases {
-            assert_eq!(Usage::new(input, output, total).total_tokens, want);
+        for ((input, output, total, cached), (want_total, want_cached)) in cases {
+            let usage = Usage::new(input, output, total, cached);
+            assert_eq!(
+                (usage.total_tokens, usage.cached_tokens),
+                (want_total, want_cached)
+            );
         }
     }
 

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, type Client, type Page } from '../../lib/client';
 import type { Message } from '../../lib/conversations';
 import type { StreamEvent } from '../../lib/stream';
-import { applyMessage, applyNote, heard, loaded, unread, type Live } from '../../lib/talk';
-import type { Note, Task } from '../../lib/tasks';
+import { applyMessage, applyNote, applyRun, heard, loaded, unread, type Live } from '../../lib/talk';
+import type { Note, Run, Task } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
 
-type Talk = { messages: Live<Message>; notes: Live<Note> };
-const SILENT: Talk = { messages: unread(), notes: unread() };
+type Talk = { messages: Live<Message>; notes: Live<Note>; runs: Live<Run> };
+const SILENT: Talk = { messages: unread(), notes: unread(), runs: unread() };
 /** Leaves room among the 128 topics of the stream for those of the workspace. */
 const MOST = 100;
 
@@ -30,17 +30,21 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
   const fail = useCallback((error: unknown) => latest.current.onError(errorText(error)), []);
   const loadNotes = useCallback((id: string) => items<Note>(`/issues/${id}/comments`)
     .then(({ items, seq }) => change(id, (talk) => ({ ...talk, notes: loaded(talk.notes, items, seq, applyNote) }))), [items, change]);
+  const loadRuns = useCallback((id: string, path: string) => items<Run>(path)
+    .then(({ items, seq }) => change(id, (talk) => ({ ...talk, runs: loaded(talk.runs, items, seq, applyRun) }))), [items, change]);
   const load = useCallback(() => {
     const { jobs, goal, session } = latest.current;
     for (const { id, state } of jobs) {
       if (over.current.has(id)) continue;
       const path = goal ? `/issues/${id}/messages` : session && `/sessions/${session}/messages?limit=200&latest=true`;
+      const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&chat_kind=session&limit=100`;
       void Promise.all([
         path && items<Message>(path).then(({ items, seq }) => change(id, (talk) => ({ ...talk, messages: loaded(talk.messages, items, seq, applyMessage) }))),
         goal && loadNotes(id),
+        runsPath && loadRuns(id, runsPath),
       ]).then(() => { if (state === 'done') over.current.add(id); }).catch(fail);
     }
-  }, [items, change, loadNotes, fail]);
+  }, [items, change, loadNotes, loadRuns, fail]);
 
   // Listens before it loads, so that nothing falls between the two.
   const listening = topics.join();
@@ -50,16 +54,21 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
       topics: listening.split(','),
       reload: load,
       event: (frame: StreamEvent) => {
-        const id = latest.current.goal ? frame.topic.slice('issue:'.length) : latest.current.jobs[0]?.id;
+        const { goal, session } = latest.current;
+        const id = goal ? frame.topic.slice('issue:'.length) : latest.current.jobs[0]?.id;
         if (!id) return;
-        change(id, (talk) => ({ messages: heard(talk.messages, frame, applyMessage), notes: heard(talk.notes, frame, applyNote) }));
+        change(id, (talk) => ({ messages: heard(talk.messages, frame, applyMessage), notes: heard(talk.notes, frame, applyNote), runs: talk.runs }));
         // A turn that begins has read what waited.
         if (frame.type === 'issue.state_changed') void loadNotes(id).catch(fail);
+        if (frame.type === 'run.state_changed' || (!goal && frame.type === 'message.completed')) {
+          const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&chat_kind=session&limit=100`;
+          if (runsPath) void loadRuns(id, runsPath).catch(fail);
+        }
       },
     });
-  }, [listening, watch, load, loadNotes, change, fail]);
+  }, [listening, watch, load, loadNotes, loadRuns, change, fail]);
   useEffect(load, [key, load]);
 
   const of = <K extends keyof Talk>(name: K) => Object.fromEntries(Object.entries(talks).map(([id, talk]) => [id, talk[name].items || []])) as Record<string, NonNullable<Talk[K]['items']>>;
-  return { talks, messages: of('messages'), notes: of('notes') };
+  return { talks, messages: of('messages'), notes: of('notes'), runs: of('runs') };
 }

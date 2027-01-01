@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
-import { Button, Checklist, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
+import { Button, Checklist, ContextPopover, QueuedMessage, Segmented, Select, Status } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
+import { ChatComposer } from '../chat/ChatComposer';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
-import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
+import { encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
 import { FileViews, type ViewedFile } from '../chat/FileView';
-import { ComposerEditor } from '../chat/ComposerEditor';
 import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { shortTime } from '../../lib/conversations';
 import { ACCEPT_LABEL, answers, criteriaOf, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
-import { afterSent, begun, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Target, type Task } from '../../lib/tasks';
+import { afterSent, begun, jobUsage, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Run, type Target, type Task } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
 import { useTalks } from './useTalks';
 import { Ways, type GoalAction } from './GoalCard';
@@ -52,6 +52,17 @@ export function TaskPage(props: Props) {
   const [tab, setTab] = useState<Tab>(() => props.startJob ? 'activity' : task.goal?.status === 'review' && reviewable ? 'review' : task.column === 'working' && big ? 'progress' : 'activity');
   const asked = permissions.filter((item) => item.state === 'pending' && withAsked(task.jobs).some(({ id }) => id === item.issue_id));
   const spot = task.goal?.candidate?.branch || task.goal?.delivery?.branch;
+  const usageRows = useMemo(() => withAsked(task.jobs)
+    .filter((job) => begun(job) || (talks.runs[job.id]?.length ?? 0) > 0)
+    .map((job) => ({
+      id: job.id,
+      title: job.title,
+      agent: job.agentId ? nameOf(agents, job.agentId) : job.agentName || 'Agent',
+      usage: jobUsage(talks.runs[job.id] || [], job.usedTokens),
+    })), [task.jobs, talks.runs, agents]);
+  const contextPill = usageRows.length > 0
+    ? <ContextPopover jobs={usageRows} limit={task.goal?.limits?.tokens} totalUsed={task.goal?.used?.tokens} />
+    : undefined;
 
   return <div className="task-page">
     <div className="task-scroll"><div className="task-column">
@@ -74,7 +85,9 @@ export function TaskPage(props: Props) {
         : tab === 'review' && reviewable && task.goal ? <Review api={api} goal={task.goal} agents={agents} onGoal={onGoal} onError={onError} />
           : <Activity api={api} task={task} talks={talks} agents={agents} startJob={jobId} sent={sent} follows={follows} />}
     </div></div>
-    {task.goal && <Write api={api} goal={task.goal} task={task} startJob={jobId} opened={opened} choice={choice} onChoice={setChoice} onSent={() => { follows.current = true; setTab('activity'); setSent((count) => count + 1); }} agents={agents} onGoal={onGoal} onError={onError} />}
+    {task.goal
+      ? <Write api={api} goal={task.goal} task={task} startJob={jobId} opened={opened} choice={choice} onChoice={setChoice} onSent={() => { follows.current = true; setTab('activity'); setSent((count) => count + 1); }} agents={agents} contextControl={contextPill} onGoal={onGoal} onError={onError} />
+      : contextPill && <div className="task-foot">{contextPill}</div>}
   </div>;
 }
 
@@ -265,7 +278,7 @@ function Review({ api, goal, agents, onGoal, onError }: { api: Client; goal: Goa
 }
 
 /** What the owner can say depends on where the task is; it says what happens with it. */
-function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, agents, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; opened: number; choice: string; onChoice: (id: string) => void; onSent: () => void; agents: Agent[]; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
+function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, agents, contextControl, onGoal, onError }: { api: Client; goal: Goal; task: Task; startJob?: string; opened: number; choice: string; onChoice: (id: string) => void; onSent: () => void; agents: Agent[]; contextControl?: React.ReactNode; onGoal: (goal: Goal) => void; onError: (message: string) => void }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState<FileSelection[]>([]);
   const [fileError, setFileError] = useState('');
@@ -287,7 +300,7 @@ function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, ag
     if (!drafted) setHeld(undefined);
     else if (target && (!held || held.refused)) setHeld({ target });
   }, [drafted, target?.id, held === undefined]);
-  if (!target) return null;
+  if (!target) return contextControl ? <div className="task-foot">{contextControl}</div> : null;
   const whoOf = (item: Target) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
   const name = whoOf(target) || 'the agent';
   const works = target.mode === 'message' && open.some(({ id, state }) => id === target.id && state === 'working');
@@ -320,20 +333,29 @@ function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, ag
   }
   const label = target.mode === 'review' ? 'Request changes' : target.mode === 'answer' ? `Answer ${name}` : `Message ${name}`;
   const choices = open.length > 1 ? open : [];
+  const hint = target.mode === 'review' ? 'The work goes on with this, and the checks run again.' : target.mode === 'answer' ? 'The job runs again with your answer.' : works ? `Enter: ${name} finishes first, then reads it. ⌘↵: ${name} stops and reads it now.` : `${name} reads it when this job starts.`;
   return <div className="task-write">
-    <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <div className="lx-composer-card">
-        <AttachmentList files={files} disabled={busy} onChange={setFiles} />
-        <ComposerEditor value={text} onChange={setText} label={label} maxLength={20_000}
-          placeholder={`${label}…`} onEnter={(modified) => void send(modified)} />
-        {fileError && <p role="alert" className="form-error">{fileError}</p>}
-        <div className="lx-composer-bar composer-toolbar">
-          <AttachmentPicker files={files} disabled={busy} onChange={setFiles} onError={setFileError} />
-          <div className="composer-actions"><SendButton type="submit" label={works ? 'Queue message' : 'Send message'} title={works ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'} disabled={busy || !drafted} /></div>
-        </div>
-      </div>
-    </form>
-    <div>{choices.length > 0 && <Select label="For" align="left" value={target.id} onChange={onChoice} options={choices.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
-      <p>{target.mode === 'review' ? 'The work goes on with this, and the checks run again.' : target.mode === 'answer' ? 'The job runs again with your answer.' : works ? `Enter: ${name} finishes first, then reads it. ⌘↵: ${name} stops and reads it now.` : `${name} reads it when this job starts.`}</p></div>
+    <ChatComposer
+      value={text}
+      onChange={setText}
+      label={label}
+      placeholder={`${label}…`}
+      files={files}
+      onFiles={setFiles}
+      fileError={fileError}
+      onFileError={setFileError}
+      disabled={busy}
+      canSend={!busy && drafted}
+      sendLabel={works ? 'Queue message' : 'Send message'}
+      sendTitle={works ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
+      onSubmit={() => void send()}
+      onEnter={(modified) => void send(modified)}
+      metaClassName="composer-meta-chat task-write-meta"
+      metaLeft={<>
+        {choices.length > 0 && <Select label="For" align="left" value={target.id} onChange={onChoice} options={choices.map((item) => ({ id: item.id, label: item.title, note: whoOf(item) }))} />}
+        <p className="task-write-hint">{hint}</p>
+      </>}
+      metaRight={contextControl}
+    />
   </div>;
 }

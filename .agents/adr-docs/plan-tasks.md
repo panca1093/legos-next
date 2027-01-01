@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)) and step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) are built, 3 to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)), step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) and step 3a are built, 3b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -8,7 +8,7 @@ Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/1
 |---|---|---|---|
 | 1 | Pages *Tasks* and *Work Items*, the page of a task, *New task*, *Pause*, over goals, handoffs and routines | Everything of the prototype that the server can already do | 1 |
 | 2 | The end of a job is saved with the end of its turn, and its engine survives an update; then writing to it as to a chat | Write to one agent; an update no longer ends jobs | 2 |
-| 3 | The report: one turn of the chat's agent when a task is ready or done | Rhea says what came out | 1 |
+| 3 | Tokens, cache and context of a job are visible; then the report in the chat when a task is ready or done, and the lead's look in the task when it stands still | Rhea says in the chat what came out, and in the task what is wrong and how to repair it | 3 |
 | 4 | Side by side: a folder for a job that edits while another edits, and putting the commits together | Two agents at the same time | 1 |
 | 5 | Agents make tasks: a question becomes a task that reads, findings go to the list, new agents on the card | No extra buttons | 1 |
 | 6 | One record. Handoff and goal become a task; old routes go; packets are reduced | One word everywhere | 2 |
@@ -438,11 +438,209 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 - New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
+## Step 3: the agent reports, and tokens are visible
+
+Rules approved by the owner on 2027-01-01. Pull requests, in this order: **3a** tokens, **3b** the report, and later **3c** the card as part of the agent's answer. 3a is built; 3b and 3c are left.
+
+### Understand
+
+| Found | Where | What it means |
+|---|---|---|
+| A task that names no limit gets 80,000 tokens and 30 minutes | `normalize` and `users_plan` in `application/src/work/plan.rs` | Two places hold the same number; 3a leaves one |
+| *Continue* adds about 80,000 | `MORE_TOKENS` in `domain/src/work/blocker.rs` | Stays as it is |
+| A cached token counts for a tenth, then the number is dropped | `EngineUsage` to `Usage` in `domain/src/chat/turn.rs`; `tokens` in `domain/src/work/goal.rs` | Old turns cannot be measured again |
+| Of `usage_update` only the cost is read | `update` in `infrastructure/src/chat/listen.rs` | How full the context is may be in the same message. Which engine sends it is not checked |
+| A ready task writes a line and a `goal_result` card in its chat; a finished handoff writes its raw result | `drive.rs`, `tell_parts` in `state.rs`; `handoff.rs` | No agent gets a turn |
+| A task that stops passes one function | `stand_still` in `state.rs` | The place where the lead's look at a stopped task begins; check its callers first |
+| A task that stops also writes a line in its chat | `tell_chat` in `ending.rs`, `drive.rs`, `escalate.rs` | These lines go (T8) |
+| A lead that is asked already has a turn of its own inside the task, shown in *Activity*, and a turn of a job that does not edit is held to reading | `escalates` in `escalate.rs`; `read_only` in `chat/run.rs` | A look at a stopped task can be the same kind of turn. Nothing new has to hold it to reading |
+| A message to such a turn is refused with 409 (M17) | `comment` in `goals.rs` | The owner could not talk with the lead there; T9 changes it |
+| The queue of a chat is in memory | `QueuedTurn` in `studio/src/turn.rs` | A report has to be stored, or a restart loses it |
+| Every way on goes through one door that refuses what is not listed | `unblock` in `work/actions.rs` ([spec](spec-task-blockers.md)) | A repair that the owner agrees to uses the same door |
+
+One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from the cache, and counted as 86,000. It is the only measurement there is.
+
+### Rules of 3a
+
+| # | Rule |
+|---|---|
+| U1 | A task that names no limit gets 250,000 tokens. Time stays at 30 minutes, *Continue* still adds about 80,000, and stored tasks keep their limit |
+| U2 | Each turn stores the cached tokens that the engine sent. What the engine did not send is null, never 0 |
+| U3 | Each turn stores the last context size and the most the model takes, when the engine sends them |
+| U4 | Both conversation chats (sessions and agent chats) and task pages share one composer and show a compact context capsule pill under the composer (bottom-right) that opens an animated `Context` popover: last turn's context, cache share over all turns, and tokens counted (one line per job on a task, expandable per job). Unknown says *unknown* (owner, 2027-01-01) |
+| U5 | How tokens are counted does not change |
+
+### Contract Matrix of 3a
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| U-C1 | U1 | An agent or the owner makes a task without a limit | new | agent, screen | 250,000 tokens, 30 minutes | `goals.rs` `a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` |
+| U-C2 | U1 | The task names a limit, or was stored with 80,000 | new, restart | agent, screen | That limit | `goals.rs` `a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` |
+| U-C3 | U2, U5 | A turn with cached tokens | new | agent | Stored on the run (`usage.cached_tokens`); the task counts a tenth, as before | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
+| U-C4 | U2, U4 | The engine sends no cached count, or zero | new | agent, screen | `null` → *unknown*; `0` → `0%` | `turn_end.rs`, `tasks.test.ts`, `goal.journey.ts` |
+| U-C5 | U2 | A run from before this change | restart | API, screen | `cached_tokens`, `context_used`, `context_size` are `null` and *unknown*, no error | `turn_end.rs`, `chat.rs`, `tasks.test.ts` |
+| U-C6 | U3 | The context is sent several times in one turn; followed by a cost-only or size-only update; only its size; never | new | agent | The last value per field is preserved (cost-only/partial updates do not wipe prior context); missing fields stay null | `listen.rs`, `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
+| U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | `tasks.test.ts` |
+| U-C8 | U4 | The pill and popover at 390 px, light and dark | new | screen | Nothing is wider than the page | `goal.journey.ts`, `verify-legos` screenshots |
+| U-C9 | U3, U4 | An older `/issues/{id}/runs` or `/runs` response arrives after a newer one | race | screen | Older response (`seq` smaller) never overwrites newer run usage | `tasks.test.ts` |
+| U-C10 | U3 | Server restarts mid-turn after `usage_update` (taken up from `legos-host`) | restart | agent | `context_used` and `context_size` survive in `running_turns.stats` and are stored on the run | `listen.rs` `run_stats_round_trips_context_over_restart` |
+| U-C11 | U4 | Conversation chat (session chat, incl. one that started a goal, and agent chat) and open handoff TaskPage open/refresh `Context` popover | new, repeat | API, screen | Session chat shows only session turns (`chat_kind=session`, incl. legacy session rows, excluding goal issue runs); agent chat shows only `agent_chat`; open handoff TaskPage refreshes on `message.completed` | `chat.rs`, `chat.journey.ts`, `handoff.journey.ts` |
+| U-C12 | U2, U5 | Engine sends `input`, `output`, and `cached` without `total` | new | agent | `Usage::new` synthesizes `total = input + output + cached` so server `goal::tokens` and UI `countedOf` agree; omitted `cached` stays `null` | `domain/src/chat.rs` `a_total_is_made_from_the_parts_when_it_is_missing` |
+
+### Boundary Map of 3a
+
+| Surface | Files | Callers / Notes |
+|---|---|---|
+| Default limits (`U1`) | `server/crates/domain/src/work/goal.rs`, `server/crates/application/src/work/plan.rs` | Single constants `DEFAULT_TOKENS = 250_000` and `DEFAULT_MINUTES = 30` replace both `80_000` literals in `normalize` (`plan.rs:91`) and `users_plan` (`plan.rs:193`). `MORE_TOKENS = 80_000` in `domain/src/work/blocker.rs:95` stays unchanged. Existing tests updated: `studio/src/tests/goals.rs:372`, `studio/src/tests/work.rs:1301`. |
+| Cached tokens (`U2`, `U5`) | `server/crates/domain/src/chat.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/infrastructure/src/chat/runs.rs`, `server/crates/studio/src/turn.rs` | `Usage` gains `cached_tokens: Option<i64>` (`None` when omitted, `Some(0)` when `0`). `engine_usage` reads `cachedReadTokens` cleanly; `run_view` fills missing `cached_tokens`, `context_used`, `context_size` with `null` on legacy rows (`U-C5`). `domain::work::goal::tokens` is untouched (`U5`). Existing tests updated: `studio/src/tests/chat.rs:815`, `tests/turn.rs:180`, `tests/turn_end.rs:405`. |
+| Context window (`U3`) | `server/crates/infrastructure/src/chat/listen.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/studio/src/turn.rs` | `RunStats` tracks `context_used: Option<i64>` and `context_size: Option<i64>` from `"usage_update"` (`used`, `size`), serialized through `RunStats::text`/`read` for `running_turns` restart take-up (`U-C10`). Copied into `Measured` and saved onto `Run`. `save_run` in `runs.rs` sets both to `null`. |
+| REST contract & chat filter (`U-C11`) | `api/openapi.yaml`, `web/src/lib/schema.ts`, `server/crates/domain/src/chat.rs`, `server/crates/infrastructure/src/chat/sqlite.rs`, `server/crates/api/src/chat.rs` | `Run.usage.cached_tokens`, `Run.context_used`, `Run.context_size`, `Issue.used_tokens`, and `GET /runs` query filters `chat_id` + `chat_kind` so agent chats read only their own turns. |
+| Shared composer & `ContextPopover` (`U4`) | `docs/design-system/components/ContextPopover/`, `bundle.js`, `bundle.css`, `index.d.ts`, `web/vite-design-system.ts`, `web/src/design-system.d.ts`, `web/src/lib/tasks.ts`, `web/src/lib/talk.ts`, `web/src/components/chat/ChatComposer.tsx`, `ChatContextControl.tsx`, `ChatThread.tsx`, `web/src/components/app/Workbench.tsx`, `web/src/components/work/useTalks.ts`, `TaskPage.tsx`, `tasks.css` | One shared `ChatComposer` used by both conversation chats (sessions + agent chats) and `TaskPage`. `ContextPopover` promoted to `docs/design-system/` and placed as a compact capsule pill in the bottom-right composer meta bar (and task footer when done), opening an animated multi-segment popover fitting at 390 px in light and dark. |
+
+**Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** agy answers on the owner's account (checked by the owner on 2027-01-01). Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
+
+#### Real-engine measurements (2027-01-01, isolated temp workspace — not `~/.legos`)
+
+Two-turn read-only task (`README.md` then `hello.txt`) measured directly over ACP v1:
+
+| Engine | Turn | Input | Output | Cached | Total | Counted (`U5`) | Cache share | Context (`usage_update`, last) | Cost |
+|---|---|---|---|---|---|---|---|---|---|
+| Codex (`codex-acp` 2.6.0, `gpt-6.3-astra[medium]`) | 1 | 33,045 | 56 | 32,584 | 65,685 | 36,359 | 50% | 32,872 / 258,400 (13%) (2 updates) | not sent (`null`) |
+| Codex (`codex-acp` 2.6.0, `gpt-6.3-astra[medium]`) | 2 | 344 | 63 | 65,746 | 66,153 | 6,981 | 99% | 33,105 / 258,400 (13%) (2 updates) | not sent (`null`) |
+| **Codex job total** | 2 turns | — | — | 98,330 | 131,838 | **43,340** | **75%** | **33,105 / 258,400 (13%)** | `null` |
+| Antigravity (`agy` 1.6.7) | 1 | 30,857 | 321 | 26,490 | 57,668 | 33,827 | 46% | 28,918 / 1,048,576 (3%) (3 updates; first `used: 0`) | not sent (`null`) |
+| Antigravity (`agy` 1.6.7) | 2 | 4,896 | 221 | 54,137 | 59,254 | 10,530 | 91% | 29,694 / 1,048,576 (3%) (2 updates) | not sent (`null`) |
+| **Antigravity job total** | 2 turns | — | — | 80,627 | 116,922 | **44,357** | **69%** | **29,694 / 1,048,576 (3%)** | `null` |
+
+What neither engine sent: `cost` (`null`). Both engines sent `cachedReadTokens` in `session/prompt` `usage` and multiple `session/update` (`usage_update`) frames with integer `used` and `size` (also `thoughtTokens` in `agy`, already included in `totalTokens`). Note that in both engines `inputTokens + cachedReadTokens + outputTokens == totalTokens`, so `cachedReadTokens / totalTokens` is consistent with `domain::work::goal::tokens`.
+
+End-to-end real tasks through the built Step 3a `studio` daemon (`--data <temp-dir>`, separate from `~/.legos`):
+
+| Engine | Default limit stored (`U1`) | Input | Output | Cached (`U2`) | Total | Counted (`U5`) | Cache share | Context (`U3`) | Cost |
+|---|---|---|---|---|---|---|---|---|---|
+| Codex (`eng_codex`, `codex-acp` 2.6.0) | 250,000 / 30 min | 24,678 | 148 | 74,263 | 99,089 | 32,252 | 75% | 33,147 / 258,400 (13%) | `null` |
+| Antigravity (`eng_antigravity`, `agy` 1.6.7) | 250,000 / 30 min | 34,287 | 795 | 55,149 | 90,231 | 40,596 | 61% | 30,341 / 1,048,576 (3%) | `null` |
+
+#### Planted bugs verified before opening PR 3a
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| U1 | `domain/src/work/goal.rs`: `DEFAULT_TOKENS = 80_000` | `studio::tests::goals::a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` (`left: 80000`, `right: 250000`) |
+| U2 | `domain/src/chat.rs`: turn `cached: None` into `Some(0)` | `domain::chat::tests::a_total_is_made_from_the_parts_when_it_is_missing` (`left: (Some(7), Some(0))`, `right: (Some(7), None)`) |
+| U3 | `infrastructure/src/chat/listen.rs`: drop `update["used"]` | `infrastructure::chat::listen::tests::run_stats_round_trips_context_over_restart` (`left: Null`, `right: Number(32872)`) |
+| U4 (`U-C7`) | `web/src/lib/tasks.ts`: include turns with `cached_tokens == null` in cache denominator | `web/src/lib/tasks.test.ts` (`U-C3..U-C7`: `actual: '0%'`, `expected: 'unknown'`) |
+| U5 | `domain/src/work/goal.rs`: count cached tokens at full weight (`Some(total) => total`) | `studio::tests::turn_end::a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null` (`left: 65685`, `right: 36359`) |
+
+#### Red on today's code (3a), 2027-01-01
+
+| Test | Cases | What today's code answers |
+|---|---|---|
+| `studio::tests::goals::a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` | U-C1, U-C2 | `agent proposal default limits`: `left: {"minutes": 30, "tokens": 80000}`, `right: {"minutes": 30, "tokens": 250000}` |
+| `studio::tests::turn_end::a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null` | U-C3, U-C4, U-C5, U-C6 | `U-C3 cached_tokens stored on run`: `left: {"input_tokens": 33045, "output_tokens": 56, "total_tokens": 65685}`, `right: {..., "cached_tokens": 32584}` |
+| `infrastructure::chat::listen::tests::run_stats_round_trips_context_over_restart` | U-C10 | `saved["context_used"]`: `left: Null`, `right: Number(32872)` |
+| `web/src/lib/tasks.test.ts` (`jobUsage` before look implementation) | U-C3..U-C7 | `actual: ['unknown', 'unknown', 'unknown', null]`, `expected: ['33.1k / 258k (13%)', '75%', '43,340', 43340]` |
+
+### Rules of 3b
+
+**Where what is said** (owner, 2027-01-01): what has to be settled while a task is not finished stands in the task and only there. The chat hears of it when the task is finished: ready to accept, done, or a handoff that failed.
+
+| # | Rule |
+|---|---|
+| T1 | When a task is ready to accept, or done with nothing to accept, the agent of its chat gets a turn there and tells the owner what came out. Again after *Request changes*. A finished handoff too, in place of its raw result. Never for a single job |
+| T2 | A report waits while the agent answers in that chat. What the owner wrote goes first |
+| T3 | Reports that wait in one chat become one turn |
+| T4 | A report, and a look at a stopped task, is stored in the write that makes the task ready, done or stopped. It is told once, also over a restart or an update |
+| T5 | No report: the chat is gone, the task has no chat, the owner stopped or discarded the task, or what it was about is over before the turn starts |
+| T6 | A report whose turn fails is not tried again. The card stays |
+| T7 | *Accept* and the opened pull request add a line, without a turn |
+| T8 | Every time a task stands still and needs the owner, the lead gets a turn **in the task** and says there what is wrong, with no limit on how often. Nothing about it goes to the chat, neither a turn nor a line. *Needs you* stays and leads to the task. All blockers of one stop are one turn. A permission question is never a reason: it has its own card. The lead is who T11 would ask; when there is none, the page says the cause as today |
+| T9 | It says what stopped, the cause, what shows it, and what would repair it. The lead may look at everything: the conversation of the job, files, changes, the output of checks. It changes nothing: no edit, no command that changes something. The owner can write back to it in the task, and it answers there |
+| T10 | A repair runs only after the owner agreed, on a card in *Activity* of the task. The lead can propose: answer, try again, go on, or a message to a job. The server takes only what the blocker lists at that moment. Tokens and time are raised by the owner alone, so the lead says what is needed and cannot propose it |
+| T11 | A stuck job still asks its lead first, and the answer goes back without the owner (owner, 2026-12-28, kept on 2027-01-01). T8 comes only when the question reaches the owner, and the lead that could not answer is not asked to look again at the same question |
+| T12 | A handoff that failed is over, so it is reported in the chat: the agent looks up why, says it, and offers the handoff again with what was wrong put right. The owner starts it on the card, as any handoff (owner, 2027-01-01) |
+| T13 | The lead's look at a stopped task, and what it answers the owner there, is a turn of its own: its tokens and time do not count for the limits of the task or of a job (owner, 2027-01-01). So it also runs when those are used up. The page shows them apart. The monthly budget of the agent still counts them, and holds them when it is spent. The answer of a lead to a stuck job (T11) counts for the task as today |
+
+Secrets, money, choices about the product, *Accept* and *Stop* stay with the owner; T10 covers that.
+
+### Contract Matrix of 3b
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| T-C1 | T1 | A task is ready to accept; one is done with nothing to accept | new | agent | One turn each, after the card | to write |
+| T-C2 | T1 | *Request changes*, then ready again | repeat | screen | A second report | to write |
+| T-C3 | T1 | A task with three jobs; a finished handoff | new | agent | One turn; one turn and no raw result | to write |
+| T-C4 | T2 | The agent answers while a task ends, and the owner has a message queued | race | agent | The owner's message, then the report | to write |
+| T-C5 | T3 | Three tasks of one chat end while the agent answers | race | agent | One turn that names all three | to write |
+| T-C6 | T4 | The server stops after the write and before the turn; during the turn | restart | agent | Told once; the turn goes on in the host | to write |
+| T-C7 | T5 | Chat deleted, space archived, no chat, stopped, discarded | new | API | No turn, no error | to write |
+| T-C8 | T5 | The owner presses *Try again* or accepts while the report waits | race | screen | That report is dropped, others stay | to write |
+| T-C9 | T6 | The turn breaks, or the budget is spent | new | agent | The card stays, no second try, the next report still comes | to write |
+| T-C10 | T7 | Accept, pull request opened | new | screen | A line each, no turn | to write |
+| T-C11 | T8 | Every cause of [the blockers](spec-task-blockers.md) | new | agent | One turn in the task, nothing in the chat; two blockers at once are one turn | to write |
+| T-C12 | T8 | The same job stops again with the same cause, three times | repeat | agent | Three turns in the task | to write |
+| T-C13 | T8 | A permission question waits; the task is paused; nobody in the space can look | new | agent | No turn; the last one says the cause as today | to write |
+| T-C14 | T9 | The lead tries to write a file, and to run a command that changes something, in that turn | new | agent | Refused, for each engine that can be held to it | to write |
+| T-C15 | T10 | The owner agrees to a proposed repair | new | screen | The same as the button of that blocker: the job runs | to write |
+| T-C16 | T10 | The blocker is gone or changed since; the card is pressed twice or on two devices | race, repeat | screen, API | 409 and a card that says so; one repair | to write |
+| T-C17 | T10 | The agent proposes more tokens or time, *Stop*, *Accept*, or the task of another chat | new | agent | Refused | to write |
+| T-C18 | T11 | A stuck job asks its lead, who answers; who cannot answer | new | agent | No look; the question reaches the owner with the words of the lead, without a second turn | to write |
+| T-C19 | T12 | A handoff fails; the same one fails again after the new offer; the owner stopped it | new, repeat | agent | One report with the cause and a new offer, each time; nothing runs before the owner starts it; no report | to write |
+| T-C20 | T9 | The owner writes to the lead in the task while it looks, and after it has answered | new, repeat | screen | Read in its next turn, in order; the repair still needs the card | to write |
+| T-C21 | T8, T1 | A task stops, is repaired and gets ready | new | screen | The chat has one report, the one about the result; the task has both | to write |
+| T-C22 | T13 | A task stops because its tokens, its time, or the tokens of a job are used up | new | agent | The lead looks; the used tokens and time of task and job stay the same | to write |
+| T-C23 | T13 | The same while the monthly budget of the lead is spent | new | agent | No turn; the page says the cause as today, and why nobody looked | to write |
+
+**Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
+
+### Before the build of 3b
+
+- **Try first, the riskiest part:** a lead's turn that no job asked for, which the owner can write to. Today such a turn answers one question and is over, and a message to it is refused. Show that it can end, take a message and go on, without a job waiting for its answer. Antigravity cannot be held to reading by Studio; say what happens there.
+- **Ask the owner:** the look of the card for a repair in *Activity*, in `web/` with sample data.
+- **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/work/TaskPage.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
+
+### For the new design: the agent offers, not the app (3c)
+
+Asked by the owner on 2027-01-01, for a design that comes later. A pull request of its own; the look goes to the owner before the build.
+
+| Today | Wanted |
+|---|---|
+| The card of a proposed task is a message of its own, signed *Legos*, below the agent's answer | The card is part of the agent's answer, right after the words that explain the proposal. *Legos* stands nowhere on it |
+| *Decline* adds a second message of *Legos* with the title and "declined", while the card says *Discarded* | The card alone says it, with one word |
+
+- **Where:** `say(..., Author::System, ...)` in `propose` of `work/plan.rs`, and the same for a handoff (`handoff.rs`) and a draft (`drafts.rs`); `discard` in `actions.rs` writes the second message; `ChatThread.tsx` signs it *Legos*.
+- **To decide in the design:** the card is stored while the turn still writes, so it needs its place in that answer, also after a reload and in a fork; an answer with two proposals; cards from before; and whether the cards for a handoff, a new agent, a result and a repair (T10) follow the same form. Proposed: all of them, because an agent offers each one.
+
+## Progress (step 3)
+
+- Way: owner review; rules approved by the owner on 2027-01-01; look (`ChatComposer` + `ContextPopover` capsule pill and popover for conversation chats and task pages) approved by the owner on 2027-01-01
+- [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C11`), and red tests recorded and committed
+- [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
+- [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 (ready for owner merge)
+- [x] 4 Learn: the table below
+- [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
+- [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
+- [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
+- [ ] 3c: only asked for; waits for the new design
+- Next: merge [PR 143](https://github.com/panca1093/legos-next/pull/143) (step 3a), then start 3b ("Before the build of 3b", then red tests)
+
+### Step 3a review repairs (PR 143)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| Session `ContextPopover` and `useTalks` queried `/runs?session_id=` without `chat_kind=session`, mixing goal issue runs into session usage (`F1`) | Test | When a query filters by a parent id that child records also inherit, pair it with the record kind and test that child records are excluded | `U-C11`, `sqlite.rs`, `ChatContextControl.tsx`, `useTalks.ts`, `tests/chat.rs`, `chat.journey.ts` |
+| No test sent a cost-only or partial `usage_update` after a context frame to prove prior `context_used`/`context_size` stay intact (`F2`) | Test | Every guard that preserves a prior field on partial updates needs a test sending a partial frame after a populated frame | `U-C6`, `listen.rs`, `tests/turn_end.rs` |
+| `useTalks` listened only for `run.state_changed` on `session:<id>` for handoffs, where the server publishes `message.completed` instead (`F3`) | Code | Before subscribing to an event type on a topic, verify the server publishes that event on that topic for every entity kind using the hook | `U-C11`, `useTalks.ts`, `handoff.journey.ts` |
+| External *Legos Studio Design System* artifact sync and inline PR screenshots were missing (`F4`) | Code | Note external artifact limitations up front and attach screenshots for every UI PR | PR #143 body |
+| `Usage::new` summed `input + output` without `cached` when `total` was omitted (`F5`) | Code | When synthesizing a total from parts, include every part that downstream token counting subtracts so both formulas agree | `U-C12`, `domain/src/chat.rs` |
+| PR proof table cited an earlier commit for `ui-inventory.mjs` and `verify-legos` after UI edits, and plan/PR text still marked embedded screenshots pending (`F7`) | Code | After any UI repair commit, re-run `ui-inventory.mjs` and `verify-legos` on the new head and re-read the entire PR body and plan progress before pushing | PR #143 body, `plan-tasks.md` |
+
+Kinds: logic, weak-test, caller, pr-proof
+
 ## Steps 3 to 8, what has to be known before
 
 | Step | The hard part | How it is shown to work |
 |---|---|---|
-| 3 | One turn per task, also when several end together, and none when the chat is gone | Count the turns with the fake engine |
+| 3 | Written out in [Step 3](#step-3-the-agent-reports-and-tokens-are-visible) | There |
 | 4 | Copying commits and conflicts. Measure what a second folder costs with a real repo first | Two jobs on different lines, and on the same line |
 | 5 | Depends on what a real agent chooses | One check with real engines, with the owner's word |
 | 6 | The move of stored goals and handoffs. Running ones end the old way first | A copy of real data, counted before and after |
@@ -516,7 +714,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 - [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
 - [x] 3 Review: three rounds, merged as 8625ceff on 2026-12-31, [PR 141](https://github.com/panca1093/legos-next/pull/141)
 - [x] 4 Learn: the table below
-- Next: step 3
+- Next: [step 3](#step-3-the-agent-reports-and-tokens-are-visible)
 
 ### Step 2b review repairs (PR 141)
 

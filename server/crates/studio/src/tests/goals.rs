@@ -88,7 +88,7 @@ async fn propose(env: &Env, team: &Team, args: Value) -> Result<Value, (String, 
 }
 
 /// Proposes a goal and starts it.
-async fn started(env: &Env, team: &Team, args: Value) -> String {
+pub(super) async fn started(env: &Env, team: &Team, args: Value) -> String {
     let made = propose(env, team, args).await.unwrap();
     let id = store::field(&made, "goal_id").to_owned();
     env.call(Method::POST, &format!("/goals/{id}/start"), None, 202)
@@ -369,7 +369,7 @@ async fn a_goal_is_proposed_revised_and_edited() {
         json!({"id":id,"space_id":team.space,"session_id":team.session,"title":"Ship it: now!","type":"code",
             "status":"proposed","phase":null,"proposed_by":team.rhea,"origin":null,
             "done_criteria":["shop.txt is written"],
-            "limits":{"minutes":30,"tokens":80000},"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
+            "limits":{"minutes":30,"tokens":250000},"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
             "delivery":null,"fix_rounds":0,"blockers":[],"reason":null,"started_at":null,"closed_at":null,
             "created_at":goal["created_at"],"progress":0.0,"issues":[issue],"checks":[check]})
     );
@@ -2936,4 +2936,87 @@ async fn criteria_reach_both_the_job_and_the_reviewer() {
         "reviewer prompt missing criteria:\n{}",
         prompts[1]
     );
+}
+
+#[tokio::test]
+async fn a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay() {
+    let env = server().await;
+    let team = team(&env).await;
+
+    // U-C1: agent proposal without limits gets 250,000 tokens and 30 minutes.
+    let agent_plan = json!({
+        "title": "Read notes",
+        "type": "research",
+        "done_criteria": ["Notes are summarized"],
+        "issues": [read_issue("a", "Kai", json!([]))],
+    });
+    let made = propose(&env, &team, agent_plan).await.unwrap();
+    let agent_goal = get(&env, &format!("/goals/{}", store::field(&made, "goal_id"))).await;
+    assert_eq!(
+        agent_goal["limits"],
+        json!({"minutes": 30, "tokens": 250000}),
+        "agent proposal default limits"
+    );
+
+    // U-C1: owner-written tasks (complete and unfinished) without limits also get 250,000 tokens.
+    for (name, body) in [
+        (
+            "complete owner task",
+            json!({
+                "title": "Owner task",
+                "space_id": team.space,
+                "checks": [],
+                "issues": [{"key": "job", "agent_id": team.kai, "kind": "read", "title": "Owner task", "brief": "Check it"}],
+            }),
+        ),
+        (
+            "unfinished owner task",
+            json!({
+                "title": "Draft owner task",
+                "checks": [],
+                "issues": [{"key": "job", "agent_id": "", "kind": "read", "title": "Draft owner task"}],
+            }),
+        ),
+    ] {
+        let (status, created, _) = env.call_raw(Method::POST, "/goals", Some(body), &[]).await;
+        assert_eq!(status, 201, "{name}: {created}");
+        assert_eq!(
+            created["limits"],
+            json!({"minutes": 30, "tokens": 250000}),
+            "{name} default limits"
+        );
+    }
+
+    // U-C2: explicit limits are preserved for both agent and owner tasks.
+    let explicit_agent = propose(
+        &env,
+        &team,
+        json!({
+            "title": "Bounded",
+            "type": "research",
+            "done_criteria": ["Bounded work"],
+            "limits": {"minutes": 15, "tokens": 120000},
+            "issues": [read_issue("a", "Kai", json!([]))],
+        }),
+    )
+    .await
+    .unwrap();
+    let bounded = get(
+        &env,
+        &format!("/goals/{}", store::field(&explicit_agent, "goal_id")),
+    )
+    .await;
+    assert_eq!(bounded["limits"], json!({"minutes": 15, "tokens": 120000}));
+
+    // U-C2: a task stored earlier with 80,000 keeps 80,000.
+    let legacy_id = seeded(
+        &env,
+        &team,
+        json!({"status": "proposed", "limits": {"minutes": 30, "tokens": 80000}}),
+        &[json!({"status": "todo"})],
+        &[],
+    )
+    .await;
+    let legacy = get(&env, &format!("/goals/{legacy_id}")).await;
+    assert_eq!(legacy["limits"], json!({"minutes": 30, "tokens": 80000}));
 }

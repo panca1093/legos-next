@@ -19,6 +19,8 @@ type Step =
   | { text: string }
   | { wait_for: string }
   | { cost: number }
+  | { tool: Record<string, unknown> }
+  | { usage: Record<string, unknown> }
   | { write: { path: string; content: string } }
   | { mcp: string; args: unknown }
   | { permission: { kind: 'execute' | 'edit'; title: string; write?: { path: string; content: string } } };
