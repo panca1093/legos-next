@@ -503,6 +503,7 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | T10 | A repair runs only after the owner agreed, on a card in *Activity* of the task. The lead can propose: answer, try again, go on, or a message to a job. The server takes only what the blocker lists at that moment. Tokens and time are raised by the owner alone, so the lead says what is needed and cannot propose it |
 | T11 | A stuck job still asks its lead first, and the answer goes back without the owner (owner, 2026-12-28, kept on 2027-01-01). T8 comes only when the question reaches the owner, and the lead that could not answer is not asked to look again at the same question |
 | T12 | A handoff that failed is over, so it is reported in the chat: the agent looks up why, says it, and offers the handoff again with what was wrong put right. The owner starts it on the card, as any handoff (owner, 2027-01-01) |
+| T13 | The lead's look at a stopped task, and what it answers the owner there, is a turn of its own: its tokens and time do not count for the limits of the task or of a job (owner, 2027-01-01). So it also runs when those are used up. The page shows them apart. The monthly budget of the agent still counts them, and holds them when it is spent. The answer of a lead to a stuck job (T11) counts for the task as today |
 
 Secrets, money, choices about the product, *Accept* and *Stop* stay with the owner; T10 covers that.
 
@@ -531,6 +532,8 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 | T-C19 | T12 | A handoff fails; the same one fails again after the new offer; the owner stopped it | new, repeat | agent | One report with the cause and a new offer, each time; nothing runs before the owner starts it; no report | to write |
 | T-C20 | T9 | The owner writes to the lead in the task while it looks, and after it has answered | new, repeat | screen | Read in its next turn, in order; the repair still needs the card | to write |
 | T-C21 | T8, T1 | A task stops, is repaired and gets ready | new | screen | The chat has one report, the one about the result; the task has both | to write |
+| T-C22 | T13 | A task stops because its tokens, its time, or the tokens of a job are used up | new | agent | The lead looks; the used tokens and time of task and job stay the same | to write |
+| T-C23 | T13 | The same while the monthly budget of the lead is spent | new | agent | No turn; the page says the cause as today, and why nobody looked | to write |
 
 **Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
 
@@ -538,7 +541,6 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 
 - **Try first, the riskiest part:** a lead's turn that no job asked for, which the owner can write to. Today such a turn answers one question and is over, and a message to it is refused. Show that it can end, take a message and go on, without a job waiting for its answer. Antigravity cannot be held to reading by Studio; say what happens there.
 - **Ask the owner:** the look of the card for a repair in *Activity*, in `web/` with sample data.
-- **Ask the owner:** a task that stopped because its tokens or time are used up has nothing left for the lead's look. Proposed: that one look may go over the limit, is counted, and is not repeated until the owner raised it.
 - **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/work/TaskPage.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
 
 ### For the new design: the agent offers, not the app (3c)
