@@ -8,7 +8,7 @@ Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/1
 |---|---|---|---|
 | 1 | Pages *Tasks* and *Work Items*, the page of a task, *New task*, *Pause*, over goals, handoffs and routines | Everything of the prototype that the server can already do | 1 |
 | 2 | The end of a job is saved with the end of its turn, and its engine survives an update; then writing to it as to a chat | Write to one agent; an update no longer ends jobs | 2 |
-| 3 | Tokens, cache and context of a job are visible; then the report in the chat when a task is ready or done, and the lead's look in the task when it stands still | Rhea says in the chat what came out, and in the task what is wrong and how to repair it | 2 |
+| 3 | Tokens, cache and context of a job are visible; then the report in the chat when a task is ready or done, and the lead's look in the task when it stands still | Rhea says in the chat what came out, and in the task what is wrong and how to repair it | 3 |
 | 4 | Side by side: a folder for a job that edits while another edits, and putting the commits together | Two agents at the same time | 1 |
 | 5 | Agents make tasks: a question becomes a task that reads, findings go to the list, new agents on the card | No extra buttons | 1 |
 | 6 | One record. Handoff and goal become a task; old routes go; packets are reduced | One word everywhere | 2 |
@@ -440,7 +440,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 
 ## Step 3: the agent reports, and tokens are visible
 
-Rules approved by the owner on 2027-01-01. Two pull requests, in this order: **3a** tokens, **3b** the report. Nothing is built yet.
+Rules approved by the owner on 2027-01-01. Pull requests, in this order: **3a** tokens, **3b** the report, and later **3c** the card as part of the agent's answer. Nothing is built yet.
 
 ### Understand
 
@@ -541,6 +541,19 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 - **Ask the owner:** a task that stopped because its tokens or time are used up has nothing left for the lead's look. Proposed: that one look may go over the limit, is counted, and is not repeated until the owner raised it.
 - **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/work/TaskPage.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
 
+### For the new design: the agent offers, not the app (3c)
+
+Asked by the owner on 2027-01-01, for a design that comes later. A pull request of its own; the look goes to the owner before the build.
+
+| Today | Wanted |
+|---|---|
+| The card of a proposed task is a message of its own, signed *Legos*, below the agent's answer | The card is part of the agent's answer, right after the words that explain the proposal. *Legos* stands nowhere on it |
+| *Decline* adds a second message of *Legos* with the title and "declined", while the card says *Discarded* | The card alone says it, with one word |
+| *Done when* stands there without anything under it when the task has no checks (seen by the owner in 0.5.5) | No heading without content |
+
+- **Where:** `say(..., Author::System, ...)` in `propose` of `work/plan.rs`, and the same for a handoff (`handoff.rs`) and a draft (`drafts.rs`); `discard` in `actions.rs` writes the second message; `ChatThread.tsx` signs it *Legos*.
+- **To decide in the design:** the card is stored while the turn still writes, so it needs its place in that answer, also after a reload and in a fork; an answer with two proposals; cards from before; and whether the cards for a handoff, a new agent, a result and a repair (T10) follow the same form. Proposed: all of them, because an agent offers each one.
+
 ## Progress (step 3)
 
 - Way: owner review; rules approved by the owner on 2027-01-01, the matrix not yet shown
@@ -548,6 +561,7 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 - [ ] 2 Build 3a · [ ] 3 Review · [ ] 4 Learn
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
+- [ ] 3c: only asked for; waits for the new design
 - Next: 3a. Start at `.agents/skills/zone-dev/SKILL.md`, step 1, part C. This branch, `claude/tasks-step-3`, holds only documents; take it over as the branch of 3a, or branch from it
 
 ## Steps 3 to 8, what has to be known before

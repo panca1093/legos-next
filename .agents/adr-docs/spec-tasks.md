@@ -113,7 +113,7 @@ Not taken: the fixed crew (Foreman, Architect, Builder, Inspector), because agen
 
 | Topic | Rule |
 |---|---|
-| Card | Title, agents (also those that will be created or added to the space), sub-tasks with their order, checks, limits. One button starts all of it. Small work stays one task: a step is no reason for a sub-task |
+| Card | Title, agents (also those that will be created or added to the space), sub-tasks with their order, checks, limits. One button starts all of it. Small work stays one task: a step is no reason for a sub-task. It stands in the answer of the agent that offers it, after its explanation, and never under the name of the app (owner, 2027-01-01; not built yet) |
 | States | to do, scheduled, queued, working, needs you, done, cancelled. Both pages and the cards use the same words |
 | Folder | A task that edits has a worktree and a branch. Its sub-tasks work in that same folder, one editor at a time. Only a sub-task that edits **while another one edits** gets a folder and branch of its own, which starts from the branch of the main task. A task that reads or reviews gets none |
 | Putting together | Only for a sub-task with a branch of its own: when it is done, Studio copies its commits to the branch of the main task, in the order of finishing. On a conflict the sub-task goes back to its agent with that conflict |
