@@ -533,3 +533,77 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 | The text of the pull request named a backlog row that was not there | Code | Who writes "it is in the backlog" looks at the row | The backlog |
 
 Kinds: caller, lost-data, weak-test, stale-doc, pr-proof
+
+## Bug: a proposed task without acceptance criteria
+
+Found by the owner on 2027-01-01 in 0.5.5: a card with *Done when* and nothing under it. The owner: no card may be without its acceptance criteria. Hiding the heading would only hide the bug.
+
+**Cause:** `goal_propose` (`api/src/work/tools.rs`) has no field for criteria, and `check` in `domain/src/work/plan.rs` takes a proposal without any check. What the agent promised stands only in its message. `GoalCard.tsx` showed criteria only when a home draft passed them and `checks` was empty, and `TaskPage.tsx` showed none. A proposal made through a draft needs 1 to 12 criteria already (`criteria` in `domain/src/work/draft.rs`); the same function is used here.
+
+### Rules
+
+| # | Rule |
+|---|---|
+| A1 | `goal_propose` needs `done_criteria`, 1 to 12 that are not empty. Without them it is refused, and the error tells the agent what to write. A revision with `goal_id` too |
+| A2 | The criteria are stored with the task and stand under *Done when* on the card and on the page of the task, above its checks. They take the place of no check |
+| A3 | Each job and the reviewer get them in their prompt, so that the work is judged by what the owner agreed to |
+| A4 | A task from before, and one that the owner wrote without criteria, says *No criteria written*. The owner is not made to write them |
+
+### Boundary Map
+
+| Surface | Files | Callers / Notes |
+|---|---|---|
+| Domain rules & prompt | `server/crates/domain/src/work/plan.rs`, `plan_tests.rs`, `server/crates/domain/src/chat/prompt.rs` | `plan::check` delegates to `draft::criteria` via `CriteriaMode::Required` (`goal_propose`, `drafts::make_goal`) or `CriteriaMode::Optional` (`POST /goals`, `PATCH /goals/{id}`); `PROPOSE` tells leads to include `done_criteria` |
+| Application plan, creation & prompts | `server/crates/application/src/work/plan.rs`, `create.rs`, `drafts.rs`, `prompt.rs` | `normalize`, `users_plan`, `replace`, `Work::propose`, `Work::edit` (preserves stored `done_criteria` when omitted by owner), `create::goal`, `drafts::make_goal`, `prompt::told` (`scope_section` for worker and reviewer issues) |
+| MCP tool & REST contract | `server/crates/api/src/work/tools.rs`, `api/openapi.yaml`, `web/src/lib/schema.ts` | `goal_propose` schema requires `done_criteria`; `Goal` and `GoalPlan` add optional `done_criteria` |
+| Web UI & helpers | `web/src/lib/goals.ts`, `goals.test.ts`, `web/src/components/work/GoalCard.tsx`, `TaskPage.tsx`, `tasks.css`, `TaskDrawer.tsx` | `criteriaOf` & `doneWhenItems` drive `GoalCard` (proposal and result cards) and `TaskPage` *Done when* section above tabs/checks; `TaskDrawer` preserves `done_criteria` on replace |
+| Tests, journeys & samples | `server/crates/studio/src/tests.rs`, `tests/goals.rs`, `tests/work.rs`, `tests/home.rs`, `web/journeys/goal.journey.ts`, `budget.journey.ts`, `.agents/skills/verify-legos/scripts/sample.mjs`, `features/goals-and-board.md` | Every `goal_propose` call supplies `done_criteria`; new tests cover A-C1..A-C6 |
+
+### Contract Matrix
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| A-C1 | A1 | No criteria; an empty list; only spaces; 13 of them; >500 chars | new | agent | Refused with what is missing, no task and no card | `plan_tests.rs` `done_criteria_are_required_and_bounded_when_mode_is_required`, `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
+| A-C2 | A1, A2 | A task that only reads, without checks, with criteria | new | agent, screen | Stored on the task; the card and task page show them under *Done when* | `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them`, `goals.test.ts`, `goal.journey.ts` |
+| A-C3 | A2 | Criteria and checks | new | screen | Both stand under *Done when*, criteria above checks | `goals.test.ts`, `goal.journey.ts`, `verify-legos` (`card-light/dark.png`, `task-criteria-light/dark.png`) |
+| A-C4 | A1 | A revision without criteria; with other ones | repeat | agent | Refused, the card and criteria stay; replaced when valid; owner `PATCH` without criteria keeps stored ones | `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
+| A-C5 | A3 | A job and a review run | new | agent | The criteria are in both prompts | `prompt.rs` `criteria_are_included_in_worker_and_reviewer_prompts_above_checks`, `goals.rs` `criteria_reach_both_the_job_and_the_reviewer` |
+| A-C6 | A4 | A task stored before; one line written by the owner | restart, new | screen | *No criteria written* on card and task page; owner is not forced to write criteria | `goals.rs`, `goals.test.ts`, `goal.journey.ts`, `verify-legos` (`task-no-criteria-light/dark.png`) |
+| A-C7 | A2 | Moving a chat-proposed task to another space via `TaskDrawer` (`replaces`) | repeat | screen | Moved goal preserves its `done_criteria` | `goal.journey.ts` |
+
+No new `race` rows: `goal_propose` validates and writes or replaces `done_criteria` atomically inside its existing single SQLite write transaction, and owner edits via `PATCH /goals/{id}` remain guarded by `If-Match` optimistic locking.
+
+### Red on today's code, 2027-01-01
+
+| Test | What today's code answers |
+|---|---|
+| `application::work::prompt::tests::criteria_are_included_in_worker_and_reviewer_prompts_above_checks` | Prompt `Done when:` has only `- command: {"run":"npm test"}`, missing both criteria |
+| `studio::tests::goals::a_proposed_goal_needs_acceptance_criteria_and_keeps_them` | `missing: expected refusal, got {"goal_id":...,"status":"proposed"}` |
+| `studio::tests::goals::criteria_reach_both_the_job_and_the_reviewer` | `expected criteria in both job and reviewer prompts (found 0)` |
+
+### Planted bugs verified before opening the PR
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| A1 | `domain/src/work/plan.rs`: return `vec![]` in `CriteriaMode::Required` instead of calling `criteria(...)` | `domain::work::plan::tests::done_criteria_are_required_and_bounded_when_mode_is_required` |
+| A2 | `web/src/lib/goals.ts`: return `checks.length ? checks : done` instead of `[...done, ...checks]` | `web/src/lib/goals.test.ts` (`A-C2, A-C3, A-C6`) |
+| A3 | `application/src/work/prompt.rs`: ignore `goal["done_criteria"]` in `scope_section` | `application::work::prompt::tests::criteria_are_included_in_worker_and_reviewer_prompts_above_checks` |
+| A4 | `web/src/lib/goals.ts`: return `[]` instead of `No criteria written` when criteria are empty | `web/src/lib/goals.test.ts` (`A-C2, A-C3, A-C6`) |
+
+### Progress (bug: missing acceptance criteria)
+
+- Way: direct, because it is a bug whose rules (A1–A4), Contract Matrix (A-C1–A-C6) and spec update were approved by the owner on 2027-01-01, and red tests show the bug
+- [x] 1 Prove: Open questions: none. Red in "test: proposed task requires acceptance criteria and sends them to jobs and reviewers"
+- [x] 2 Build: [PR 142](https://github.com/panca1093/legos-next/pull/142)
+- [ ] 3 Review: Round 1 requested changes (`F1`, `F2`); repaired with `F3`, `F4`, ready for Round 2
+- [x] 4 Learn: the table below
+- Next: run Round 2 `pr-review` on PR 142 and check merge conditions
+
+### Bug review repairs (PR 142)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| `TaskPage` `<h2>Done when</h2>` collided with non-exact `getByRole('heading', { name: 'Done' })` in `goal.journey.ts` (`F1`) | Test | When a new heading shares a prefix with an existing status heading, grep every non-exact heading query in journeys so substring matching cannot match the wrong heading | `web/journeys/goal.journey.ts` (`exact: true`) |
+| Moving a chat-proposed task to another space in `TaskDrawer` preserved `done_criteria` without a test (`F2`) | Rule | Every new field copied when a form replaces one record with another gets its own Contract Matrix row and an assertion that fails if the copy is removed | `A-C7`, `web/journeys/goal.journey.ts` |
+
+Kinds: weak-test

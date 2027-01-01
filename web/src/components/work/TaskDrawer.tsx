@@ -263,7 +263,7 @@ export function TaskDrawer({ api, trees, agents, edit, defaultSpaceId, onClose, 
     }
     if (!made.current) {
       const task = await writeTask(api, { title: name, brief: words, space_id: spaceId, agentId: agent?.id, repo: source?.id, jobTitle, kind, checks, ...attachments,
-        ...(goal ? { limits: goal.limits, ...(edits === (job?.kind === 'edit') ? { type: goal.type } : {}) } : {}) });
+        ...(goal ? { limits: goal.limits, ...(goal.done_criteria?.length ? { done_criteria: goal.done_criteria } : {}), ...(edits === (job?.kind === 'edit') ? { type: goal.type } : {}) } : {}) });
       made.current = task;
       onGoal(task);
     }

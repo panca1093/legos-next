@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
-import { Button, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
+import { Button, Checklist, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
@@ -10,7 +10,7 @@ import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { shortTime } from '../../lib/conversations';
-import { ACCEPT_LABEL, answers, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
+import { ACCEPT_LABEL, answers, criteriaOf, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
 import { afterSent, begun, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Target, type Task } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
 import { useTalks } from './useTalks';
@@ -65,6 +65,7 @@ export function TaskPage(props: Props) {
       {asked.map((item) => <PermissionCard key={item.id} value={item} agents={agents} onAnswer={onAnswer} />)}
       <Steps task={task} />
       <Now {...props} onReview={reviewable ? () => setTab('review') : undefined} />
+      {task.goal && <DoneWhen goal={task.goal} />}
       {(big || reviewable) && <div className="task-tabs" role="tablist" aria-label="Parts of the task">
         {(['activity', ...(big ? ['progress'] : []), ...(reviewable ? ['review'] : [])] as Tab[]).map((name) =>
           <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{{ activity: 'Activity', progress: 'Progress', review: 'Review' }[name]}</button>)}
@@ -82,6 +83,16 @@ function Steps({ task }: { task: Task }) {
     <li key={label} data-state={state} aria-current={state !== 'done' && state !== 'later' || (task.column === 'done' && index === 3) ? 'step' : undefined}>
       <span>{state === 'done' ? <Check size={12} aria-hidden /> : index + 1}</span>{label}
     </li>)}</ol>;
+}
+
+function DoneWhen({ goal }: { goal: Goal }) {
+  const criteria = criteriaOf(goal);
+  return <section className="task-done-when" aria-label="Done when">
+    <h2>Done when</h2>
+    {criteria.length > 0
+      ? <Checklist items={criteria.map((text) => ({ text, state: goal.status === 'done' ? 'met' : 'pending' }))} />
+      : <p className="text-body-sm text-[var(--muted)]">No criteria written</p>}
+  </section>;
 }
 
 /** One sentence on who acts, and the only place with the decisions. */

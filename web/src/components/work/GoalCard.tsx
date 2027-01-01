@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import { morphed, type Schema } from '../../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, wayLabel, ways, whose, type Goal, type Unblock } from '../../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, doneWhenItems, needsText, stage, wayLabel, ways, whose, type Goal, type Unblock } from '../../lib/goals';
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'pause' | 'resume' | Unblock;
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
@@ -61,12 +61,6 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onO
   };
   const { state, label: stateLabel } = statusMeta();
 
-  const checks = !result ? (goal.checks || []).map((check) => ({
-    text: check.title || (check.spec?.run as string) || (check.spec?.url as string) || `${check.kind} check`,
-    state: (check.state === 'passed' ? 'met' : check.state === 'failed' ? 'failed' : check.state === 'running' ? 'running' : 'pending') as 'pending' | 'running' | 'met' | 'failed',
-    by: check.kind,
-  })) : undefined;
-
   const ordered = Boolean(goal.issues?.some((issue) => issue.blocked_by?.length));
   const stepIndex = new Map<string, number>();
   (goal.issues || []).forEach((issue, index) => {
@@ -90,8 +84,7 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onO
     };
   }) : undefined;
 
-  const done = criteria?.map((item) => ({ text: item, state: (goal.status === 'done' ? 'met' : 'pending') as 'met' | 'pending', by: '' }));
-  const doneWhen = checks?.length ? checks : done;
+  const doneWhen = doneWhenItems(goal, criteria);
 
   const showNeed = Boolean(need && (result || goal.status !== 'review'));
   const summary = showNeed

@@ -3495,6 +3495,8 @@ export interface components {
         };
         GoalPlan: {
             title: string;
+            /** @description 1-12 acceptance criteria saying when the task is done */
+            done_criteria?: string[];
             checks: components["schemas"]["CheckSpec"][];
             issues: components["schemas"]["IssuePlan"][];
             limits?: components["schemas"]["Limits"];
@@ -3720,6 +3722,8 @@ export interface components {
                  */
                 by?: "user";
             };
+            /** @description Acceptance criteria saying when the task is done */
+            done_criteria?: string[];
             checks?: components["schemas"]["Check"][];
             issues?: components["schemas"]["Issue"][];
             limits?: components["schemas"]["Limits"];
