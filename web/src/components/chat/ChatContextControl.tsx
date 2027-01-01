@@ -4,7 +4,7 @@ import type { StreamEvent } from '../../lib/stream';
 import { applyRun, loaded, unread, type Live } from '../../lib/talk';
 import { jobUsage, type Run } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
-import { ContextPopover } from '../ui/ContextPopover';
+import { ContextPopover } from 'virtual:legos-design-system';
 
 type Props = {
   api: Client;
@@ -25,10 +25,9 @@ export function ChatContextControl({ api, watch, kind, id, refreshKey }: Props) 
     const { kind: k, id: targetId } = target.current;
     const path = k === 'session'
       ? `/runs?session_id=${encodeURIComponent(targetId)}&limit=100`
-      : `/runs?agent_id=${encodeURIComponent(targetId)}&limit=100`;
+      : `/runs?chat_id=${encodeURIComponent(targetId)}&chat_kind=agent_chat&limit=100`;
     void api.request<Page<Run>>(path).then(({ data, seq }) => {
-      const items = (data.items || []).filter((run) => k === 'session' ? run.session_id === targetId : run.chat_kind === 'agent_chat' && run.chat_id === targetId);
-      setLive((prev) => loaded(prev, items, seq, applyRun));
+      setLive((prev) => loaded(prev, data.items || [], seq, applyRun));
     }).catch(() => undefined);
   }, [api]);
 

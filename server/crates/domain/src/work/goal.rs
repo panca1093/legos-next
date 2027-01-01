@@ -21,6 +21,8 @@ const ISSUE: &[(&str, &[&str])] = &[
 
 pub const MAX_FIX_ROUNDS: i64 = 2;
 pub const MAX_TRANSIENT_RETRIES: i64 = 2;
+pub const DEFAULT_MINUTES: i64 = 30;
+pub const DEFAULT_TOKENS: i64 = 250_000;
 
 fn refused(detail: impl Into<String>) -> Error {
     Error::new(Kind::InvalidTransition, detail)

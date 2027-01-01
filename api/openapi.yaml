@@ -1641,6 +1641,8 @@ paths:
         - {name: agent_id, in: query, schema: {type: string}}
         - {name: issue_id, in: query, schema: {type: string}}
         - {name: session_id, in: query, schema: {type: string}}
+        - {name: chat_id, in: query, schema: {type: string}}
+        - {name: chat_kind, in: query, schema: {type: string, enum: [session, agent_chat, issue]}}
         - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive}
         - {name: until, in: query, schema: {type: string, format: date-time}, description: Exclusive}
         - {$ref: "#/components/parameters/Limit"}

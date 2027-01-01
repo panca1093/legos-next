@@ -356,7 +356,15 @@ fn engine_usage(raw: &Value) -> Option<EngineUsage> {
         input: raw["inputTokens"].as_i64(),
         output: raw["outputTokens"].as_i64(),
         total: raw["totalTokens"].as_i64(),
-        cached: raw["cachedReadTokens"].as_f64().map(|cached| cached as i64),
+        cached: raw["cachedReadTokens"]
+            .as_i64()
+            .or_else(|| {
+                raw["cachedReadTokens"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|v| v as i64)
+            })
+            .filter(|&n| n >= 0),
     })
 }
 
@@ -753,6 +761,8 @@ impl Take for Measured {
         self.cost = stats.turn_cost();
         self.ttft_ms = stats.ttft_ms.map(|ms| ms as u64);
         self.permission_wait_ms = stats.permission_wait_ms as u64;
+        self.context_used = stats.context_used;
+        self.context_size = stats.context_size;
         self.stderr_tail = stats.stderr_tail;
         self.total = stats
             .cumulative_cost

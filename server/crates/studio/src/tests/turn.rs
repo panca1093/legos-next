@@ -177,7 +177,8 @@ async fn a_turn_is_told_in_order_and_stored_whole() {
         fixed,
         json!({"space_id": space, "agent_id": kai, "engine": "eng_fake", "chat_id": id, "chat_kind": "session",
             "goal_id": null, "issue_id": null, "session_id": id, "state": "ended", "wake_reason": "chat", "wake": null,
-            "cost": null, "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}, "skills": [],
+            "cost": null, "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7, "cached_tokens": null},
+            "context_used": null, "context_size": null, "skills": [],
             "stop_reason": "end_turn", "stderr_tail": null})
     );
     let step = |from: &str, to: &str| json!({"issue_id": null, "run_id": run["id"], "from": from, "to": to, "space_id": space, "goal_id": null});

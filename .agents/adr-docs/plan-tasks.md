@@ -490,11 +490,11 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 
 | Surface | Files | Callers / Notes |
 |---|---|---|
-| Default limits (`U1`) | `server/crates/domain/src/work/goal.rs`, `server/crates/application/src/work/plan.rs` | Single constants `DEFAULT_TOKENS = 250_000` and `DEFAULT_MINUTES = 30` replace both `80_000` literals in `normalize` (`plan.rs:88`) and `users_plan` (`plan.rs:188`). `MORE_TOKENS = 80_000` in `domain/src/work/blocker.rs:95` stays unchanged. Existing tests asserting default `80000`: `studio/src/tests/goals.rs:372`, `studio/src/tests/work.rs:1301`. |
-| Cached tokens (`U2`, `U5`) | `server/crates/domain/src/chat.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/infrastructure/src/chat/runs.rs`, `server/crates/studio/src/turn.rs` | `Usage` gains `cached_tokens: Option<i64>` (`None` when omitted, `Some(0)` when `0`). `engine_usage` reads `cachedReadTokens` cleanly; `run_view` fills missing `cached_tokens`, `context_used`, `context_size` with `null` on legacy rows (`U-C5`). `domain::work::goal::tokens` is untouched (`U5`). Existing tests asserting exact `run["usage"]`: `studio/src/tests/chat.rs:815`, `tests/turn.rs:180`, `tests/turn_end.rs:405`. |
+| Default limits (`U1`) | `server/crates/domain/src/work/goal.rs`, `server/crates/application/src/work/plan.rs` | Single constants `DEFAULT_TOKENS = 250_000` and `DEFAULT_MINUTES = 30` replace both `80_000` literals in `normalize` (`plan.rs:91`) and `users_plan` (`plan.rs:193`). `MORE_TOKENS = 80_000` in `domain/src/work/blocker.rs:95` stays unchanged. Existing tests updated: `studio/src/tests/goals.rs:372`, `studio/src/tests/work.rs:1301`. |
+| Cached tokens (`U2`, `U5`) | `server/crates/domain/src/chat.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/infrastructure/src/chat/runs.rs`, `server/crates/studio/src/turn.rs` | `Usage` gains `cached_tokens: Option<i64>` (`None` when omitted, `Some(0)` when `0`). `engine_usage` reads `cachedReadTokens` cleanly; `run_view` fills missing `cached_tokens`, `context_used`, `context_size` with `null` on legacy rows (`U-C5`). `domain::work::goal::tokens` is untouched (`U5`). Existing tests updated: `studio/src/tests/chat.rs:815`, `tests/turn.rs:180`, `tests/turn_end.rs:405`. |
 | Context window (`U3`) | `server/crates/infrastructure/src/chat/listen.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/studio/src/turn.rs` | `RunStats` tracks `context_used: Option<i64>` and `context_size: Option<i64>` from `"usage_update"` (`used`, `size`), serialized through `RunStats::text`/`read` for `running_turns` restart take-up (`U-C10`). Copied into `Measured` and saved onto `Run`. `save_run` in `runs.rs` sets both to `null`. |
-| REST contract & types | `api/openapi.yaml`, `web/src/lib/schema.ts` | `Run.usage.cached_tokens`, `Run.context_used`, `Run.context_size`, and `Issue.used_tokens` (already stored by `ending.rs:52`). |
-| Web usage line (`U4`) | `web/src/lib/tasks.ts`, `tasks.test.ts`, `web/src/lib/talk.ts`, `web/src/components/work/useTalks.ts`, `TaskPage.tsx`, `tasks.css` | `useTalks` loads `/issues/{id}/runs` (goals) or `/runs?session_id=…` (handoffs), guarded by `X-Event-Seq` (`loaded` + `applyRun`), reloading on `run.state_changed`. `jobUsage` computes last settled context, cache share over reporting turns only, and counted tokens. `TaskPage` renders `<TokenUsage>` (one line per started job, wrapping cleanly at 390 px). |
+| REST contract & chat filter (`U-C11`) | `api/openapi.yaml`, `web/src/lib/schema.ts`, `server/crates/domain/src/chat.rs`, `server/crates/infrastructure/src/chat/sqlite.rs`, `server/crates/api/src/chat.rs` | `Run.usage.cached_tokens`, `Run.context_used`, `Run.context_size`, `Issue.used_tokens`, and `GET /runs` query filters `chat_id` + `chat_kind` so agent chats read only their own turns. |
+| Shared composer & `ContextPopover` (`U4`) | `docs/design-system/components/ContextPopover/`, `bundle.js`, `bundle.css`, `index.d.ts`, `web/vite-design-system.ts`, `web/src/design-system.d.ts`, `web/src/lib/tasks.ts`, `web/src/lib/talk.ts`, `web/src/components/chat/ChatComposer.tsx`, `ChatContextControl.tsx`, `ChatThread.tsx`, `web/src/components/app/Workbench.tsx`, `web/src/components/work/useTalks.ts`, `TaskPage.tsx`, `tasks.css` | One shared `ChatComposer` used by both conversation chats (sessions + agent chats) and `TaskPage`. `ContextPopover` promoted to `docs/design-system/` and placed as a compact capsule pill in the bottom-right composer meta bar (and task footer when done), opening an animated multi-segment popover fitting at 390 px in light and dark. |
 
 **Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** agy answers on the owner's account (checked by the owner on 2027-01-01). Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
 
@@ -512,6 +512,23 @@ Two-turn read-only task (`README.md` then `hello.txt`) measured directly over AC
 | **Antigravity job total** | 2 turns | — | — | 80,627 | 116,922 | **44,357** | **69%** | **29,694 / 1,048,576 (3%)** | `null` |
 
 What neither engine sent: `cost` (`null`). Both engines sent `cachedReadTokens` in `session/prompt` `usage` and multiple `session/update` (`usage_update`) frames with integer `used` and `size` (also `thoughtTokens` in `agy`, already included in `totalTokens`). Note that in both engines `inputTokens + cachedReadTokens + outputTokens == totalTokens`, so `cachedReadTokens / totalTokens` is consistent with `domain::work::goal::tokens`.
+
+End-to-end real tasks through the built Step 3a `studio` daemon (`--data <temp-dir>`, separate from `~/.legos`):
+
+| Engine | Default limit stored (`U1`) | Input | Output | Cached (`U2`) | Total | Counted (`U5`) | Cache share | Context (`U3`) | Cost |
+|---|---|---|---|---|---|---|---|---|---|
+| Codex (`eng_codex`, `codex-acp` 2.6.0) | 250,000 / 30 min | 24,678 | 148 | 74,263 | 99,089 | 32,252 | 75% | 33,147 / 258,400 (13%) | `null` |
+| Antigravity (`eng_antigravity`, `agy` 1.6.7) | 250,000 / 30 min | 34,287 | 795 | 55,149 | 90,231 | 40,596 | 61% | 30,341 / 1,048,576 (3%) | `null` |
+
+#### Planted bugs verified before opening PR 3a
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| U1 | `domain/src/work/goal.rs`: `DEFAULT_TOKENS = 80_000` | `studio::tests::goals::a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` (`left: 80000`, `right: 250000`) |
+| U2 | `domain/src/chat.rs`: turn `cached: None` into `Some(0)` | `domain::chat::tests::a_total_is_made_from_the_parts_when_it_is_missing` (`left: (Some(7), Some(0))`, `right: (Some(7), None)`) |
+| U3 | `infrastructure/src/chat/listen.rs`: drop `update["used"]` | `infrastructure::chat::listen::tests::run_stats_round_trips_context_over_restart` (`left: Null`, `right: Number(32872)`) |
+| U4 (`U-C7`) | `web/src/lib/tasks.ts`: include turns with `cached_tokens == null` in cache denominator | `web/src/lib/tasks.test.ts` (`U-C3..U-C7`: `actual: '0%'`, `expected: 'unknown'`) |
+| U5 | `domain/src/work/goal.rs`: count cached tokens at full weight (`Some(total) => total`) | `studio::tests::turn_end::a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null` (`left: 65685`, `right: 36359`) |
 
 #### Red on today's code (3a), 2027-01-01
 
@@ -594,9 +611,10 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 
 ## Progress (step 3)
 
-- Way: owner review; rules approved by the owner on 2027-01-01; look of the token row on `TaskPage`, Codex/agy measurements, expanded Contract Matrix (`U-C1`–`U-C10`), and red tests ready for owner review before building Step 2
-- [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C10`), and red tests recorded and committed
-- [ ] 2 Build 3a · [ ] 3 Review · [ ] 4 Learn
+- Way: owner review; rules approved by the owner on 2027-01-01; look (`ChatComposer` + `ContextPopover` capsule pill and popover for conversation chats and task pages) approved by the owner on 2027-01-01
+- [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C11`), and red tests recorded and committed
+- [x] 2 Build 3a: server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
+- [ ] 3 Review · [ ] 4 Learn
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01

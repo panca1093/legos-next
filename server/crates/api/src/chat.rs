@@ -909,6 +909,8 @@ async fn runs<A: Adapters>(chats: Inject<Chats<A>>, req: Request) -> Answer {
         agent_id: query(&req, "agent_id"),
         issue_id: query(&req, "issue_id"),
         session_id: query(&req, "session_id"),
+        chat_id: query(&req, "chat_id"),
+        chat_kind: query(&req, "chat_kind"),
         from: timestamp(&req, "from")?,
         until: timestamp(&req, "until")?,
         limit,

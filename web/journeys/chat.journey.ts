@@ -76,3 +76,41 @@ test('chat: a server that goes away while a chat loads is found again', async ({
   await send(page, 'after the crash');
   await expect(page.locator('.agent-message').last()).toContainText('Back again.');
 });
+
+test('chat: context popover under the shared composer shows context, cache and counted tokens per conversation', async ({ page, studio }) => {
+  studio.script([
+    [
+      { tool: { sessionUpdate: 'usage_update', used: 12000, size: 258400 } },
+      { tool: { sessionUpdate: 'usage_update', used: 32872, size: 258400 } },
+      { text: 'Checked the refunds.' },
+      { usage: { inputTokens: 33045, outputTokens: 56, totalTokens: 65685, cachedReadTokens: 32584 } },
+    ],
+    [
+      { text: 'Home chat reply.' },
+      { usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000, cachedReadTokens: 0 } },
+    ],
+  ]);
+  await studio.open(page);
+  await studio.startSession(page, 'check refunds');
+  await expect(page.locator('.agent-message').last()).toContainText('Checked the refunds.');
+
+  const trigger = page.locator('.lx-ctx-trigger').last();
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const panel = page.getByRole('dialog', { name: 'Context usage' });
+  await expect(panel).toContainText('13% used');
+  await expect(panel).toContainText('32.9k / 258k');
+  await expect(panel).toContainText('50%');
+  await expect(panel).toContainText('36,359');
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+
+  // Agent chat (Home chat) keeps its own runs apart from the session's runs.
+  await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: 'Home chat' }).first().click();
+  await send(page, 'hello home');
+  await expect(page.locator('.agent-message').last()).toContainText('Home chat reply.');
+  await page.locator('.lx-ctx-trigger').last().click();
+  await expect(panel).toContainText('Context unknown');
+  await expect(panel).toContainText('0%');
+  await expect(panel).toContainText('1,000');
+});

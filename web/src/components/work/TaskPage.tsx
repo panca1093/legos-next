@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
-import { Button, Checklist, QueuedMessage, Segmented, Select, Status } from 'virtual:legos-design-system';
+import { Button, Checklist, ContextPopover, QueuedMessage, Segmented, Select, Status } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { ChatComposer } from '../chat/ChatComposer';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
 import { encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
 import { FileViews, type ViewedFile } from '../chat/FileView';
-import { ContextPopover, type ContextJobRow } from '../ui/ContextPopover';
 import { Markdown } from '../ui/Markdown';
 import { TaskGraph } from './TaskGraph';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
@@ -53,7 +52,7 @@ export function TaskPage(props: Props) {
   const [tab, setTab] = useState<Tab>(() => props.startJob ? 'activity' : task.goal?.status === 'review' && reviewable ? 'review' : task.column === 'working' && big ? 'progress' : 'activity');
   const asked = permissions.filter((item) => item.state === 'pending' && withAsked(task.jobs).some(({ id }) => id === item.issue_id));
   const spot = task.goal?.candidate?.branch || task.goal?.delivery?.branch;
-  const usageRows: ContextJobRow[] = useMemo(() => withAsked(task.jobs)
+  const usageRows = useMemo(() => withAsked(task.jobs)
     .filter((job) => begun(job) || (talks.runs[job.id]?.length ?? 0) > 0)
     .map((job) => ({
       id: job.id,

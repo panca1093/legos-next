@@ -545,5 +545,143 @@
       p.children);
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
+  function ContextPopover(p) {
+    var PALETTE = ["lx-ctx-c-blue", "lx-ctx-c-orange", "lx-ctx-c-teal", "lx-ctx-c-warn", "lx-ctx-c-indigo", "lx-ctx-c-muted"];
+    function shortN(n) {
+      if (n < 1000) return String(n);
+      if (n < 100000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+      if (n < 1000000) return Math.round(n / 1000) + "k";
+      return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    }
+    function pctStr(part, whole) {
+      if (!(whole > 0)) return "—";
+      var v = (part / whole) * 100;
+      return (v >= 10 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, "")) + "%";
+    }
+    function renderBar(u) {
+      var pct = u && u.contextPercent;
+      if (pct == null || pct <= 0) return h("div", { className: "lx-ctx-bar", "aria-hidden": true });
+      var tot = (u.cachedTokens || 0) + (u.uncachedTokens || 0) + (u.outputTokens || 0);
+      var segs = tot > 0
+        ? [
+          { color: "lx-ctx-c-blue", width: (pct * (u.cachedTokens || 0)) / tot },
+          { color: "lx-ctx-c-orange", width: (pct * (u.uncachedTokens || 0)) / tot },
+          { color: "lx-ctx-c-teal", width: (pct * (u.outputTokens || 0)) / tot }
+        ].filter(function (s) { return s.width > 0.2; })
+        : [{ color: "lx-ctx-c-blue", width: pct }];
+      return h("div", { className: "lx-ctx-bar", role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Context used" },
+        segs.map(function (s, i) { return h("span", { key: s.color, className: "lx-ctx-seg " + s.color, style: { width: Math.min(100, s.width) + "%", animationDelay: (i * 45) + "ms" } }); }));
+    }
+    function renderBreakdown(u) {
+      var tot = u.totalTokens || 0;
+      var rows = [
+        { color: "lx-ctx-c-blue", label: "Cached tokens", count: u.cachedTokens != null ? shortN(u.cachedTokens) : "—", pct: u.cache, unknown: !u.cacheKnown, title: u.cacheDetail },
+        { color: "lx-ctx-c-orange", label: "Uncached input", count: u.uncachedTokens != null ? shortN(u.uncachedTokens) : "—", pct: u.uncachedTokens != null && tot > 0 ? pctStr(u.uncachedTokens, tot) : "unknown", unknown: u.uncachedTokens == null },
+        { color: "lx-ctx-c-teal", label: "Output", count: u.outputTokens != null ? shortN(u.outputTokens) : "—", pct: u.outputTokens != null && tot > 0 ? pctStr(u.outputTokens, tot) : "unknown", unknown: u.outputTokens == null }
+      ];
+      return h("div", { className: "lx-ctx-list" }, rows.map(function (r) {
+        return h("div", { key: r.label, className: "lx-ctx-row", title: r.title },
+          h("span", { className: "lx-ctx-swatch " + r.color, "aria-hidden": true }),
+          h("span", { className: "lx-ctx-row-label" }, r.label),
+          h("span", { className: "lx-ctx-row-count", "data-unknown": r.unknown || undefined }, r.count),
+          h("span", { className: "lx-ctx-row-pct", "data-unknown": r.unknown || undefined }, r.pct));
+      }));
+    }
+
+    var st = R.useState(!!p.defaultOpen), open = st[0], setOpen = st[1];
+    var exp = R.useState(null), expanded = exp[0], setExpanded = exp[1];
+    var rootRef = R.useRef(null), triggerRef = R.useRef(null);
+    R.useEffect(function () {
+      if (!open) return;
+      function onPointer(e) { if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false); }
+      function onKey(e) { if (e.key === "Escape") { setOpen(false); if (triggerRef.current) triggerRef.current.focus(); } }
+      document.addEventListener("mousedown", onPointer);
+      document.addEventListener("keydown", onKey);
+      return function () { document.removeEventListener("mousedown", onPointer); document.removeEventListener("keydown", onKey); };
+    }, [open]);
+
+    var jobs = p.jobs || null;
+    var multi = !!(jobs && jobs.length > 1);
+    var single = p.usage || (jobs && jobs[0] && jobs[0].usage) || null;
+    var rowTotal = (jobs || []).reduce(function (sum, j) { return sum + (j.usage.counted || 0); }, 0);
+    var usedTotal = Math.max(p.totalUsed || 0, rowTotal);
+    var limit = p.limit;
+    var limitPct = limit && limit > 0 ? Math.min(100, Math.round((usedTotal / limit) * 100)) : null;
+    var triggerPct = multi ? limitPct : (single && single.contextPercent != null ? single.contextPercent : limitPct);
+    var tone = triggerPct == null ? "unknown" : triggerPct >= 90 ? "danger" : triggerPct >= 75 ? "warn" : "ok";
+    var triggerTitle = multi
+      ? "Tokens: " + usedTotal.toLocaleString() + (limit ? " / " + limit.toLocaleString() + " (" + limitPct + "%)" : "") + " · " + jobs.length + " jobs"
+      : single ? "Context: " + single.context + " · Cache: " + single.cache + " · Tokens: " + single.tokens : "Context: unknown";
+
+    return h("div", { className: cx("lx-ctx-pop", p.className), style: p.style, ref: rootRef },
+      h("button", {
+        ref: triggerRef, type: "button", className: "lx-ctx-trigger", "aria-label": triggerTitle, title: triggerTitle,
+        "aria-haspopup": "dialog", "aria-expanded": open, onClick: function () { setOpen(function (was) { return !was; }); }
+      }, h("span", { className: "lx-ctx-capsule", "aria-hidden": true },
+        h("span", { className: "lx-ctx-capsule-fill", "data-tone": tone, style: triggerPct != null ? { width: Math.max(0, Math.min(100, triggerPct)) + "%" } : undefined }))),
+      open && h("div", { className: "lx-ctx-panel", role: "dialog", "aria-label": multi ? "Task tokens and context" : "Context usage" },
+        multi && jobs ? h(R.Fragment, null,
+          h("header", { className: "lx-ctx-head" },
+            h("h3", null, "Context & tokens"),
+            h("div", { className: "lx-ctx-summary" },
+              h("strong", null, limitPct != null ? limitPct + "% of limit" : usedTotal.toLocaleString() + " counted"),
+              h("span", null, limit ? shortN(usedTotal) + " / " + shortN(limit) : jobs.length + " jobs")),
+            limit && limit > 0
+              ? h("div", { className: "lx-ctx-bar", role: "progressbar", "aria-valuenow": limitPct || 0, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Task token limit used" },
+                jobs.map(function (row, idx) {
+                  var share = row.usage.counted ? (row.usage.counted / limit) * 100 : 0;
+                  return share > 0.2 ? h("span", { key: row.id, className: "lx-ctx-seg " + PALETTE[idx % PALETTE.length], style: { width: Math.min(100, share) + "%", animationDelay: (idx * 45) + "ms" } }) : null;
+                }))
+              : h("div", { className: "lx-ctx-bar", "aria-hidden": true })),
+          h("div", { className: "lx-ctx-jobs" }, jobs.map(function (row, idx) {
+            var isOpen = expanded === row.id;
+            var color = PALETTE[idx % PALETTE.length];
+            return h("div", { key: row.id, className: "lx-ctx-job-item", "data-job-usage": row.id },
+              h("button", { type: "button", className: "lx-ctx-job-btn", "aria-expanded": isOpen, onClick: function () { setExpanded(isOpen ? null : row.id); } },
+                h("span", { className: "lx-ctx-job-top" },
+                  h(Icon, { name: "chevronRight", size: 13, className: "lx-ctx-job-chev" }),
+                  h("span", { className: "lx-ctx-swatch " + color, "aria-hidden": true }),
+                  h("span", { className: "lx-ctx-job-name" }, h("strong", null, row.title), h("span", null, row.agent)),
+                  h("span", { className: "lx-ctx-job-tok", "data-unknown": !row.usage.tokensKnown || undefined }, row.usage.tokens)),
+                h("span", { className: "lx-ctx-job-sub" },
+                  h("span", { title: row.usage.contextDetail, "data-unknown": !row.usage.contextKnown || undefined }, "Context " + row.usage.context),
+                  h("span", { title: row.usage.cacheDetail, "data-unknown": !row.usage.cacheKnown || undefined }, "Cache " + row.usage.cache))),
+              isOpen && h("div", { className: "lx-ctx-job-detail" }, renderBar(row.usage), renderBreakdown(row.usage)));
+          })),
+          limit != null && limit > 0 && h("div", { className: "lx-ctx-list" },
+            h("div", { className: "lx-ctx-row" },
+              h("span", { className: "lx-ctx-swatch lx-ctx-c-free", "aria-hidden": true }),
+              h("span", { className: "lx-ctx-row-label" }, "Remaining limit"),
+              h("span", { className: "lx-ctx-row-count" }, shortN(Math.max(0, limit - usedTotal))),
+              h("span", { className: "lx-ctx-row-pct" }, Math.max(0, 100 - (limitPct || 0)) + "%"))))
+        : single ? h(R.Fragment, null,
+          h("header", { className: "lx-ctx-head" },
+            h("h3", null, "Context"),
+            h("div", { className: "lx-ctx-summary", title: single.contextDetail },
+              h("strong", null, single.contextPercent != null ? single.contextPercent + "% used" : "Context unknown"),
+              h("span", { "data-unknown": !single.contextKnown || undefined }, single.contextShort)),
+            renderBar(single)),
+          renderBreakdown(single),
+          h("div", { className: "lx-ctx-list" },
+            single.freeContext != null && h("div", { className: "lx-ctx-row" },
+              h("span", { className: "lx-ctx-swatch lx-ctx-c-free", "aria-hidden": true }),
+              h("span", { className: "lx-ctx-row-label" }, "Free space"),
+              h("span", { className: "lx-ctx-row-count" }, shortN(single.freeContext)),
+              h("span", { className: "lx-ctx-row-pct" }, single.freeContextPercent + "%")),
+            h("div", { className: "lx-ctx-row", "data-job-usage": jobs && jobs[0] ? jobs[0].id : undefined },
+              h("span", { className: "lx-ctx-swatch lx-ctx-c-muted", "aria-hidden": true }),
+              h("span", { className: "lx-ctx-row-label" }, "Tokens counted"),
+              h("span", { className: "lx-ctx-row-count", "data-unknown": !single.tokensKnown || undefined }, single.tokens),
+              h("span", { className: "lx-ctx-row-pct" }, limitPct != null ? limitPct + "%" : "—")),
+            limit != null && limit > 0 && h("div", { className: "lx-ctx-row" },
+              h("span", { className: "lx-ctx-swatch lx-ctx-c-free", "aria-hidden": true }),
+              h("span", { className: "lx-ctx-row-label" }, "Task limit"),
+              h("span", { className: "lx-ctx-row-count" }, shortN(limit)),
+              h("span", { className: "lx-ctx-row-pct" }, Math.max(0, 100 - (limitPct || 0)) + "%"))))
+        : h("header", { className: "lx-ctx-head" },
+          h("h3", null, "Context"),
+          h("div", { className: "lx-ctx-summary" }, h("strong", null, "Context unknown"), h("span", null, "No turns yet")))));
+  }
+
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Switch: Switch, Select: Select, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Choice: Choice, Combobox: Combobox, Kbd: Kbd, Tag: Tag, Meter: Meter, Checklist: Checklist, GoalCard: GoalCard, DiffView: DiffView, SendButton: SendButton, QueuedMessage: QueuedMessage, FileTile: FileTile, Quote: Quote, ContextPopover: ContextPopover, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint });
 })();

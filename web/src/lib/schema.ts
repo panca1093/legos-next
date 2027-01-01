@@ -8483,6 +8483,8 @@ export interface operations {
                 agent_id?: string;
                 issue_id?: string;
                 session_id?: string;
+                chat_id?: string;
+                chat_kind?: "session" | "agent_chat" | "issue";
                 /** @description Inclusive */
                 from?: string;
                 /** @description Exclusive */

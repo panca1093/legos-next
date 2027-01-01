@@ -38,6 +38,8 @@ pub struct RunStats {
     pub permission_wait_ms: u128,
     pub baseline_cost: Option<i64>,
     pub cumulative_cost: Option<i64>,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
     pub stderr_tail: Option<String>,
 }
 
@@ -52,7 +54,8 @@ impl RunStats {
     fn text(&self) -> String {
         json!({"native_id":self.native_id,"ttft_ms":self.ttft_ms.map(|ms| ms as u64),
             "permission_wait_ms":self.permission_wait_ms as u64,
-            "baseline_cost":self.baseline_cost,"cumulative_cost":self.cumulative_cost})
+            "baseline_cost":self.baseline_cost,"cumulative_cost":self.cumulative_cost,
+            "context_used":self.context_used,"context_size":self.context_size})
         .to_string()
     }
 
@@ -72,6 +75,8 @@ impl RunStats {
             permission_wait_ms: stored["permission_wait_ms"].as_u64().unwrap_or(0).into(),
             baseline_cost: stored["baseline_cost"].as_i64(),
             cumulative_cost: stored["cumulative_cost"].as_i64(),
+            context_used: stored["context_used"].as_i64(),
+            context_size: stored["context_size"].as_i64(),
             stderr_tail: None,
         }
     }
@@ -301,25 +306,38 @@ impl<L: Listener> FrameScope<'_, L> {
         let kind = field(update, "sessionUpdate");
         let delta = match kind {
             "usage_update" => {
+                let used = update["used"].as_i64().filter(|&n| n >= 0);
+                let size = update["size"].as_i64().filter(|&n| n > 0);
                 let cost = &update["cost"];
-                if cost["currency"] == "USD"
-                    && let Some(amount) = serde_json::from_value::<Dollars>(cost["amount"].clone())
-                        .ok()
-                        .and_then(|amount| amount.micros())
-                {
+                let usd = (cost["currency"] == "USD")
+                    .then(|| {
+                        serde_json::from_value::<Dollars>(cost["amount"].clone())
+                            .ok()
+                            .and_then(|amount| amount.micros())
+                    })
+                    .flatten();
+                if used.is_some() || size.is_some() || usd.is_some() {
                     let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
-                    if stats
-                        .cumulative_cost
-                        .or(stats.baseline_cost)
-                        .is_some_and(|previous| amount < previous)
-                    {
-                        stats.baseline_cost = None;
+                    if let Some(used) = used {
+                        stats.context_used = Some(used);
                     }
-                    stats.cumulative_cost = Some(amount);
-                    if let Some(headroom) = self.scene.budget_headroom
-                        && stats.turn_cost().is_some_and(|turn| turn > headroom)
-                    {
-                        self.budget_stop.send_replace(true);
+                    if let Some(size) = size {
+                        stats.context_size = Some(size);
+                    }
+                    if let Some(amount) = usd {
+                        if stats
+                            .cumulative_cost
+                            .or(stats.baseline_cost)
+                            .is_some_and(|previous| amount < previous)
+                        {
+                            stats.baseline_cost = None;
+                        }
+                        stats.cumulative_cost = Some(amount);
+                        if let Some(headroom) = self.scene.budget_headroom
+                            && stats.turn_cost().is_some_and(|turn| turn > headroom)
+                        {
+                            self.budget_stop.send_replace(true);
+                        }
                     }
                 }
                 return Ok(());
@@ -532,8 +550,7 @@ mod tests {
             };
             let reply = speak(&mut peer, task, &mut msg, &stats, &mut stop, scene).await;
             assert!(matches!(reply, Ok(Reply::Answered(_))));
-            let saved: Value =
-                serde_json::from_str(&stats.lock().unwrap().at(1).stats).unwrap();
+            let saved: Value = serde_json::from_str(&stats.lock().unwrap().at(1).stats).unwrap();
             assert_eq!(saved["context_used"], json!(32872));
             assert_eq!(saved["context_size"], json!(258400));
             let restored = RunStats::read(&saved);
