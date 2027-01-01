@@ -615,13 +615,13 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - Way: owner review; rules approved by the owner on 2027-01-01; look (`ChatComposer` + `ContextPopover` capsule pill and popover for conversation chats and task pages) approved by the owner on 2027-01-01
 - [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C11`), and red tests recorded and committed
 - [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
-- [ ] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; PR screenshots embedded and `F7` proof refreshed; only `F4` (external *Legos Studio Design System* artifact sync via Claude Design) remains
+- [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 (ready for owner merge)
 - [x] 4 Learn: the table below
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: close `F4` (owner syncs `ContextPopover` to the external *Legos Studio Design System* artifact or records a waiver), then merge PR 143 before starting 3b
+- Next: merge [PR 143](https://github.com/panca1093/legos-next/pull/143) (step 3a), then start 3b ("Before the build of 3b", then red tests)
 
 ### Step 3a review repairs (PR 143)
 
