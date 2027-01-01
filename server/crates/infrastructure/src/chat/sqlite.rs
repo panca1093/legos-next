@@ -281,7 +281,9 @@ where
             "SELECT data FROM entities WHERE kind='run' AND (?1 IS NULL OR json_extract(data,'$.space_id')=?1)
              AND (?2 IS NULL OR json_extract(data,'$.agent_id')=?2) AND (?3 IS NULL OR json_extract(data,'$.issue_id')=?3)
              AND (?4 IS NULL OR json_extract(data,'$.session_id')=?4)
-             AND (?5 IS NULL OR json_extract(data,'$.chat_id')=?5) AND (?6 IS NULL OR json_extract(data,'$.chat_kind')=?6)
+             AND (?5 IS NULL OR json_extract(data,'$.chat_id')=?5)
+             AND (?6 IS NULL OR json_extract(data,'$.chat_kind')=?6
+                  OR (?6='session' AND json_extract(data,'$.chat_kind') IS NULL AND json_extract(data,'$.issue_id') IS NULL AND json_extract(data,'$.session_id') IS NOT NULL))
              AND (?7 IS NULL OR ",run_at!()," >= ?7) AND (?8 IS NULL OR ",run_at!()," < ?8)
              ORDER BY ",run_at!()," DESC,id DESC LIMIT ?9"
         ))

@@ -37,7 +37,7 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
     for (const { id, state } of jobs) {
       if (over.current.has(id)) continue;
       const path = goal ? `/issues/${id}/messages` : session && `/sessions/${session}/messages?limit=200&latest=true`;
-      const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&limit=100`;
+      const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&chat_kind=session&limit=100`;
       void Promise.all([
         path && items<Message>(path).then(({ items, seq }) => change(id, (talk) => ({ ...talk, messages: loaded(talk.messages, items, seq, applyMessage) }))),
         goal && loadNotes(id),
@@ -60,8 +60,8 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
         change(id, (talk) => ({ messages: heard(talk.messages, frame, applyMessage), notes: heard(talk.notes, frame, applyNote), runs: talk.runs }));
         // A turn that begins has read what waited.
         if (frame.type === 'issue.state_changed') void loadNotes(id).catch(fail);
-        if (frame.type === 'run.state_changed') {
-          const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&limit=100`;
+        if (frame.type === 'run.state_changed' || (!goal && frame.type === 'message.completed')) {
+          const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&chat_kind=session&limit=100`;
           if (runsPath) void loadRuns(id, runsPath).catch(fail);
         }
       },

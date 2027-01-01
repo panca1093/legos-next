@@ -675,8 +675,8 @@
               h("span", { className: "lx-ctx-row-pct" }, limitPct != null ? limitPct + "%" : "—")),
             limit != null && limit > 0 && h("div", { className: "lx-ctx-row" },
               h("span", { className: "lx-ctx-swatch lx-ctx-c-free", "aria-hidden": true }),
-              h("span", { className: "lx-ctx-row-label" }, "Task limit"),
-              h("span", { className: "lx-ctx-row-count" }, shortN(limit)),
+              h("span", { className: "lx-ctx-row-label" }, "Remaining limit"),
+              h("span", { className: "lx-ctx-row-count" }, shortN(Math.max(0, limit - usedTotal))),
               h("span", { className: "lx-ctx-row-pct" }, Math.max(0, 100 - (limitPct || 0)) + "%"))))
         : h("header", { className: "lx-ctx-head" },
           h("h3", null, "Context"),

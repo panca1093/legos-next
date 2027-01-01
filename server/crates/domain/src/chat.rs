@@ -395,8 +395,12 @@ impl Usage {
         cached: Option<i64>,
     ) -> Self {
         let total = total.or_else(|| {
-            (input.is_some() || output.is_some())
-                .then(|| input.unwrap_or(0).saturating_add(output.unwrap_or(0)))
+            (input.is_some() || output.is_some() || cached.is_some()).then(|| {
+                input
+                    .unwrap_or(0)
+                    .saturating_add(output.unwrap_or(0))
+                    .saturating_add(cached.unwrap_or(0))
+            })
         });
         Self {
             input_tokens: input,
@@ -793,6 +797,11 @@ mod tests {
         let cases = [
             ((Some(3), Some(4), None, None), (Some(7), None)),
             ((Some(3), None, None, Some(0)), (Some(3), Some(0))),
+            (
+                (Some(800), Some(200), None, Some(1000)),
+                (Some(2000), Some(1000)),
+            ),
+            ((None, None, None, Some(50)), (Some(50), Some(50))),
             ((Some(3), Some(4), Some(9), Some(5)), (Some(9), Some(5))),
             ((None, None, None, None), (None, None)),
         ];

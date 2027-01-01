@@ -517,11 +517,16 @@ mod tests {
             {"sessionUpdate":"usage_update","used":12000,"size":258400}}});
         let u2 = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
             {"sessionUpdate":"usage_update","used":32872,"size":258400}}});
+        // Cost-only and size-only updates must preserve prior context_used / context_size.
+        let u3 = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"usage_update","cost":{"currency":"USD","amount":0.02}}}});
+        let u4 = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"usage_update","size":300000}}});
         let chunk = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
             {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}});
         let end = json!({"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}});
         let script = format!(
-            "#!/bin/sh\nread -r _\necho '{u1}'\necho '{u2}'\necho '{chunk}'\necho '{end}'\nsleep 5\n"
+            "#!/bin/sh\nread -r _\necho '{u1}'\necho '{u2}'\necho '{u3}'\necho '{u4}'\necho '{chunk}'\necho '{end}'\nsleep 5\n"
         );
         std::fs::write(&program, script).unwrap();
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
@@ -552,11 +557,13 @@ mod tests {
             assert!(matches!(reply, Ok(Reply::Answered(_))));
             let saved: Value = serde_json::from_str(&stats.lock().unwrap().at(1).stats).unwrap();
             assert_eq!(saved["context_used"], json!(32872));
-            assert_eq!(saved["context_size"], json!(258400));
+            assert_eq!(saved["context_size"], json!(300000));
+            assert_eq!(saved["cumulative_cost"], json!(20_000));
             let restored = RunStats::read(&saved);
             let again: Value = serde_json::from_str(&restored.at(1).stats).unwrap();
             assert_eq!(again["context_used"], json!(32872));
-            assert_eq!(again["context_size"], json!(258400));
+            assert_eq!(again["context_size"], json!(300000));
+            assert_eq!(again["cumulative_cost"], json!(20_000));
         })
         .await;
     }

@@ -784,6 +784,18 @@ async fn runs_are_filtered_and_old_records_still_read() {
         json!({"id": "run_3", "space_id": "spc_b", "agent_id": "agt_a", "chat_id": "agt_a", "chat_kind": "agent_chat",
             "started_at": "2026-12-03T00:00:00.000Z",
             "usage": {"inputTokens": 3, "outputTokens": 4}}),
+        // Goal issue run that shares originating session_id (must be excluded by chat_kind=session).
+        run(
+            "run_4",
+            "2026-12-04T00:00:00.000Z",
+            json!({"session_id": "ses_1", "issue_id": "iss_2", "chat_id": "iss_2", "chat_kind": "issue", "agent_id": "agt_b"}),
+        ),
+        // Legacy session run without chat_kind (must still match chat_kind=session).
+        run(
+            "run_5",
+            "2026-12-05T00:00:00.000Z",
+            json!({"session_id": "ses_1", "agent_id": "agt_b"}),
+        ),
     ] {
         seed(&env, "run", "x", data).await;
     }
@@ -795,15 +807,20 @@ async fn runs_are_filtered_and_old_records_still_read() {
             .collect::<Vec<_>>()
     };
     for (query, want) in [
-        ("", vec!["run_3", "run_2", "run_1"]),
-        ("limit=1", vec!["run_3"]),
-        ("space_id=spc_a", vec!["run_2", "run_1"]),
+        ("", vec!["run_5", "run_4", "run_3", "run_2", "run_1"]),
+        ("limit=1", vec!["run_5"]),
+        ("space_id=spc_a", vec!["run_5", "run_4", "run_2", "run_1"]),
         ("agent_id=agt_a", vec!["run_3", "run_1"]),
         ("issue_id=iss_1", vec!["run_1"]),
-        ("session_id=ses_1", vec!["run_2"]),
+        ("session_id=ses_1", vec!["run_5", "run_4", "run_2"]),
+        ("session_id=ses_1&chat_kind=session", vec!["run_5", "run_2"]),
+        ("session_id=ses_1&chat_kind=issue", vec!["run_4"]),
         ("chat_id=agt_a&chat_kind=agent_chat", vec!["run_3"]),
-        ("chat_kind=session", vec!["run_2"]),
-        ("from=2026-12-02T00:00:00Z", vec!["run_3", "run_2"]),
+        ("chat_kind=session", vec!["run_5", "run_2"]),
+        (
+            "from=2026-12-02T00:00:00Z",
+            vec!["run_5", "run_4", "run_3", "run_2"],
+        ),
         ("until=2026-12-02T07:00:00%2B07:00", vec!["run_1"]),
     ] {
         assert_eq!(ids(query).await, want, "{query}");

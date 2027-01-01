@@ -534,6 +534,7 @@ async fn a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null(
         "Kai/home if Cached turn": [[
             {"tool": {"sessionUpdate": "usage_update", "used": 12000, "size": 258400}},
             {"tool": {"sessionUpdate": "usage_update", "used": 32872, "size": 258400}},
+            {"tool": {"sessionUpdate": "usage_update", "cost": {"currency": "USD", "amount": 0.02}}},
             report("done", json!({"summary": "Checked with cache"})),
             {"usage": {"inputTokens": 33045, "outputTokens": 56, "totalTokens": 65685, "cachedReadTokens": 32584}},
         ]],

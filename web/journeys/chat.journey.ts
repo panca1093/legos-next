@@ -78,14 +78,27 @@ test('chat: a server that goes away while a chat loads is found again', async ({
 });
 
 test('chat: context popover under the shared composer shows context, cache and counted tokens per conversation', async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
   studio.script([
     [
       { tool: { sessionUpdate: 'usage_update', used: 12000, size: 258400 } },
       { tool: { sessionUpdate: 'usage_update', used: 32872, size: 258400 } },
+      { mcp: 'goal_propose', args: {
+        title: 'Side task from session', type: 'research',
+        done_criteria: ['Done'], checks: [],
+        issues: [{ key: 'read', agent: 'Kai', kind: 'read', title: 'Read files', brief: 'Read.' }],
+      } },
       { text: 'Checked the refunds.' },
       { usage: { inputTokens: 33045, outputTokens: 56, totalTokens: 65685, cachedReadTokens: 32584 } },
     ],
   ], 'Rhea');
+  studio.script([
+    [
+      { tool: { sessionUpdate: 'usage_update', used: 99000, size: 200000 } },
+      { mcp: 'issue_report', args: { status: 'done', summary: 'Side task done.' } },
+      { usage: { inputTokens: 9000, outputTokens: 999, totalTokens: 9999, cachedReadTokens: 0 } },
+    ],
+  ], 'Kai');
   studio.script([
     [
       { text: 'Home chat reply.' },
@@ -98,6 +111,12 @@ test('chat: context popover under the shared composer shows context, cache and c
   await studio.startSession(page, 'check refunds');
   await expect(page.locator('.agent-message').last()).toContainText('Checked the refunds.');
 
+  // Start the proposed goal so its issue run shares this session_id; session popover must ignore issue runs.
+  const [goal] = (await studio.api(`/spaces/${studio.space}/goals`)).items;
+  expect(kai.id).toBeTruthy();
+  await studio.api(`/goals/${goal.id}/start`, {});
+  await expect.poll(async () => (await studio.api(`/goals/${goal.id}`)).status).toBe('review');
+
   const trigger = page.locator('.conversation .lx-ctx-trigger');
   await expect(trigger).toBeVisible();
   await trigger.click();
@@ -106,11 +125,13 @@ test('chat: context popover under the shared composer shows context, cache and c
   await expect(panel).toContainText('32.9k / 258k');
   await expect(panel).toContainText('50%');
   await expect(panel).toContainText('36,359');
+  await expect(panel).not.toContainText('99k / 200k');
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
 
   // Agent chat (Home chat) keeps its own runs apart from the session's runs.
   await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: 'Home chat' }).first().click();
+  await expect(page.locator('.agent-message').last()).toContainText('Nice to meet you, Owner.');
   await send(page, 'hello home');
   await expect(page.locator('.agent-message').last()).toContainText('Home chat reply.');
   await page.locator('.conversation .lx-ctx-trigger').click();

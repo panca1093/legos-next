@@ -479,12 +479,13 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | U-C3 | U2, U5 | A turn with cached tokens | new | agent | Stored on the run (`usage.cached_tokens`); the task counts a tenth, as before | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
 | U-C4 | U2, U4 | The engine sends no cached count, or zero | new | agent, screen | `null` → *unknown*; `0` → `0%` | `turn_end.rs`, `tasks.test.ts`, `goal.journey.ts` |
 | U-C5 | U2 | A run from before this change | restart | API, screen | `cached_tokens`, `context_used`, `context_size` are `null` and *unknown*, no error | `turn_end.rs`, `chat.rs`, `tasks.test.ts` |
-| U-C6 | U3 | The context is sent several times in one turn; only its size; never | new | agent | The last one; the other value null; both null | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
+| U-C6 | U3 | The context is sent several times in one turn; followed by a cost-only or size-only update; only its size; never | new | agent | The last value per field is preserved (cost-only/partial updates do not wipe prior context); missing fields stay null | `listen.rs`, `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
 | U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | `tasks.test.ts` |
 | U-C8 | U4 | The pill and popover at 390 px, light and dark | new | screen | Nothing is wider than the page | `goal.journey.ts`, `verify-legos` screenshots |
 | U-C9 | U3, U4 | An older `/issues/{id}/runs` or `/runs` response arrives after a newer one | race | screen | Older response (`seq` smaller) never overwrites newer run usage | `tasks.test.ts` |
 | U-C10 | U3 | Server restarts mid-turn after `usage_update` (taken up from `legos-host`) | restart | agent | `context_used` and `context_size` survive in `running_turns.stats` and are stored on the run | `listen.rs` `run_stats_round_trips_context_over_restart` |
-| U-C11 | U4 | Conversation chat (session chat and agent chat) opens its `Context` popover from the shared composer bar | new, repeat | API, screen | Shows only that chat's turns (`session_id` or `chat_id` + `chat_kind=agent_chat`): last context, cache share, and counted tokens | `chat.rs`, `chat.journey.ts` |
+| U-C11 | U4 | Conversation chat (session chat, incl. one that started a goal, and agent chat) and open handoff TaskPage open/refresh `Context` popover | new, repeat | API, screen | Session chat shows only session turns (`chat_kind=session`, incl. legacy session rows, excluding goal issue runs); agent chat shows only `agent_chat`; open handoff TaskPage refreshes on `message.completed` | `chat.rs`, `chat.journey.ts`, `handoff.journey.ts` |
+| U-C12 | U2, U5 | Engine sends `input`, `output`, and `cached` without `total` | new | agent | `Usage::new` synthesizes `total = input + output + cached` so server `goal::tokens` and UI `countedOf` agree; omitted `cached` stays `null` | `domain/src/chat.rs` `a_total_is_made_from_the_parts_when_it_is_missing` |
 
 ### Boundary Map of 3a
 
@@ -613,13 +614,26 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 
 - Way: owner review; rules approved by the owner on 2027-01-01; look (`ChatComposer` + `ContextPopover` capsule pill and popover for conversation chats and task pages) approved by the owner on 2027-01-01
 - [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C11`), and red tests recorded and committed
-- [x] 2 Build 3a: server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
-- [ ] 3 Review · [ ] 4 Learn
+- [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
+- [ ] 3 Review: Round 1 requested changes (`F1`–`F4`); `F1`, `F2`, `F3`, `F5`, `F6` repaired, `F4` (external DS artifact + PR screenshots) awaiting owner decision before Round 2
+- [x] 4 Learn: the table below
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: review and merge 3a, then start 3b ("Before the build of 3b", then red tests)
+- Next: settle `F4` (external design-system artifact & screenshots) with the owner, run Round 2 `pr-review` on PR 143, and merge 3a before starting 3b
+
+### Step 3a review repairs (PR 143)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| Session `ContextPopover` and `useTalks` queried `/runs?session_id=` without `chat_kind=session`, mixing goal issue runs into session usage (`F1`) | Test | When a query filters by a parent id that child records also inherit, pair it with the record kind and test that child records are excluded | `U-C11`, `sqlite.rs`, `ChatContextControl.tsx`, `useTalks.ts`, `tests/chat.rs`, `chat.journey.ts` |
+| No test sent a cost-only or partial `usage_update` after a context frame to prove prior `context_used`/`context_size` stay intact (`F2`) | Test | Every guard that preserves a prior field on partial updates needs a test sending a partial frame after a populated frame | `U-C6`, `listen.rs`, `tests/turn_end.rs` |
+| `useTalks` listened only for `run.state_changed` on `session:<id>` for handoffs, where the server publishes `message.completed` instead (`F3`) | Code | Before subscribing to an event type on a topic, verify the server publishes that event on that topic for every entity kind using the hook | `U-C11`, `useTalks.ts`, `handoff.journey.ts` |
+| External *Legos Studio Design System* artifact sync and inline PR screenshots were missing (`F4`) | Code | Note external artifact limitations up front and attach screenshots for every UI PR | PR #143 body |
+| `Usage::new` summed `input + output` without `cached` when `total` was omitted (`F5`) | Code | When synthesizing a total from parts, include every part that downstream token counting subtracts so both formulas agree | `U-C12`, `domain/src/chat.rs` |
+
+Kinds: logic, weak-test, caller, pr-proof
 
 ## Steps 3 to 8, what has to be known before
 

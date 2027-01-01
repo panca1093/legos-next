@@ -22,6 +22,7 @@ export function ChatContextControl({ api, watch, kind, id, chatId, refreshKey }:
   const [live, setLive] = useState<Live<Run>>(unread);
   const target = useRef({ kind, id, chatId });
   target.current = { kind, id, chatId };
+  const prevTarget = useRef({ kind, id });
   const resolvedAgentChat = useRef<string | undefined>(chatId);
   if (chatId) resolvedAgentChat.current = chatId;
 
@@ -30,7 +31,7 @@ export function ChatContextControl({ api, watch, kind, id, chatId, refreshKey }:
     const runLoad = async () => {
       let path: string;
       if (k === 'session') {
-        path = `/runs?session_id=${encodeURIComponent(targetId)}&limit=100`;
+        path = `/runs?session_id=${encodeURIComponent(targetId)}&chat_kind=session&limit=100`;
       } else {
         let resolved = knownChatId || resolvedAgentChat.current;
         if (!resolved) {
@@ -50,18 +51,13 @@ export function ChatContextControl({ api, watch, kind, id, chatId, refreshKey }:
   }, [api]);
 
   useEffect(() => {
-    resolvedAgentChat.current = chatId;
-    setLive(unread());
+    if (prevTarget.current.kind !== kind || prevTarget.current.id !== id) {
+      prevTarget.current = { kind, id };
+      resolvedAgentChat.current = chatId;
+      setLive(unread());
+    }
     load();
-  }, [kind, id, load]);
-
-  useEffect(() => {
-    if (chatId) load();
-  }, [chatId, load]);
-
-  useEffect(() => {
-    if (refreshKey) load();
-  }, [refreshKey, load]);
+  }, [kind, id, chatId, refreshKey, load]);
 
   useEffect(() => {
     const topic = kind === 'session' ? `session:${id}` : `agent:${id}`;
