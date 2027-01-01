@@ -543,6 +543,30 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 - **Ask the owner:** the look of the card for a repair in *Activity*, in `web/` with sample data.
 - **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/work/TaskPage.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
 
+### Bug: a proposed task without acceptance criteria (own small pull request, needs no design)
+
+Found by the owner on 2027-01-01 in 0.5.5: a card with *Done when* and nothing under it. The owner: no card may be without its acceptance criteria. Hiding the heading would only hide the bug.
+
+**Cause, read in `main` at `e7ac2d2b`, not run:** `goal_propose` (`api/src/work/tools.rs`) has no field for criteria, and `check` in `domain/src/work/plan.rs` takes a proposal without any check. What the agent promised stands only in its message. A proposal made through a draft needs 1 to 12 criteria already (`criteria` in `domain/src/work/draft.rs`); the same function is used here.
+
+| # | Rule |
+|---|---|
+| A1 | `goal_propose` needs `done_criteria`, 1 to 12 that are not empty. Without them it is refused, and the error tells the agent what to write. A revision with `goal_id` too |
+| A2 | The criteria are stored with the task and stand under *Done when* on the card and on the page of the task, above its checks. They take the place of no check |
+| A3 | Each job and the reviewer get them in their prompt, so that the work is judged by what the owner agreed to |
+| A4 | A task from before, and one that the owner wrote without criteria, says *No criteria written*. The owner is not made to write them |
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| A-C1 | A1 | No criteria; an empty list; only spaces; 13 of them | new | agent | Refused with what is missing, no task and no card | to write |
+| A-C2 | A1, A2 | A task that only reads, without checks, with criteria | new | agent, screen | The card shows them | to write |
+| A-C3 | A2 | Criteria and checks | new | screen | Both stand there | to write |
+| A-C4 | A1 | A revision without criteria; with other ones | repeat | agent | Refused, the card stays; replaced | to write |
+| A-C5 | A3 | A job and a review run | new | agent | The criteria are in both prompts | to write |
+| A-C6 | A4 | A task stored before; one line written by the owner | restart, new | screen | *No criteria written* | to write |
+
+Every test and sample that calls `goal_propose` needs criteria too: grep them first, with the prompts that explain the tool.
+
 ### For the new design: the agent offers, not the app (3c)
 
 Asked by the owner on 2027-01-01, for a design that comes later. A pull request of its own; the look goes to the owner before the build.
@@ -551,7 +575,6 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 |---|---|
 | The card of a proposed task is a message of its own, signed *Legos*, below the agent's answer | The card is part of the agent's answer, right after the words that explain the proposal. *Legos* stands nowhere on it |
 | *Decline* adds a second message of *Legos* with the title and "declined", while the card says *Discarded* | The card alone says it, with one word |
-| *Done when* stands there without anything under it when the task has no checks (seen by the owner in 0.5.5) | No heading without content |
 
 - **Where:** `say(..., Author::System, ...)` in `propose` of `work/plan.rs`, and the same for a handoff (`handoff.rs`) and a draft (`drafts.rs`); `discard` in `actions.rs` writes the second message; `ChatThread.tsx` signs it *Legos*.
 - **To decide in the design:** the card is stored while the turn still writes, so it needs its place in that answer, also after a reload and in a fork; an answer with two proposals; cards from before; and whether the cards for a handoff, a new agent, a result and a repair (T10) follow the same form. Proposed: all of them, because an agent offers each one.
@@ -563,6 +586,7 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - [ ] 2 Build 3a · [ ] 3 Review · [ ] 4 Learn
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
+- [ ] The bug of the missing criteria: cause and cases are here, not started
 - [ ] 3c: only asked for; waits for the new design
 - Next: 3a. Start at `.agents/skills/zone-dev/SKILL.md`, step 1, part C. This branch, `claude/tasks-step-3`, holds only documents; take it over as the branch of 3a, or branch from it
 
