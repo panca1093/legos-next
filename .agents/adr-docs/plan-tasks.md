@@ -480,7 +480,7 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | to write |
 | U-C8 | U4 | The line at 390 px, light and dark | new | screen | Nothing is wider than the page | to write |
 
-**Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** First one word with agy: its account was refused before. Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
+**Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** agy answers on the owner's account (checked by the owner on 2027-01-01). Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
 
 ### Rules of 3b
 
@@ -494,9 +494,10 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | T6 | A report whose turn fails is not tried again. The card stays |
 | T7 | *Accept* and the opened pull request add a line, without a turn |
 | T8 | Every time a task stands still and needs the owner, the agent of its chat reports it, with no limit on how often. *Needs you* stays. All blockers of one stop are one report. A permission question is never reported: it has its own card |
-| T9 | That report says what stopped, the cause, what shows it, and what would repair it. The agent only reads in that turn; the server holds it to that |
+| T9 | That report says what stopped, the cause, what shows it, and what would repair it. In that turn the agent may look at everything: the conversation of the job, files, changes, the output of checks. It changes nothing: no edit, no command that changes something; the server holds it to that. This is about the report only. A lead that a stuck job asks (T11) reads and answers as today |
 | T10 | A repair runs only after the owner agreed, on a card in the chat as with `goal_propose`. The agent can propose: answer, try again, go on, or a message to a job. The server takes only what the blocker lists at that moment. Tokens and time are raised by the owner alone, so the agent reports the need and cannot propose it |
 | T11 | A stuck job still asks its lead first, and the answer goes back without the owner (owner, 2026-12-28, kept on 2027-01-01). A report comes only when the question reaches the owner |
+| T12 | A handoff that failed is reported too: the agent looks up why, says it, and offers the handoff again with what was wrong put right. The owner starts it on the card, as any handoff (owner, 2027-01-01) |
 
 Secrets, money, choices about the product, *Accept* and *Stop* stay with the owner; T10 covers that.
 
@@ -522,13 +523,14 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 | T-C16 | T10 | The blocker is gone or changed since; the card is pressed twice or on two devices | race, repeat | screen, API | 409 and a card that says so; one repair | to write |
 | T-C17 | T10 | The agent proposes more tokens or time, *Stop*, *Accept*, or the task of another chat | new | agent | Refused | to write |
 | T-C18 | T11 | A stuck job asks its lead, who answers; who cannot answer | new | agent | No report; one report | to write |
+| T-C19 | T12 | A handoff fails; the same one fails again after the new offer; the owner stopped it | new, repeat | agent | One report with the cause and a new offer, each time; nothing runs before the owner starts it; no report | to write |
 
 **Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
 
 ### Before the build of 3b
 
 - **Try first, the riskiest part:** holding one turn to reading (T9). Another access level starts the engine again today, which may lose its cache and its place in the conversation. Measure it with the numbers of 3a. Antigravity cannot be held to reading by Studio; say what happens there.
-- **Ask the owner:** the look of the card for a repair, in `web/` with sample data. A handoff that failed has no blockers, so a report about it can only offer a new handoff: is that enough?
+- **Ask the owner:** the look of the card for a repair, in `web/` with sample data.
 - **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/chat/HomeCards.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
 
 ## Progress (step 3)
