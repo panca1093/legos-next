@@ -101,8 +101,9 @@ test('goal: written on the page Tasks, paused, resumed and read job by job', asy
   await page.getByRole('button', { name: 'Needs you & activity' }).click();
   await page.getByRole('button', { name: /Read the shop.*waiting for your accept/ }).click();
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Done', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Accept findings' }).click();
-  await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Done', exact: true })).toBeVisible();
 });
 
 test('goal: a stuck agent asks the lead first, and the user only when it is stuck again', async ({ page, studio }) => {
@@ -352,6 +353,7 @@ for (const [kind, repo] of [['read', false], ['review', false], ['review', true]
   await expect(editor).toBeHidden();
   const [moved] = (await studio.api(`/spaces/${other}/goals`)).items;
   expect([moved.title, moved.type, moved.limits]).toEqual(['Name the teas', 'doc', { minutes: 7, tokens: 90000 }]);
+  expect(moved.done_criteria).toEqual(['Every tea is named']);
   expect((await studio.api(`/goals/${old.id}`)).status).toBe('discarded');
   expect([moved.issues[0].kind, moved.issues[0].title]).toEqual([kind, 'Check every tea']);
   expect(moved.checks.map((check: { kind: string }) => check.kind)).toEqual(['review']);

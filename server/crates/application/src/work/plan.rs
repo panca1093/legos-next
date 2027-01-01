@@ -264,7 +264,7 @@ async fn replace(
         merged["done_criteria"] = goal["done_criteria"].clone();
     }
     let of_user = goal["origin"]["by"] == "user";
-    let plan = if of_user {
+    let plan = if of_user && criteria_mode == rules::CriteriaMode::Optional {
         users_plan(tx, text(&goal, "space_id"), &merged).await?
     } else {
         normalize(tx, text(&goal, "space_id"), &merged, criteria_mode).await?

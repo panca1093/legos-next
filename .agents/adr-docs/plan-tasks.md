@@ -569,6 +569,7 @@ Found by the owner on 2027-01-01 in 0.5.5: a card with *Done when* and nothing u
 | A-C4 | A1 | A revision without criteria; with other ones | repeat | agent | Refused, the card and criteria stay; replaced when valid; owner `PATCH` without criteria keeps stored ones | `goals.rs` `a_proposed_goal_needs_acceptance_criteria_and_keeps_them` |
 | A-C5 | A3 | A job and a review run | new | agent | The criteria are in both prompts | `prompt.rs` `criteria_are_included_in_worker_and_reviewer_prompts_above_checks`, `goals.rs` `criteria_reach_both_the_job_and_the_reviewer` |
 | A-C6 | A4 | A task stored before; one line written by the owner | restart, new | screen | *No criteria written* on card and task page; owner is not forced to write criteria | `goals.rs`, `goals.test.ts`, `goal.journey.ts`, `verify-legos` (`task-no-criteria-light/dark.png`) |
+| A-C7 | A2 | Moving a chat-proposed task to another space via `TaskDrawer` (`replaces`) | repeat | screen | Moved goal preserves its `done_criteria` | `goal.journey.ts` |
 
 No new `race` rows: `goal_propose` validates and writes or replaces `done_criteria` atomically inside its existing single SQLite write transaction, and owner edits via `PATCH /goals/{id}` remain guarded by `If-Match` optimistic locking.
 
@@ -593,7 +594,16 @@ No new `race` rows: `goal_propose` validates and writes or replaces `done_criter
 
 - Way: direct, because it is a bug whose rules (A1–A4), Contract Matrix (A-C1–A-C6) and spec update were approved by the owner on 2027-01-01, and red tests show the bug
 - [x] 1 Prove: Open questions: none. Red in "test: proposed task requires acceptance criteria and sends them to jobs and reviewers"
-- [x] 2 Build: implemented A1–A4 across server, OpenAPI contract, web UI, tests, journeys, sample data, and `verify-legos` (`GOL-16`); PR opened from `agy/proposed-task-criteria`
-- [ ] 3 Review: results and merge are in the PR
-- [ ] 4 Learn: lessons are in the PR
-- Next: review the PR (`pr-review`) and merge once approved
+- [x] 2 Build: [PR 142](https://github.com/panca1093/legos-next/pull/142)
+- [ ] 3 Review: Round 1 requested changes (`F1`, `F2`); repaired with `F3`, `F4`, ready for Round 2
+- [x] 4 Learn: the table below
+- Next: run Round 2 `pr-review` on PR 142 and check merge conditions
+
+### Bug review repairs (PR 142)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| `TaskPage` `<h2>Done when</h2>` collided with non-exact `getByRole('heading', { name: 'Done' })` in `goal.journey.ts` (`F1`) | Test | When a new heading shares a prefix with an existing status heading, grep every non-exact heading query in journeys so substring matching cannot match the wrong heading | `web/journeys/goal.journey.ts` (`exact: true`) |
+| Moving a chat-proposed task to another space in `TaskDrawer` preserved `done_criteria` without a test (`F2`) | Rule | Every new field copied when a form replaces one record with another gets its own Contract Matrix row and an assertion that fails if the copy is removed | `A-C7`, `web/journeys/goal.journey.ts` |
+
+Kinds: weak-test
