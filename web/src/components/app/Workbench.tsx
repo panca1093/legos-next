@@ -409,7 +409,9 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
                     value={sessionEffort(activeSession, lead)}
                     modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
                   contextControl={(conversation.kind === 'session' || conversation.kind === 'agent') && <ChatContextControl key={conversation.key} api={api} watch={watch}
-                    kind={conversation.kind} id={conversation.id} refreshKey={`${lastReply?.id}:${lastReply?.state}:${busy}`} />}
+                    kind={conversation.kind} id={conversation.id}
+                    chatId={conversation.kind === 'agent' && home?.agent_id === conversation.id ? home.chat_id : undefined}
+                    refreshKey={`${lastReply?.id}:${lastReply?.state}:${busy}`} />}
                   onStop={() => void api.request(conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/stop` : `/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
     ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>

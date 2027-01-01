@@ -85,16 +85,20 @@ test('chat: context popover under the shared composer shows context, cache and c
       { text: 'Checked the refunds.' },
       { usage: { inputTokens: 33045, outputTokens: 56, totalTokens: 65685, cachedReadTokens: 32584 } },
     ],
+  ], 'Rhea');
+  studio.script([
     [
       { text: 'Home chat reply.' },
       { usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000, cachedReadTokens: 0 } },
     ],
-  ]);
+  ], 'Rhea/home');
+  await studio.api('/home');
+  await studio.request('/home/name', { method: 'PUT', body: { name: 'Owner' } });
   await studio.open(page);
   await studio.startSession(page, 'check refunds');
   await expect(page.locator('.agent-message').last()).toContainText('Checked the refunds.');
 
-  const trigger = page.locator('.lx-ctx-trigger').last();
+  const trigger = page.locator('.conversation .lx-ctx-trigger');
   await expect(trigger).toBeVisible();
   await trigger.click();
   const panel = page.getByRole('dialog', { name: 'Context usage' });
@@ -109,7 +113,7 @@ test('chat: context popover under the shared composer shows context, cache and c
   await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: 'Home chat' }).first().click();
   await send(page, 'hello home');
   await expect(page.locator('.agent-message').last()).toContainText('Home chat reply.');
-  await page.locator('.lx-ctx-trigger').last().click();
+  await page.locator('.conversation .lx-ctx-trigger').click();
   await expect(panel).toContainText('Context unknown');
   await expect(panel).toContainText('0%');
   await expect(panel).toContainText('1,000');

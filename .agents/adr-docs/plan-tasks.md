@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)) and step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) are built, 3 to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)), step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) and step 3a are built, 3b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
@@ -440,7 +440,7 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 
 ## Step 3: the agent reports, and tokens are visible
 
-Rules approved by the owner on 2027-01-01. Pull requests, in this order: **3a** tokens, **3b** the report, and later **3c** the card as part of the agent's answer. Nothing is built yet.
+Rules approved by the owner on 2027-01-01. Pull requests, in this order: **3a** tokens, **3b** the report, and later **3c** the card as part of the agent's answer. 3a is built; 3b and 3c are left.
 
 ### Understand
 
@@ -619,7 +619,7 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: 3a. Start at `.agents/skills/zone-dev/SKILL.md`, step 1, part C. This branch, `claude/tasks-step-3`, holds only documents; take it over as the branch of 3a, or branch from it
+- Next: review and merge 3a, then start 3b ("Before the build of 3b", then red tests)
 
 ## Steps 3 to 8, what has to be known before
 

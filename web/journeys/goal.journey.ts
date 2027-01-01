@@ -716,9 +716,9 @@ test('goal: context popover under the composer shows per-job context, cache and 
 
   await studio.open(page);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await page.getByRole('button', { name: 'Measure tokens', exact: true }).first().click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /^Measure tokens/ }).click();
 
-  const trigger = page.locator('.lx-ctx-trigger').last();
+  const trigger = page.locator('.task-page .lx-ctx-trigger');
   await expect(trigger).toBeVisible();
   await trigger.click();
   const panel = page.getByRole('dialog', { name: 'Task tokens and context' });

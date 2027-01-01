@@ -11,30 +11,53 @@ type Props = {
   watch: Watch;
   kind: 'session' | 'agent';
   id: string;
+  /** Resolved agent chat id (`ach_...`) when known; otherwise fetched from `/agents/{id}/chat`. */
+  chatId?: string;
   /** Bumps when a reply completes so runs refresh even without an extra event. */
   refreshKey?: string;
 };
 
 /** Loads runs of a conversation (session or agent chat) and renders the compact Context popover pill. */
-export function ChatContextControl({ api, watch, kind, id, refreshKey }: Props) {
+export function ChatContextControl({ api, watch, kind, id, chatId, refreshKey }: Props) {
   const [live, setLive] = useState<Live<Run>>(unread);
-  const target = useRef({ kind, id });
-  target.current = { kind, id };
+  const target = useRef({ kind, id, chatId });
+  target.current = { kind, id, chatId };
+  const resolvedAgentChat = useRef<string | undefined>(chatId);
+  if (chatId) resolvedAgentChat.current = chatId;
 
   const load = useCallback(() => {
-    const { kind: k, id: targetId } = target.current;
-    const path = k === 'session'
-      ? `/runs?session_id=${encodeURIComponent(targetId)}&limit=100`
-      : `/runs?chat_id=${encodeURIComponent(targetId)}&chat_kind=agent_chat&limit=100`;
-    void api.request<Page<Run>>(path).then(({ data, seq }) => {
+    const { kind: k, id: targetId, chatId: knownChatId } = target.current;
+    const runLoad = async () => {
+      let path: string;
+      if (k === 'session') {
+        path = `/runs?session_id=${encodeURIComponent(targetId)}&limit=100`;
+      } else {
+        let resolved = knownChatId || resolvedAgentChat.current;
+        if (!resolved) {
+          const { data } = await api.request<{ id?: string }>(`/agents/${encodeURIComponent(targetId)}/chat`);
+          resolved = data?.id;
+          if (target.current.kind !== k || target.current.id !== targetId) return;
+          if (resolved) resolvedAgentChat.current = resolved;
+        }
+        if (!resolved) return;
+        path = `/runs?chat_id=${encodeURIComponent(resolved)}&chat_kind=agent_chat&limit=100`;
+      }
+      const { data, seq } = await api.request<Page<Run>>(path);
+      if (target.current.kind !== k || target.current.id !== targetId) return;
       setLive((prev) => loaded(prev, data.items || [], seq, applyRun));
-    }).catch(() => undefined);
+    };
+    void runLoad().catch(() => undefined);
   }, [api]);
 
   useEffect(() => {
+    resolvedAgentChat.current = chatId;
     setLive(unread());
     load();
   }, [kind, id, load]);
+
+  useEffect(() => {
+    if (chatId) load();
+  }, [chatId, load]);
 
   useEffect(() => {
     if (refreshKey) load();
@@ -46,7 +69,7 @@ export function ChatContextControl({ api, watch, kind, id, refreshKey }: Props) 
       topics: [topic],
       reload: load,
       event: (frame: StreamEvent) => {
-        if (frame.type === 'run.state_changed') load();
+        if (frame.type === 'message.completed' || frame.type === 'run.state_changed') load();
       },
     });
   }, [kind, id, watch, load]);
