@@ -243,17 +243,25 @@ export type JobUsage = {
   contextUsed: number | null;
   contextSize: number | null;
   contextPercent: number | null;
+  freeContext: number | null;
+  freeContextPercent: number | null;
   contextDetail?: string;
   cache: string;
+  cachePercent: number | null;
   cacheDetail?: string;
+  cachedTokens: number | null;
+  uncachedTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
   tokens: string;
   counted: number | null;
+  turns: number;
   contextKnown: boolean;
   cacheKnown: boolean;
   tokensKnown: boolean;
 };
 
-function shortCount(n: number) {
+export function shortCount(n: number) {
   if (n < 1000) return String(n);
   if (n < 100_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
@@ -276,7 +284,9 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
   const used = last?.context_used ?? null;
   const size = last?.context_size ?? null;
   const contextKnown = used != null || size != null;
-  const pct = used != null && size != null && size > 0 ? Math.round((used / size) * 100) : null;
+  const pct = used != null && size != null && size > 0 ? Math.min(100, Math.round((used / size) * 100)) : null;
+  const freeContext = used != null && size != null && size > 0 ? Math.max(0, size - used) : null;
+  const freeContextPercent = freeContext != null && size != null && size > 0 ? Math.round((freeContext / size) * 100) : null;
   const context = used != null && size != null ? `${shortCount(used)} / ${shortCount(size)}${pct != null ? ` (${pct}%)` : ''}`
     : used != null ? `${shortCount(used)} / unknown`
       : size != null ? `unknown / ${shortCount(size)}` : 'unknown';
@@ -288,6 +298,12 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
   let cachedSum = 0;
   let cacheTotal = 0;
   let cacheTurns = 0;
+  let uncachedSum = 0;
+  let hasUncached = false;
+  let outputSum = 0;
+  let hasOutput = false;
+  let totalSum = 0;
+  let hasTotal = false;
   let countedSum = 0;
   let hasCounted = false;
   for (const item of ordered) {
@@ -298,6 +314,21 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
       cacheTotal += u.total_tokens;
       cacheTurns += 1;
     }
+    if (u.output_tokens != null) {
+      outputSum += u.output_tokens;
+      hasOutput = true;
+    }
+    if (u.total_tokens != null) {
+      totalSum += u.total_tokens;
+      hasTotal = true;
+    }
+    if (u.input_tokens != null || (u.total_tokens != null && u.cached_tokens != null)) {
+      const unc = u.total_tokens != null && u.cached_tokens != null
+        ? Math.max(0, u.total_tokens - u.cached_tokens - (u.output_tokens ?? 0))
+        : (u.input_tokens ?? 0);
+      uncachedSum += unc;
+      hasUncached = true;
+    }
     const c = countedOf(u);
     if (c != null) {
       countedSum += c;
@@ -305,10 +336,19 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
     }
   }
   const cacheKnown = cacheTurns > 0 && cacheTotal > 0;
-  const cache = cacheKnown ? `${Math.round((Math.min(cachedSum, cacheTotal) / cacheTotal) * 100)}%` : 'unknown';
+  const cachePercent = cacheKnown ? Math.round((Math.min(cachedSum, cacheTotal) / cacheTotal) * 100) : null;
+  const cache = cachePercent != null ? `${cachePercent}%` : 'unknown';
   const cacheDetail = cacheKnown ? `${cachedSum.toLocaleString()} / ${cacheTotal.toLocaleString()} tokens from cache (${cacheTurns} ${cacheTurns === 1 ? 'turn' : 'turns'})` : undefined;
   const counted = hasCounted ? countedSum : fallbackUsed != null && fallbackUsed > 0 ? fallbackUsed : null;
   const tokensKnown = counted != null;
   const tokens = tokensKnown ? counted.toLocaleString() : 'unknown';
-  return { context, contextShort, contextUsed: used, contextSize: size, contextPercent: pct, contextDetail, cache, cacheDetail, tokens, counted, contextKnown, cacheKnown, tokensKnown };
+  return {
+    context, contextShort, contextUsed: used, contextSize: size, contextPercent: pct, freeContext, freeContextPercent, contextDetail,
+    cache, cachePercent, cacheDetail,
+    cachedTokens: cacheKnown ? cachedSum : null,
+    uncachedTokens: hasUncached ? uncachedSum : null,
+    outputTokens: hasOutput ? outputSum : null,
+    totalTokens: hasTotal ? totalSum : null,
+    tokens, counted, turns: settled.length, contextKnown, cacheKnown, tokensKnown,
+  };
 }

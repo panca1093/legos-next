@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Quote as QuoteIcon, X } from 'lucide-react';
-import { Button, ChatCorner, Icon, IconButton, Kbd, MessageActions, QueuedMessage, QuickReplies, Quote as QuotedWords, SendButton, WorkContext } from 'virtual:legos-design-system';
+import { Button, ChatCorner, Icon, IconButton, Kbd, MessageActions, QueuedMessage, QuickReplies, Quote as QuotedWords, WorkContext } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from '../agents/AgentIcon';
-import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
+import { encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
+import { ChatComposer } from './ChatComposer';
 import { SentFiles } from './FileView';
-import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
+import { type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from '../ui/ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import { morphed, type Schema } from '../../lib/client';
@@ -228,6 +229,7 @@ type Props = {
   accessControl?: React.ReactNode;
   agentControl?: React.ReactNode;
   effortControl?: React.ReactNode;
+  contextControl?: React.ReactNode;
   changes?: React.ReactNode;
   home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<string | false>;
@@ -249,7 +251,7 @@ type Props = {
 // The quotes of a message are stored with it; the files of one that waits only here.
 const queuedExtras = new Map<string, FileSelection[]>();
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onTask, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, contextControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onTask, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -655,46 +657,40 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           </section>
         )}
         {replies.length > 0 && <QuickReplies options={replies} />}
-        <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          <div className="lx-composer-card">
-            {quotes.length > 0 && (
-              <ul className="quote-chips" aria-label="Attached quotes">
-                {quotes.map((quote, index) => (
-                  <QuotedWords key={`${quote.message_id || ''}:${quote.text}`} onRemove={() => {
-                    setQuotes((prev) => prev.filter((_, i) => i !== index));
-                    request.current = null;
-                  }}>{quote.text}</QuotedWords>
-                ))}
-              </ul>
-            )}
-            <AttachmentList files={files} disabled={sending} onChange={updateFiles} />
-            <ComposerEditor ref={composerRef} value={draft} onChange={setDraft} label="Message" maxLength={20_000}
-              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or steer (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
-              onEnter={(modified) => void send(modified && busy && canQueue ? 'interrupt' : undefined)} />
-            {fileError && <p role="alert" className="form-error">{fileError}</p>}
-            <div className="lx-composer-bar composer-toolbar">
-              <AttachmentPicker files={files} disabled={sending} onChange={updateFiles} onError={setFileError} />
-              <div className="composer-actions">
-                <SendButton
-                  type="submit"
-                  label={busy && canQueue ? 'Queue message' : 'Send message'}
-                  title={busy && canQueue ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
-                  disabled={sending || (!draft.trim() && !files.length)}
-                  onStop={busy && !draft.trim() && !files.length ? onStop : undefined}
-                />
-              </div>
-            </div>
-          </div>
-          <div className="composer-meta composer-meta-chat">
-            <div className="composer-scope">
-              {agentControl}
-              {kind !== 'agent' && <WorkContext icon={repo ? 'branch' : 'folder'} title={[spaceName, repo, branch].filter(Boolean).join(' · ')}>
-                {repo ? [repo, branch].filter(Boolean).join(' / ') : [spaceName, 'no worktree'].filter(Boolean).join(' · ')}
-              </WorkContext>}
-            </div>
-            <div className="composer-pickers">{effortControl}{accessControl}</div>
-          </div>
-        </form>
+        <ChatComposer
+          editorRef={composerRef}
+          value={draft}
+          onChange={setDraft}
+          label="Message"
+          placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or steer (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
+          files={files}
+          onFiles={updateFiles}
+          fileError={fileError}
+          onFileError={setFileError}
+          quotes={quotes.length > 0 ? <ul className="quote-chips" aria-label="Attached quotes">
+            {quotes.map((quote, index) => (
+              <QuotedWords key={`${quote.message_id || ''}:${quote.text}`} onRemove={() => {
+                setQuotes((prev) => prev.filter((_, i) => i !== index));
+                request.current = null;
+              }}>{quote.text}</QuotedWords>
+            ))}
+          </ul> : undefined}
+          disabled={sending}
+          canSend={!sending && Boolean(draft.trim() || files.length)}
+          sendLabel={busy && canQueue ? 'Queue message' : 'Send message'}
+          sendTitle={busy && canQueue ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
+          onSubmit={() => void send()}
+          onEnter={(modified) => void send(modified && busy && canQueue ? 'interrupt' : undefined)}
+          onStop={busy && !draft.trim() && !files.length ? onStop : undefined}
+          metaClassName="composer-meta-chat"
+          metaLeft={<>
+            {agentControl}
+            {kind !== 'agent' && <WorkContext icon={repo ? 'branch' : 'folder'} title={[spaceName, repo, branch].filter(Boolean).join(' · ')}>
+              {repo ? [repo, branch].filter(Boolean).join(' / ') : [spaceName, 'no worktree'].filter(Boolean).join(' · ')}
+            </WorkContext>}
+          </>}
+          metaRight={<>{effortControl}{accessControl}{contextControl}</>}
+        />
       </div>
     </div>
     </>}

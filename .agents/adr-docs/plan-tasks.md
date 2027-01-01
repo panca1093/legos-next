@@ -467,7 +467,7 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | U1 | A task that names no limit gets 250,000 tokens. Time stays at 30 minutes, *Continue* still adds about 80,000, and stored tasks keep their limit |
 | U2 | Each turn stores the cached tokens that the engine sent. What the engine did not send is null, never 0 |
 | U3 | Each turn stores the last context size and the most the model takes, when the engine sends them |
-| U4 | The page of a task shows one line for each job: context of its last turn, share from the cache over all its turns, tokens counted. Unknown says *unknown* |
+| U4 | Both conversation chats (sessions and agent chats) and task pages share one composer and show a compact context capsule pill under the composer (bottom-right) that opens an animated `Context` popover: last turn's context, cache share over all turns, and tokens counted (one line per job on a task, expandable per job). Unknown says *unknown* (owner, 2027-01-01) |
 | U5 | How tokens are counted does not change |
 
 ### Contract Matrix of 3a
@@ -481,9 +481,10 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 | U-C5 | U2 | A run from before this change | restart | API, screen | `cached_tokens`, `context_used`, `context_size` are `null` and *unknown*, no error | `turn_end.rs`, `chat.rs`, `tasks.test.ts` |
 | U-C6 | U3 | The context is sent several times in one turn; only its size; never | new | agent | The last one; the other value null; both null | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
 | U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | `tasks.test.ts` |
-| U-C8 | U4 | The line at 390 px, light and dark | new | screen | Nothing is wider than the page | `goal.journey.ts`, `verify-legos` screenshots |
-| U-C9 | U3, U4 | An older `/issues/{id}/runs` response arrives after a newer one | race | screen | Older response (`seq` smaller) never overwrites newer run usage | `tasks.test.ts` |
+| U-C8 | U4 | The pill and popover at 390 px, light and dark | new | screen | Nothing is wider than the page | `goal.journey.ts`, `verify-legos` screenshots |
+| U-C9 | U3, U4 | An older `/issues/{id}/runs` or `/runs` response arrives after a newer one | race | screen | Older response (`seq` smaller) never overwrites newer run usage | `tasks.test.ts` |
 | U-C10 | U3 | Server restarts mid-turn after `usage_update` (taken up from `legos-host`) | restart | agent | `context_used` and `context_size` survive in `running_turns.stats` and are stored on the run | `listen.rs` `run_stats_round_trips_context_over_restart` |
+| U-C11 | U4 | Conversation chat (session chat and agent chat) opens its `Context` popover from the shared composer bar | new, repeat | API, screen | Shows only that chat's turns (`session_id` or `chat_id` + `chat_kind=agent_chat`): last context, cache share, and counted tokens | `chat.rs`, `chat.journey.ts` |
 
 ### Boundary Map of 3a
 
