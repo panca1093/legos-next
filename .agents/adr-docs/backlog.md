@@ -36,7 +36,7 @@ The owner decided on 2026-12-31 that these are done before the next release. The
 
 | Point | Checked |
 |---|---|
-| Agents do not remember why a task stood still and what repaired it, so the same problem can come back. The owner wants this after step 3b of [Tasks](plan-tasks.md), whose reports store the cause and the repair | yes |
+| Agents do not remember why a task stood still and what repaired it, so the same problem can come back. The owner wants this after step 3b of [Tasks](plan-tasks.md), which stores the cause and the repair in the task | yes |
 | Accepting a goal opens its pull request with `gh` only, so a Bitbucket or GitLab remote gets the branch but no pull request | yes |
 | Some reasons of a blocked task are written for programmers (`no issue_report`), and when a lead cannot answer, *Now* shows its words instead of the question | yes |
 | The committed file that proves a space memory is read from the stored base branch; when that branch is deleted, the proof is never found | yes |
