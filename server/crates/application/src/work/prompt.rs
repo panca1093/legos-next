@@ -230,4 +230,29 @@ mod tests {
         let lone = scope_section(&ready, std::slice::from_ref(&ready), &checks[1..]);
         assert!(!lone.contains("Other issues") && !lone.contains("Done when"));
     }
+
+    #[test]
+    fn criteria_are_included_in_worker_and_reviewer_prompts_above_checks() {
+        let goal = json!({
+            "id": "gol_1",
+            "title": "Compare prices",
+            "done_criteria": ["List all three shops", "Quote currency"],
+        });
+        let worker = json!({"id": "a", "kind": "read", "title": "Read", "brief": "Read shops", "status": "todo"});
+        let reviewer = json!({"id": "r", "kind": "review", "title": "Review", "brief": "Review it", "status": "todo"});
+        let checks = vec![
+            json!({"kind": "command", "spec": {"run": "npm test"}}),
+            json!({"kind": "review", "spec": {"agent": "Iris"}}),
+        ];
+        for issue in [&worker, &reviewer] {
+            let prompt = told(&goal, issue, &[worker.clone(), reviewer.clone()], &checks, &[], &[]).prompt;
+            let expected = "\nDone when:\n- List all three shops\n- Quote currency\n- command: ";
+            assert!(prompt.contains(expected), "{prompt}");
+            let review_only = told(&goal, issue, &[worker.clone()], &checks[1..], &[], &[]).prompt;
+            assert!(
+                review_only.contains("\nDone when:\n- List all three shops\n- Quote currency\n"),
+                "{review_only}"
+            );
+        }
+    }
 }

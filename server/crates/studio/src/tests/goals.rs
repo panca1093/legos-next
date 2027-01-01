@@ -2771,3 +2771,144 @@ async fn an_unfinished_plan_keeps_its_type_and_is_held_to_the_rules() {
         assert_eq!((status, said["detail"].as_str()), (422, Some(detail)));
     }
 }
+
+#[tokio::test]
+async fn a_proposed_goal_needs_acceptance_criteria_and_keeps_them() {
+    let env = server().await;
+    let team = team(&env).await;
+    let base = || {
+        json!({
+            "title": "Compare prices",
+            "type": "research",
+            "issues": [read_issue("a", "Kai", json!([]))],
+        })
+    };
+    let thirteen: Vec<String> = (1..=13).map(|n| format!("Criterion {n}")).collect();
+    let bad_inputs = [
+        ("missing", base()),
+        ("empty", {
+            let mut p = base();
+            p["done_criteria"] = json!([]);
+            p
+        }),
+        ("spaces", {
+            let mut p = base();
+            p["done_criteria"] = json!([" ", "\t\n"]);
+            p
+        }),
+        ("thirteen", {
+            let mut p = base();
+            p["done_criteria"] = json!(thirteen);
+            p
+        }),
+        ("overlong", {
+            let mut p = base();
+            p["done_criteria"] = json!(["x".repeat(501)]);
+            p
+        }),
+    ];
+    for (name, input) in bad_inputs {
+        let answer = propose(&env, &team, input).await;
+        match answer {
+            Err((code, detail)) => {
+                assert_eq!(code, "plan_invalid", "{name}: {detail}");
+                assert!(
+                    detail.contains("done_criteria"),
+                    "{name}: error should tell the agent what to write: {detail}"
+                );
+            }
+            Ok(other) => panic!("{name}: expected refusal, got {other}"),
+        }
+    }
+    assert_eq!(get(&env, "/goals").await["items"], json!([]));
+    assert_eq!(told(&env, &team.session).await, Vec::<String>::new());
+
+    // A-C2: read-only task without checks succeeds when criteria are given, and stores them trimmed.
+    let mut good = base();
+    good["done_criteria"] = json!([" List all prices ", ""]);
+    let made = propose(&env, &team, good).await.unwrap();
+    let id = store::field(&made, "goal_id").to_owned();
+    let path = format!("/goals/{id}");
+    assert_eq!(get(&env, &path).await["done_criteria"], json!(["List all prices"]));
+    assert_eq!(told(&env, &team.session).await, ["[goal_proposal]"]);
+
+    // A-C4: revising without criteria is refused and keeps the card and criteria unchanged.
+    let mut bad_rev = base();
+    bad_rev["goal_id"] = json!(id);
+    bad_rev["title"] = json!("Broken revision");
+    let refused_rev = propose(&env, &team, bad_rev).await;
+    assert!(
+        matches!(&refused_rev, Err((code, detail)) if code == "plan_invalid" && detail.contains("done_criteria")),
+        "expected refusal on revision without criteria, got {refused_rev:?}"
+    );
+    let unchanged = get(&env, &path).await;
+    assert_eq!(unchanged["title"], "Compare prices");
+    assert_eq!(unchanged["done_criteria"], json!(["List all prices"]));
+    assert_eq!(told(&env, &team.session).await, ["[goal_proposal]"]);
+
+    // A-C4: revising with new criteria replaces them in place.
+    let mut good_rev = base();
+    good_rev["goal_id"] = json!(id);
+    good_rev["done_criteria"] = json!(["Compare three shops", "Include taxes"]);
+    assert_eq!(propose(&env, &team, good_rev).await, Ok(made));
+    assert_eq!(
+        get(&env, &path).await["done_criteria"],
+        json!(["Compare three shops", "Include taxes"])
+    );
+
+    // Owner editing the proposed goal via PATCH without done_criteria keeps the stored criteria.
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let headers = [("If-Match", etag.as_deref().unwrap())];
+    let edit = json!({
+        "title": "Compare all prices",
+        "checks": [],
+        "issues": [{"key": "a", "agent_id": team.kai, "kind": "read", "title": "Read", "brief": "Read it"}],
+    });
+    let (status, edited, _) = env.call_raw(Method::PATCH, &path, Some(edit), &headers).await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(
+        edited["done_criteria"],
+        json!(["Compare three shops", "Include taxes"])
+    );
+
+    // A4: owner writing a task via POST /goals without criteria is not forced to write them.
+    let written = json!({
+        "title": "Owner task",
+        "space_id": team.space,
+        "checks": [],
+        "issues": [{"key": "job", "agent_id": team.kai, "kind": "read", "title": "Owner task", "brief": "Check it"}],
+    });
+    let (status, owned, _) = env.call_raw(Method::POST, "/goals", Some(written), &[]).await;
+    assert_eq!(status, 201, "{owned}");
+}
+
+#[tokio::test]
+async fn criteria_reach_both_the_job_and_the_reviewer() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("prompts.log");
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &log) };
+    let _script = set_fake_script(json!({
+        "Kai": [[report("done", json!({"summary": "Checked prices"}))]],
+        "Iris": [[report("done", json!({"summary": "Verified", "verdict": "approve"}))]],
+    }));
+    let plan = json!({
+        "title": "Compare prices",
+        "type": "research",
+        "done_criteria": ["Check every price", "Quote currency"],
+        "checks": [{"kind": "review", "spec": {"agent": "Iris"}}],
+        "issues": [read_issue("a", "Kai", json!([]))],
+    });
+    let id = started(&env, &team, plan).await;
+    let goal = at_rest(&env, &id).await;
+    unsafe { std::env::remove_var("LEGOS_FAKE_PROMPT_LOG") };
+    assert_eq!(goal["status"], "review", "{goal}");
+    let asked = std::fs::read_to_string(&log).unwrap();
+    let block = "Done when:\n- Check every price\n- Quote currency\n";
+    let count = asked.matches(block).count();
+    assert_eq!(
+        count, 2,
+        "expected criteria in both job and reviewer prompts (found {count}):\n{asked}"
+    );
+}
