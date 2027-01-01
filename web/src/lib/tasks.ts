@@ -239,6 +239,10 @@ export function whenOf(cron: string) {
 export type Run = Schema['Run'];
 export type JobUsage = {
   context: string;
+  contextShort: string;
+  contextUsed: number | null;
+  contextSize: number | null;
+  contextPercent: number | null;
   contextDetail?: string;
   cache: string;
   cacheDetail?: string;
@@ -276,6 +280,7 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
   const context = used != null && size != null ? `${shortCount(used)} / ${shortCount(size)}${pct != null ? ` (${pct}%)` : ''}`
     : used != null ? `${shortCount(used)} / unknown`
       : size != null ? `unknown / ${shortCount(size)}` : 'unknown';
+  const contextShort = used != null && size != null ? `${shortCount(used)} / ${shortCount(size)}` : context;
   const contextDetail = used != null && size != null ? `${used.toLocaleString()} / ${size.toLocaleString()} tokens`
     : used != null ? `${used.toLocaleString()} tokens used, window size unknown`
       : size != null ? `Used unknown, window size ${size.toLocaleString()} tokens` : undefined;
@@ -305,5 +310,5 @@ export function jobUsage(runs: Run[], fallbackUsed?: number | null): JobUsage {
   const counted = hasCounted ? countedSum : fallbackUsed != null && fallbackUsed > 0 ? fallbackUsed : null;
   const tokensKnown = counted != null;
   const tokens = tokensKnown ? counted.toLocaleString() : 'unknown';
-  return { context, contextDetail, cache, cacheDetail, tokens, counted, contextKnown, cacheKnown, tokensKnown };
+  return { context, contextShort, contextUsed: used, contextSize: size, contextPercent: pct, contextDetail, cache, cacheDetail, tokens, counted, contextKnown, cacheKnown, tokensKnown };
 }

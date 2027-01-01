@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
-import { Button, Checklist, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
+import { Button, Checklist, Meter, QueuedMessage, Segmented, Select, SendButton, Status, Tag } from 'virtual:legos-design-system';
 import { AgentIcon } from '../agents/AgentIcon';
 import { MessageParts, PermissionCard } from '../chat/ChatThread';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type FileSelection } from '../chat/ComposerAttachments';
@@ -103,22 +103,45 @@ function TokenUsage({ task, runs, agents }: { task: Task; runs: Record<string, R
     .map((job) => ({ job, who: job.agentId ? nameOf(agents, job.agentId) : job.agentName || 'Agent', usage: jobUsage(runs[job.id] || [], job.usedTokens) }));
   if (!rows.length) return null;
   const limit = task.goal?.limits?.tokens;
-  const totalUsed = task.goal?.used?.tokens;
+  const rowTotal = rows.reduce((sum, { usage }) => sum + (usage.counted ?? 0), 0);
+  const totalUsed = Math.max(task.goal?.used?.tokens ?? 0, rowTotal);
+  const limitPct = limit && limit > 0 ? Math.min(100, Math.round((totalUsed / limit) * 100)) : null;
   const many = rows.length > 1;
   return <section className="task-usage" aria-label="Token usage">
-    <header>
-      <h2>Tokens</h2>
-      {limit != null && <span className="task-usage-limit">{(totalUsed ?? 0).toLocaleString()} / {limit.toLocaleString()}</span>}
+    <header className="task-usage-head">
+      <div className="task-usage-title">
+        <h2>Tokens</h2>
+        {limit != null && <span className="task-usage-limit">{limitPct != null ? `${limitPct}% of limit · ` : ''}{totalUsed.toLocaleString()} / {limit.toLocaleString()}</span>}
+      </div>
+      {limit != null && limit > 0 && <Meter value={totalUsed} max={limit} />}
     </header>
+    <div className="task-usage-cols" aria-hidden>
+      <span>{many ? 'Job' : 'Agent'}</span>
+      <span className="task-usage-num">Context</span>
+      <span className="task-usage-num">Cache</span>
+      <span className="task-usage-num">Tokens</span>
+    </div>
     <ul>{rows.map(({ job, who, usage }) =>
       <li key={job.id} data-job-usage={job.id}>
         <span className="task-usage-job">
+          <span className="task-usage-dot" data-state={job.state} aria-hidden />
           {many ? <><strong>{job.title}</strong><span>{who}</span></> : <strong>{who}</strong>}
         </span>
-        <span className="task-usage-metrics">
-          <span title={usage.contextDetail}><em>Context</em> <span data-unknown={!usage.contextKnown || undefined}>{usage.context}</span></span>
-          <span title={usage.cacheDetail}><em>Cache</em> <span data-unknown={!usage.cacheKnown || undefined}>{usage.cache}</span></span>
-          <span><em>Tokens</em> <span data-unknown={!usage.tokensKnown || undefined}>{usage.tokens}</span></span>
+        <span className="task-usage-context" title={usage.contextDetail}>
+          <span className="task-usage-k">Context</span>
+          {usage.contextPercent != null && usage.contextUsed != null && usage.contextSize != null ? <>
+            <span className="task-usage-bar"><Meter value={usage.contextUsed} max={usage.contextSize} /></span>
+            <span className="task-usage-pair">{usage.contextShort}</span>
+            <span className="task-usage-pct">{usage.contextPercent}%</span>
+          </> : <span className="task-usage-pair" data-unknown={!usage.contextKnown || undefined}>{usage.context}</span>}
+        </span>
+        <span className="task-usage-cell" title={usage.cacheDetail}>
+          <span className="task-usage-k">Cache</span>
+          <span data-unknown={!usage.cacheKnown || undefined}>{usage.cache}</span>
+        </span>
+        <span className="task-usage-cell">
+          <span className="task-usage-k">Tokens</span>
+          <span data-unknown={!usage.tokensKnown || undefined}>{usage.tokens}</span>
         </span>
       </li>)}
     </ul>
