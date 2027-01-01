@@ -474,16 +474,52 @@ One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from 
 
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
-| U-C1 | U1 | An agent or the owner makes a task without a limit | new | agent, screen | 250,000 tokens, 30 minutes | to write |
-| U-C2 | U1 | The task names a limit, or was stored with 80,000 | new, restart | agent, screen | That limit | to write |
-| U-C3 | U2, U5 | A turn with cached tokens | new | agent | Stored on the run; the task counts a tenth, as before | to write |
-| U-C4 | U2, U4 | The engine sends no cached count, or zero | new | agent, screen | *unknown*; 0% | to write |
-| U-C5 | U2 | A run from before this change | restart | API, screen | Null and *unknown*, no error | to write |
-| U-C6 | U3 | The context is sent several times in one turn; only its size; never | new | agent | The last one; the other value null; both null | to write |
-| U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | to write |
-| U-C8 | U4 | The line at 390 px, light and dark | new | screen | Nothing is wider than the page | to write |
+| U-C1 | U1 | An agent or the owner makes a task without a limit | new | agent, screen | 250,000 tokens, 30 minutes | `goals.rs` `a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` |
+| U-C2 | U1 | The task names a limit, or was stored with 80,000 | new, restart | agent, screen | That limit | `goals.rs` `a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` |
+| U-C3 | U2, U5 | A turn with cached tokens | new | agent | Stored on the run (`usage.cached_tokens`); the task counts a tenth, as before | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
+| U-C4 | U2, U4 | The engine sends no cached count, or zero | new | agent, screen | `null` → *unknown*; `0` → `0%` | `turn_end.rs`, `tasks.test.ts`, `goal.journey.ts` |
+| U-C5 | U2 | A run from before this change | restart | API, screen | `cached_tokens`, `context_used`, `context_size` are `null` and *unknown*, no error | `turn_end.rs`, `chat.rs`, `tasks.test.ts` |
+| U-C6 | U3 | The context is sent several times in one turn; only its size; never | new | agent | The last one; the other value null; both null | `turn_end.rs` `a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null`, `tasks.test.ts` |
+| U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | `tasks.test.ts` |
+| U-C8 | U4 | The line at 390 px, light and dark | new | screen | Nothing is wider than the page | `goal.journey.ts`, `verify-legos` screenshots |
+| U-C9 | U3, U4 | An older `/issues/{id}/runs` response arrives after a newer one | race | screen | Older response (`seq` smaller) never overwrites newer run usage | `tasks.test.ts` |
+| U-C10 | U3 | Server restarts mid-turn after `usage_update` (taken up from `legos-host`) | restart | agent | `context_used` and `context_size` survive in `running_turns.stats` and are stored on the run | `listen.rs` `run_stats_round_trips_context_over_restart` |
+
+### Boundary Map of 3a
+
+| Surface | Files | Callers / Notes |
+|---|---|---|
+| Default limits (`U1`) | `server/crates/domain/src/work/goal.rs`, `server/crates/application/src/work/plan.rs` | Single constants `DEFAULT_TOKENS = 250_000` and `DEFAULT_MINUTES = 30` replace both `80_000` literals in `normalize` (`plan.rs:88`) and `users_plan` (`plan.rs:188`). `MORE_TOKENS = 80_000` in `domain/src/work/blocker.rs:95` stays unchanged. Existing tests asserting default `80000`: `studio/src/tests/goals.rs:372`, `studio/src/tests/work.rs:1301`. |
+| Cached tokens (`U2`, `U5`) | `server/crates/domain/src/chat.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/infrastructure/src/chat/runs.rs`, `server/crates/studio/src/turn.rs` | `Usage` gains `cached_tokens: Option<i64>` (`None` when omitted, `Some(0)` when `0`). `engine_usage` reads `cachedReadTokens` cleanly; `run_view` fills missing `cached_tokens`, `context_used`, `context_size` with `null` on legacy rows (`U-C5`). `domain::work::goal::tokens` is untouched (`U5`). Existing tests asserting exact `run["usage"]`: `studio/src/tests/chat.rs:815`, `tests/turn.rs:180`, `tests/turn_end.rs:405`. |
+| Context window (`U3`) | `server/crates/infrastructure/src/chat/listen.rs`, `server/crates/application/src/chat/run.rs`, `server/crates/studio/src/turn.rs` | `RunStats` tracks `context_used: Option<i64>` and `context_size: Option<i64>` from `"usage_update"` (`used`, `size`), serialized through `RunStats::text`/`read` for `running_turns` restart take-up (`U-C10`). Copied into `Measured` and saved onto `Run`. `save_run` in `runs.rs` sets both to `null`. |
+| REST contract & types | `api/openapi.yaml`, `web/src/lib/schema.ts` | `Run.usage.cached_tokens`, `Run.context_used`, `Run.context_size`, and `Issue.used_tokens` (already stored by `ending.rs:52`). |
+| Web usage line (`U4`) | `web/src/lib/tasks.ts`, `tasks.test.ts`, `web/src/lib/talk.ts`, `web/src/components/work/useTalks.ts`, `TaskPage.tsx`, `tasks.css` | `useTalks` loads `/issues/{id}/runs` (goals) or `/runs?session_id=…` (handoffs), guarded by `X-Event-Seq` (`loaded` + `applyRun`), reloading on `run.state_changed`. `jobUsage` computes last settled context, cache share over reporting turns only, and counted tokens. `TaskPage` renders `<TokenUsage>` (one line per started job, wrapping cleanly at 390 px). |
 
 **Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** agy answers on the owner's account (checked by the owner on 2027-01-01). Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
+
+#### Real-engine measurements (2027-01-01, isolated temp workspace — not `~/.legos`)
+
+Two-turn read-only task (`README.md` then `hello.txt`) measured directly over ACP v1:
+
+| Engine | Turn | Input | Output | Cached | Total | Counted (`U5`) | Cache share | Context (`usage_update`, last) | Cost |
+|---|---|---|---|---|---|---|---|---|---|
+| Codex (`codex-acp` 2.6.0, `gpt-6.3-astra[medium]`) | 1 | 33,045 | 56 | 32,584 | 65,685 | 36,359 | 50% | 32,872 / 258,400 (13%) (2 updates) | not sent (`null`) |
+| Codex (`codex-acp` 2.6.0, `gpt-6.3-astra[medium]`) | 2 | 344 | 63 | 65,746 | 66,153 | 6,981 | 99% | 33,105 / 258,400 (13%) (2 updates) | not sent (`null`) |
+| **Codex job total** | 2 turns | — | — | 98,330 | 131,838 | **43,340** | **75%** | **33,105 / 258,400 (13%)** | `null` |
+| Antigravity (`agy` 1.6.7) | 1 | 30,857 | 321 | 26,490 | 57,668 | 33,827 | 46% | 28,918 / 1,048,576 (3%) (3 updates; first `used: 0`) | not sent (`null`) |
+| Antigravity (`agy` 1.6.7) | 2 | 4,896 | 221 | 54,137 | 59,254 | 10,530 | 91% | 29,694 / 1,048,576 (3%) (2 updates) | not sent (`null`) |
+| **Antigravity job total** | 2 turns | — | — | 80,627 | 116,922 | **44,357** | **69%** | **29,694 / 1,048,576 (3%)** | `null` |
+
+What neither engine sent: `cost` (`null`). Both engines sent `cachedReadTokens` in `session/prompt` `usage` and multiple `session/update` (`usage_update`) frames with integer `used` and `size` (also `thoughtTokens` in `agy`, already included in `totalTokens`). Note that in both engines `inputTokens + cachedReadTokens + outputTokens == totalTokens`, so `cachedReadTokens / totalTokens` is consistent with `domain::work::goal::tokens`.
+
+#### Red on today's code (3a), 2027-01-01
+
+| Test | Cases | What today's code answers |
+|---|---|---|
+| `studio::tests::goals::a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_stay` | U-C1, U-C2 | `agent proposal default limits`: `left: {"minutes": 30, "tokens": 80000}`, `right: {"minutes": 30, "tokens": 250000}` |
+| `studio::tests::turn_end::a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null` | U-C3, U-C4, U-C5, U-C6 | `U-C3 cached_tokens stored on run`: `left: {"input_tokens": 33045, "output_tokens": 56, "total_tokens": 65685}`, `right: {..., "cached_tokens": 32584}` |
+| `infrastructure::chat::listen::tests::run_stats_round_trips_context_over_restart` | U-C10 | `saved["context_used"]`: `left: Null`, `right: Number(32872)` |
+| `web/src/lib/tasks.test.ts` (`jobUsage` before look implementation) | U-C3..U-C7 | `actual: ['unknown', 'unknown', 'unknown', null]`, `expected: ['33.1k / 258k (13%)', '75%', '43,340', 43340]` |
 
 ### Rules of 3b
 
@@ -557,8 +593,8 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 
 ## Progress (step 3)
 
-- Way: owner review; rules approved by the owner on 2027-01-01, the matrix not yet shown
-- [ ] 1 Prove 3a: rules and matrix are here. Open: red tests
+- Way: owner review; rules approved by the owner on 2027-01-01; look of the token row on `TaskPage`, Codex/agy measurements, expanded Contract Matrix (`U-C1`–`U-C10`), and red tests ready for owner review before building Step 2
+- [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C10`), and red tests recorded and committed
 - [ ] 2 Build 3a · [ ] 3 Review · [ ] 4 Learn
 - [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn

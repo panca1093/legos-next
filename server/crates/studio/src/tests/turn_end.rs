@@ -1,7 +1,7 @@
 //! The end of a turn: what is stored and told together, when the agent is free, and what goes on after it.
 
 use super::chat::{edit, items, seed, send};
-use super::goals::{at_rest, report, seeded, team};
+use super::goals::{at_rest, read_issue, report, seeded, started, team};
 use super::spaces::{get, sql, stored};
 use super::*;
 
@@ -522,4 +522,118 @@ async fn a_second_end_of_the_same_run_changes_nothing() {
         end("run_1").await;
         assert_eq!(read().await, once, "{status}");
     }
+}
+
+#[tokio::test]
+async fn a_run_stores_cached_tokens_and_last_context_and_keeps_legacy_runs_null() {
+    let env = server().await;
+    let team = team(&env).await;
+
+    // U-C3 & U-C6: turn with cached tokens and multiple usage_update context frames.
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [
+                {"tool": {"sessionUpdate": "usage_update", "used": 12000, "size": 258400}},
+                {"tool": {"sessionUpdate": "usage_update", "used": 32872, "size": 258400}},
+                report("done", json!({"summary": "Checked with cache"})),
+                {"usage": {"inputTokens": 33045, "outputTokens": 56, "totalTokens": 65685, "cachedReadTokens": 32584}},
+            ],
+            [
+                {"tool": {"sessionUpdate": "usage_update", "size": 200000}},
+                report("done", json!({"summary": "No cached count"})),
+                {"usage": {"inputTokens": 800, "outputTokens": 200, "totalTokens": 1000}},
+            ],
+            [
+                report("done", json!({"summary": "Zero cached count"})),
+                {"usage": {"inputTokens": 800, "outputTokens": 200, "totalTokens": 1000, "cachedReadTokens": 0}},
+            ],
+        ]
+    }));
+
+    let run_one = async |title: &str| {
+        let plan = json!({
+            "title": title,
+            "type": "research",
+            "done_criteria": ["Done"],
+            "issues": [read_issue("a", "Kai", json!([]))],
+        });
+        let id = started(&env, &team, plan).await;
+        let goal = at_rest(&env, &id).await;
+        let issue_id = store::field(&goal["issues"][0], "id").to_owned();
+        let runs = get(&env, &format!("/issues/{issue_id}/runs")).await["items"]
+            .as_array()
+            .cloned()
+            .unwrap();
+        (goal, issue_id, runs)
+    };
+
+    // Case 1 (U-C3, U-C6): cached tokens stored, counted as a tenth (U5), last context kept.
+    let (goal1, issue1, runs1) = run_one("Cached turn").await;
+    assert_eq!(goal1["used"]["tokens"], 36359, "U5 counted tokens");
+    assert_eq!(
+        runs1[0]["usage"],
+        json!({"input_tokens": 33045, "output_tokens": 56, "total_tokens": 65685, "cached_tokens": 32584}),
+        "U-C3 cached_tokens stored on run"
+    );
+    assert_eq!(runs1[0]["context_used"], json!(32872), "U-C6 last context_used");
+    assert_eq!(runs1[0]["context_size"], json!(258400), "U-C6 last context_size");
+
+    // Case 2 (U-C4 null cached, U-C6 size-only context): omitted cached stays null, missing used is null.
+    let (_goal2, _issue2, runs2) = run_one("No cache turn").await;
+    assert_eq!(
+        runs2[0]["usage"],
+        json!({"input_tokens": 800, "output_tokens": 200, "total_tokens": 1000, "cached_tokens": null}),
+        "U-C4 missing cached_tokens stays null"
+    );
+    assert_eq!(runs2[0]["context_used"], Value::Null, "U-C6 missing used is null");
+    assert_eq!(runs2[0]["context_size"], json!(200000), "U-C6 size-only kept");
+
+    // Case 3 (U-C4 explicit zero cached, U-C6 no context): zero stays 0, both context fields null.
+    let (_goal3, _issue3, runs3) = run_one("Zero cache turn").await;
+    assert_eq!(
+        runs3[0]["usage"],
+        json!({"input_tokens": 800, "output_tokens": 200, "total_tokens": 1000, "cached_tokens": 0}),
+        "U-C4 explicit zero cached_tokens stays 0"
+    );
+    assert_eq!(runs3[0]["context_used"], Value::Null);
+    assert_eq!(runs3[0]["context_size"], Value::Null);
+
+    // Case 4 (U-C5): a run stored before Step 3a (without cached_tokens / context_*) reads as null without error.
+    let legacy = json!({
+        "id": "run_legacy_3a",
+        "space_id": team.space,
+        "agent_id": team.kai,
+        "engine": "eng_fake",
+        "chat_id": issue1,
+        "chat_kind": "issue",
+        "goal_id": goal1["id"],
+        "issue_id": issue1,
+        "session_id": null,
+        "state": "ended",
+        "wake_reason": "assigned",
+        "wake": null,
+        "cost": null,
+        "usage": {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150},
+        "skills": [],
+        "stop_reason": "end_turn",
+        "ttft_ms": 1,
+        "permission_wait_ms": 0,
+        "elapsed_ms": 10,
+        "stderr_tail": null,
+        "created_at": "2026-12-20T00:00:00.000Z"
+    });
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(&mut db, "run", &issue1, &legacy).await.unwrap();
+        })
+        .await;
+    let read_legacy = get(&env, "/runs/run_legacy_3a").await;
+    assert_eq!(
+        read_legacy["usage"],
+        json!({"input_tokens": 100, "output_tokens": 50, "total_tokens": 150, "cached_tokens": null}),
+        "U-C5 legacy run cached_tokens is null"
+    );
+    assert_eq!(read_legacy["context_used"], Value::Null, "U-C5 legacy context_used is null");
+    assert_eq!(read_legacy["context_size"], Value::Null, "U-C5 legacy context_size is null");
 }

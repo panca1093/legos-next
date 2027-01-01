@@ -28,3 +28,5 @@ export const applyNote: Apply<Schema['IssueComment']> = (items, { type, data }) 
   const note = data as Schema['IssueComment'];
   return [...items.filter(({ id }) => id !== note.id), note].sort((a, b) => a.seq - b.seq);
 };
+
+export const applyRun: Apply<Schema['Run']> = (items) => items;

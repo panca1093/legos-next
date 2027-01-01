@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { afterSent, cronOf, graph, keyOf, queued, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Target } from './tasks.ts';
+import { afterSent, cronOf, graph, jobUsage, keyOf, queued, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Run, type Target } from './tasks.ts';
+import { applyRun, loaded, unread } from './talk.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
 const goal = (more: Partial<Schema['Goal']> = {}): Schema['Goal'] => ({ id: 'gol_1', title: 'Coupons', status: 'running', phase: 'working', proposed_by: 'agt_lead', issues: [issue('code')], checks: [], ...more });
@@ -216,4 +217,54 @@ it('M-C38: a note is queued only while its job can still read it, else it is an 
     const told = threads(task, {}, notes).flatMap(({ entries }) => entries).filter(({ text }) => text === 'n');
     assert.deepEqual([queued(task, notes).length, told.map(({ at }) => at)], waits ? [1, []] : [0, ['2026-01-01T00:00:30.000Z']], name);
   }
+});
+
+const run = (id: string, more: Partial<Run> = {}): Run => ({
+  id, agent_id: 'agt_kai', state: 'ended', created_at: '2027-01-01T00:00:00Z',
+  usage: null, context_used: null, context_size: null, ...more,
+});
+
+it('U-C3, U-C4, U-C5, U-C6, U-C7: job usage shows last context, cache share over reporting turns, and counted tokens', () => {
+  // U-C3: turn with cached tokens counts cached as a tenth and shows cache share + last context
+  const codex = jobUsage([
+    run('run_1', { created_at: '2027-01-01T00:00:00Z', usage: { input_tokens: 33045, output_tokens: 56, total_tokens: 65685, cached_tokens: 32584 }, context_used: 32872, context_size: 258400 }),
+    run('run_2', { created_at: '2027-01-01T00:01:00Z', usage: { input_tokens: 344, output_tokens: 63, total_tokens: 66153, cached_tokens: 65746 }, context_used: 33105, context_size: 258400 }),
+  ]);
+  assert.deepEqual([codex.context, codex.cache, codex.tokens, codex.counted], ['33.1k / 258k (13%)', '75%', '43,340', 43340]);
+
+  // U-C4: missing cached count vs explicit zero
+  const noCache = jobUsage([run('run_1', { usage: { input_tokens: 800, output_tokens: 200, total_tokens: 1000, cached_tokens: null } })]);
+  assert.deepEqual([noCache.context, noCache.cache, noCache.tokens], ['unknown', 'unknown', '1,000']);
+  const zeroCache = jobUsage([run('run_1', { usage: { input_tokens: 800, output_tokens: 200, total_tokens: 1000, cached_tokens: 0 } })]);
+  assert.deepEqual([zeroCache.context, zeroCache.cache, zeroCache.tokens], ['unknown', '0%', '1,000']);
+
+  // U-C5: old run from before Step 3a (missing cached_tokens and context fields)
+  const legacy = jobUsage([{ id: 'run_old', agent_id: 'agt_kai', state: 'ended', created_at: '2026-12-20T00:00:00Z', usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 } } as Run]);
+  assert.deepEqual([legacy.context, legacy.cache, legacy.tokens], ['unknown', 'unknown', '150']);
+
+  // U-C6: only context size, only context used, and while a newer turn is still running
+  const sizeOnly = jobUsage([run('run_1', { context_used: null, context_size: 200000 })]);
+  assert.equal(sizeOnly.context, 'unknown / 200k');
+  const usedOnly = jobUsage([run('run_1', { context_used: 12400, context_size: null })]);
+  assert.equal(usedOnly.context, '12.4k / unknown');
+  const runningNext = jobUsage([
+    run('run_2', { state: 'running', created_at: '2027-01-01T00:02:00Z', usage: null, context_used: null, context_size: null }),
+    run('run_1', { state: 'ended', created_at: '2027-01-01T00:01:00Z', usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150, cached_tokens: 0 }, context_used: 5000, context_size: 100000 }),
+  ]);
+  assert.equal(runningNext.context, '5k / 100k (5%)');
+
+  // U-C7: multi-turn job where one turn omitted cached count — share covers ONLY turns that sent one
+  const partial = jobUsage([
+    run('run_1', { created_at: '2027-01-01T00:00:00Z', usage: { input_tokens: 900, output_tokens: 100, total_tokens: 1000, cached_tokens: null }, context_used: 10000, context_size: 200000 }),
+    run('run_2', { created_at: '2027-01-01T00:01:00Z', usage: { input_tokens: 150, output_tokens: 50, total_tokens: 1000, cached_tokens: 800 }, context_used: 20000, context_size: 200000 }),
+  ]);
+  assert.deepEqual([partial.context, partial.cache, partial.tokens, partial.counted], ['20k / 200k (10%)', '80%', '1,280', 1280]);
+});
+
+it('U-C9: an older /issues/{id}/runs response never overwrites newer loaded runs', () => {
+  const newer = [run('run_1', { context_used: 20000, context_size: 200000 })];
+  const older = [run('run_1', { state: 'running', context_used: null, context_size: null })];
+  const afterNew = loaded(unread<Run>(), newer, 12, applyRun);
+  const afterOld = loaded(afterNew, older, 10, applyRun);
+  assert.equal(afterOld.items?.[0]?.context_used, 20000);
 });

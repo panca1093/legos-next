@@ -490,4 +490,57 @@ mod tests {
         })
         .await;
     }
+
+    #[tokio::test]
+    async fn run_stats_round_trips_context_over_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("engine");
+        let u1 = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"usage_update","used":12000,"size":258400}}});
+        let u2 = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"usage_update","used":32872,"size":258400}}});
+        let chunk = json!({"jsonrpc":"2.0","method":"session/update","params":{"update":
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}});
+        let end = json!({"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}});
+        let script = format!(
+            "#!/bin/sh\nread -r _\necho '{u1}'\necho '{u2}'\necho '{chunk}'\necho '{end}'\nsleep 5\n"
+        );
+        std::fs::write(&program, script).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&program, mode).unwrap();
+        let mut engine = acp::engines(&[], None).unwrap().remove(0);
+        engine.command = program.to_string_lossy().into_owned();
+        let app = laravel::prelude::Application::configure()
+            .try_create()
+            .unwrap();
+        app.boot().await.unwrap();
+        app.scope(async || {
+            let listener = SlowListener::default();
+            let mut peer = acp::Peer::spawn(&engine, dir.path(), false).unwrap();
+            let mut msg = json!({"id":"msg_1","parts":[]});
+            let (_go_on, mut stop) = watch::channel(false);
+            let stats = Mutex::default();
+            let scene = Scene {
+                listener: &listener,
+                cwd: dir.path(),
+                read_only: false,
+                budget_headroom: None,
+            };
+            let task = Task::New {
+                input: json!({}),
+                turn: None,
+            };
+            let reply = speak(&mut peer, task, &mut msg, &stats, &mut stop, scene).await;
+            assert!(matches!(reply, Ok(Reply::Answered(_))));
+            let saved: Value =
+                serde_json::from_str(&stats.lock().unwrap().at(1).stats).unwrap();
+            assert_eq!(saved["context_used"], json!(32872));
+            assert_eq!(saved["context_size"], json!(258400));
+            let restored = RunStats::read(&saved);
+            let again: Value = serde_json::from_str(&restored.at(1).stats).unwrap();
+            assert_eq!(again["context_used"], json!(32872));
+            assert_eq!(again["context_size"], json!(258400));
+        })
+        .await;
+    }
 }

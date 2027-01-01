@@ -11,7 +11,7 @@ import { TaskGraph } from './TaskGraph';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { shortTime } from '../../lib/conversations';
 import { ACCEPT_LABEL, answers, criteriaOf, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
-import { afterSent, begun, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Target, type Task } from '../../lib/tasks';
+import { afterSent, begun, jobUsage, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Run, type Target, type Task } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
 import { useTalks } from './useTalks';
 import { Ways, type GoalAction } from './GoalCard';
@@ -66,6 +66,7 @@ export function TaskPage(props: Props) {
       <Steps task={task} />
       <Now {...props} onReview={reviewable ? () => setTab('review') : undefined} />
       {task.goal && <DoneWhen goal={task.goal} />}
+      <TokenUsage task={task} runs={talks.runs} agents={agents} />
       {(big || reviewable) && <div className="task-tabs" role="tablist" aria-label="Parts of the task">
         {(['activity', ...(big ? ['progress'] : []), ...(reviewable ? ['review'] : [])] as Tab[]).map((name) =>
           <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{{ activity: 'Activity', progress: 'Progress', review: 'Review' }[name]}</button>)}
@@ -92,6 +93,35 @@ function DoneWhen({ goal }: { goal: Goal }) {
     {criteria.length > 0
       ? <Checklist items={criteria.map((text) => ({ text, state: goal.status === 'done' ? 'met' : 'pending' }))} />
       : <p className="text-body-sm text-[var(--muted)]">No criteria written</p>}
+  </section>;
+}
+
+/** One line per started job: last context, cache share over its turns, and tokens counted (U4). */
+function TokenUsage({ task, runs, agents }: { task: Task; runs: Record<string, Run[]>; agents: Agent[] }) {
+  const rows = withAsked(task.jobs)
+    .filter((job) => begun(job) || (runs[job.id]?.length ?? 0) > 0)
+    .map((job) => ({ job, who: job.agentId ? nameOf(agents, job.agentId) : job.agentName || 'Agent', usage: jobUsage(runs[job.id] || [], job.usedTokens) }));
+  if (!rows.length) return null;
+  const limit = task.goal?.limits?.tokens;
+  const totalUsed = task.goal?.used?.tokens;
+  const many = rows.length > 1;
+  return <section className="task-usage" aria-label="Token usage">
+    <header>
+      <h2>Tokens</h2>
+      {limit != null && <span className="task-usage-limit">{(totalUsed ?? 0).toLocaleString()} / {limit.toLocaleString()}</span>}
+    </header>
+    <ul>{rows.map(({ job, who, usage }) =>
+      <li key={job.id} data-job-usage={job.id}>
+        <span className="task-usage-job">
+          {many ? <><strong>{job.title}</strong><span>{who}</span></> : <strong>{who}</strong>}
+        </span>
+        <span className="task-usage-metrics">
+          <span title={usage.contextDetail}><em>Context</em> <span data-unknown={!usage.contextKnown || undefined}>{usage.context}</span></span>
+          <span title={usage.cacheDetail}><em>Cache</em> <span data-unknown={!usage.cacheKnown || undefined}>{usage.cache}</span></span>
+          <span><em>Tokens</em> <span data-unknown={!usage.tokensKnown || undefined}>{usage.tokens}</span></span>
+        </span>
+      </li>)}
+    </ul>
   </section>;
 }
 
