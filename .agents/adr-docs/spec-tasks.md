@@ -49,7 +49,7 @@ any chat, or New task --owner starts--> task "Discount coupon"   Rhea, checks, o
 | Agents create tasks freely | Yes for the list. **Changed for starting:** the owner starts a task on a card, unless it only reads. Inside a started task its agent may add sub-tasks within the limits. A new agent always needs the card |
 | Every sub-task has its own folder; code is shared through pushed or merged branches | **Changed:** an own folder only for sub-tasks that edit side by side, and nothing is pushed before the owner accepts. Studio puts the finished commits together (below) |
 | Done when the agent says so, reviewer by assignment | **Changed:** checks stay. The server runs them on one exact commit |
-| The agent of the chat is woken when a task ends, and tells the owner | The same, one turn per task, not per sub-task |
+| The agent of the chat is woken when a task ends, and tells the owner | The same, never per sub-task. Reports that wait in one chat are one turn (owner, 2027-01-01) |
 | Tasks made by agents are hidden in lists unless asked for | Sub-tasks are shown inside their task, not as rows of their own |
 | Company, heartbeat, permissions skipped | Not taken, see [decisions](../../docs/wiki/decisions.md) |
 
@@ -120,8 +120,8 @@ Not taken: the fixed crew (Foreman, Architect, Builder, Inspector), because agen
 | Checks | Run on the main task's branch when all sub-tasks are in it. A failed check wakes the agent of the main task, who repairs it or gives it back to a sub-task. At most two rounds, as today |
 | Review | A sub-task that reads only. When the check names nobody, the lead that planned the task reviews; on a task that the owner wrote, the lead of the space or somebody else there, and the agent who did the work only when it is alone. When nobody there can review, the task is blocked and says so. Its verdict is its result; "changes needed" is a finished review, not a blocked one |
 | End | With changes: the owner accepts, then Studio pushes and opens one pull request. Also for a task without sub-tasks. Without changes: done when the agent has answered |
-| Report | When the task is ready to accept, or done if there is nothing to accept, the agent of the chat gets one turn and tells the owner what came out. Opening the pull request adds a line without a turn. Its text comes from the server: state, checks, links |
-| Limits | Tokens and time belong to the main task; its sub-tasks count too. The monthly budgets stay |
+| Report | When the task is ready to accept, or done if there is nothing to accept, the agent of the chat gets a turn and tells the owner what came out; tasks that end together share one. **It also reports every time a task stands still and needs the owner** (owner, 2027-01-01): the cause, and what would repair it. In that turn it only reads. A repair runs after the owner agreed on a card, and only the owner raises tokens or time. Permission questions are not reported. Opening the pull request adds a line without a turn. Its text comes from the server: state, checks, links |
+| Limits | Tokens and time belong to the main task; its sub-tasks count too. Without a limit of its own a task gets 250,000 tokens (owner, 2027-01-01). The page shows context, cache and tokens of each job. The monthly budgets stay |
 | Access | A task keeps the access level of the chat it comes from, read live, as jobs do today. Without a chat it has its own, which starts as the default of the workspace |
 | Restart or update | As for a chat: the turn goes on in the host. The end of a task is saved together with the end of its turn |
 | Sidebar | A task is listed under the chat it came from, with a count of its sub-tasks. It opens to show them |
@@ -166,7 +166,7 @@ Only the owner changes these. They stay as they are until the owner approves thi
 |---|---|
 | More folders: a sub-task with its own folder may have to install its packages again | Only side by side edits need one, and it is removed after putting together. Measure it with a real repo before step 2 is merged |
 | Side by side means more conflicts | The agent that proposes sets blockers when two sub-tasks touch the same files. Without blockers a conflict costs one more turn |
-| One more turn for each report | One per main task, never per sub-task |
+| One more turn for each report | Never per sub-task, and reports that wait together share one. A task that stops again and again costs a turn each time; each repair needs the owner, so it cannot go round by itself |
 | Old goals and handoffs | Finished ones stay readable. Running ones finish in the old way before the old code is removed |
 | It is large | Four steps, each a PR that can be released |
 

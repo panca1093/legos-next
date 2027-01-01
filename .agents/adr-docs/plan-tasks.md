@@ -8,7 +8,7 @@ Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/1
 |---|---|---|---|
 | 1 | Pages *Tasks* and *Work Items*, the page of a task, *New task*, *Pause*, over goals, handoffs and routines | Everything of the prototype that the server can already do | 1 |
 | 2 | The end of a job is saved with the end of its turn, and its engine survives an update; then writing to it as to a chat | Write to one agent; an update no longer ends jobs | 2 |
-| 3 | The report: one turn of the chat's agent when a task is ready or done | Rhea says what came out | 1 |
+| 3 | Tokens, cache and context of a job are visible; then the report: a turn of the chat's agent when a task is ready, done or stands still | Rhea says what came out, or what is wrong and how to repair it | 2 |
 | 4 | Side by side: a folder for a job that edits while another edits, and putting the commits together | Two agents at the same time | 1 |
 | 5 | Agents make tasks: a question becomes a task that reads, findings go to the list, new agents on the card | No extra buttons | 1 |
 | 6 | One record. Handoff and goal become a task; old routes go; packets are reduced | One word everywhere | 2 |
@@ -438,11 +438,113 @@ Rules and look approved by the owner on 2026-12-31. The contract is in `api/open
 - New: `GET /goals/{id}/files/{index}` and `GET /messages/{id}/files/{index}`, behind the login, answered as a download with `nosniff`, so a stored file never runs in the origin of the app. Folders are not read in this step.
 - Web: the composer of the page uses the keys of the chat; `usePolled` goes, and the stream client of the app subscribes to the jobs shown.
 
+## Step 3: the agent reports, and tokens are visible
+
+Rules approved by the owner on 2027-01-01. Two pull requests, in this order: **3a** tokens, **3b** the report. Nothing is built yet.
+
+### Understand
+
+| Found | Where | What it means |
+|---|---|---|
+| A task that names no limit gets 80,000 tokens and 30 minutes | `normalize` and `users_plan` in `application/src/work/plan.rs` | Two places hold the same number; 3a leaves one |
+| *Continue* adds about 80,000 | `MORE_TOKENS` in `domain/src/work/blocker.rs` | Stays as it is |
+| A cached token counts for a tenth, then the number is dropped | `EngineUsage` to `Usage` in `domain/src/chat/turn.rs`; `tokens` in `domain/src/work/goal.rs` | Old turns cannot be measured again |
+| Of `usage_update` only the cost is read | `update` in `infrastructure/src/chat/listen.rs` | How full the context is may be in the same message. Which engine sends it is not checked |
+| A ready task writes a line and a `goal_result` card in its chat; a finished handoff writes its raw result | `drive.rs`, `tell_parts` in `state.rs`; `handoff.rs` | No agent gets a turn |
+| A task that stops passes one function | `stand_still` in `state.rs` | The place where a report about a stopped task begins; check its callers first |
+| The queue of a chat is in memory | `QueuedTurn` in `studio/src/turn.rs` | A report has to be stored, or a restart loses it |
+| Every way on goes through one door that refuses what is not listed | `unblock` in `work/actions.rs` ([spec](spec-task-blockers.md)) | A repair that the owner agrees to uses the same door |
+
+One job of a Codex task on 2026-12-16 took 521,000 tokens, 483,000 of them from the cache, and counted as 86,000. It is the only measurement there is.
+
+### Rules of 3a
+
+| # | Rule |
+|---|---|
+| U1 | A task that names no limit gets 250,000 tokens. Time stays at 30 minutes, *Continue* still adds about 80,000, and stored tasks keep their limit |
+| U2 | Each turn stores the cached tokens that the engine sent. What the engine did not send is null, never 0 |
+| U3 | Each turn stores the last context size and the most the model takes, when the engine sends them |
+| U4 | The page of a task shows one line for each job: context of its last turn, share from the cache over all its turns, tokens counted. Unknown says *unknown* |
+| U5 | How tokens are counted does not change |
+
+### Contract Matrix of 3a
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| U-C1 | U1 | An agent or the owner makes a task without a limit | new | agent, screen | 250,000 tokens, 30 minutes | to write |
+| U-C2 | U1 | The task names a limit, or was stored with 80,000 | new, restart | agent, screen | That limit | to write |
+| U-C3 | U2, U5 | A turn with cached tokens | new | agent | Stored on the run; the task counts a tenth, as before | to write |
+| U-C4 | U2, U4 | The engine sends no cached count, or zero | new | agent, screen | *unknown*; 0% | to write |
+| U-C5 | U2 | A run from before this change | restart | API, screen | Null and *unknown*, no error | to write |
+| U-C6 | U3 | The context is sent several times in one turn; only its size; never | new | agent | The last one; the other value null; both null | to write |
+| U-C7 | U4 | A job of several turns, one without a cached count | repeat | screen | The share covers the turns that sent one | to write |
+| U-C8 | U4 | The line at 390 px, light and dark | new | screen | Nothing is wider than the page | to write |
+
+**Measure with real engines** (the owner agreed on 2027-01-01): one small task with Codex and one with agy, apart from the owner's own Studio, with its own data folder. **Not with Claude.** First one word with agy: its account was refused before. Put tokens, cache share and context of each turn in the pull request. What an engine does not send is a result too.
+
+### Rules of 3b
+
+| # | Rule |
+|---|---|
+| T1 | When a task is ready to accept, or done with nothing to accept, the agent of its chat gets a turn and tells the owner what came out. Again after *Request changes*. A finished handoff too, in place of its raw result. Never for a single job |
+| T2 | A report waits while the agent answers in that chat. What the owner wrote goes first |
+| T3 | Reports that wait in one chat become one turn |
+| T4 | A report is stored in the write that makes the task ready, done or stopped. It is told once, also over a restart or an update |
+| T5 | No report: the chat is gone, the task has no chat, the owner stopped or discarded the task, or what it was about is over before the turn starts |
+| T6 | A report whose turn fails is not tried again. The card stays |
+| T7 | *Accept* and the opened pull request add a line, without a turn |
+| T8 | Every time a task stands still and needs the owner, the agent of its chat reports it, with no limit on how often. *Needs you* stays. All blockers of one stop are one report. A permission question is never reported: it has its own card |
+| T9 | That report says what stopped, the cause, what shows it, and what would repair it. The agent only reads in that turn; the server holds it to that |
+| T10 | A repair runs only after the owner agreed, on a card in the chat as with `goal_propose`. The agent can propose: answer, try again, go on, or a message to a job. The server takes only what the blocker lists at that moment. Tokens and time are raised by the owner alone, so the agent reports the need and cannot propose it |
+| T11 | A stuck job still asks its lead first, and the answer goes back without the owner (owner, 2026-12-28, kept on 2027-01-01). A report comes only when the question reaches the owner |
+
+Secrets, money, choices about the product, *Accept* and *Stop* stay with the owner; T10 covers that.
+
+### Contract Matrix of 3b
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| T-C1 | T1 | A task is ready to accept; one is done with nothing to accept | new | agent | One turn each, after the card | to write |
+| T-C2 | T1 | *Request changes*, then ready again | repeat | screen | A second report | to write |
+| T-C3 | T1 | A task with three jobs; a finished handoff | new | agent | One turn; one turn and no raw result | to write |
+| T-C4 | T2 | The agent answers while a task ends, and the owner has a message queued | race | agent | The owner's message, then the report | to write |
+| T-C5 | T3 | Three tasks of one chat end while the agent answers | race | agent | One turn that names all three | to write |
+| T-C6 | T4 | The server stops after the write and before the turn; during the turn | restart | agent | Told once; the turn goes on in the host | to write |
+| T-C7 | T5 | Chat deleted, space archived, no chat, stopped, discarded | new | API | No turn, no error | to write |
+| T-C8 | T5 | The owner presses *Try again* or accepts while the report waits | race | screen | That report is dropped, others stay | to write |
+| T-C9 | T6 | The turn breaks, or the budget is spent | new | agent | The card stays, no second try, the next report still comes | to write |
+| T-C10 | T7 | Accept, pull request opened | new | screen | A line each, no turn | to write |
+| T-C11 | T8 | Every cause of [the blockers](spec-task-blockers.md) | new | agent | One report; two blockers at once are one report | to write |
+| T-C12 | T8 | The same job stops again with the same cause, three times | repeat | agent | Three reports | to write |
+| T-C13 | T8 | A permission question waits; the task is paused | new | agent | No report | to write |
+| T-C14 | T9 | The agent tries to write a file, and to run a command that changes something, in that turn | new | agent | Refused, for each engine that can be held to it | to write |
+| T-C15 | T10 | The owner agrees to a proposed repair | new | screen | The same as the button of that blocker: the job runs | to write |
+| T-C16 | T10 | The blocker is gone or changed since; the card is pressed twice or on two devices | race, repeat | screen, API | 409 and a card that says so; one repair | to write |
+| T-C17 | T10 | The agent proposes more tokens or time, *Stop*, *Accept*, or the task of another chat | new | agent | Refused | to write |
+| T-C18 | T11 | A stuck job asks its lead, who answers; who cannot answer | new | agent | No report; one report | to write |
+
+**Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
+
+### Before the build of 3b
+
+- **Try first, the riskiest part:** holding one turn to reading (T9). Another access level starts the engine again today, which may lose its cache and its place in the conversation. Measure it with the numbers of 3a. Antigravity cannot be held to reading by Studio; say what happens there.
+- **Ask the owner:** the look of the card for a repair, in `web/` with sample data. A handoff that failed has no blockers, so a report about it can only offer a new handoff: is that enough?
+- **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/chat/HomeCards.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
+
+## Progress (step 3)
+
+- Way: owner review; rules approved by the owner on 2027-01-01, the matrix not yet shown
+- [ ] 1 Prove 3a: rules and matrix are here. Open: red tests
+- [ ] 2 Build 3a · [ ] 3 Review · [ ] 4 Learn
+- [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
+- [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
+- Next: 3a. Start at `.agents/skills/zone-dev/SKILL.md`, step 1, part C. This branch, `claude/tasks-step-3`, holds only documents; take it over as the branch of 3a, or branch from it
+
 ## Steps 3 to 8, what has to be known before
 
 | Step | The hard part | How it is shown to work |
 |---|---|---|
-| 3 | One turn per task, also when several end together, and none when the chat is gone | Count the turns with the fake engine |
+| 3 | Written out in [Step 3](#step-3-the-agent-reports-and-tokens-are-visible) | There |
 | 4 | Copying commits and conflicts. Measure what a second folder costs with a real repo first | Two jobs on different lines, and on the same line |
 | 5 | Depends on what a real agent chooses | One check with real engines, with the owner's word |
 | 6 | The move of stored goals and handoffs. Running ones end the old way first | A copy of real data, counted before and after |
@@ -516,7 +618,7 @@ Kinds: restart, stale-doc, race, weak-test, pr-proof
 - [x] 2 Build: server and web from one contract commit, joined; quotes (M16) and two design system components (`FileTile`, `Quote`) with them
 - [x] 3 Review: three rounds, merged as 8625ceff on 2026-12-31, [PR 141](https://github.com/panca1093/legos-next/pull/141)
 - [x] 4 Learn: the table below
-- Next: step 3
+- Next: [step 3](#step-3-the-agent-reports-and-tokens-are-visible)
 
 ### Step 2b review repairs (PR 141)
 
