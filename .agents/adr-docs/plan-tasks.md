@@ -599,10 +599,17 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 
 ### Before the build of 3b
 
-- **Try first, the riskiest part:** a lead's turn that no job asked for, that no count and no blocker sees, and that the owner can write to. Today a turn of a lead answers one question and is over, and a message to it is refused. Show that it can end, take a message and go on.
-- **Ask the owner:** *Retrying …* in the chat while a task works. By "Where what is said" it goes too; *Started: …* stays, because the owner has just pressed it. Proposed, not decided.
-- **Ask the owner:** the look of the card for a repair in *Activity*, in `web/` with sample data. Show the cards of 3c in the same round, because T10 and 3c want one form; otherwise this card is built twice. The building stays two pull requests.
+- **Spike (2027-01-01)** in a disposable server copy, SQLite and fakeengine. `cargo test --offline -p studio --lib detached_lead_spike -- --nocapture` → 1 passed. A marked read issue without an escalation ended, took a message via HTTP (201) and read it in its second prompt. Usage 37 then 53 tokens. Task stayed at 80,000 tokens and 30 minutes, with both blockers, job data and progress unchanged. The spike called the driver manually and reset the marked record directly. Production needs a legal transition, scheduling, time accounting, restart and race tests. No real engine used.
+- **Owner decision (2027-01-01):** keep *Started: …* in chat after Start. Show automatic retries only in the task. T-C21 must cover a transient retry before the stop.
+- **Approved by the owner (2027-01-01):** both previews in web with sample data. Activity shows the repair after the explanation with a single matching action. A stale repair explains why it cannot run. 3c follows the same layout in chat after 3b merges.
 - **Files, as read on 2027-01-01:** `work/state.rs`, `drive.rs`, `ending.rs`, `handoff.rs`, `actions.rs`, `blockers.rs`; `chat/send.rs` and `run.rs` for the turn; `api/src/work/tools.rs` for the tool; `web/src/components/work/TaskPage.tsx` and `work/GoalCard.tsx` for the card. Grep the callers before the edit.
+
+#### Boundary map for the lead conversation (3b)
+
+- Both stops reach `stand_still` through `drive::needs_you` or `escalate::one_hop`. The phase becomes blocked while status stays running. Keep the start line in `state.rs`, remove retry chat output in `ending.rs`, keep acceptance and delivery in `actions.rs` and `deliver.rs`.
+- `POST /issues/{issue_id}/comments` → API work module → `goals::comment` rejects done jobs and escalations. Keep that contract for ordinary jobs and T11. The lead conversation needs a distinct marker and a legal wake-up after its turn ends. `drive::run_issue` reads comments with `prompt::told` and marks them read in the admission transaction.
+- `issues_of` feeds the goal view, progress and blockers. Separate lead conversations before counting jobs. Check both callers of `ending::on_issue_turn` (studio turn and goal modules), normal driver time and `turn/left.rs` → `goal::taken_up` after recovery. Keep agent usage. Check `useTalks`, `TaskPage` Activity, composer targets and usage rows separately.
+- Owner deferred the separate repeated-findings check PR for this phase (2027-01-01). `node scripts/repeats.mjs` is red for caller (#141, #143) and weak-test (#142, #143). No check changed.
 
 ### For the new design: the agent offers, not the app (3c)
 
@@ -623,11 +630,11 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
 - [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 ; merged as 14292033 on 2027-01-01
 - [x] 4 Learn: the table below
-- [ ] 1 Prove 3b: rules and matrix are here. Open: "Before the build of 3b", then red tests
+- [ ] 1 Prove 3b: rules and matrix are here. Owner approved both looks on 2027-01-01. Red in "test: pin task reports and owner-approved repairs": no pending reports (0 vs 4), five lead/retry failures, five repair failures, two web assertions and four journeys red.
 - [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: 3b. First "Before the build of 3b", then red tests. 3c after it, in a pull request of its own
+- Next: build 3b, open the PR and run Round 1 only. No repairs after review. 3c waits for the 3b merge
 
 ### Step 3a review repairs (PR 143)
 

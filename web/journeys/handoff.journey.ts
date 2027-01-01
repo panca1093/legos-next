@@ -6,6 +6,7 @@ test('handoff: a declined offer starts nothing, an accepted one works apart and 
   const kai = await studio.agent('Kai', 'Builder');
   studio.script([[offer('Paint the shed')], [offer('Audit the login')]]);
   studio.script([[{ text: 'The login is sound.' }]], 'Kai');
+  studio.script([[{ text: 'I checked Kai’s audit. The login is sound.' }]], 'Rhea/home if Task report for the owner');
   await studio.open(page);
   const { id } = await studio.startSession(page, 'give work away');
   const card = (title: string) => page.getByTestId('handoff-card').filter({ hasText: title });
@@ -18,13 +19,15 @@ test('handoff: a declined offer starts nothing, an accepted one works apart and 
   await send(page, 'offer the audit');
   await card('Audit the login').getByRole('button', { name: 'Start', exact: true }).click();
   await expect(card('Audit the login')).toContainText('The login is sound.');
-  await expect(page.getByText(/^Kai finished/)).toBeVisible();
+  await expect(page.locator('.agent-message').getByText('I checked Kai’s audit. The login is sound.')).toBeVisible();
 
   const made = (await sessions()).filter((session: { id: string }) => session.id !== id);
   expect(made).toEqual([expect.objectContaining({ lead_agent_id: kai.id })]);
   // Only the handoff works apart; the chat that offered it is in the repository folder.
   expect(studio.worktrees()).toHaveLength(1);
-  expect(JSON.stringify(await studio.api(`/sessions/${id}/messages`))).toContain('Kai finished');
+  const messages = JSON.stringify(await studio.api(`/sessions/${id}/messages`));
+  expect(messages).toContain('I checked Kai’s audit. The login is sound.');
+  expect(messages).not.toContain('Kai finished');
 });
 
 test('handoff: the Activity of a long conversation ends with its newest message', async ({ page, studio }) => {

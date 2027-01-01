@@ -765,8 +765,9 @@ async fn an_edit_is_committed_checked_repaired_and_delivered_as_a_branch() {
         told(&env, &team.session).await[1..],
         [
             "Started: Ship it: now!".to_owned(),
-            "Ready for review: Ship it: now!".to_owned(),
+
             "[goal_result]".to_owned(),
+            "Accepted: Ship it: now!".to_owned(),
             format!("Branch ready, no remote: {branch}")
         ]
     );
@@ -822,10 +823,7 @@ async fn a_reviewer_who_wants_changes_gets_two_repairs_and_then_the_user_decides
         (&goal["checks"][0]["state"], &goal["checks"][0]["evidence"]),
         (&json!("failed"), &json!(evidence))
     );
-    assert_eq!(
-        told(&env, &team.session).await.last().unwrap(),
-        "Needs you: Ship it: now! (auto-fix rounds used up)"
-    );
+    assert_eq!(told(&env,&team.session).await, ["Started: Ship it: now!"]);
 
     // The user turns a note into work, and accepts another.
     let holder = &goal["issues"][5];
@@ -983,10 +981,9 @@ async fn a_failed_delivery_is_tried_again_and_opens_one_pull_request() {
             sha,
             "the push went before"
         );
-        assert_eq!(
-            told(&env, &team.session).await.last().unwrap(),
-            "Needs you: delivery failed (gh pr create failed: no rights)"
-        );
+        let lines = told(&env, &team.session).await;
+        assert!(lines.iter().any(|line|line=="Accepted: Ship it: now!"));
+        assert!(!lines.iter().any(|line|line.starts_with("Needs you:")));
     }
     let twice = send(&env, Method::POST, &accept, None).await;
     refused(
@@ -1536,7 +1533,7 @@ async fn an_engine_that_breaks_is_tried_again_twice_but_never_for_an_edit() {
         );
         let said = told(&env, &team.session).await;
         assert!(
-            said.contains(&format!("Retrying a (1/2): {reason}")),
+            !said.iter().any(|line|line.starts_with("Retrying ")||line.starts_with("Needs you:")),
             "{said:?}"
         );
     }
@@ -2293,6 +2290,7 @@ async fn the_user_answers_the_job_when_the_lead_cannot() {
         .await;
     let goal = at_rest(&env, &id).await;
     assert_eq!(goal["reason"], "Only the owner has it");
+    assert!(goal["current_look_id"].is_null());
 
     unblock(&env, &id, "answer", "The blue one").await;
     let goal = at_rest(&env, &id).await;

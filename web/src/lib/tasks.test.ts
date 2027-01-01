@@ -268,3 +268,22 @@ it('U-C9: an older /issues/{id}/runs response never overwrites newer loaded runs
   const afterOld = loaded(afterNew, older, 10, applyRun);
   assert.equal(afterOld.items?.[0]?.context_used, 20000);
 });
+
+it('shows the lead conversation in Activity without turning it into a job or repeating its internal brief', () => {
+  const look = issue('look', { kind: 'read', look: true, status: 'done', agent_id: 'agt_iris', brief: 'Inspect this stopped task' });
+  const task = taskOf(goal({ phase: 'blocked', issues: [issue('code', { status: 'blocked', reason: 'Timeout' })], looks: [look], current_look_id: look.id }));
+  const said = { iss_look: [message('m1', 'agent', 'The test timed out.', '2026-01-01T00:01:00Z'), message('m2', 'agent', 'In the test log.', '2026-01-01T00:02:00Z')] };
+  const notes = { iss_look: [{ id: 'n', seq: 1, issue_id: 'iss_look', author: 'user' as const, body: 'Where?', created_at: '2026-01-01T00:01:30Z', read_at: '2026-01-01T00:01:35Z', files: [] }] };
+  assert.deepEqual(task.jobs.map(({ id }) => id), ['iss_code']);
+  assert.deepEqual(threads(task, said, notes).map(({ entries }) => entries.map(({ text }) => text)), [['Do code', 'Timeout'], ['The test timed out.', 'Where?', 'In the test log.']]);
+});
+
+it('keeps a message to the lead queued only while its look can still read it', () => {
+  const notes = { iss_look: [{ id: 'n', seq: 1, issue_id: 'iss_look', author: 'user' as const, body: 'Which test?', created_at: '2026-01-01T00:01:30Z', read_at: null, files: [] }] };
+  const look = issue('look', { kind: 'read', look: true, status: 'in_progress' });
+  const blocked = taskOf(goal({ phase: 'blocked', looks: [look], current_look_id: look.id }));
+  assert.deepEqual(queued(blocked, notes).map(({ text }) => text), ['Which test?']);
+  const repaired = taskOf(goal({ looks: [{ ...look, status: 'cancelled' }] }));
+  assert.deepEqual(queued(repaired, notes), []);
+  assert.deepEqual(threads(repaired, {}, notes).flatMap(({ entries }) => entries.map(({ text }) => text)), ['Which test?']);
+});

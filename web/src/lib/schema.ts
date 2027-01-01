@@ -1334,6 +1334,26 @@ export interface paths {
         patch: operations["editProposal"];
         trace?: never;
     };
+    "/goals/{goal_id}/repairs/{repair_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+                repair_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve the current lead proposal once, while the exact blocker and action still apply. */
+        post: operations["approveRepair"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals/{goal_id}/start": {
         parameters: {
             query?: never;
@@ -1587,7 +1607,7 @@ export interface paths {
         };
         get: operations["listIssueComments"];
         put?: never;
-        /** @description A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request */
+        /** @description A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. The current lead conversation may also take messages after its turn ends while the task is blocked. 409 for a stale conversation, when an ordinary issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request */
         post: operations["addIssueComment"];
         delete?: never;
         options?: never;
@@ -3636,7 +3656,20 @@ export interface components {
             /** @description Owned by this agent; editable from its inspector with PUT /skills/{slug} */
             private?: boolean;
         };
+        Repair: {
+            id: string;
+            blocker_id: string;
+            issue_id?: string;
+            /** @enum {string} */
+            kind: "retry" | "answer" | "continue" | "message";
+            text?: string;
+            /** @enum {string} */
+            state: "pending" | "applied" | "outdated";
+        };
         Issue: {
+            /** @description Read-only lead conversation outside job progress and limits */
+            look?: boolean;
+            repair?: components["schemas"]["Repair"];
             id?: string;
             goal_id?: string;
             key?: string;
@@ -3708,6 +3741,12 @@ export interface components {
             minutes?: number;
         };
         Goal: {
+            /** @description Lead conversations in Activity */
+            looks?: components["schemas"]["Issue"][];
+            /** @description Lead conversation that can take messages for this stop */
+            current_look_id?: string;
+            /** @description Why the lead could not inspect this stop */
+            look_error?: string;
             id?: string;
             space_id?: string;
             session_id?: string;
@@ -7289,6 +7328,30 @@ export interface operations {
             };
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    approveRepair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: components["parameters"]["GoalId"];
+                repair_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            409: components["responses"]["Problem"];
         };
     };
     startGoal: {

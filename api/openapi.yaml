@@ -1187,6 +1187,17 @@ paths:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/repairs/{repair_id}:
+    parameters:
+      - {$ref: "#/components/parameters/GoalId"}
+      - {name: repair_id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [goals]
+      operationId: approveRepair
+      description: Approve the current lead proposal once, while the exact blocker and action still apply.
+      responses:
+        "200": {description: Applied, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/start:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post: {tags: [goals], operationId: startGoal, responses: {"202": {description: Started}, "409": {$ref: "#/components/responses/Problem"}}}
@@ -1302,7 +1313,7 @@ paths:
     post:
       tags: [goals]
       operationId: addIssueComment
-      description: "A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. 409 when the issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request"
+      description: "A message to the agent of the issue. It is read in the next turn of the issue, with all others that wait. The current lead conversation may also take messages after its turn ends while the task is blocked. 409 for a stale conversation, when an ordinary issue is done or cancelled, when it is the turn of a lead that was asked, when its goal is not running, or when the key was used for another request"
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
@@ -3009,9 +3020,21 @@ components:
         confirmed: {type: boolean}
         delivered: {type: boolean, description: "text, or exec and confirmed for this agent and hash"}
         private: {type: boolean, description: "Owned by this agent; editable from its inspector with PUT /skills/{slug}"}
+    Repair:
+      type: object
+      required: [id, blocker_id, kind, state]
+      properties:
+        id: {type: string}
+        blocker_id: {type: string}
+        issue_id: {type: string}
+        kind: {type: string, enum: [retry, answer, continue, message]}
+        text: {type: string}
+        state: {type: string, enum: [pending, applied, outdated]}
     Issue:
       type: object
       properties:
+        look: {type: boolean, description: Read-only lead conversation outside job progress and limits}
+        repair: {$ref: "#/components/schemas/Repair"}
         id: {type: string}
         goal_id: {type: string}
         key: {type: string}
@@ -3063,6 +3086,9 @@ components:
     Goal:
       type: object
       properties:
+        looks: {type: array, items: {$ref: "#/components/schemas/Issue"}, description: Lead conversations in Activity, oldest first}
+        current_look_id: {type: string, description: Lead conversation that can take messages for this stop}
+        look_error: {type: string, description: Why the lead could not inspect this stop}
         id: {type: string}
         space_id: {type: string}
         session_id: {type: string}

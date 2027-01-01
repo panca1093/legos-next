@@ -640,10 +640,8 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
         (&now["phase"], &now["reason"]),
         (&json!("blocked"), &json!("Only you know"))
     );
-    assert_eq!(
-        told(&env, &team.session).await,
-        ["Needs you: Seeded (Only you know)"]
-    );
+    assert!(told(&env,&team.session).await.is_empty());
+    assert!(now["current_look_id"].is_null());
     let topics: Vec<_> = events(&env, "packet.created")
         .await
         .into_iter()
@@ -1191,7 +1189,7 @@ async fn a_routine_is_checked_stored_and_told_to_nobody_live() {
         (&json!("running"), &json!("checking")),
         "its start is not told"
     );
-    assert_eq!(told(&env, &session).await[0], "Ready for review: Nightly");
+    assert_eq!(told(&env, &session).await[0], "[goal_result]");
     let log = get(&env, "/activity?entity=routine").await;
     let log: Vec<_> = log["items"]
         .as_array()

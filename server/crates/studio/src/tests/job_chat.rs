@@ -152,7 +152,7 @@ async fn until_status(env: &Env, goal: &str, want: &[&str]) {
 
 /// Holds the writing of the database while these requests arrive: none of them has saved anything
 /// when the others look. A wait does not prove anything here, it only lets them get that far.
-async fn while_held<T>(env: &Env, requests: impl Future<Output = T>) -> T {
+pub(super) async fn while_held<T>(env: &Env, requests: impl Future<Output = T>) -> T {
     let mut requests = std::pin::pin!(requests);
     env.app
         .scope(async || {
@@ -1221,4 +1221,122 @@ async fn a_turn_that_ends_after_the_task_was_stopped_takes_no_message() {
         })
         .await;
     assert_eq!(stored(&env, "issue", id).await["status"], "done");
+}
+
+async fn stop_for_look(env:&Env,b:&Bench,used:Value)->String {
+    let id=seeded(env,&b.team,json!({"status":"running","phase":"working","used":used}),
+        &[json!({"status":"blocked","cause":"failed","reason":"export timed out","used_tokens":81})],&[]).await;
+    env.app.scope(async || crate::work_area::cases(env.daemon.clone()).block(&id,domain::work::blocker::Cause::Failed,"export timed out").await.unwrap()).await;
+    id
+}
+
+#[tokio::test]
+async fn stopped_task_look_reads_during_and_after_without_spending_job_limits(){
+    let env=server().await;
+    let b=bench(&env,json!([]),json!({"Rhea":[[gate("answer"),{"text":"Timeout"},{"usage":{"totalTokens":37}}],[{"text":"First"},{"usage":{"totalTokens":41}}],[{"text":"Second"},{"usage":{"totalTokens":53}}]]})).await;
+    let used=json!({"minutes":30,"tokens":80000});
+    let id=stop_for_look(&env,&b,used.clone()).await;
+    let path=format!("/goals/{id}");
+    let before=get(&env,&path).await;
+    assert_eq!(before["looks"].as_array().map(Vec::len),Some(1));
+    assert_eq!(before["blockers"].as_array().unwrap().len(),2);
+    let lead=store::field(&before,"current_look_id");
+    assert!(b.asked(1).await[0].contains("export timed out"));
+    said(&env,lead,"first question").await;
+    said(&env,lead,"another question").await;
+    b.open("answer");
+    let finished=async |attempt:i64| {
+        wait_for(async || {
+            let now=stored(&env,"issue",lead).await;
+            now["status"]=="done" && now["attempt"]==attempt
+        },"lead reply").await;
+    };
+    finished(2).await;
+    said(&env,lead,"after completion").await;
+    finished(3).await;
+    let prompts=b.prompts();
+    assert_eq!(prompts.len(),3);
+    assert!(prompts[1].contains("first question\n- user: another question"));
+    assert!(prompts[2].contains("after completion"));
+    assert_eq!(read_by_a_turn(&comments(&env,lead).await),[true;3]);
+    let after=get(&env,&path).await;
+    for key in ["used","issues","progress","blockers","phase"] {assert_eq!(before[key],after[key],"{key}");}
+    assert_eq!(after["used"],used);
+    assert_eq!(after["looks"][0]["used_tokens"],131);
+    assert!(after["looks"][0]["escalates"].is_null());
+    assert!(super::goals::told(&env,&b.team.session).await.is_empty());
+}
+
+#[tokio::test]
+async fn stopped_task_look_never_holds_a_repaired_job(){
+    let env=server().await;
+    let b=bench(&env,json!([[done("Recovered")]]),json!({"Rhea":[[gate("release"),{"text":"Late"}]]})).await;
+    let id=stop_for_look(&env,&b,json!({"minutes":0,"tokens":10})).await;
+    let path=format!("/goals/{id}");
+    let goal=get(&env,&path).await;
+    let lead=store::field(&goal,"current_look_id");
+    assert!(!lead.is_empty());
+    b.asked(1).await;
+    let body=json!({"blocker":goal["blockers"][0]["id"],"action":"retry"});
+    env.call(Method::POST,&format!("{path}/unblock"),Some(body),200).await;
+    let ready=at_rest(&env,&id).await;
+    b.open("release");
+    assert_eq!(ready["status"],"review");
+    assert_eq!(ready["issues"].as_array().unwrap().len(),1);
+    assert_eq!(say(&env,lead,json!({"body":"too late"})).await.0,409);
+    wait_for(async ||stored(&env,"issue",lead).await["status"]!="in_progress","look ended").await;
+    assert_eq!(get(&env,&path).await["status"],"review");
+}
+
+#[tokio::test]
+async fn stopped_task_look_monthly_budget_explains_why_nobody_looked(){
+    let env=server().await;
+    let b=bench(&env,json!([]),json!({})).await;
+    super::spaces::put(&env,"run","ses_1",json!({"id":"run_1","space_id":b.team.space,"agent_id":b.team.rhea,"engine":"eng_fake","state":"ended","cost":2.0,"created_at":store::now()})).await;
+    sql(&env,"UPDATE entities SET data=json_set(data,'$.budget_monthly_usd',1) WHERE id=?",&b.team.rhea).await;
+    let id=stop_for_look(&env,&b,json!({"minutes":30,"tokens":80000})).await;
+    let path=format!("/goals/{id}");
+    let goal=get(&env,&path).await;
+    assert!(goal["current_look_id"].is_string()||goal["look_error"].is_string());
+    wait_for(async || get(&env,&path).await["look_error"].is_string(),"budget reason").await;
+    assert!(store::field(&get(&env,&path).await,"look_error").contains("budget"));
+    assert!(b.prompts().is_empty());
+}
+
+#[tokio::test]
+async fn stopped_task_look_covers_every_cause_and_repeated_stops() {
+    use domain::work::blocker::Cause;
+    let env=server().await;
+    let b=bench(&env,json!([]),json!({"Rhea":[[{"text":"Evidence"}]]})).await;
+    let work=crate::work_area::cases(env.daemon.clone());
+    let id=seeded(&env,&b.team,json!({"status":"running","phase":"working"}),&[],&[]).await;
+    let path=format!("/goals/{id}");
+    for (n,cause) in [Cause::Failed,Cause::Failed,Cause::Failed,Cause::Question,Cause::Limits,Cause::JobTokens,Cause::Checks,Cause::NoFixer,Cause::NoReviewer,Cause::Cancelled,Cause::Waits,Cause::Interrupted,Cause::Unexpected].into_iter().enumerate(){
+        env.app.scope(async || {
+            work.change_goal(&id,None,|g|application::work::state::drive_state(g,Some("working"))).await.unwrap();
+            work.block(&id,cause,"blocked").await.unwrap();
+            work.block(&id,cause,"blocked").await.unwrap();
+        }).await;
+        let now=get(&env,&path).await;
+        assert_eq!(now["looks"].as_array().map(Vec::len),Some(n+1));
+        let lead=store::field(&now,"current_look_id");
+        wait_for(async ||stored(&env,"issue",lead).await["status"]=="done","lead completed").await;
+        assert_eq!(b.prompts().len(),n+1);
+    }
+}
+
+#[tokio::test]
+async fn stopped_task_look_skips_paused_and_unenforceable_engines(){
+    let env=server().await;
+    let b=bench(&env,json!([]),json!({})).await;
+    let id=seeded(&env,&b.team,json!({"status":"running","phase":"working","paused":true}),&[],&[]).await;
+    env.app.scope(async || crate::work_area::cases(env.daemon.clone()).block(&id,domain::work::blocker::Cause::Failed,"failed").await.unwrap()).await;
+    assert!(get(&env,&format!("/goals/{id}")).await["current_look_id"].is_null());
+    sql(&env,"UPDATE entities SET data=json_set(data,'$.engine_id','eng_askmode') WHERE id=?",&b.team.rhea).await;
+    let id=stop_for_look(&env,&b,json!({"minutes":2,"tokens":150})).await;
+    let path=format!("/goals/{id}");
+    let goal=get(&env,&path).await;
+    assert!(goal["current_look_id"].is_string()||goal["look_error"].is_string());
+    wait_for(async || get(&env,&path).await["look_error"].is_string(),"read-only reason").await;
+    assert!(b.prompts().is_empty());
 }
