@@ -71,7 +71,7 @@ pub async fn request(
     };
     let has_active_esc_question = awaiting
         .iter()
-        .any(|p| p["id"].as_str().is_some_and(&active_esc_packet));
+        .any(|p| p["id"].as_str().is_some_and(active_esc_packet));
     let has_other_question = awaiting
         .iter()
         .any(|p| p["id"].as_str().is_some_and(|pid| !active_esc_packet(pid)));
