@@ -159,7 +159,7 @@ Design in the [spec](spec-app-server-split.md#goals-and-handoffs-in-the-host-ste
 | 5 | A verdict is used again, and a server that stops does not block a goal | `check_all` and `run_issue` in `drive.rs` |
 | 6 | An update no longer counts goals | `stop` in `studio/src/http/node.rs` |
 
-Read in the code, not tried: a turn that is refused because the server stops returns as an error, and the driver then blocks the goal. A verdict is used again only after a wait for budget (`budget_issue_id`). The command of a check has the process group of the server, so launchd ends it with the server. A crash while the worktree of a goal is made leaves its branch behind; the next try fails on it, as today, and the goal is blocked.
+Read in the code, not tried: a turn that is refused because the server stops returns as an error, and the driver then blocks the goal. A verdict is used again only after a wait for budget (`budget_issue_id`). For the later recovery of command checks and unfinished goal worktrees see [Tasks, Phase 1](plan-tasks.md#phase-1--interrupted-goal-setup-and-command-checks).
 
 ### Trial: a turn whose server is killed (2026-12-27)
 

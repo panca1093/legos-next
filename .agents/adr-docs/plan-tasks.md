@@ -944,3 +944,18 @@ No HTTP, event, database or agent permission changes.
 Only descendants in the command's process group are covered. Deliberately detached services are outside this repair.
 
 Git probe: paused a checkout in a smudge filter. Porcelain showed `locked initializing`. Red P1: `fatal: a branch named goal/4 already exists`.
+Red P3 and P4: `killed: a descendant survived the check` and `a descendant survived the timeout`.
+The previous shell-only cleanup missed both.
+
+| Case | Result |
+|---|---|
+| P1, P2 | The Git table passed. Only the exact porcelain reason `initializing` is eligible for unlocking. Git cannot distinguish a person using that same reason. A partial checkout that looks dirty stays blocked. |
+| P3 | `steps::a_check_that_was_cut_off_runs_again` passed for kill, stop and update. A watcher in the command's private group reads a pipe held by the server. EOF ends the group even if the server cannot run cleanup. |
+| P4 | `a_timed_out_check_leaves_no_descendants` passed. `a_completed_check_returns_even_if_a_descendant_inherits_its_output` also passed for normal exit. |
+
+### Progress
+
+- [x] Prove: red tests in dd9f9ef5 and 48f5913e.
+- [x] Build: 750b5f07 and 9d12ddb9. Isolated Studio with fakeengine replaced an initialization-locked worktree on the same branch. The command passed and Work Items opened the task with status `review`. All 43 journeys passed.
+- [ ] Review and learn: results in the pull request.
+- Next: owner review of the verification map. The separate manual GOL-14 and real-engine release checks remain in the backlog.
