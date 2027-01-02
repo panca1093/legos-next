@@ -67,7 +67,7 @@ A green test proves little until it was red. So in every full review of changed 
 
 - One bug at a time, in the worktree of the review, with the test that should catch it. Take the bug out again before the next one.
 - The test has to turn red because of the bug. Code that does not build proves nothing.
-- A test that stays green is a `TEST` finding of the kind `weak-test`, with the bug in it. Whether it blocks is in [audit-checklist.md](audit-checklist.md#deterministic-severity-rules).
+- A test that stays green is a `TEST` finding, with the bug in it. Whether it blocks is in [audit-checklist.md](audit-checklist.md#deterministic-severity-rules).
 - Did the change touch an order, a lock or two things at once? Then at least one of the bugs is a race: take the wait or the lock out.
 - The review lists each bug and the test that caught it.
 

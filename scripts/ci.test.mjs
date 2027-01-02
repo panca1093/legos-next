@@ -254,3 +254,15 @@ test('every journey has at least three planted faults, and their places in the c
     for (const { what, file, find } of faults) assert.equal(read(file).split(find).length, 2, what);
   }
 });
+
+test('check.sh runs every script test on disk and no deleted ones', () => {
+  const web = read('scripts/check.sh').split('\nweb() {\n')[1].split('\n}\n')[0];
+  const line = web.match(/^\s*node --test\s+(.+)$/m);
+  assert.ok(line, 'web() runs node --test');
+  const listed = line[1].trim().split(/\s+/).sort();
+  const onDisk = readdirSync(new URL('.', import.meta.url))
+    .filter((file) => file.endsWith('.test.mjs'))
+    .map((file) => `scripts/${file}`)
+    .sort();
+  assert.deepEqual(listed, onDisk);
+});

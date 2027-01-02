@@ -60,8 +60,8 @@ A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `
 
 **Review Ledger** (cumulative across rounds; Round 2+ starts with all prior rows and appends new ones):
 ```markdown
-| ID | Round | Origin | Pass / Checkpoint | Level | Kind | Status | Summary |
-|---|---|---|---|---|---|---|---|
+| ID | Round | Origin | Pass / Checkpoint | Level | Status | Summary |
+|---|---|---|---|---|---|---|
 ```
 - `Origin`: `R1`, `DELTA`, `MISSED_IN_R1`, or `CONTRACT_GAP`
 - `Status`:
@@ -76,7 +76,6 @@ A check that could not run is ⚠️ (never ✅). A rule you cannot quote is a `
   "checkpoint": "Pass A: C3 | Pass B: callers | Pass C: D4",
   "level & conf": "<BLOCKER|FIX|TEST|NIT> - <1-10>",
   "reach": "<1 agreed case or repo rule | 2 how it happens here today | 3 security/data | none: BACKLOG; for a weak test, of the bug it lets through>",
-  "kind": "<from 'Kinds of problems' in AGENTS.md; `new: <name>` if none fits; none for NIT>",
   "detail": "<path:line>. <input or state, and the wrong result>",
   "impact": "<what the user sees if it ships>",
   "fix": "<root cause, how to repair it, and every place it reaches or 'only here'>"
