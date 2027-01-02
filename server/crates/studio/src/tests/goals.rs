@@ -3022,3 +3022,359 @@ async fn a_task_without_limits_gets_250k_tokens_and_explicit_or_stored_limits_st
     let legacy = get(&env, &format!("/goals/{legacy_id}")).await;
     assert_eq!(legacy["limits"], json!({"minutes": 30, "tokens": 80000}));
 }
+
+#[tokio::test]
+async fn a_proposed_goal_card_sits_after_the_agents_words() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = json!({
+        "title": "Audit billing",
+        "type": "research",
+        "done_criteria": ["Billing rows checked"],
+        "issues": [read_issue("a", "Kai", json!([]))]
+    });
+    let _script = set_fake_script(json!({
+        "Rhea": [[
+            {"mcp": "goal_propose", "args": plan},
+            {"text": "I drafted a plan for billing."}
+        ]]
+    }));
+    let path = format!("/sessions/{}/messages", team.session);
+    send_session_msg(&env, &team.session, &store::id("idem"), "plan billing").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|m| {
+                        m["author"]["kind"] == "agent" && m["state"] == "completed"
+                    })
+                })
+        },
+        "rhea finished proposing",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    assert!(
+        !msgs.iter().any(|m| m["author"]["kind"] == "system"
+            && m["parts"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_proposal"))),
+        "proposal card must not be a system message: {msgs:?}"
+    );
+    let reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .expect("agent reply");
+    let parts = reply["parts"].as_array().unwrap();
+    let text_at = parts
+        .iter()
+        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("I drafted a plan")))
+        .expect("agent text");
+    let card_at = parts
+        .iter()
+        .position(|p| p["type"] == "card" && p["card"] == "goal_proposal")
+        .expect("goal_proposal card inside agent reply");
+    assert!(card_at > text_at, "card must follow explanation: {parts:?}");
+}
+
+#[tokio::test]
+async fn multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = |title: &str| {
+        json!({
+            "title": title,
+            "type": "research",
+            "done_criteria": ["Done"],
+            "issues": [read_issue("a", "Kai", json!([]))]
+        })
+    };
+    let _script = set_fake_script(json!({
+        "Rhea": [
+            [
+                {"mcp": "goal_propose", "args": plan("First offer")},
+                {"mcp": "goal_propose", "args": plan("Second offer")},
+                {"text": "Two options for you."}
+            ],
+            [
+                {"mcp": "goal_propose", "args": plan("Failed turn offer")},
+                {"stop": "refusal"}
+            ]
+        ]
+    }));
+    let path = format!("/sessions/{}/messages", team.session);
+    send_session_msg(&env, &team.session, &store::id("idem"), "two options").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                        >= 1
+                })
+        },
+        "first turn finished",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let first = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let cards: Vec<&str> = first["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["type"] == "card" && p["card"] == "goal_proposal")
+        .filter_map(|p| p["ref"].as_str())
+        .collect();
+    assert_eq!(cards.len(), 2, "two cards on first agent reply: {first}");
+
+    // Turn 2: empty prose + failed turn after goal_propose committed must still keep its card.
+    send_session_msg(&env, &team.session, &store::id("idem"), "another").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|m| m["author"]["kind"] == "agent" && m["state"] == "failed")
+                })
+        },
+        "second turn failed",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let second = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent" && m["state"] == "failed")
+        .unwrap();
+    assert!(
+        second["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["type"] == "card" && p["card"] == "goal_proposal"),
+        "failed turn must keep committed proposal card: {second}"
+    );
+}
+
+#[tokio::test]
+async fn an_offer_outside_a_live_turn_is_signed_by_the_agent() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = json!({
+        "title": "Direct offer",
+        "type": "research",
+        "done_criteria": ["Done"],
+        "issues": [read_issue("a", "Kai", json!([]))]
+    });
+    let made = propose(&env, &team, plan).await.unwrap();
+    let goal_id = store::field(&made, "goal_id");
+    let msgs = get(&env, &format!("/sessions/{}/messages", team.session)).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let card_msg = msgs
+        .iter()
+        .find(|m| {
+            m["parts"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_proposal" && part["ref"] == goal_id))
+        })
+        .expect("proposal card message");
+    assert_eq!(card_msg["author"]["kind"], "agent", "{card_msg}");
+    assert_eq!(card_msg["author"]["agent_id"], team.rhea, "{card_msg}");
+}
+
+#[tokio::test]
+async fn declining_a_proposed_goal_posts_no_second_message_while_cancelling_does() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = |title: &str| {
+        json!({
+            "title": title,
+            "type": "research",
+            "done_criteria": ["Done"],
+            "issues": [read_issue("a", "Kai", json!([]))]
+        })
+    };
+    let g1 = store::field(&propose(&env, &team, plan("Skip me")).await.unwrap(), "goal_id").to_owned();
+    let g2 = store::field(&propose(&env, &team, plan("Stop me")).await.unwrap(), "goal_id").to_owned();
+    env.call(Method::POST, &format!("/goals/{g1}/decline"), None, 200)
+        .await;
+    let lines = told(&env, &team.session).await;
+    assert!(
+        !lines.iter().any(|line| line.contains("Skip me: declined")),
+        "decline must post no extra chat message: {lines:?}"
+    );
+    let _script = set_fake_script(json!({"Kai": [[{"sleep_ms": 5000}]]}));
+    env.call(Method::POST, &format!("/goals/{g2}/start"), None, 202)
+        .await;
+    env.call(Method::POST, &format!("/goals/{g2}/cancel"), None, 202)
+        .await;
+    let lines = told(&env, &team.session).await;
+    assert!(
+        lines.iter().any(|line| line == "Stop me: cancelled"),
+        "cancel still posts a quiet event line: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn forking_keeps_agent_explanation_text_and_strips_attached_cards() {
+    let env = server().await;
+    let team = team(&env).await;
+    let plan = json!({
+        "title": "Forked plan",
+        "type": "research",
+        "done_criteria": ["Done"],
+        "issues": [read_issue("a", "Kai", json!([]))]
+    });
+    let _script = set_fake_script(json!({
+        "Rhea": [[
+            {"mcp": "goal_propose", "args": plan},
+            {"text": "Keep this explanation in forks."}
+        ]]
+    }));
+    let path = format!("/sessions/{}/messages", team.session);
+    send_session_msg(&env, &team.session, &store::id("idem"), "propose").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|m| {
+                        m["author"]["kind"] == "agent" && m["state"] == "completed"
+                    })
+                })
+        },
+        "rhea replied",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let reply = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    assert!(
+        reply["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["type"] == "card" && p["card"] == "goal_proposal"),
+        "precondition: reply holds proposal card: {reply}"
+    );
+    let reply_id = store::field(reply, "id");
+    let forked = env
+        .call(
+            Method::POST,
+            &format!("/sessions/{}/fork", team.session),
+            Some(json!({"message_id": reply_id})),
+            201,
+        )
+        .await;
+    let fork_msgs = get(&env, &format!("/sessions/{}/messages", store::field(&forked, "id"))).await
+        ["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let fork_reply = fork_msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .expect("fork kept agent explanation");
+    let parts = fork_reply["parts"].as_array().unwrap();
+    assert!(
+        parts.iter().any(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("Keep this explanation in forks."))),
+        "{parts:?}"
+    );
+    assert!(
+        !parts.iter().any(|p| p["type"] == "card"),
+        "fork must strip card parts: {parts:?}"
+    );
+}
+
+#[tokio::test]
+async fn question_card_sits_inside_agents_reply_without_duplicating_prose() {
+    let env = server().await;
+    let team = team(&env).await;
+    let _script = set_fake_script(json!({
+        "Rhea": [
+            [
+                {"mcp": "ask_user", "args": {"question": "Which region should we audit?"}},
+                {"text": "Before I start, Which region should we audit?"}
+            ],
+            [
+                {"mcp": "ask_user", "args": {"question": "Include archived invoices?"}},
+                {"text": "One more detail needed."}
+            ]
+        ]
+    }));
+    let path = format!("/sessions/{}/messages", team.session);
+    send_session_msg(&env, &team.session, &store::id("idem"), "start audit").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                })
+        },
+        "first question reply",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    assert!(
+        !msgs.iter().any(|m| m["author"]["kind"] == "system"
+            && m["parts"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|part| part["card"] == "question"))),
+        "question card must not be a system message: {msgs:?}"
+    );
+    let first = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let parts = first["parts"].as_array().unwrap();
+    let text_occurrences: usize = parts
+        .iter()
+        .filter_map(|p| p["text"].as_str())
+        .map(|t| t.matches("Which region should we audit?").count())
+        .sum();
+    assert_eq!(text_occurrences, 1, "must not duplicate question text already in prose: {parts:?}");
+    assert!(
+        parts.iter().any(|p| p["type"] == "card" && p["card"] == "question"),
+        "question card must sit on agent reply: {parts:?}"
+    );
+
+    // Answer the first question, then ask a second where the prose does NOT contain the question.
+    send_session_msg(&env, &team.session, &store::id("idem"), "EU").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                        >= 2
+                })
+        },
+        "second question reply",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let second = msgs
+        .iter()
+        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+        .nth(1)
+        .unwrap();
+    let parts = second["parts"].as_array().unwrap();
+    let q_text_at = parts
+        .iter()
+        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("Include archived invoices?")))
+        .expect("question text appended when prose omitted it");
+    let q_card_at = parts
+        .iter()
+        .position(|p| p["type"] == "card" && p["card"] == "question")
+        .expect("question card on second reply");
+    assert!(q_card_at > q_text_at, "question card follows question text: {parts:?}");
+}

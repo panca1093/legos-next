@@ -689,3 +689,90 @@ async fn a_report_survives_a_restart_before_and_during_its_turn() {
     assert_eq!(messages.matches("Reporting").count(), 1, "{messages}");
     assert_eq!(messages.matches("Finished report").count(), 1, "{messages}");
 }
+
+#[tokio::test]
+async fn a_goal_report_adopts_its_result_card_after_a_crash_mid_turn() {
+    let gates = tempfile::tempdir().expect("gates");
+    let finish = gates.path().join("finish");
+    let mut office = office(
+        json!({
+            "Kai": [[report(json!({})), used(100)]],
+            "Rhea/home if Task report for the owner": [[text("Reporting"), wait_for(&finish), text("Finished goal report")]]
+        }),
+        json!({}),
+    )
+    .await;
+    let jobs = json!([read("a", &office.kai, json!([]))]);
+    let goal = office.goal(jobs, json!({})).await;
+    sql(
+        office.desk.home.path(),
+        &format!(
+            "UPDATE entities SET data=json_set(data,'$.session_id','{}') WHERE id='{goal}'",
+            office.chat
+        ),
+    );
+    office.act(&goal, "start").await;
+    office.at_rest(&goal).await;
+    office.desk.until_said("Reporting").await;
+    office.desk.crash().await;
+    office.desk.back().await;
+    open(&finish);
+    let path = format!("/sessions/{}/messages", office.chat);
+    until("report completed", async || {
+        office.desk.get(&path).await["items"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["author"]["kind"] == "agent"
+                        && m["state"] == "completed"
+                        && m["parts"].as_array().is_some_and(|p| {
+                            p.iter().any(|part| {
+                                part["text"]
+                                    .as_str()
+                                    .is_some_and(|t| t.contains("Finished goal report"))
+                            })
+                        })
+                })
+            })
+    })
+    .await;
+    let msgs = office.desk.get(&path).await["items"]
+        .as_array()
+        .expect("items")
+        .clone();
+    let report = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter().any(|part| {
+                        part["text"]
+                            .as_str()
+                            .is_some_and(|t| t.contains("Finished goal report"))
+                    })
+                })
+        })
+        .expect("report message");
+    assert!(
+        report["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["type"] == "card" && p["card"] == "goal_result" && p["ref"] == goal),
+        "goal_result must attach after restart take-up: {report}"
+    );
+    let visible_standalone: Vec<_> = msgs
+        .iter()
+        .filter(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_result" && part["ref"] == goal))
+        })
+        .collect();
+    assert!(
+        visible_standalone.is_empty(),
+        "standalone goal_result must be withdrawn after restart take-up: {visible_standalone:?}"
+    );
+}

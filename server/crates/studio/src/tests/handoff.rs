@@ -1628,3 +1628,74 @@ async fn an_accept_over_budget_answers_its_card_and_leaves_no_worktree() {
         .await;
     assert_eq!(after["state"], "pending");
 }
+
+#[tokio::test]
+async fn handoff_card_sits_after_the_agents_words() {
+    let env = server().await;
+    let (space, _fake) = setup(&env, "Handoff Inline").await;
+    let lead = agent(
+        &env,
+        json!({"name": "Rhea", "engine_id": "eng_fake", "can_lead": true, "space_ids": [space]}),
+    )
+    .await;
+    let lead_id = lead["id"].as_str().unwrap();
+    let (_repo, source) = add_repo(&env, &space).await;
+    let origin = repo_session(&env, &space, lead_id, &source).await;
+    let origin_id = origin["id"].as_str().unwrap();
+    let _script = set_fake_script(json!({
+        "Rhea": [[
+            {
+                "mcp": "handoff",
+                "args": {
+                    "engine_id": "eng_other",
+                    "title": "Check migrations",
+                    "summary": "Review SQL migrations",
+                    "reason": "Specialized reviewer",
+                    "brief": "Inspect all SQL migrations"
+                }
+            },
+            {"text": "I can hand this off to Other for migration review."}
+        ]]
+    }));
+    let path = format!("/sessions/{origin_id}/messages");
+    send_session_msg(&env, origin_id, &store::id("idem"), "check migrations").await;
+    wait_for(
+        async || {
+            env.call(Method::GET, &path, None, 200).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|m| {
+                        m["author"]["kind"] == "agent" && m["state"] == "completed"
+                    })
+                })
+        },
+        "rhea offered handoff",
+    )
+    .await;
+    let msgs = env.call(Method::GET, &path, None, 200).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        !msgs.iter().any(|m| m["author"]["kind"] == "system"
+            && m["parts"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|part| part["card"] == "handoff"))),
+        "handoff card must not be a system message: {msgs:?}"
+    );
+    let reply = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let parts = reply["parts"].as_array().unwrap();
+    let text_at = parts
+        .iter()
+        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("I can hand this off")))
+        .expect("agent explanation text");
+    let card_at = parts
+        .iter()
+        .position(|p| p["type"] == "card" && p["card"] == "handoff")
+        .expect("handoff card inside agent reply");
+    assert!(card_at > text_at, "handoff card must follow explanation: {parts:?}");
+    assert!(
+        !parts.iter().any(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.starts_with("Offered handoff:"))),
+        "no synthetic Offered handoff text on agent message: {parts:?}"
+    );
+}
