@@ -377,7 +377,7 @@ paths:
         verified ACP method, so the key is set as an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
         `OPENAI_API_KEY`) of the engine process and is inherited by every command the agent runs, in every repository.
         An OpenCode key that starts with `sk-or-` is an OpenRouter key: it is checked against OpenRouter's key endpoint
-        and set as `OPENROUTER_API_KEY`.
+        and set as `OPENROUTER_API_KEY`. An OpenRouter management key is refused (`api_key_rejected`).
         A Keychain read error is treated as no key unless a key is known to be stored for the engine; then it fails closed
         (`keychain_unavailable`). A successful account sign-in for the engine removes the stored key.
       requestBody:

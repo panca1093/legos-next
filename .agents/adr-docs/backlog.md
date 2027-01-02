@@ -23,6 +23,7 @@ The owner decided on 2026-12-31 that these are done before the next release. The
 |---|---|---|
 | Real-account and API key checks of Gemini CLI, Kimi Code, GitHub Copilot and OpenCode, one chat turn each. Spends tokens | [Managed engines](plan-managed-engines.md) | no |
 | Confirm decisions D40 to D58 as decided, except D50's default and D56, which D60 and D63 replaced. Their features are released, but the specs still call them proposed | [Agent manager](spec-agent-manager.md), [Skills and MCP](spec-skills-and-mcp.md) | yes |
+| A new pin of a managed engine does not reach an installed one: compare the version in Studio's folder with the pin and install again, never touching an engine on `PATH` | [Managed engines](plan-managed-engines.md) | no |
 | Approve sign-in with an API key as a product decision. It was built with the engines of the first wave | [Managed engines](plan-managed-engines.md) | no |
 | Real Codex and Claude Code check of the gateway (CP-9). Small token cost | [Skills and MCP](plan-skills-and-mcp.md) | no |
 | See whether OpenCode and Antigravity list a skill of Studio, by opening a session without a prompt, as was done for Codex and Claude Code | [Skills and MCP](plan-skills-and-mcp.md#skills-did-not-reach-real-engines) | yes |

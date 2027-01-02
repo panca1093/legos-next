@@ -844,8 +844,16 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
                         || req.contains("authorization: bearer sk-openai-dummy-004")
                         || (req.starts_with("get /api/v1/key ")
                             && req.contains("authorization: bearer sk-or-dummy-005"));
+                    let management = req.contains("authorization: bearer sk-or-management");
+                    let ok = ok || management;
                     let status = if ok { "200 OK" } else { "401 Unauthorized" };
-                    let body = if ok { r#"{"data":[]}"# } else { r#"{"error":{"message":"invalid"}}"# };
+                    let body = if management {
+                        r#"{"data":{"is_management_key":true}}"#
+                    } else if ok {
+                        r#"{"data":[]}"#
+                    } else {
+                        r#"{"error":{"message":"invalid"}}"#
+                    };
                     let resp = format!(
                         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -914,6 +922,22 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
         (code, err["code"].as_str()),
         (422, Some("api_key_rejected"))
     );
+    let stored = || env.daemon.apikeys.get("opencode").unwrap();
+    assert_eq!(stored().as_deref(), Some("sk-openai-dummy-004"));
+    let (code, err, _) = env
+        .call_raw(
+            Method::POST,
+            path,
+            Some(json!({"api_key": "sk-or-management"})),
+            &origin,
+        )
+        .await;
+    assert_eq!(
+        (code, err["code"].as_str()),
+        (422, Some("api_key_rejected"))
+    );
+    assert!(err.to_string().contains("management key"), "{err}");
+    assert_eq!(stored().as_deref(), Some("sk-openai-dummy-004"));
     let (code, saved_or, _) = env
         .call_raw(
             Method::POST,
@@ -924,6 +948,7 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
         .await;
     assert_eq!(code, 200);
     assert_eq!(saved_or["api_key_configured"], true);
+    assert_eq!(stored().as_deref(), Some("sk-or-dummy-005"));
     assert!(
         auth_log(&env, "opencode").contains(&"env OPENROUTER_API_KEY=sk-or-dummy-005".to_owned())
     );

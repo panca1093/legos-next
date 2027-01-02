@@ -192,10 +192,19 @@ Asked and approved by the owner in chat. Way: direct, on that approval. Open que
 
 R1: an OpenCode key that starts with `sk-or-` is an OpenRouter key; every other key stays an OpenAI key. The one key slot per engine is unchanged.
 
+R2: an OpenRouter management key is refused, because it cannot chat.
+
+The new pin counts for new installs only: an OpenCode on `PATH` or already in Studio's folder stays.
+
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
 | C1 | R1 | `sk-or-` key that OpenRouter accepts | new | API, screen | Checked at `/api/v1/key`, stored, engine gets `OPENROUTER_API_KEY` | `api_key_wave1_gemini_and_opencode_enabled_others_unsupported`, verify-legos G7 §5 |
 | C2 | R1 | `sk-or-` key that OpenRouter refuses | new | API, screen | `api_key_rejected`, nothing stored | same test and walk |
 | C3 | R1 | Any other key | new | API | Checked at OpenAI, engine gets `OPENAI_API_KEY` | same test |
+| C4 | R1 | `sk-or-` key while an OpenAI key is stored | repeat | API | The one slot holds the OpenRouter key; a refused key leaves the old one | same test |
+| C5 | R1 | A stored key | restart | agent | The variable comes from the stored key's prefix, as in C1 and C3 | `a_key_stored_before_boot_is_known_after_set_node_id`, `an_opencode_key_is_checked_and_named_by_its_provider` |
+| C6 | R2 | `sk-or-` management key | new | API | `api_key_rejected` that names the reason, nothing stored | wave 1 test |
+
+No `race` row: saving a key is the shared path of every engine and is unchanged.
 
 Not covered: both keys at once, OpenRouter for other engines, a chat turn with a real key (owner-run, spends tokens).

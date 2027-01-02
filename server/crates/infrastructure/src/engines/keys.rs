@@ -16,6 +16,15 @@ const OPENAI_MODELS_URL: &str = "https://api.openai.com/v1/models";
 const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/api/v1/key";
 const OPENROUTER_KEY_PREFIX: &str = "sk-or-";
 
+/// The check address and the variable of an OpenCode key.
+fn opencode_provider(secret: &str) -> (&'static str, &'static str) {
+    if secret.starts_with(OPENROUTER_KEY_PREFIX) {
+        (OPENROUTER_KEY_URL, "OPENROUTER_API_KEY")
+    } else {
+        (OPENAI_MODELS_URL, "OPENAI_API_KEY")
+    }
+}
+
 const ENGINES: [&str; 4] = ["claude", "antigravity", "gemini", "opencode"];
 
 /// Engines that take an API key without mutating global CLI config or overwriting
@@ -241,6 +250,7 @@ impl KeyStore for TestFileKeyStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifyError {
     Rejected,
+    ManagementKey,
     Network,
     Unsupported,
 }
@@ -428,11 +438,7 @@ impl ApiKeys {
                 value: secret.to_owned(),
             }),
             "opencode" => Some(EngineAuth::EnvVar {
-                name: if secret.starts_with(OPENROUTER_KEY_PREFIX) {
-                    "OPENROUTER_API_KEY"
-                } else {
-                    "OPENAI_API_KEY"
-                },
+                name: opencode_provider(secret).1,
                 value: secret.to_owned(),
             }),
             _ => None,
@@ -490,14 +496,9 @@ impl ApiKeys {
                     .map_err(|_| VerifyError::Network)?
             }
             "opencode" => {
-                let openrouter = secret.starts_with(OPENROUTER_KEY_PREFIX);
-                let default = if openrouter {
-                    OPENROUTER_KEY_URL
-                } else {
-                    OPENAI_MODELS_URL
-                };
+                let default = opencode_provider(secret).0;
                 #[cfg(any(test, debug_assertions))]
-                let url = if openrouter {
+                let url = if default == OPENROUTER_KEY_URL {
                     &self.openrouter_url
                 } else {
                     &self.openai_url
@@ -519,6 +520,14 @@ impl ApiKeys {
         };
         let status = resp.status().as_u16();
         if (200..300).contains(&status) {
+            // A management key passes the check and cannot chat.
+            if engine_key == "opencode" && opencode_provider(secret).0 == OPENROUTER_KEY_URL {
+                let body = resp.bytes().await.map_err(|_| VerifyError::Network)?;
+                let info: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                if info["data"]["is_management_key"] == true {
+                    return Err(VerifyError::ManagementKey);
+                }
+            }
             Ok(())
         } else if matches!(status, 400 | 401 | 403) {
             Err(VerifyError::Rejected)
@@ -569,6 +578,18 @@ mod tests {
         keys.set_node_id("node".into());
         store.set_locked(true);
         assert!(keys.engine_auth("gemini").is_err());
+    }
+
+    #[test]
+    fn an_opencode_key_is_checked_and_named_by_its_provider() {
+        assert_eq!(
+            opencode_provider("sk-or-x"),
+            ("https://openrouter.ai/api/v1/key", "OPENROUTER_API_KEY")
+        );
+        assert_eq!(
+            opencode_provider("sk-x"),
+            ("https://api.openai.com/v1/models", "OPENAI_API_KEY")
+        );
     }
 
     #[test]

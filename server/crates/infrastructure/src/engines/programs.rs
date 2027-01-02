@@ -144,6 +144,10 @@ impl Programs for EnginePrograms {
                     Kind::KeyRejected,
                     "The API key was rejected. Check the key and try again.",
                 ),
+                VerifyError::ManagementKey => Error::new(
+                    Kind::KeyRejected,
+                    "This is an OpenRouter management key, which cannot chat. Use a normal API key.",
+                ),
                 VerifyError::Network => Error::new(
                     Kind::Network,
                     "Could not verify the API key right now. Check your connection and try again.",
