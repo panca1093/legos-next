@@ -12,6 +12,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
 const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const OPENAI_MODELS_URL: &str = "https://api.openai.com/v1/models";
+// OpenRouter's `/models` is public and would pass any key.
+const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/api/v1/key";
+const OPENROUTER_KEY_PREFIX: &str = "sk-or-";
 
 const ENGINES: [&str; 4] = ["claude", "antigravity", "gemini", "opencode"];
 
@@ -255,6 +258,8 @@ pub struct ApiKeys {
     gemini_url: Mutex<Option<String>>,
     #[cfg(any(test, debug_assertions))]
     openai_url: Mutex<Option<String>>,
+    #[cfg(any(test, debug_assertions))]
+    openrouter_url: Mutex<Option<String>>,
 }
 
 impl ApiKeys {
@@ -294,6 +299,12 @@ impl ApiKeys {
                     .ok()
                     .filter(|s| !s.is_empty()),
             ),
+            #[cfg(any(test, debug_assertions))]
+            openrouter_url: Mutex::new(
+                std::env::var("STUDIO_TEST_OPENROUTER_URL")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ),
         }
     }
 
@@ -309,6 +320,7 @@ impl ApiKeys {
                 anthropic_url: Mutex::new(None),
                 gemini_url: Mutex::new(None),
                 openai_url: Mutex::new(None),
+                openrouter_url: Mutex::new(None),
             },
             store,
         )
@@ -341,6 +353,11 @@ impl ApiKeys {
     #[cfg(any(test, debug_assertions))]
     pub fn set_test_openai_endpoint(&self, openai: Option<String>) {
         *self.openai_url.lock().unwrap() = openai;
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn set_test_openrouter_endpoint(&self, openrouter: Option<String>) {
+        *self.openrouter_url.lock().unwrap() = openrouter;
     }
 
     pub fn get(&self, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
@@ -411,7 +428,11 @@ impl ApiKeys {
                 value: secret.to_owned(),
             }),
             "opencode" => Some(EngineAuth::EnvVar {
-                name: "OPENAI_API_KEY",
+                name: if secret.starts_with(OPENROUTER_KEY_PREFIX) {
+                    "OPENROUTER_API_KEY"
+                } else {
+                    "OPENAI_API_KEY"
+                },
                 value: secret.to_owned(),
             }),
             _ => None,
@@ -469,15 +490,24 @@ impl ApiKeys {
                     .map_err(|_| VerifyError::Network)?
             }
             "opencode" => {
+                let openrouter = secret.starts_with(OPENROUTER_KEY_PREFIX);
+                let default = if openrouter {
+                    OPENROUTER_KEY_URL
+                } else {
+                    OPENAI_MODELS_URL
+                };
                 #[cfg(any(test, debug_assertions))]
-                let url = self
-                    .openai_url
-                    .lock()
-                    .unwrap()
-                    .clone()
-                    .unwrap_or_else(|| OPENAI_MODELS_URL.into());
+                let url = if openrouter {
+                    &self.openrouter_url
+                } else {
+                    &self.openai_url
+                }
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| default.into());
                 #[cfg(not(any(test, debug_assertions)))]
-                let url = OPENAI_MODELS_URL.to_owned();
+                let url = default.to_owned();
                 client
                     .get(url)
                     .bearer_auth(secret)

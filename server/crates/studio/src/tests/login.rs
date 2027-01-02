@@ -68,7 +68,7 @@ pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     fs::write(
         &opencode,
         format!(
-            "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$*\" in\n  \"auth list --format json --standalone\") echo '[]'; exit 0;;\nesac\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" LEGOS_FAKE_AUTH_LOG=\"$d/opencode.auth\" LEGOS_FAKE_AUTH_ENV=OPENAI_API_KEY \"{fake_str}\"\n"
+            "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$*\" in\n  \"auth list --format json --standalone\") echo '[]'; exit 0;;\nesac\ne=OPENAI_API_KEY; [ -n \"$OPENROUTER_API_KEY\" ] && e=OPENROUTER_API_KEY\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" LEGOS_FAKE_AUTH_LOG=\"$d/opencode.auth\" LEGOS_FAKE_AUTH_ENV=$e \"{fake_str}\"\n"
         ),
     )
     .unwrap();
@@ -841,7 +841,9 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
                     let n = stream.read(&mut buf).await.unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
                     let ok = req.contains("x-goog-api-key: aizageminidummy003")
-                        || req.contains("authorization: bearer sk-openai-dummy-004");
+                        || req.contains("authorization: bearer sk-openai-dummy-004")
+                        || (req.starts_with("get /api/v1/key ")
+                            && req.contains("authorization: bearer sk-or-dummy-005"));
                     let status = if ok { "200 OK" } else { "401 Unauthorized" };
                     let body = if ok { r#"{"data":[]}"# } else { r#"{"error":{"message":"invalid"}}"# };
                     let resp = format!(
@@ -861,6 +863,9 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     env.daemon
         .apikeys
         .set_test_openai_endpoint(Some(format!("http://{addr}/v1/models")));
+    env.daemon
+        .apikeys
+        .set_test_openrouter_endpoint(Some(format!("http://{addr}/api/v1/key")));
 
     // Gemini CLI API key flow
     let (code, saved_gem, _) = env
@@ -894,6 +899,35 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     );
     assert_eq!(get(&env, "opencode").await["state"], "signed_in");
 
+    // An `sk-or-` key belongs to OpenRouter: its own check and its own variable.
+    let path = "/engines/eng_opencode/login/api-key";
+    let origin = [("origin", "tauri://localhost")];
+    let (code, err, _) = env
+        .call_raw(
+            Method::POST,
+            path,
+            Some(json!({"api_key": "sk-or-wrong"})),
+            &origin,
+        )
+        .await;
+    assert_eq!(
+        (code, err["code"].as_str()),
+        (422, Some("api_key_rejected"))
+    );
+    let (code, saved_or, _) = env
+        .call_raw(
+            Method::POST,
+            path,
+            Some(json!({"api_key": "sk-or-dummy-005"})),
+            &origin,
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(saved_or["api_key_configured"], true);
+    assert!(
+        auth_log(&env, "opencode").contains(&"env OPENROUTER_API_KEY=sk-or-dummy-005".to_owned())
+    );
+
     // Remove both keys cleanly
     for key in ["gemini", "opencode"] {
         let (code, removed, _) = env
@@ -910,6 +944,7 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
 
     env.daemon.apikeys.set_test_endpoints(None, None);
     env.daemon.apikeys.set_test_openai_endpoint(None);
+    env.daemon.apikeys.set_test_openrouter_endpoint(None);
     probe_server.abort();
 }
 
