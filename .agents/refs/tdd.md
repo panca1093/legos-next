@@ -78,6 +78,13 @@ This is a sample: a weak test outside it can get through. So **the builder does 
 - First the test is green on the real code, then red with the bug. A test that is red in both proves nothing.
 - A rule about a button or a key is broken in the screen too, not only in the server. A journey or web test has to turn red.
 
+A planted bug is a sample. These four let a bug through before, so **each test of a new rule** is also held against them (2027-01-02):
+
+- A value that leaves the program, such as an address or a variable name, is asserted as written. A test that puts its own value in that place proves nothing about the real one.
+- The effect is asserted, such as what is stored now, not only the answer that says so.
+- What keeps an old value is tested with a partial input after a full one.
+- The values of a test differ from each other, and an action with a limit is repeated past it.
+
 ## What the fake engine cannot prove
 
 It does what the script says, so it proves the plumbing. It does not prove that a real agent behaves that way. Memory passed every test while real agents never saved a note. Features that depend on an agent's choice need one check with a real engine before release. That spends tokens, so ask the owner first.
