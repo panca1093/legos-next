@@ -350,6 +350,17 @@ async fn unblock<A: Adapters>(
     Ok(json_response(StatusCode::OK, goal))
 }
 
+async fn approve_repair<A: Adapters>(
+    work: Inject<Work<A>>,
+    Params((goal, repair)): Params<(String, String)>,
+    _req: Request,
+) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        work.approve_repair(&goal, &repair).await?,
+    ))
+}
+
 async fn reopen<A: Adapters>(
     work: Inject<Work<A>>,
     Params(id): Params<String>,
@@ -707,6 +718,7 @@ pub fn routes<A: Adapters>(route: &mut Router) {
     route.post("/goals/{id}/cancel", cancel::<A>);
     route.post("/goals/{id}/pause", pause::<A>);
     route.post("/goals/{id}/resume", resume::<A>);
+    route.post("/goals/{id}/repairs/{repair}", approve_repair::<A>);
     route
         .post("/goals/{id}/unblock", unblock::<A>)
         .middleware(LimitBody::megabytes(12));

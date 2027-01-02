@@ -3659,6 +3659,8 @@ export interface components {
         Repair: {
             id: string;
             blocker_id: string;
+            /** @description The lead reply containing this proposal */
+            message_id?: string;
             issue_id?: string;
             /** @enum {string} */
             kind: "retry" | "answer" | "continue" | "message";
@@ -3741,7 +3743,7 @@ export interface components {
             minutes?: number;
         };
         Goal: {
-            /** @description Lead conversations in Activity */
+            /** @description Lead conversations in Activity, oldest first */
             looks?: components["schemas"]["Issue"][];
             /** @description Lead conversation that can take messages for this stop */
             current_look_id?: string;

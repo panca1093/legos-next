@@ -431,6 +431,7 @@ pub async fn run() -> anyhow::Result<()> {
                 for goal in goals {
                     goal::spawn(daemon.clone(), goal);
                 }
+                goal::start_reports(daemon.clone());
                 routines::spawn_ticker(daemon.clone());
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
             })

@@ -570,30 +570,30 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 
 | Case | Rule | State / Input | History | Entry | Expected | Proof |
 |---|---|---|---|---|---|---|
-| T-C1 | T1 | A task is ready to accept; one is done with nothing to accept | new | agent | One turn each, after the card | to write |
-| T-C2 | T1 | *Request changes*, then ready again | repeat | screen | A second report | to write |
-| T-C3 | T1 | A task with three jobs; a finished handoff | new | agent | One turn; one turn and no raw result | to write |
-| T-C4 | T2 | The agent answers while a task ends, and the owner has a message queued | race | agent | The owner's message, then the report | to write |
-| T-C5 | T3 | Three tasks of one chat end while the agent answers | race | agent | One turn that names all three | to write |
-| T-C6 | T4 | The server stops after the write and before the turn; during the turn | restart | agent | Told once; the turn goes on in the host | to write |
-| T-C7 | T5 | Chat deleted, space archived, no chat, stopped, discarded | new | API | No turn, no error; a handoff that failed and then works again or is done drops the report about its failure | to write |
-| T-C8 | T5 | The owner presses *Try again* or accepts while the report waits | race | screen | That report is dropped, others stay | to write |
-| T-C9 | T6 | The turn breaks, or the budget is spent | new | agent | The card stays, no second try, the next report still comes | to write |
-| T-C10 | T7 | Accept, pull request opened | new | screen | A line each, no turn | to write |
-| T-C11 | T8 | Every cause of [the blockers](spec-task-blockers.md) | new | agent | One turn in the task, nothing in the chat; two blockers at once are one turn | to write |
-| T-C12 | T8 | The same job stops again with the same cause, three times | repeat | agent | Three turns in the task | to write |
-| T-C13 | T8 | A permission question waits; the task is paused; nobody in the space can look, also because the engine of the lead cannot be held to reading | new | agent | No turn; the last one says the cause as today | to write |
-| T-C14 | T9 | The lead tries to write a file, and to run a command that changes something, in that turn | new | agent | Refused, for each engine that can be held to it | to write |
-| T-C15 | T10 | The owner agrees to a proposed repair | new | screen | The same as the button of that blocker: the job runs | to write |
-| T-C16 | T10 | The blocker is gone or changed since; the card is pressed twice or on two devices | race, repeat | screen, API | 409 and a card that says so; one repair | to write |
-| T-C17 | T10 | The agent proposes more tokens or time, *Stop*, *Accept*, or the task of another chat | new | agent | Refused | to write |
-| T-C18 | T11 | A stuck job asks its lead, who answers; who cannot answer | new | agent | No look; the question reaches the owner with the words of the lead, without a second turn | to write |
-| T-C19 | T12 | A handoff fails; the same one fails again after the new offer; the owner stopped it | new, repeat | agent | One report with the cause and a new offer, each time; nothing runs before the owner starts it; no report | to write |
-| T-C20 | T9 | The owner writes to the lead in the task while it looks, and after it has answered | new, repeat | screen | Read in its next turn, in order; the repair still needs the card | to write |
-| T-C21 | T8, T1 | A task stops, is repaired and gets ready | new | screen | The chat has one report, the one about the result; the task has both | to write |
-| T-C22 | T13 | A task stops because its tokens, its time, or the tokens of a job are used up | new | agent | The lead looks; the used tokens and time of task and job stay the same | to write |
-| T-C23 | T13 | The same while the monthly budget of the lead is spent | new | agent | No turn; the page says the cause as today, and why nobody looked | to write |
-| T-C24 | T8, T13 | A look is running, was stopped, or broke, while the owner repairs the task | race | agent, screen | The task gets ready without waiting for it; it is no blocker, no question and no asked lead; the popover counts it apart | to write |
+| T-C1 | T1 | A task is ready to accept; one is done with nothing to accept | new | agent | One turn each, after the card | `reports.rs` `one_report_after_the_result_card_and_another_after_changes`; `handoff.rs` `handoff_done_reports_once`, `a_reply_without_text_is_done_without_a_result` (direct-to-done goals without accept come in step 6) |
+| T-C2 | T1 | *Request changes*, then ready again | repeat | screen | A second report | `reports.rs` `one_report_after_the_result_card_and_another_after_changes` |
+| T-C3 | T1 | A task with three jobs; a finished handoff | new | agent | One turn; one turn and no raw result | `reports.rs` `one_report_after_the_result_card_and_another_after_changes`; `handoff.rs` `handoff_done_reports_once`; `handoff.journey.ts` |
+| T-C4 | T2 | The agent answers while a task ends, and the owner has a message queued | race | agent | The owner's message, then the report | `reports.rs` `queued_owner_first_then_one_persisted_report_for_only_the_still_ready_tasks`, `a_waiting_owner_message_holds_back_a_report_even_between_turns`, `an_owner_message_queued_during_a_report_starts_a_fresh_turn` |
+| T-C5 | T3 | Three tasks of one chat end while the agent answers | race | agent | One turn that names all three | `reports.rs` `queued_owner_first_then_one_persisted_report_for_only_the_still_ready_tasks` |
+| T-C6 | T4 | The server stops after the write and before the turn; during the turn | restart | agent | Told once; the turn goes on in the host | `background/goals.rs` `a_report_survives_a_restart_before_and_during_its_turn`, `a_handoff_goes_on_after_a_crash`; `job_chat.rs` `stopped_task_look_restart_distinguishes_a_lost_job_and_a_lost_explanation` |
+| T-C7 | T5 | Chat deleted, space archived, no chat, stopped, discarded | new | API | No turn, no error; a handoff that failed and then works again or is done drops the report about its failure | `reports.rs` `deleted_chat_and_chatless_tasks_skip_reports_without_error`, `a_new_handoff_attempt_invalidates_the_old_failure_before_the_report`; `handoff.rs` `a_handoff_drops_its_report_after_the_space_is_archived`, `stopping_the_turn_fails_the_handoff` |
+| T-C8 | T5 | The owner presses *Try again* or accepts while the report waits | race | screen | That report is dropped, others stay | `reports.rs` `queued_owner_first_then_one_persisted_report_for_only_the_still_ready_tasks`, `a_new_handoff_attempt_invalidates_the_old_failure_before_the_report` |
+| T-C9 | T6 | The turn breaks, or the budget is spent | new | agent | The card stays, no second try, the next report still comes | `reports.rs` `a_broken_report_leaves_its_card_and_does_not_run_again`, `spent_budget_drops_the_report_only_and_the_next_task_is_reported` |
+| T-C10 | T7 | Accept, pull request opened | new | screen | A line each, no turn | `reports.rs` `one_report_after_the_result_card_and_another_after_changes`; `goals.rs` `an_edit_is_committed_checked_repaired_and_delivered_as_a_branch`, `a_failed_delivery_is_tried_again_and_opens_one_pull_request`; `goal.journey.ts` |
+| T-C11 | T8 | Every cause of [the blockers](spec-task-blockers.md) | new | agent | One turn in the task, nothing in the chat; two blockers at once are one turn | `job_chat.rs` `stopped_task_look_covers_every_cause_and_repeated_stops`, `stopped_task_look_reads_during_and_after_without_spending_job_limits` |
+| T-C12 | T8 | The same job stops again with the same cause, three times | repeat | agent | Three turns in the task | `job_chat.rs` `stopped_task_look_covers_every_cause_and_repeated_stops` |
+| T-C13 | T8 | A permission question waits; the task is paused; nobody in the space can look, also because the engine of the lead cannot be held to reading | new | agent | No turn; the last one says the cause as today | `job_chat.rs` `stopped_task_look_skips_paused_and_unenforceable_engines`, `stopped_task_look_handles_unpause_no_lead_and_failed_lead_turn`; `permission.journey.ts` (permission waits in `working`, never calls `stand_still`) |
+| T-C14 | T9 | The lead tries to write a file, and to run a command that changes something, in that turn | new | agent | Refused, for each engine that can be held to it | `repairs.rs` `a_lead_can_offer_a_repair_but_cannot_edit_or_execute_on_read_only_engines` |
+| T-C15 | T10 | The owner agrees to a proposed repair | new | screen | The same as the button of that blocker: the job runs | `repairs.rs` `only_an_owner_can_run_the_offered_repair_once`, `an_approved_repair_carries_only_the_offered_words_to_the_job`; `goal.journey.ts` (`via card`) |
+| T-C16 | T10 | The blocker is gone or changed since; the card is pressed twice or on two devices | race, repeat | screen, API | 409 and a card that says so; one repair | `repairs.rs` `only_an_owner_can_run_the_offered_repair_once`, `the_same_action_on_a_changed_blocker_needs_a_new_card`, `an_old_card_cannot_repair_the_same_failure_again_or_another_task`, `a_manual_retry_and_a_repair_card_compete_for_the_same_blocker`, `only_the_latest_offer_is_actionable_even_when_the_job_is_unchanged`; `goal.journey.ts` (`via Now`) |
+| T-C17 | T10 | The agent proposes more tokens or time, *Stop*, *Accept*, or the task of another chat | new | agent | Refused | `repairs.rs` `a_look_can_only_offer_a_listed_repair_in_its_own_task`, `even_a_listed_limit_raise_cannot_be_proposed_by_the_lead` |
+| T-C18 | T11 | A stuck job asks its lead, who answers; who cannot answer | new | agent | No look; the question reaches the owner with the words of the lead, without a second turn | `goals.rs` `the_user_answers_the_job_when_the_lead_cannot`; `work.rs` `a_question_goes_up_to_the_user_and_the_answer_comes_back` |
+| T-C19 | T12 | A handoff fails; the same one fails again after the new offer; the owner stopped it | new, repeat | agent | One report with the cause and a new offer, each time; nothing runs before the owner starts it; no report | `handoff.rs` `failed_then_done`, `failed_handoff_reoffered_and_failing_again_reports_each_time`, `stopping_the_turn_fails_the_handoff` |
+| T-C20 | T9 | The owner writes to the lead in the task while it looks, and after it has answered | new, repeat | screen | Read in its next turn, in order; the repair still needs the card | `job_chat.rs` `stopped_task_look_reads_during_and_after_without_spending_job_limits`, `stopped_task_look_includes_job_conversation_and_no_automatic_repair`; `goal.journey.ts` |
+| T-C21 | T8, T1 | A task stops, is repaired and gets ready | new | screen | The chat has one report, the one about the result; the task has both | `goal.journey.ts` (`the card in the chat goes on`); `goals.rs` `an_engine_that_breaks_is_tried_again_twice_but_never_for_an_edit`; `tasks.test.ts` (`keeps the server’s retry line`) |
+| T-C22 | T13 | A task stops because its tokens, its time, or the tokens of a job are used up | new | agent | The lead looks; the used tokens and time of task and job stay the same | `job_chat.rs` `stopped_task_look_reads_during_and_after_without_spending_job_limits` |
+| T-C23 | T13 | The same while the monthly budget of the lead is spent | new | agent | No turn; the page says the cause as today, and why nobody looked | `job_chat.rs` `stopped_task_look_monthly_budget_explains_why_nobody_looked` |
+| T-C24 | T8, T13 | A look is running, was stopped, or broke, while the owner repairs the task | race | agent, screen | The task gets ready without waiting for it; it is no blocker, no question and no asked lead; the popover counts it apart | `job_chat.rs` `stopped_task_look_never_holds_a_repaired_job`, `stopped_task_look_handles_unpause_no_lead_and_failed_lead_turn`; `repairs.rs` `cancelling_a_task_stops_its_live_lead_and_invalidates_the_offer`; `tasks.test.ts`; `goal.journey.ts` |
 
 **Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
 
@@ -610,6 +610,17 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 - `POST /issues/{issue_id}/comments` → API work module → `goals::comment` rejects done jobs and escalations. Keep that contract for ordinary jobs and T11. The lead conversation needs a distinct marker and a legal wake-up after its turn ends. `drive::run_issue` reads comments with `prompt::told` and marks them read in the admission transaction.
 - `issues_of` feeds the goal view, progress and blockers. Separate lead conversations before counting jobs. Check both callers of `ending::on_issue_turn` (studio turn and goal modules), normal driver time and `turn/left.rs` → `goal::taken_up` after recovery. Keep agent usage. Check `useTalks`, `TaskPage` Activity, composer targets and usage rows separately.
 - Owner deferred the separate repeated-findings check PR for this phase (2027-01-01). `node scripts/repeats.mjs` is red for caller (#141, #143) and weak-test (#142, #143). No check changed.
+
+#### Planted bugs verified before opening PR 3b
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| T1 / T3 | `reports.rs`: return early from `enqueue` | `studio::tests::reports::one_report_after_the_result_card_and_another_after_changes` |
+| T2 | `reports.rs`: drop `tx.queued_message(id)` guard in `report_to` | `studio::tests::reports::a_waiting_owner_message_holds_back_a_report_even_between_turns` |
+| T9 | `prompt.rs`: omit `job_conversations` from look prompt | `studio::tests::job_chat::stopped_task_look_includes_job_conversation_and_no_automatic_repair` |
+| T10 | `repair.rs`: allow `"raise_limits"` in `listed()` | `studio::tests::repairs::even_a_listed_limit_raise_cannot_be_proposed_by_the_lead` |
+| T11 | `look.rs`: drop `goal["cause"] == "question"` escalation guard | `studio::tests::work::a_question_goes_up_to_the_user_and_the_answer_comes_back` |
+| T13 | `ending.rs`: add look tokens to `goal["used"]["tokens"]` | `studio::tests::job_chat::stopped_task_look_reads_during_and_after_without_spending_job_limits` |
 
 ### For the new design: the agent offers, not the app (3c)
 
@@ -630,11 +641,12 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
 - [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 ; merged as 14292033 on 2027-01-01
 - [x] 4 Learn: the table below
-- [ ] 1 Prove 3b: rules and matrix are here. Owner approved both looks on 2027-01-01. Red in "test: pin task reports and owner-approved repairs": no pending reports (0 vs 4), five lead/retry failures, five repair failures, two web assertions and four journeys red.
-- [ ] 2 Build 3b · [ ] 3 Review · [ ] 4 Learn
+- [x] 1 Prove 3b: rules and matrix are here. Owner approved both looks on 2027-01-01. Red in "test: pin task reports and owner-approved repairs": no pending reports (0 vs 4), five lead/retry failures, five repair failures, two web assertions and four journeys red.
+- [x] 2 Build 3b: server (`reports.rs`, `look.rs`, `repair.rs`, `running.rs` atomic report handoff, `POST /goals/{id}/repairs/{repair}`, `propose_repair` MCP tool), web (`TaskPage` repair card, lead follow-up, `LeadUsage` outside limits, `Workbench` blocked-task routing), tests, journeys, planted bugs, and `verify-legos` (`GOL-18`, `GOL-19`)
+- [ ] 3 Review 3b · [ ] 4 Learn 3b
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: build 3b, open the PR and run Round 1 only. No repairs after review. 3c waits for the 3b merge
+- Next: run Round 1 `pr-review` on the 3b PR and stop for the owner. 3c waits for the 3b merge
 
 ### Step 3a review repairs (PR 143)
 

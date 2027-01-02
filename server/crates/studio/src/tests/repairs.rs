@@ -38,6 +38,11 @@ impl Look {
             .turns
             .reserve(&scope.chat, &agent, engine)
             .unwrap();
+        env.daemon.turns.set_memory(
+            &id,
+            &team.rhea,
+            Some(Arc::new(application::memory::Turn::new("msg_look", ""))),
+        );
         Self {
             goal,
             job,
@@ -64,6 +69,8 @@ impl Look {
         assert_eq!(before["issues"], after["issues"]);
         let card = &after["looks"][0]["repair"];
         assert_eq!(card["kind"], kind);
+        assert_eq!(card["message_id"], "msg_look");
+        assert!(after["looks"][0].get("repair_blocker").is_none());
         assert_eq!(card["state"], "pending");
         assert_eq!(card["id"], result["id"]);
         format!(
@@ -217,4 +224,144 @@ async fn an_old_card_cannot_repair_the_same_failure_again_or_another_task() {
     let current = look.view(&env).await;
     assert_eq!(current["looks"][0]["repair"]["state"], "outdated");
     assert_eq!(current["issues"][0]["status"], "blocked");
+}
+
+#[tokio::test]
+async fn a_manual_retry_and_a_repair_card_compete_for_the_same_blocker() {
+    let env = server().await;
+    let team = team(&env).await;
+    let look = Look::new(&env, &team, "failed").await;
+    let _hold = env.daemon.drivers.claim(&look.goal).unwrap();
+    let path = look.offer(&env, "message").await;
+    let manual = format!("/goals/{}/unblock", look.goal);
+    let body = json!({"blocker":format!("{}:failed",look.job),"action":"retry"});
+    let (card, button) = while_held(&env, async {
+        tokio::join!(
+            env.call_raw(Method::POST, &path, None, &[]),
+            env.call_raw(Method::POST, &manual, Some(body), &[])
+        )
+    })
+    .await;
+    assert!(
+        matches!((card.0, button.0), (200, 409) | (409, 200)),
+        "{card:?} {button:?}"
+    );
+    let after = look.view(&env).await;
+    let approved = card.0 == 200;
+    assert_eq!(after["issues"][0]["status"], "todo");
+    assert_eq!(
+        after["looks"][0]["repair"]["state"],
+        if approved { "applied" } else { "outdated" }
+    );
+    let comments = get(&env, &format!("/issues/{}/comments", look.job)).await;
+    assert_eq!(
+        comments["items"].as_array().unwrap().len(),
+        usize::from(approved)
+    );
+}
+
+#[tokio::test]
+async fn only_the_latest_offer_is_actionable_even_when_the_job_is_unchanged() {
+    let env = server().await;
+    let team = team(&env).await;
+    let look = Look::new(&env, &team, "failed").await;
+    let _hold = env.daemon.drivers.claim(&look.goal).unwrap();
+    let old = look.offer(&env, "message").await;
+    let new = look.offer(&env, "retry").await;
+    env.call(Method::POST, &old, None, 409).await;
+    env.call(Method::POST, &new, None, 200).await;
+    let comments = get(&env, &format!("/issues/{}/comments", look.job)).await;
+    assert_eq!(comments["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_lead_can_offer_a_repair_but_cannot_edit_or_execute_on_read_only_engines() {
+    let env = server().await;
+    let team = team(&env).await;
+    let look = Look::new(&env, &team, "failed").await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stored(&env, "agent", &team.rhea).await;
+    let chat = &look.scope.chat;
+    for id in ["eng_claude", "eng_codex"] {
+        let engine = env.daemon.engine(id).unwrap();
+        let strict = crate::turn::strict_read_only(chat, engine, false);
+        assert!(strict, "{id}");
+        let write = crate::turn::file_request(
+            dir.path(),
+            "fs/write_text_file",
+            &json!({"path":"probe","content":"no"}),
+            strict,
+        )
+        .await;
+        assert!(write.is_err() && !dir.path().join("probe").exists(), "{id}");
+        for (kind, title, raw, want) in [
+            ("edit", "Edit", json!({"path":"probe"}), "reject_once"),
+            (
+                "execute",
+                "Run",
+                json!({"command":"touch probe"}),
+                "reject_once",
+            ),
+            (
+                "execute",
+                "mcp.legos.propose_repair",
+                json!({"kind":"retry","blocker_id":"a:failed"}),
+                "allow_once",
+            ),
+        ] {
+            let params = json!({"toolCall":{"kind":kind,"title":title,"rawInput":raw},"options":[{"optionId":"allow_once","kind":"allow_once"},{"optionId":"reject_once","kind":"reject_once"}]});
+            let result = env
+                .app
+                .scope(async || {
+                    crate::permission::request(&env.daemon, chat, &agent, engine, &params)
+                        .await
+                        .unwrap()
+                })
+                .await;
+            assert_eq!(result["outcome"]["optionId"], want, "{id} {title}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelling_a_task_stops_its_live_lead_and_invalidates_the_offer() {
+    let env = server().await;
+    let team = team(&env).await;
+    let look = Look::new(&env, &team, "failed").await;
+    let path = look.offer(&env, "retry").await;
+    drop(look._slot);
+    let slot = env
+        .daemon
+        .turns
+        .take_slot(look.scope.chat.id(), &team.rhea, true, "eng_fake".into())
+        .unwrap();
+    let goal = env
+        .call(
+            Method::POST,
+            &format!("/goals/{}/cancel", look.goal),
+            None,
+            202,
+        )
+        .await;
+    assert!(*slot.stop.borrow());
+    assert_eq!(goal["looks"][0]["repair"]["state"], "outdated");
+    env.call(Method::POST, &path, None, 409).await;
+}
+
+#[tokio::test]
+async fn even_a_listed_limit_raise_cannot_be_proposed_by_the_lead() {
+    let env = server().await;
+    let team = team(&env).await;
+    let look = Look::new(&env, &team, "job_tokens").await;
+    sql(&env,"UPDATE entities SET data=json_set(data,'$.used.tokens',80000,'$.used.minutes',30) WHERE id=?",&look.goal).await;
+    let before = look.view(&env).await;
+    let blockers = before["blockers"].as_array().unwrap();
+    assert_eq!(blockers.len(), 2);
+    for (blocker, kind) in blockers.iter().zip(["raise_limits", "raise_job_tokens"]) {
+        assert_eq!(blocker["actions"][0]["kind"], kind);
+        let args = json!({"kind":kind,"blocker_id":blocker["id"]});
+        let result = tool(&env, look.scope.clone(), "propose_repair", args).await;
+        assert_eq!(result.unwrap_err().0, "invalid_transition");
+    }
+    assert_eq!(look.view(&env).await, before);
 }

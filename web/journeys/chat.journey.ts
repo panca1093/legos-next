@@ -94,6 +94,13 @@ test('chat: context popover under the shared composer shows context, cache and c
   ], 'Rhea');
   studio.script([
     [
+      { tool: { sessionUpdate: 'usage_update', used: 32872, size: 258400 } },
+      { text: 'Side task is ready.' },
+      { usage: { inputTokens: 1000, outputTokens: 100, totalTokens: 1100, cachedReadTokens: 0 } },
+    ],
+  ], 'Rhea/home if Task report for the owner');
+  studio.script([
+    [
       { tool: { sessionUpdate: 'usage_update', used: 99000, size: 200000 } },
       { mcp: 'issue_report', args: { status: 'done', summary: 'Side task done.' } },
       { usage: { inputTokens: 9000, outputTokens: 999, totalTokens: 9999, cachedReadTokens: 0 } },
@@ -116,6 +123,7 @@ test('chat: context popover under the shared composer shows context, cache and c
   expect(kai.id).toBeTruthy();
   await studio.api(`/goals/${goal.id}/start`, {});
   await expect.poll(async () => (await studio.api(`/goals/${goal.id}`)).status).toBe('review');
+  await expect(page.locator('.agent-message').last()).toContainText('Side task is ready.');
 
   const trigger = page.locator('.conversation .lx-ctx-trigger');
   await expect(trigger).toBeVisible();
@@ -123,8 +131,8 @@ test('chat: context popover under the shared composer shows context, cache and c
   const panel = page.getByRole('dialog', { name: 'Context usage' });
   await expect(panel).toContainText('13% used');
   await expect(panel).toContainText('32.9k / 258k');
-  await expect(panel).toContainText('50%');
-  await expect(panel).toContainText('36,359');
+  await expect(panel).toContainText('49%');
+  await expect(panel).toContainText('37,459');
   await expect(panel).not.toContainText('99k / 200k');
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();

@@ -490,28 +490,7 @@ pub async fn on_turn(
     }
     Records::save(tx, &handoff).await?;
     tell(tx, &handoff, "handoff.updated").await?;
-    if handoff["status"] != "done" {
-        return Ok(());
-    }
-    let external = text(&handoff, "chat_external_id");
-    let kind = parse_kind(text(&handoff, "chat_kind"))?;
-    // `ensure` leaves a stray row behind for a deleted session, and refuses an archived space.
-    let origin = match kind {
-        ChatKind::Session => tx.find(kind, external).await.ok().flatten(),
-        _ => tx.ensure(kind, external).await.ok(),
-    };
-    if let Some(origin) = origin {
-        let mut words = format!(
-            "{} finished “{}”",
-            text(&handoff["agent"], "name"),
-            text(&handoff, "title"),
-        );
-        if let Some(result) = handoff["result"].as_str() {
-            words.push_str(&format!(":\n\n{result}"));
-        }
-        say(tx, &origin, Author::System, &[Part::Text(&words)]).await?;
-    }
-    Ok(())
+    super::reports::handoff(tx, &handoff, stop).await
 }
 
 /// The lead's view of who can take work. Never includes busy state: the preamble is hashed.

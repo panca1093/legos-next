@@ -13,6 +13,7 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
     checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
     issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
   } }]]);
+  studio.script([[{ text: 'Ready for your review.' }]], 'Rhea/home if Task report for the owner');
   studio.script([[{ write: { path: 'wrong.txt', content: 'oops\n' } }, report]], 'Kai');
   studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai/home if Check failed');
   await studio.open(page);
@@ -794,11 +795,20 @@ for (const route of ['card', 'Now']) test(`goal: lead repair stays in Activity u
   await expect(activity).toContainText(/Which log\?.*The last log shows a timeout\./s);
   await expect(activity).not.toContainText('Queued');
   await expect(repair).toContainText('Kai');
+  await expect(activity.getByRole('article').filter({ hasText: 'The test server is responding again.' }).getByRole('region', { name: 'Proposed repair' })).toBeVisible();
   await expect(activity.getByRole('button', { name: /Tokens: 758/ })).toBeVisible();
   await expect(page.locator('.task-write').getByRole('button', { name: /Tokens: 135/ })).toBeVisible();
   const read = () => studio.api(`/goals/${id}`);
   expect((await read()).phase).toBe('blocked');
-  await (route === 'card' ? repair : page.getByRole('region', { name: 'Now' })).getByRole('button', { name: 'Try again' }).click();
+  const approve = repair.getByRole('button', { name: 'Try again' });
+  if (route === 'card') await approve.click();
+  else {
+    const repairId = (await read()).looks[0].repair.id as string;
+    await page.getByRole('region', { name: 'Now' }).getByRole('button', { name: 'Try again' }).click();
+    await expect(repair).toContainText('Outdated');
+    const stale = await studio.request(`/goals/${id}/repairs/${repairId}`, { method: 'POST' });
+    expect(stale.status).toBe(409);
+  }
   await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
   await expect(repair).toContainText(route === 'card' ? 'Applied' : 'Outdated');
   await expect(repair.getByRole('button')).toHaveCount(0);

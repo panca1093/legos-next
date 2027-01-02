@@ -14,10 +14,10 @@ const MOST = 100;
 /** The conversations of the jobs of a task: loaded, then followed on the stream while the page is open. */
 export function useTalks(api: Client, task: Task, watch: Watch, onError: (message: string) => void) {
   const [talks, setTalks] = useState<Record<string, Talk>>({});
-  const jobs = task.jobs.flatMap((job) => [job, ...job.asked]);
+  const jobs = [...task.looks.slice().reverse(), ...task.jobs.flatMap((job) => [job, ...job.asked])];
   const session = task.handoff?.session_id;
-  // A job that is over says nothing more.
-  const open = jobs.filter(({ state }) => state !== 'done').slice(0, MOST);
+  // The current lead conversation can take another message after a completed turn.
+  const open = jobs.filter(({ state, id }) => state !== 'done' || id === task.goal?.current_look_id).slice(0, MOST);
   const topics = task.goal ? open.map(({ id }) => `issue:${id}`) : session ? [`session:${session}`] : [];
   const key = `${task.id}:${session}:${jobs.map(({ id, state }) => id + state).join()}`;
   const latest = useRef({ jobs, goal: Boolean(task.goal), session, onError });
@@ -34,7 +34,7 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
     .then(({ items, seq }) => change(id, (talk) => ({ ...talk, runs: loaded(talk.runs, items, seq, applyRun) }))), [items, change]);
   const load = useCallback(() => {
     const { jobs, goal, session } = latest.current;
-    for (const { id, state } of jobs) {
+    for (const { id, state, look } of jobs) {
       if (over.current.has(id)) continue;
       const path = goal ? `/issues/${id}/messages` : session && `/sessions/${session}/messages?limit=200&latest=true`;
       const runsPath = goal ? `/issues/${id}/runs` : session && `/runs?session_id=${encodeURIComponent(session)}&chat_kind=session&limit=100`;
@@ -42,7 +42,7 @@ export function useTalks(api: Client, task: Task, watch: Watch, onError: (messag
         path && items<Message>(path).then(({ items, seq }) => change(id, (talk) => ({ ...talk, messages: loaded(talk.messages, items, seq, applyMessage) }))),
         goal && loadNotes(id),
         runsPath && loadRuns(id, runsPath),
-      ]).then(() => { if (state === 'done') over.current.add(id); }).catch(fail);
+      ]).then(() => { if (state === 'done' && !look) over.current.add(id); }).catch(fail);
     }
   }, [items, change, loadNotes, loadRuns, fail]);
 

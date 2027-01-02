@@ -1156,6 +1156,63 @@ async fn failed_then_done() {
 }
 
 #[tokio::test]
+async fn failed_handoff_reoffered_and_failing_again_reports_each_time() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Fail Twice").await;
+    let target = agent(&env, json!({"space_ids": [space]})).await;
+    let script = set_fake_script(json!({
+        target["name"].as_str().unwrap(): [[{"stop": "refusal"}], [{"stop": "refusal"}]],
+        "Fake/home if Review the schema": [
+            [{"mcp": "handoff", "args": {"agent_id": target["id"], "title": "Retry schema", "summary": "Retry with fix", "reason": "Earlier run failed", "brief": "Try again cleanly."}}, {"text": "First failure explained"}]
+        ],
+        "Fake/home if Retry schema": [
+            [{"text": "Second failure explained"}]
+        ]
+    }));
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", script.path().join("prompts")) };
+    env.daemon.invalidate_peers();
+    let first = offer(&env, "agent", &fake, json!({"agent_id": target["id"]})).await;
+    accept(&env, &first).await;
+    let failed = handoff(&env, &first).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    wait_for(
+        async || {
+            reports(&env, &first)
+                .await
+                .iter()
+                .any(|t| t.contains("First failure explained"))
+        },
+        "first failure report",
+    )
+    .await;
+    // The new offer created by the lead waits as pending (nothing runs before the owner starts it).
+    let list = items(
+        &env,
+        &format!("/handoffs?chat_id={}", store::field(&first, "chat_id")),
+    )
+    .await;
+    let second = list
+        .iter()
+        .find(|h| h["id"] != first["id"])
+        .expect("lead offered corrected handoff")
+        .clone();
+    assert_eq!(second["state"], "pending");
+    accept(&env, &second).await;
+    let failed_again = handoff(&env, &second).await;
+    assert_eq!(failed_again["status"], "failed", "{failed_again}");
+    wait_for(
+        async || {
+            reports(&env, &first)
+                .await
+                .iter()
+                .any(|t| t.contains("Second failure explained"))
+        },
+        "second failure report",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn question_keeps_working_until_answered() {
     let env = server().await;
     let turns = json!([[{"mcp": "ask_user", "args": {"question": "Which schema?"}}], [{"text": "the new one"}]]);

@@ -8,7 +8,7 @@ use domain::work::packet as rules;
 use serde_json::{Value, json};
 
 use super::ports::{Adapters, Event, Records, Table};
-use super::state::{change_issue, stand_still, tell_changes, tell_chat};
+use super::state::{change_issue, stand_still, tell_changes};
 use super::{Work, create, issues_of, open_space, packets, text};
 use crate::chat::ports::ChatStore;
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
@@ -235,8 +235,7 @@ pub(super) async fn one_hop(
         stand_still(&mut blocked, Cause::Question, question);
         tx.save(&blocked).await?;
         tell_changes(tx, goal, &blocked).await?;
-        let words = format!("Needs you: {} ({question})", text(goal, "title"));
-        tell_chat(tx, &blocked, &words).await?;
+        super::look::request(tx, blocked).await?;
     }
     Ok(Outcome::ToHuman { packet_id })
 }

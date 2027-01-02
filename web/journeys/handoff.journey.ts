@@ -58,12 +58,15 @@ test('handoff: an open handoff TaskPage refreshes its Context popover when a new
       { text: 'First audit pass.' },
       { usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000, cachedReadTokens: 0 } },
     ],
+  ], 'Kai');
+  studio.script([
     [
       { tool: { sessionUpdate: 'usage_update', used: 42000, size: 200000 } },
       { text: 'Follow-up pass done.' },
       { usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 6200, cachedReadTokens: 5000 } },
     ],
-  ], 'Kai');
+  ], 'Kai/home if check one more endpoint');
+  studio.script([[{ text: 'Audit reported.' }]], 'Rhea/home if Task report for the owner');
   const from = await studio.api(`/spaces/${studio.space}/sessions`, { mode: 'none' });
   const { id } = await studio.api('/handoffs', { chat_kind: 'session', chat_id: from.id, title: 'Live handoff usage', brief: 'Audit live.', agent_id: kai.id });
   await studio.api(`/handoffs/${id}/accept`, {});

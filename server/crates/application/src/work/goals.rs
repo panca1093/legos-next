@@ -6,13 +6,30 @@ use serde_json::{Value, json};
 
 use super::deliver::Once;
 use super::plan::attach;
-use super::ports::{Adapters, Node, Records, Table};
+use super::ports::{Adapters, Event, Node, Records, Table};
 use super::{Work, comments_of, issues_of, open_space, public, tell_issue, text, view};
 use crate::chat::ports::Records as _;
-use crate::ports::{Changes, Database, Moment, Transaction};
+use crate::ports::{Changes, Database, Events, Moment, Transaction};
 
 /// The answer and the newest event it includes.
 pub type Read<T> = Result<(T, i64)>;
+
+pub(super) async fn add_comment(
+    tx: &mut (impl Records + Events<Event> + Moment),
+    issue: &Value,
+    body: &str,
+    files: Vec<Attachment>,
+) -> Result<Value> {
+    let issue_id = text(issue, "id");
+    let goal_id = text(issue, "goal_id");
+    let seq = tx.list(Table::Comment, Some(issue_id)).await?.len() + 1;
+    let files = attach(tx, goal_id, files).await?;
+    let comment = json!({"id":tx.new_id("cmt"),"seq":seq,"issue_id":issue_id,"author":"user",
+            "body":body,"created_at":tx.now(),"read_at":null,"files":files});
+    tx.add(Table::Comment, issue_id, &comment).await?;
+    tell_issue(tx, issue, "issue.comment_added", &comment).await?;
+    Ok(comment)
+}
 
 impl<A: Adapters> Work<A> {
     pub async fn goals(
@@ -60,6 +77,17 @@ impl<A: Adapters> Work<A> {
     pub async fn issue(&self, id: &str) -> Read<Value> {
         let mut tx = self.db.read().await?;
         let (issue, _) = tx.get(Table::Issue, id).await?;
+        if issue["look"] == true {
+            let (goal, _) = tx.get(Table::Goal, text(&issue, "goal_id")).await?;
+            let goal = view(&mut tx, goal).await?;
+            let look = goal["looks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|l| l["id"] == id)
+                .ok_or_else(Error::not_found)?;
+            return Ok((look.clone(), tx.head().await?));
+        }
         Ok((public(issue), tx.head().await?))
     }
 
@@ -115,7 +143,24 @@ impl<A: Adapters> Work<A> {
         let (mut issue, _) = tx.get(Table::Issue, issue_id).await?;
         let goal_id = &text(&issue, "goal_id").to_owned();
         let (goal, _) = tx.get(Table::Goal, goal_id).await?;
-        if matches!(text(&issue, "status"), "done" | "cancelled")
+        if issue["look"] == true {
+            if !super::look::current(&goal, &issue)
+                || goal["paused"] == true
+                || issue["status"] == "cancelled"
+            {
+                return Err(Error::new(
+                    Kind::InvalidTransition,
+                    "This conversation is no longer active",
+                ));
+            }
+            if issue["status"] == "done" {
+                issue = super::state::change_issue(&mut tx, issue_id, "todo", |i| {
+                    i["wake_reason"] = json!("message")
+                })
+                .await?;
+                super::look::queue(&mut tx, &issue).await?;
+            }
+        } else if matches!(text(&issue, "status"), "done" | "cancelled")
             || goal["status"] != "running"
             // The question that a lead holds is answered, not written to.
             || issue["escalates"].is_string()
@@ -125,12 +170,7 @@ impl<A: Adapters> Work<A> {
                 "This job takes no more messages",
             ));
         }
-        let seq = tx.list(Table::Comment, Some(issue_id)).await?.len() + 1;
-        let files = attach(&mut tx, goal_id, files).await?;
-        let comment = json!({"id":tx.new_id("cmt"),"seq":seq,"issue_id":issue_id,"author":"user",
-            "body":body,"created_at":tx.now(),"read_at":null,"files":files});
-        tx.add(Table::Comment, issue_id, &comment).await?;
-        tell_issue(&mut tx, &issue, "issue.comment_added", &comment).await?;
+        let comment = add_comment(&mut tx, &issue, body, files).await?;
         if let Some((once, _)) = &once {
             Records::remember(&mut tx, once.device, once.key, &path, &comment.to_string()).await?;
         }

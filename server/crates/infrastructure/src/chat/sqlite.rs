@@ -596,6 +596,18 @@ where
             .execute(self.conn())
             .await
             .map_err(internal)?;
+        // A new attempt on a failed handoff invalidates any waiting failure report.
+        if run.issue_id.is_none() {
+            sqlx::query(
+                "DELETE FROM entities WHERE kind='task_report' AND
+                 json_extract(data,'$.retry_chat')=?1 AND json_extract(data,'$.retry_agent')=?2",
+            )
+            .bind(parent)
+            .bind(&run.agent_id)
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
+        }
         Ok(())
     }
 

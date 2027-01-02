@@ -345,6 +345,7 @@ sys.exit(proc.wait())
                 .into_router()
                 .layer(axum::middleware::from_fn(crate::hub::redact_stream_query));
             let base = format!("http://127.0.0.1:{port}/api/v1");
+            let serve_daemon = daemon.clone();
             let serve_app = app.clone();
             let std_listener = listener.into_std().expect("into_std");
             std::thread::spawn(move || {
@@ -353,6 +354,7 @@ sys.exit(proc.wait())
                     .build()
                     .expect("server rt");
                 rt.block_on(serve_app.scope(async move || {
+                    crate::goal::start_reports(serve_daemon);
                     let listener =
                         tokio::net::TcpListener::from_std(std_listener).expect("from_std");
                     let _ = axum::serve(
@@ -401,6 +403,24 @@ sys.exit(proc.wait())
 impl Env {
     async fn reset(&self) {
         self.daemon.shutting_down.store(false, Ordering::Release);
+        // Stop any background look/report turn from the previous test before wiping tables and peers.
+        self.app
+            .scope(async || {
+                if let Ok(mut db) = store::connection().await {
+                    let _ = sqlx::query(
+                        "DELETE FROM entities WHERE kind IN ('look_wait','task_report')",
+                    )
+                    .execute(&mut *db)
+                    .await;
+                }
+            })
+            .await;
+        self.daemon.turns.stop_all();
+        wait_for(
+            async || self.daemon.turns.active_count() == 0,
+            "the turns of the last test to end",
+        )
+        .await;
         self.daemon.peers.clear();
         // Terminals outlive the test that opened them; one left open counts against the next test's limit.
         self.daemon.terminals.revoke(None, 1000);
@@ -5273,9 +5293,9 @@ mod network;
 mod onboarding;
 mod ops;
 mod pairing_request;
-mod reports;
 mod permission;
 mod repairs;
+mod reports;
 mod security;
 mod shared_base;
 mod skill_library;

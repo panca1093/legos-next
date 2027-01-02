@@ -250,9 +250,9 @@ export function useLiveData({ api, node, trees, loadWorkspace, channel, path, se
       if (frame.seq > workspaceFloor) {
         const data = (frame.data || {}) as { goal_id?: string; issue_id?: string; check_id?: string };
         if (frame.type === 'goal.proposed') setGoals((items) => upsert(items, frame.data as Goal));
-        else if (/^(goal\.(status_changed|delivery_updated)|issue\.(created|state_changed)|check\.updated)$/.test(frame.type)) {
+        else if (/^(goal\.(status_changed|delivery_updated)|issue\.(created|state_changed|repair_changed)|check\.updated)$/.test(frame.type)) {
           const id = data.goal_id || goalsRef.current.find((goal) => goal.issues?.some((issue) => issue.id === data.issue_id)
-            || goal.checks?.some((check) => check.id === data.check_id))?.id;
+            || goal.looks?.some((look) => look.id === data.issue_id) || goal.checks?.some((check) => check.id === data.check_id))?.id;
           if (id) refreshGoal(id);
         }
       }

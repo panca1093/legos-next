@@ -287,3 +287,19 @@ it('keeps a message to the lead queued only while its look can still read it', (
   assert.deepEqual(queued(repaired, notes), []);
   assert.deepEqual(threads(repaired, {}, notes).flatMap(({ entries }) => entries.map(({ text }) => text)), ['Which test?']);
 });
+
+it('keeps the server’s retry line in the job while ignoring system instructions and unrelated handoff lines', () => {
+  const line = message('m1', 'system', 'Retrying code (1/2): timeout', '2026-01-01T00:01:00Z');
+  const internal = message('m2', 'system', 'Internal', '2026-01-01T00:02:00Z');
+  const task = taskOf(goal({ issues: [issue('code', { status: 'done' })] }));
+  assert.deepEqual(threads(task, { iss_code: [line, internal] }, {})[0].entries.map(({ text }) => text), ['Do code', 'Retrying code (1/2): timeout']);
+  assert.deepEqual(threads(taskOf(handoff()), { hof_1: [line] }, {})[0].entries.map(({ text }) => text), ['Read it']);
+});
+
+it('keeps the answer selected when a lead starts explaining the same blocker', () => {
+  const answer: Target = { mode: 'answer', id: 'blocker', title: 'Which branch?', state: 'needs' };
+  const look: Target = { mode: 'look', id: 'inspection', title: 'Ask about the blocker', state: 'working' };
+  assert.equal(targetOf([answer, look], {}), answer);
+  assert.equal(targetOf([answer, look], { choice: look.id }), look);
+  assert.equal(targetOf([answer], { held: look }), look);
+});

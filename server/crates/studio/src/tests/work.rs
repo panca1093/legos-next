@@ -640,7 +640,7 @@ async fn a_question_goes_up_to_the_user_and_the_answer_comes_back() {
         (&now["phase"], &now["reason"]),
         (&json!("blocked"), &json!("Only you know"))
     );
-    assert!(told(&env,&team.session).await.is_empty());
+    assert!(told(&env, &team.session).await.is_empty());
     assert!(now["current_look_id"].is_null());
     let topics: Vec<_> = events(&env, "packet.created")
         .await

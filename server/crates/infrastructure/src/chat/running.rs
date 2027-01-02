@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use domain::Result;
-use laravel::db::sqlx::{self, SqliteConnection};
+use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use serde_json::Value;
 
 use super::listen::{Progress, RunStats};
@@ -31,9 +31,10 @@ impl Begun {
     }
 }
 
-/// Before the engine hears its task.
+/// Before the engine hears its task. Atomically hands a reserved task report to `running_turns`.
 pub async fn begin(message: &str, data: &Value, at: &Progress) -> Result<()> {
     let mut db = connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
     sqlx::query(
         "INSERT OR REPLACE INTO running_turns (message_id,data,heard,stats) VALUES (?,?,?,?)",
     )
@@ -41,9 +42,23 @@ pub async fn begin(message: &str, data: &Value, at: &Progress) -> Result<()> {
     .bind(data.to_string())
     .bind(at.heard as i64)
     .bind(&at.stats)
-    .execute(&mut *db)
+    .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    if let (Some(chat), Some(run)) = (
+        data["chat"]["id"].as_str(),
+        data["chat"]["report_run"].as_str(),
+    ) {
+        sqlx::query(
+            "DELETE FROM entities WHERE kind='task_report' AND parent=?1 AND json_extract(data,'$.run_id')=?2",
+        )
+        .bind(chat)
+        .bind(run)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    }
+    tx.commit().await.map_err(internal)?;
     Ok(())
 }
 

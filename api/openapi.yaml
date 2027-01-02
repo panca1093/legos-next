@@ -3026,6 +3026,7 @@ components:
       properties:
         id: {type: string}
         blocker_id: {type: string}
+        message_id: {type: string, description: The lead reply containing this proposal}
         issue_id: {type: string}
         kind: {type: string, enum: [retry, answer, continue, message]}
         text: {type: string}
@@ -3086,7 +3087,7 @@ components:
     Goal:
       type: object
       properties:
-        looks: {type: array, items: {$ref: "#/components/schemas/Issue"}, description: Lead conversations in Activity, oldest first}
+        looks: {type: array, items: {$ref: "#/components/schemas/Issue"}, description: "Lead conversations in Activity, oldest first"}
         current_look_id: {type: string, description: Lead conversation that can take messages for this stop}
         look_error: {type: string, description: Why the lead could not inspect this stop}
         id: {type: string}
