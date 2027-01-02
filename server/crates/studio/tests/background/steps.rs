@@ -64,10 +64,12 @@ async fn a_server_that_stops_blocks_no_goal() {
 
 #[tokio::test]
 async fn a_check_that_was_cut_off_runs_again() {
-    for how in ["killed", "stopped"] {
+    for how in ["killed", "stopped", "updated"] {
         let home = tempfile::tempdir().expect("tempdir");
         let (ran, finish) = (home.path().join("ran"), home.path().join("finish"));
         let cut = home.path().join("cut");
+        let release = home.path().join("release");
+        let escaped = home.path().join("escaped");
         let repo = home.path().join("repo");
         repo_at(&repo);
         let steps = json!([{"write":{"path":"shop.txt","content":"open"}}, report(json!({}))]);
@@ -76,11 +78,15 @@ async fn a_check_that_was_cut_off_runs_again() {
         let body = json!({"kind":"repo","name":"shop","path":repo});
         let source = id(&made(&office.desk, &path, body).await);
         let check = format!(
-            "echo x >> '{0}'; i=0; while [ ! -f '{1}' ] && [ ! -f '{2}' ] && [ $i -lt 1200 ]; do \
+            "if [ ! -f '{0}' ]; then (i=0; while [ ! -f '{3}' ] && [ $i -lt 1200 ]; do \
+             i=$((i+1)); sleep 0.05; done; [ ! -f '{3}' ] || touch '{4}') >/dev/null 2>&1 & fi; \
+             echo x >> '{0}'; i=0; while [ ! -f '{1}' ] && [ ! -f '{2}' ] && [ $i -lt 1200 ]; do \
              i=$((i+1)); sleep 0.05; done; if [ -f '{2}' ]; then rm '{2}'; exit 1; fi; test -f shop.txt",
             ran.display(),
             finish.display(),
-            cut.display()
+            cut.display(),
+            release.display(),
+            escaped.display()
         );
         let jobs = json!([{"key":"a","agent_id":office.kai,"kind":"edit","title":"a","brief":"Write","source_id":source}]);
         let more = json!({"type":"code","checks":[{"kind":"command","spec":{"run":check}}]});
@@ -89,6 +95,10 @@ async fn a_check_that_was_cut_off_runs_again() {
         until("the check did not start", async || runs() == 1).await;
         if how == "killed" {
             office.desk.crash().await;
+        } else if how == "updated" {
+            let (status, answer) = office.stop(json!({"keep_terminals":true})).await;
+            assert_eq!(status, 202, "{answer}");
+            office.desk.server.exit_code().await;
         } else {
             let (status, answer) = office.stop(json!({})).await;
             assert_eq!(status, 409, "{answer}");
@@ -101,6 +111,7 @@ async fn a_check_that_was_cut_off_runs_again() {
             office.desk.server.exit_code().await;
             drop(held);
         }
+        open(&release);
         office.desk.back().await;
         until("the check does not run again", async || {
             runs() == 2 || office.read(&goal).await["phase"] == "blocked"
@@ -108,6 +119,7 @@ async fn a_check_that_was_cut_off_runs_again() {
         .await;
         open(&finish);
         let now = office.at_rest(&goal).await;
+        assert!(!escaped.exists(), "{how}: a descendant survived the check");
         assert_eq!(
             (
                 &now["status"],

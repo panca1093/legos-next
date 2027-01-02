@@ -154,6 +154,17 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_timed_out_check_leaves_no_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = "(i=0; while [ ! -f release ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.02; done; [ ! -f release ] || touch escaped) >/dev/null 2>&1 & wait";
+        let (ok, output) = crate::work::git::shell(command, dir.path(), 1).await;
+        assert!(!ok && output.contains("timed out"), "{output}");
+        std::fs::write(dir.path().join("release"), "").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!dir.path().join("escaped").exists(), "a descendant survived the timeout");
+    }
+
+    #[tokio::test]
     async fn merge_is_refused_and_never_spawned() {
         let dir = tempfile::tempdir().unwrap();
         for (program, args) in [
