@@ -189,7 +189,8 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
       <span className="min-w-0 flex-1 truncate">{summary}</span>
       <Icon name="chevronDown" className={open ? "rotate-180" : undefined} size={14} />
     </button>
-    {open && <div id={menuId} className="absolute inset-x-0 z-10 mt-1 max-w-sm">{menu}</div>}
+    {/* WebKit does not focus a clicked button: focus goes to this panel, not outside, which would close it. */}
+    {open && <div id={menuId} tabIndex={-1} className="absolute inset-x-0 z-10 mt-1 max-w-sm">{menu}</div>}
     {!open && error && <p role="alert" className="mt-1 text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
 }
