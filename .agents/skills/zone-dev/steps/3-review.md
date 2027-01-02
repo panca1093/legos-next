@@ -10,7 +10,7 @@ Start when the mechanical checks, self-audit and PR body are complete. Two revie
 2. Before you repair, update the **Review Ledger** in the PR body and check the stop conditions ("When findings keep coming" in [development-workflow.md](../../../refs/development-workflow.md)):
    - Any `CONFLICT_WITH_R1` (Round 2 contradicts Round 1's direction): **stop and ask the owner**.
    - Two blocking findings that break the same rule, or a `CONTRACT_GAP` / `MISSED_IN_R1` that exposes a design flaw: **stop and ask the owner**.
-3. For every new finding above `NIT`, also a `BACKLOG` one and also after an `APPROVE`, first do [step 4](4-learn.md) to record the lesson and kind in the PR body (without widening a feature PR into unrelated repo-wide standard edits). Then split by "Deterministic severity rules" in [audit-checklist.md](../../../refs/audit-checklist.md):
+3. For every new finding above `NIT`, also a `BACKLOG` one and also after an `APPROVE`, first do [step 4](4-learn.md) to record the lesson in the PR body (without widening a feature PR into unrelated repo-wide standard edits). Then split by "Deterministic severity rules" in [audit-checklist.md](../../../refs/audit-checklist.md):
    - **It blocks:**
      - If the finding is a `CONTRACT_GAP`, add the missing `C#` row to the Contract Matrix first.
      - Add a red test before repairing behaviour, then repair the root cause, or give a concrete proof why the finding is wrong.

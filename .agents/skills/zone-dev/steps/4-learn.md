@@ -2,7 +2,7 @@
 
 Goal: every real finding teaches the next feature, without mutating shared standards mid-review and creating moving targets inside a feature PR.
 
-Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the status `BACKLOG`: from a review, from the owner's comments, or a bug found after the merge. Log it **before** the repair so the lesson and `Kinds:` line stay up to date in the PR body. No findings: write `Kinds: none`, and this step is done.
+Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the status `BACKLOG`: from a review, from the owner's comments, or a bug found after the merge. Log it **before** the repair so the lesson stays up to date in the PR body. No findings: leave the table empty, and this step is done.
 
 1. **What let it through?** Take the first that is true:
 
@@ -18,17 +18,13 @@ Do this for every real finding (`BLOCKER`, `FIX`, `TEST`), also one with the sta
 2. **What is the lesson for any feature?** One sentence without the names of this feature. None: write `only this case`. Do not invent one.
 3. **Keep feature PR scope stable:**
    - Inside a feature PR, add the missing **Contract Matrix row** and **regression test** right here. For a `BACKLOG` finding that is not repaired in this PR, both wait in its backlog line.
-   - Do **not** edit shared repo standards (`AGENTS.md`, `app-rules.md`, `tdd.md`, `work-records.md`, `audit-checklist.md`) or unrelated scripts mid-review inside a feature PR; instead add a one-line entry to `.agents/adr-docs/backlog.md` (or let `repeats.mjs` trigger a dedicated check/standards PR).
+   - Do **not** edit shared repo standards (`AGENTS.md`, `app-rules.md`, `tdd.md`, `work-records.md`, `audit-checklist.md`) or unrelated scripts mid-review inside a feature PR; instead add a one-line entry to `.agents/adr-docs/backlog.md` for a dedicated follow-up PR when needed.
    - If the PR itself *is* a standards or check PR, apply the standard/check update directly in the PR.
-4. **In the PR body,** keep one row per finding and the `Kinds:` line (`AGENTS.md`, "Kinds of problems"):
+4. **In the PR body,** keep one row per finding:
 
    ```markdown
    | Finding | Let through by | Lesson | Kept in |
    |---|---|---|---|
-
-   Kinds: <kinds, or none>
    ```
-
-A kind that comes back across two PRs is flagged by `node scripts/repeats.mjs` before the next feature, and then becomes a check in its own PR (workflow, "Learn").
 
 Then go back to step 3, which says what is repaired and what goes to the backlog.

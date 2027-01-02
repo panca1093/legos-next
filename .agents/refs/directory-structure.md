@@ -9,7 +9,7 @@ web/                 the app's screens (React, TypeScript)
 src-tauri/           the app's window and updater
 docs/design-system/  the design system: rules, tokens, components, agent characters
 web/journeys/        user journeys in the browser
-scripts/             app build, checks, and problems that came back
+scripts/             app build and checks
 docs/                about the product; docs/wiki/ is the knowledge base
 .agents/             about the work
 ```

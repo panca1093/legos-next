@@ -80,8 +80,6 @@ flowchart LR
 | Finding | Let through by | Lesson | Kept in |
 |---|---|---|---|
 
-Kinds: <kinds of the findings that were real, or none>
-
 Details: <spec> · <plan>
 ````
 
@@ -93,7 +91,7 @@ Details: <spec> · <plan>
 - Every review stays in the text: its findings are rows of the Review Ledger, and none is taken out.
 - Right before every push that a review or the merge follows, also when the change is one line, compare the text of the pull request with the last commit, a changed refusal or answer with `api/openapi.yaml`, and each "it is in the backlog" with the row in the backlog.
 
-A result that is missing, or older than a change to what it checked, is a finding of the kind `pr-proof`.
+A result that is missing, or older than a change to what it checked, is a blocking `TEST` finding.
 
 ## Merging
 

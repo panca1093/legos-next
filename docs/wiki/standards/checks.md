@@ -31,7 +31,7 @@ One script holds the commands: `scripts/check.sh`. Your computer and GitHub both
 - a `#heading` link to a heading that does not exist;
 - a wiki page without a header that has a `type`;
 - a wiki page that the `index.md` of its folder does not link to;
-- a text that names a file and a section that is not in it, such as `AGENTS.md "Kinds of problems"`, or a file that it cannot find or tell apart;
+- a text that names a file and a section that is not in it, such as `AGENTS.md "How to work"`, or a file that it cannot find or tell apart;
 - a number that is twice in the "Sub-features" list of a verify-legos entry, an item there in any other form than the one below, and an entry without that list;
 - a plan without a line that starts with `Status:`, or one that says "in review" anywhere, because after the merge that is no longer true. The words in quotes or code are about something else.
 
@@ -42,10 +42,6 @@ Name a section with its full title right after its file, on the same line: in qu
 Web links are not opened. Links inside code are ignored. Headings must start with `#`; underlined headings are not seen. Rare forms, such as a link written in HTML or a title on the next line, are not covered. A sentence that describes old behaviour is not found either; the review looks for it.
 
 It runs on every pull request, because deleting a code file can break a link in a document. To run it alone: `scripts/check.sh docs`.
-
-## Problems that came back
-
-`node scripts/repeats.mjs` reads the `Kinds:` lines of the newest 200 pull requests with `gh`, and the table in `AGENTS.md`, "Kinds of problems". It is red when a kind is in two pull requests opened after its check, when a kind is not in the table, when a `Kinds:` line names none, and when GitHub does not answer. It runs before a new feature and not in `scripts/check.sh`, because a repeat must not block a repair that is already under way.
 
 ## Browser journeys
 
