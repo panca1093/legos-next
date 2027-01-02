@@ -168,14 +168,31 @@ async fn clear_leftover(worktrees: &Path, repo: &Path, branch: &str) {
     let checked_out = format!("branch {full}");
     let at = list.split("\n\n").find_map(|tree| {
         let path = tree.lines().next()?.strip_prefix("worktree ")?;
-        tree.lines().any(|line| line == checked_out).then_some(path)
+        let initializing = tree.lines().any(|line| line == "locked initializing");
+        tree.lines()
+            .any(|line| line == checked_out)
+            .then_some((path, initializing))
     });
-    if let Some(at) = at {
+    if let Some((at, initializing)) = at {
         let ours = Path::new(at).parent().map(Path::canonicalize);
+        if !matches!((ours, worktrees.canonicalize()), (Some(Ok(a)), Ok(b)) if a == b) {
+            return;
+        }
+        if initializing {
+            let path = Path::new(at);
+            if !matches!(path.try_exists(), Ok(false))
+                && !git(path, &["status", "--porcelain", "--ignored"])
+                    .await
+                    .is_ok_and(|s| s.is_empty())
+            {
+                return;
+            }
+            if git(repo, &["worktree", "unlock", "--", at]).await.is_err() {
+                return;
+            }
+        }
         // Without `--force`, git keeps a worktree with uncommitted files.
-        if !matches!((ours, worktrees.canonicalize()), (Some(Ok(a)), Ok(b)) if a == b)
-            || git(repo, &["worktree", "remove", "--", at]).await.is_err()
-        {
+        if git(repo, &["worktree", "remove", "--", at]).await.is_err() {
             return;
         }
     }
