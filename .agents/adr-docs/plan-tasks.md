@@ -927,3 +927,20 @@ No new `race` rows: `goal_propose` validates and writes or replaces `done_criter
 | Moving a chat-proposed task to another space in `TaskDrawer` preserved `done_criteria` without a test (`F2`) | Rule | Every new field copied when a form replaces one record with another gets its own Contract Matrix row and an assertion that fails if the copy is removed | `A-C7`, `web/journeys/goal.journey.ts` |
 
 Kinds: weak-test
+
+## Phase 1 — interrupted goal setup and command checks
+
+Direct bug repair under step 2a R6 and app/server acceptance 14. Open questions: none.
+Boundary: goal drive → WorkArea → add_tree → clear_leftover. Command checks → shell → exec.
+No HTTP, event, database or agent permission changes.
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| P1 | R6 | Git initialization lock, clean Studio tree or missing folder | restart | goal start | Replace the leftover | a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost |
+| P2 | R6 | Manual lock, dirty tree, own commit or external path | restart | goal start | Preserve work and lock | same table |
+| P3 | R6 | Command with live descendants | server dies during check | goal restart | Old group ends and retry completes | background steps |
+| P4 | R6 | Command exceeds deadline | timeout | shell | Stop its group only | exec tests |
+
+Only descendants in the command's process group are covered. Deliberately detached services are outside this repair.
+
+Git probe: paused a checkout in a smudge filter. Porcelain showed `locked initializing`. Red P1: `fatal: a branch named goal/4 already exists`.

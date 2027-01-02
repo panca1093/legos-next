@@ -218,6 +218,10 @@ mod tests {
         for (n, (left, replaced)) in [
             ("a branch alone", true),
             ("a clean worktree", true),
+            ("manual lock", false),
+            ("dirty initialization", false),
+            ("locked initialization", true),
+            ("missing initialization", true),
             ("a worktree whose folder is gone", true),
             ("an uncommitted file", false),
             ("a commit", false),
@@ -237,9 +241,23 @@ mod tests {
             } else {
                 add_worktree(&repo, &branch, folder, "main").await.unwrap();
             }
+            if left.contains("initialization") || left == "manual lock" {
+                let reason = if left == "manual lock" {
+                    "keep"
+                } else {
+                    "initializing"
+                };
+                git(&repo, &["worktree", "lock", "--reason", reason, folder])
+                    .await
+                    .unwrap();
+            }
             match left {
-                "a worktree whose folder is gone" => std::fs::remove_dir_all(&at).unwrap(),
-                "an uncommitted file" => std::fs::write(at.join("work"), "mine").unwrap(),
+                "a worktree whose folder is gone" | "missing initialization" => {
+                    std::fs::remove_dir_all(&at).unwrap()
+                }
+                "an uncommitted file" | "dirty initialization" => {
+                    std::fs::write(at.join("work"), "mine").unwrap()
+                }
                 "a commit" => drop(git(&at, &commit).await.unwrap()),
                 _ => (),
             }
@@ -250,6 +268,11 @@ mod tests {
                 let after = git(&repo, &["rev-parse", &branch]).await.unwrap();
                 assert_eq!(after, tip, "{left}");
                 assert!(at.exists(), "{left}");
+                if matches!(left, "manual lock" | "dirty initialization") {
+                    git(&repo, &["worktree", "unlock", folder])
+                        .await
+                        .expect("lock preserved");
+                }
             }
         }
     }
