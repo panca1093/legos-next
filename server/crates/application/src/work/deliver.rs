@@ -8,7 +8,7 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::ports::{Adapters, Node, Records, Table};
-use super::state::{drive_state, tell_changes, tell_chat};
+use super::state::{change_goal, drive_state, tell_changes, tell_chat};
 use super::{Work, packets, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
@@ -76,9 +76,11 @@ impl<A: Adapters> Work<A> {
             after["outcome"] = json!("accepted");
             after["closed_at"] = json!(tx.now());
             drive_state(&mut after, None);
+            packets::settle(&mut tx, id).await?;
+        }
+        if !publishing {
             let words = format!("Accepted: {}", text(&after, "title"));
             tell_chat(&mut tx, &after, &words).await?;
-            packets::settle(&mut tx, id).await?;
         }
         tx.save(&after).await?;
         tell_changes(&mut tx, &before, &after).await?;
@@ -113,12 +115,6 @@ impl<A: Adapters> Work<A> {
             }
             self.node.pause(Duration::from_millis(200)).await;
         }
-    }
-
-    async fn tell_and_commit(&self, goal: &Value, words: &str) -> Result<()> {
-        let mut tx = self.db.begin().await?;
-        tell_chat(&mut tx, goal, words).await?;
-        tx.commit().await
     }
 
     async fn try_deliver(&self, goal: &Value) -> Result<()> {
@@ -164,27 +160,25 @@ impl<A: Adapters> Work<A> {
                 Err(error) => {
                     delivery["state"] = json!("failed");
                     delivery["error"] = json!(error);
-                    let goal = self
-                        .change_goal(id, None, |goal| goal["delivery"] = delivery)
+                    self.change_goal(id, None, |goal| goal["delivery"] = delivery)
                         .await?;
-                    let words = format!("Needs you: delivery failed ({error})");
-                    self.tell_and_commit(&goal, &words).await?;
-                    self.node.notify();
                     return Ok(());
                 }
             }
         }
         let opened = delivery["state"] == "pr_open";
-        let closed_at = self.db.read().await?.now();
-        let goal = self
-            .change_goal(id, Some("done"), |goal| {
-                goal["outcome"] = json!(if opened { "pr_opened" } else { "branch_ready" });
-                goal["closed_at"] = json!(closed_at);
-                goal["delivery"] = delivery;
-                drive_state(goal, None);
-            })
-            .await?;
-        self.tell_and_commit(&goal, &message).await?;
+        let mut tx = self.db.begin().await?;
+        let closed_at = tx.now();
+        let goal = change_goal(&mut tx, id, Some("done"), |goal| {
+            goal["outcome"] = json!(if opened { "pr_opened" } else { "branch_ready" });
+            goal["closed_at"] = json!(closed_at);
+            goal["delivery"] = delivery;
+            drive_state(goal, None);
+        })
+        .await?;
+        tell_chat(&mut tx, &goal, &message).await?;
+        tx.commit().await?;
+        self.node.settle(id, true).await;
         if opened {
             self.node.clean_up(text(&tree, "id")).await;
         }

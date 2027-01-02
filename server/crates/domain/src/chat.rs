@@ -164,7 +164,10 @@ pub fn is_safe_studio_tool(kind: ChatKind, tool: &Tool) -> bool {
         .or_else(|| title.strip_prefix("mcp__legos__"))
         .or_else(|| title.strip_prefix("legos/"));
     match kind {
-        ChatKind::Issue => matches!(name, Some("issue_report" | "memory_search")),
+        ChatKind::Issue => matches!(
+            name,
+            Some("issue_report" | "memory_search" | "propose_repair")
+        ),
         ChatKind::Session | ChatKind::Agent => matches!(
             name,
             Some("draft_propose" | "goal_propose" | "ask_user" | "handoff" | "memory_search")
@@ -867,6 +870,9 @@ mod tests {
             is_safe_studio_tool(kind, &tool)
         };
         assert!(safe(ChatKind::Issue, "mcp.legos.issue_report", false));
+        assert!(safe(ChatKind::Issue, "mcp.legos.propose_repair", false));
+        assert!(!safe(ChatKind::Session, "mcp.legos.propose_repair", false));
+        assert!(!safe(ChatKind::Issue, "mcp.legos.propose_repair", true));
         assert!(!safe(ChatKind::Session, "mcp.legos.issue_report", false));
         assert!(safe(ChatKind::Session, "mcp__legos__goal_propose", false));
         assert!(safe(ChatKind::Session, "legos/draft_propose", false));

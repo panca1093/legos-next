@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { afterSent, cronOf, graph, jobUsage, keyOf, queued, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Run, type Target } from './tasks.ts';
+import { afterSent, cronOf, graph, jobUsage, keyOf, queued, repairMeta, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Run, type Target } from './tasks.ts';
 import { applyRun, loaded, unread } from './talk.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
@@ -267,4 +267,49 @@ it('U-C9: an older /issues/{id}/runs response never overwrites newer loaded runs
   const afterNew = loaded(unread<Run>(), newer, 12, applyRun);
   const afterOld = loaded(afterNew, older, 10, applyRun);
   assert.equal(afterOld.items?.[0]?.context_used, 20000);
+});
+
+it('shows the lead conversation in Activity without turning it into a job or repeating its internal brief', () => {
+  const look = issue('look', { kind: 'read', look: true, status: 'done', agent_id: 'agt_iris', brief: 'Inspect this stopped task' });
+  const task = taskOf(goal({ phase: 'blocked', issues: [issue('code', { status: 'blocked', reason: 'Timeout' })], looks: [look], current_look_id: look.id }));
+  const said = { iss_look: [message('m1', 'agent', 'The test timed out.', '2026-01-01T00:01:00Z'), message('m2', 'agent', 'In the test log.', '2026-01-01T00:02:00Z')] };
+  const notes = { iss_look: [{ id: 'n', seq: 1, issue_id: 'iss_look', author: 'user' as const, body: 'Where?', created_at: '2026-01-01T00:01:30Z', read_at: '2026-01-01T00:01:35Z', files: [] }] };
+  assert.deepEqual(task.jobs.map(({ id }) => id), ['iss_code']);
+  assert.deepEqual(threads(task, said, notes).map(({ entries }) => entries.map(({ text }) => text)), [['Do code', 'Timeout'], ['The test timed out.', 'Where?', 'In the test log.']]);
+});
+
+it('keeps a message to the lead queued only while its look can still read it', () => {
+  const notes = { iss_look: [{ id: 'n', seq: 1, issue_id: 'iss_look', author: 'user' as const, body: 'Which test?', created_at: '2026-01-01T00:01:30Z', read_at: null, files: [] }] };
+  const look = issue('look', { kind: 'read', look: true, status: 'in_progress' });
+  const blocked = taskOf(goal({ phase: 'blocked', looks: [look], current_look_id: look.id }));
+  assert.deepEqual(queued(blocked, notes).map(({ text }) => text), ['Which test?']);
+  const repaired = taskOf(goal({ looks: [{ ...look, status: 'cancelled' }] }));
+  assert.deepEqual(queued(repaired, notes), []);
+  assert.deepEqual(threads(repaired, {}, notes).flatMap(({ entries }) => entries.map(({ text }) => text)), ['Which test?']);
+});
+
+it('keeps the server’s retry line in the job while ignoring system instructions and unrelated handoff lines', () => {
+  const line = message('m1', 'system', 'Retrying code (1/2): timeout', '2026-01-01T00:01:00Z');
+  const internal = message('m2', 'system', 'Internal', '2026-01-01T00:02:00Z');
+  const task = taskOf(goal({ issues: [issue('code', { status: 'done' })] }));
+  assert.deepEqual(threads(task, { iss_code: [line, internal] }, {})[0].entries.map(({ text }) => text), ['Do code', 'Retrying code (1/2): timeout']);
+  assert.deepEqual(threads(taskOf(handoff()), { hof_1: [line] }, {})[0].entries.map(({ text }) => text), ['Read it']);
+});
+
+it('keeps the answer selected when a lead starts explaining the same blocker', () => {
+  const answer: Target = { mode: 'answer', id: 'blocker', title: 'Which branch?', state: 'needs' };
+  const look: Target = { mode: 'look', id: 'inspection', title: 'Ask about the blocker', state: 'working' };
+  assert.equal(targetOf([answer, look], {}), answer);
+  assert.equal(targetOf([answer, look], { choice: look.id }), look);
+  assert.equal(targetOf([answer], { held: look }), look);
+});
+
+it('maps known repair kinds and states and ignores unknown ones from a newer server', () => {
+  assert.deepEqual(repairMeta('retry', 'pending'), { verb: 'Retry', label: 'Try again', icon: 'refresh', badgeState: 'needs', badgeLabel: 'Needs you' });
+  assert.deepEqual(repairMeta('continue', 'applied'), { verb: 'Continue', label: 'Continue', icon: 'play', badgeState: 'done', badgeLabel: 'Applied' });
+  assert.deepEqual(repairMeta('answer', 'outdated'), { verb: 'Answer', label: 'Send answer', icon: 'check', badgeState: 'queued', badgeLabel: 'Outdated' });
+  assert.deepEqual(repairMeta('message', 'pending'), { verb: 'Message', label: 'Send and try again', icon: 'refresh', badgeState: 'needs', badgeLabel: 'Needs you' });
+  assert.equal(repairMeta('rollback', 'pending'), null);
+  assert.equal(repairMeta('retry', 'expired'), null);
+  assert.equal(repairMeta(undefined, 'pending'), null);
 });

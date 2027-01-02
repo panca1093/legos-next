@@ -690,6 +690,14 @@ async fn whatever_happened_to_a_job_every_reason_is_said() {
         if after["blockers"] != goal["blockers"] {
             wrong.push(format!("{story:?}: after a restart {:?}", listed(&after)));
         }
+        // Keep a story's background lead inspection from evicting the next story's cached peer.
+        env.call(Method::POST, &format!("/goals/{id}/cancel"), None, 202)
+            .await;
+        wait_for(
+            async || env.daemon.turns.active_count() == 0,
+            "story inspection to stop",
+        )
+        .await;
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
@@ -733,6 +741,13 @@ async fn whatever_happened_to_a_job_every_action_helps_and_only_an_answer_closes
                     wrong.push(format!("{story:?}: after {kind} the question is {packet}"));
                 }
             }
+            env.call(Method::POST, &format!("/goals/{id}/cancel"), None, 202)
+                .await;
+            wait_for(
+                async || env.daemon.turns.active_count() == 0,
+                "story inspection to stop",
+            )
+            .await;
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
@@ -779,8 +794,10 @@ async fn a_rerun_keeps_each_open_question() {
             for paused in [false, true] {
                 let ask = json!({"mcp":"a2a_send","args":{"type":"ESCALATE_APPROVAL","to":"user","summary":"Which key?"}});
                 let _script = set_fake_script(json!({
-                    "Kai":[[ask,stop],[says("blocked","Which door?")],[says("done","Read")]],
-                    "Rhea":[[says("blocked","I do not know")]]
+                    "Kai/home if reason: assigned": [[ask, stop]],
+                    "Kai/home if reason: retried": [[says("blocked", "Which door?")]],
+                    "Kai/home if reason: answered": [[says("done", "Read")]],
+                    "Rhea": [[says("blocked", "I do not know")]]
                 }));
                 let goal = json!({"status":"running","phase":"working","origin":{"by":"user"},"paused":true});
                 let id = seeded(
@@ -827,6 +844,13 @@ async fn a_rerun_keeps_each_open_question() {
                 let _ = at_rest(&env, &id).await;
                 let path = format!("/packets/{}", store::field(new, "packet_id"));
                 assert_eq!(get(&env, &path).await["status"], "awaiting");
+                env.call(Method::POST, &format!("/goals/{id}/cancel"), None, 202)
+                    .await;
+                wait_for(
+                    async || env.daemon.turns.active_count() == 0,
+                    "iteration inspection to stop",
+                )
+                .await;
             }
         }
     }

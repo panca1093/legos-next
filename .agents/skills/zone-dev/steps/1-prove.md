@@ -18,7 +18,7 @@ Four parts, **in this order**. A part starts when the one before it is closed.
 
 ## A. Read
 
-1. Own worktree and branch, from the latest `origin/main` or the branch this work builds on. A new feature: run `node scripts/repeats.mjs`. Red: tell the owner; that check is built first, in its own PR (workflow, "Learn").
+1. Own worktree and branch, from the latest `origin/main` or the branch this work builds on.
 2. Read the architecture page, if there is one, the spec, the plan and the specs around it (`.agents/adr-docs/README.md`), `docs/wiki/standards/app-rules.md` and the standards that `AGENTS.md` names for the parts you change, the code and every caller (`.agents/refs/directory-structure.md`).
 3. Write the **Boundary Map** in the plan: every changed signature, route, event, schema or script and its grepped callers (so a fresh session in step 2 does not lose Part A's discovery). Note each difference between the documents and the code.
 

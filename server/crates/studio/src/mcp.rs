@@ -228,6 +228,10 @@ async fn session_tools(scope: &Scope) -> Result<(Vec<Value>, bool)> {
     Ok((tools, home))
 }
 
+fn looking(scope: &Scope) -> bool {
+    scope.chat.kind == crate::chat::Kind::Issue && scope.chat.data["wake"]["look"] == true
+}
+
 impl StudioTools for Studio {
     type Chat = Chat;
 
@@ -240,6 +244,9 @@ impl StudioTools for Studio {
     }
 
     async fn list(&self, scope: &Scope) -> std::result::Result<Vec<Value>, ApiError> {
+        if looking(scope) {
+            return Ok(vec![api::work::tools::repair()]);
+        }
         let listed = async {
             let (mut tools, _) = session_tools(scope).await?;
             let mut db = store::connection().await?;
@@ -258,8 +265,19 @@ impl StudioTools for Studio {
         args: &Value,
     ) -> std::result::Result<std::result::Result<Value, Value>, ApiError> {
         let daemon = &self.0;
-        let (tools, home) = session_tools(scope).await.map_err(failed)?;
-        let outcome = call_tool(daemon, scope, &tools, home, name, args).await;
+        let outcome = if looking(scope) {
+            if name == "propose_repair" {
+                crate::work_area::cases(daemon.clone())
+                    .propose_repair(&crate::chat_area::info(&scope.chat), &scope.agent, args)
+                    .await
+                    .map_err(Error::from)
+            } else {
+                Err(tool_rules::unavailable().into())
+            }
+        } else {
+            let (tools, home) = session_tools(scope).await.map_err(failed)?;
+            call_tool(daemon, scope, &tools, home, name, args).await
+        };
         Ok(outcome.map_err(|error| json!({"code":error.1,"detail":error.2})))
     }
 }

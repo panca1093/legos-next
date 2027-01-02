@@ -13,6 +13,7 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
     checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
     issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
   } }]]);
+  studio.script([[{ text: 'Ready for your review.' }]], 'Rhea/home if Task report for the owner');
   studio.script([[{ write: { path: 'wrong.txt', content: 'oops\n' } }, report]], 'Kai');
   studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai/home if Check failed');
   await studio.open(page);
@@ -433,13 +434,23 @@ test('goal: the card in the chat goes on with a task that its check blocked', as
   studio.script([[{ mcp: 'goal_propose', args: { title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists'], checks: [{ kind: 'command', spec: { run: `test -f '${cause}'` } }],
     issues: [{ key: 'job', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }] } }]]);
   studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai');
+  studio.script([[{ text: 'The last check failed.' }]], 'Rhea/home if Inspect this stopped task');
+  studio.script([[{ text: 'The checks passed.' }]], 'Rhea/home if Task report for the owner');
   await studio.open(page);
-  await studio.startSession(page, 'add a file');
+  const { id } = await studio.startSession(page, 'add a file');
   await page.getByRole('button', { name: 'Start task' }).click();
   const card = page.getByRole('region', { name: 'Add a hello file' }).first();
   await expect(card).toContainText('Blocked', { timeout: 30_000 });
+  const messages = async () => JSON.stringify(await studio.api(`/sessions/${id}/messages`));
+  expect(await messages()).not.toMatch(/Needs you:|Retrying |The last check failed/);
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  await page.getByRole('button', { name: /^Add a hello file/ }).first().click();
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText('The last check failed.');
+  await page.getByRole('tab', { name: /add a file/ }).click();
   writeFileSync(cause, '');
   await card.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator('.agent-message')).toContainText(['The checks passed.']);
+  expect(await messages()).not.toMatch(/Needs you:|Retrying |The last check failed/);
   await expect(page.getByRole('button', { name: 'Accept and open PR' })).toBeVisible({ timeout: 20_000 });
 });
 
@@ -747,4 +758,59 @@ test('goal: context popover under the composer shows per-job context, cache and 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, colorScheme).toBe(0);
   }
+});
+
+for (const route of ['card', 'Now']) test(`goal: lead repair stays in Activity until the owner retries via ${route}`, async ({ page, studio }) => {
+  const kai = await studio.agent('Kai', 'Builder');
+  const { id, issues: [job] } = await studio.api('/goals', {
+    title: 'Check CSV exports', space_id: studio.space, checks: [],
+    issues: [{ key: 'csv', agent_id: kai.id, kind: 'read', title: 'Export tests', brief: 'Run the export tests.' }],
+  });
+  studio.script([[{ text: 'The connection timed out.' }, { usage: { totalTokens: 135 } }], [report]], 'Kai');
+  studio.script([[
+    { text: 'The test server is responding again.' }, studio.hold('explain'),
+    { mcp: 'propose_repair', args: { kind: 'retry', blocker_id: `${job.id}:failed` } },
+    { usage: { totalTokens: 237 } },
+  ]]);
+  studio.script([[{ text: 'The last log shows a timeout.' }, { usage: { totalTokens: 521 } }]], 'Rhea/home if Which log?');
+  await studio.open(page);
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: /Check CSV exports/ }).click();
+  const activity = page.getByRole('region', { name: 'Activity' });
+  const repair = activity.getByRole('region', { name: 'Proposed repair' });
+  await expect(activity).toContainText('The test server is responding again.');
+  const ask = page.getByRole('textbox', { name: 'Message Rhea' });
+  if (route === 'card') {
+    await ask.fill('Which log?');
+    await ask.press('Enter');
+    await expect(activity).toContainText('Queued');
+  }
+  studio.release('explain');
+  if (route === 'Now') {
+    await expect(repair).toContainText('Needs you');
+    await ask.fill('Which log?');
+    await ask.press('Enter');
+  }
+  await expect(activity).toContainText(/Which log\?.*The last log shows a timeout\./s);
+  await expect(activity).not.toContainText('Queued');
+  await expect(repair).toContainText('Kai');
+  await expect(activity.getByRole('article').filter({ hasText: 'The test server is responding again.' }).getByRole('region', { name: 'Proposed repair' })).toBeVisible();
+  await expect(activity.getByRole('button', { name: /Tokens: 758/ })).toBeVisible();
+  await expect(page.locator('.task-write').getByRole('button', { name: /Tokens: 135/ })).toBeVisible();
+  const read = () => studio.api(`/goals/${id}`);
+  expect((await read()).phase).toBe('blocked');
+  const approve = repair.getByRole('button', { name: 'Try again' });
+  if (route === 'card') await approve.click();
+  else {
+    const repairId = (await read()).looks[0].repair.id as string;
+    await page.getByRole('region', { name: 'Now' }).getByRole('button', { name: 'Try again' }).click();
+    await expect(repair).toContainText('Outdated');
+    const stale = await studio.request(`/goals/${id}/repairs/${repairId}`, { method: 'POST' });
+    expect(stale.status).toBe(409);
+  }
+  await expect(page.getByRole('heading', { name: 'Ready. The decision is yours' })).toBeVisible();
+  await expect(repair).toContainText(route === 'card' ? 'Applied' : 'Outdated');
+  await expect(repair.getByRole('button')).toHaveCount(0);
+  expect((await read()).issues).toMatchObject([{ id: job.id, status: 'done', attempt: 2 }]);
 });

@@ -4,7 +4,7 @@ use domain::Result;
 use serde_json::{Value, json};
 
 use super::ports::{Event, Records, Table};
-use super::{issues_of, public, tell_goal, tell_issue, text, view};
+use super::{public, tell_goal, tell_issue, text, view};
 use crate::ports::{Events, Moment};
 
 /// Who asks for a goal, and from where.
@@ -79,7 +79,8 @@ pub async fn issue(
     goal: &Value,
     spec: Value,
 ) -> Result<Value> {
-    let next = issues_of(tx, text(goal, "id"))
+    let next = tx
+        .list(Table::Issue, Some(text(goal, "id")))
         .await?
         .iter()
         .map(|issue| issue["n"].as_i64().unwrap_or_default())

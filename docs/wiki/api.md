@@ -68,6 +68,7 @@ An agent reaches Studio through an MCP server that comes with each session. The 
 |---|---|
 | `goal_propose`, `draft_propose` | Propose work. Nothing starts before you say so |
 | `issue_report` | Finish an issue, with a verdict and notes for a review. One that is `blocked` asks its manager or lead once before it asks you; with a message of yours unread, the job goes on with that instead. Without it the issue ends as blocked, except on an engine without these tools |
+| `propose_repair` | Used only by the lead inspecting a stopped task (read-only turn): offer one currently listed blocker repair (`retry`, `continue`, `answer`, or `message`). Runs only after the owner approves it via `POST /goals/{id}/repairs/{repair}` |
 | `issue_create`, `a2a_send` | Hand on work or ask another agent ([coordination](../../.agents/adr-docs/spec-agent-coordination.md)) |
 | `handoff` | Offer a session led by another agent ([handoff](../../.agents/adr-docs/spec-agent-handoff.md)) |
 | `memory_search`, `memory_save` | Memory ([agent manager](../../.agents/adr-docs/spec-agent-manager.md)) |

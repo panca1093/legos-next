@@ -931,7 +931,11 @@ async fn f13_engine_without_models_shows_default_only_and_session_model() {
 async fn scripted(env: &Env, space_name: &str, turns: Value) -> (tempfile::TempDir, Value, Value) {
     let (space, fake) = setup(env, space_name).await;
     let target = agent(env, json!({"space_ids": [space]})).await;
-    let script = set_fake_script(json!({target["name"].as_str().unwrap(): turns}));
+    let script = set_fake_script(json!({
+        target["name"].as_str().unwrap(): turns,
+        "Fake/home if Task report for the owner":[[{"text":"I reviewed the result"}]],
+    }));
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", script.path().join("prompts")) };
     env.daemon.invalidate_peers();
     let pending = offer(env, "agent", &fake, json!({"agent_id": target["id"]})).await;
     (script, pending, target)
@@ -956,21 +960,48 @@ async fn say(env: &Env, session: &Value, agent: &Value, text: &str) {
     idle(env, agent["id"].as_str().unwrap()).await;
 }
 
-/// System messages in the origin chat that report this target's result.
-async fn reports(env: &Env, offer: &Value, target: &Value) -> Vec<String> {
+async fn reports(env: &Env, offer: &Value) -> Vec<String> {
     let path = format!(
         "/agents/{}/chat/messages?limit=200&latest=true",
-        offer["from_agent_id"].as_str().unwrap()
+        store::field(offer, "from_agent_id")
     );
-    let prefix = format!("{} finished", target["name"].as_str().unwrap());
-    items(env, &path)
-        .await
+    let messages = items(env, &path).await;
+    assert!(!messages.iter().any(|m| m["author"]["kind"] == "system"
+        && store::field(&m["parts"][0], "text").contains("finished “")));
+    messages
         .iter()
-        .filter(|message| message["author"]["kind"] == "system")
+        .filter(|message| message["author"]["kind"] == "agent" && message["state"] == "completed")
         .filter_map(|message| message["parts"][0]["text"].as_str())
-        .filter(|text| text.starts_with(&prefix))
         .map(str::to_owned)
         .collect()
+}
+
+async fn reported(env: &Env, offer: &Value, count: usize) {
+    wait_for(
+        async || reports(env, offer).await.len() >= count,
+        "handoff report",
+    )
+    .await;
+    assert_eq!(
+        reports(env, offer).await,
+        vec!["I reviewed the result"; count]
+    );
+}
+
+fn report_prompt(script: &tempfile::TempDir) -> String {
+    fs::read_to_string(script.path().join("prompts"))
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            let call: Value = serde_json::from_str(line).ok()?;
+            let task = call["prompt"][0]["text"]
+                .as_str()?
+                .rsplit("\nTask\n")
+                .next()?;
+            task.starts_with("Task report for the owner")
+                .then(|| task.to_owned())
+        })
+        .unwrap()
 }
 
 #[tokio::test]
@@ -998,29 +1029,29 @@ async fn handoff_done_reports_once() {
         "issues": [{"key": "a", "agent": lead, "kind": "read", "title": "Look"}]}});
     let refused = home::mcp_call(&env, scope, "tools/call", call).await;
     assert_eq!(refused["isError"], true, "{refused}");
-    let sent = reports(&env, &pending, &target).await;
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].contains("Review the schema") && sent[0].contains("scripted reply"));
+    reported(&env, &pending, 1).await;
+    let task = report_prompt(&_script);
+    assert!(
+        task.contains("Review the schema") && task.contains("scripted reply"),
+        "{task}"
+    );
 
     say(&env, &session, &target, "once more").await;
     assert_eq!(handoff(&env, &pending).await["result"], "scripted reply");
-    assert_eq!(reports(&env, &pending, &target).await.len(), 1);
+    assert_eq!(reports(&env, &pending).await.len(), 1);
 }
 
 #[tokio::test]
 async fn a_reply_without_text_is_done_without_a_result() {
     let env = server().await;
     let turns = json!([[{"stop": "end_turn"}]]);
-    let (_script, pending, target) = scripted(&env, "Handoff Silent", turns).await;
+    let (_script, pending, _target) = scripted(&env, "Handoff Silent", turns).await;
     accept(&env, &pending).await;
     let done = handoff(&env, &pending).await;
     assert_eq!(done["status"], "done", "{done}");
     assert!(done["result"].is_null());
-    let sent = reports(&env, &pending, &target).await;
-    assert!(
-        sent.len() == 1 && sent[0].ends_with("“Review the schema”"),
-        "{sent:?}"
-    );
+    reported(&env, &pending, 1).await;
+    assert!(report_prompt(&_script).contains("Review the schema"));
 }
 
 #[tokio::test]
@@ -1038,7 +1069,7 @@ async fn stopping_the_turn_fails_the_handoff() {
     idle(&env, target["id"].as_str().unwrap()).await;
     let stopped = handoff(&env, &pending).await;
     assert_eq!(stopped["status"], "failed", "{stopped}");
-    assert!(reports(&env, &pending, &target).await.is_empty());
+    assert!(reports(&env, &pending).await.is_empty());
 }
 
 #[tokio::test]
@@ -1066,7 +1097,7 @@ async fn accept_checks_the_target_again() {
 }
 
 #[tokio::test]
-async fn a_handoff_reports_to_its_session_after_the_space_is_archived() {
+async fn a_handoff_drops_its_report_after_the_space_is_archived() {
     let env = server().await;
     let turns = json!([[{"sleep_ms": 1500}, {"text": "done late"}]]);
     let (space, _) = setup(&env, "Handoff Archive").await;
@@ -1092,13 +1123,13 @@ async fn a_handoff_reports_to_its_session_after_the_space_is_archived() {
         .scope(async || store::connection().await.unwrap())
         .await;
     let found: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND data LIKE '%finished%'",
+        "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND (data LIKE '%finished%' OR json_extract(data,'$.author.kind')='agent')",
     )
     .bind(origin)
     .fetch_one(&mut *db)
     .await
     .unwrap();
-    assert_eq!(found, 1);
+    assert_eq!(found, 0);
 }
 
 #[tokio::test]
@@ -1110,13 +1141,75 @@ async fn failed_then_done() {
     let failed = handoff(&env, &pending).await;
     assert_eq!(failed["status"], "failed", "{failed}");
     assert_eq!(failed["error"], "refusal");
-    assert!(reports(&env, &pending, &target).await.is_empty());
+    reported(&env, &pending, 1).await;
+    let task = report_prompt(&_script);
+    assert!(
+        task.contains("refusal") && task.contains("Offer the corrected handoff"),
+        "{task}"
+    );
 
     say(&env, &session, &target, "try again").await;
     let done = handoff(&env, &pending).await;
     assert_eq!(done["status"], "done", "{done}");
     assert!(done["error"].is_null());
-    assert_eq!(reports(&env, &pending, &target).await.len(), 1);
+    reported(&env, &pending, 2).await;
+}
+
+#[tokio::test]
+async fn failed_handoff_reoffered_and_failing_again_reports_each_time() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Fail Twice").await;
+    let target = agent(&env, json!({"space_ids": [space]})).await;
+    let script = set_fake_script(json!({
+        target["name"].as_str().unwrap(): [[{"stop": "refusal"}], [{"stop": "refusal"}]],
+        "Fake/home if Review the schema": [
+            [{"mcp": "handoff", "args": {"agent_id": target["id"], "title": "Retry schema", "summary": "Retry with fix", "reason": "Earlier run failed", "brief": "Try again cleanly."}}, {"text": "First failure explained"}]
+        ],
+        "Fake/home if Retry schema": [
+            [{"text": "Second failure explained"}]
+        ]
+    }));
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", script.path().join("prompts")) };
+    env.daemon.invalidate_peers();
+    let first = offer(&env, "agent", &fake, json!({"agent_id": target["id"]})).await;
+    accept(&env, &first).await;
+    let failed = handoff(&env, &first).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    wait_for(
+        async || {
+            reports(&env, &first)
+                .await
+                .iter()
+                .any(|t| t.contains("First failure explained"))
+        },
+        "first failure report",
+    )
+    .await;
+    // The new offer created by the lead waits as pending (nothing runs before the owner starts it).
+    let list = items(
+        &env,
+        &format!("/handoffs?chat_id={}", store::field(&first, "chat_id")),
+    )
+    .await;
+    let second = list
+        .iter()
+        .find(|h| h["id"] != first["id"])
+        .expect("lead offered corrected handoff")
+        .clone();
+    assert_eq!(second["state"], "pending");
+    accept(&env, &second).await;
+    let failed_again = handoff(&env, &second).await;
+    assert_eq!(failed_again["status"], "failed", "{failed_again}");
+    wait_for(
+        async || {
+            reports(&env, &first)
+                .await
+                .iter()
+                .any(|t| t.contains("Second failure explained"))
+        },
+        "second failure report",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1127,7 +1220,7 @@ async fn question_keeps_working_until_answered() {
     let (_, session) = accept(&env, &pending).await;
     let waiting = handoff(&env, &pending).await;
     assert_eq!(waiting["status"], "working", "{waiting}");
-    assert!(reports(&env, &pending, &target).await.is_empty());
+    assert!(reports(&env, &pending).await.is_empty());
 
     say(&env, &session, &target, "new").await;
     let done = handoff(&env, &pending).await;
@@ -1224,14 +1317,14 @@ async fn a_fork_does_not_settle_the_handoff() {
     .await;
     assert_eq!(forked.last().unwrap()["parts"][0]["text"], "fork reply");
     assert_eq!(handoff(&env, &pending).await["status"], "working");
-    assert!(reports(&env, &pending, &target).await.is_empty());
+    assert!(reports(&env, &pending).await.is_empty());
 }
 
 #[tokio::test]
 async fn mention_turn_does_not_report() {
     let env = server().await;
     let turns = json!([[{"stop": "refusal"}]]);
-    let (_script, pending, target) = scripted(&env, "Handoff Mention", turns).await;
+    let (_script, pending, _target) = scripted(&env, "Handoff Mention", turns).await;
     let (_, session) = accept(&env, &pending).await;
     let other = agent(&env, json!({"space_ids": [pending["space_id"]]})).await;
     say(
@@ -1243,7 +1336,7 @@ async fn mention_turn_does_not_report() {
     .await;
     let after = handoff(&env, &pending).await;
     assert_eq!(after["status"], "failed", "{after}");
-    assert!(reports(&env, &pending, &target).await.is_empty());
+    reported(&env, &pending, 1).await;
 }
 
 #[tokio::test]

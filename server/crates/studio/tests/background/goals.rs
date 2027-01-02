@@ -363,7 +363,11 @@ async fn an_update_does_not_ask_about_a_goal() {
 async fn a_handoff_goes_on_after_a_crash() {
     let mut steps = pieces(0, 100);
     steps.push(text("the schema is fine"));
-    let mut office = office(json!({"Kai":[steps]}), json!({})).await;
+    let mut office = office(
+        json!({"Kai":[steps],"Rhea/home if the schema is fine":[[text("Reviewed once")]]}),
+        json!({}),
+    )
+    .await;
     let offer = json!({"chat_kind":"session","chat_id":office.chat,"agent_id":office.kai,
         "title":"Review the schema","brief":"Review it and report back."});
     let offer = id(&made(&office.desk, "/handoffs", offer).await);
@@ -381,14 +385,15 @@ async fn a_handoff_goes_on_after_a_crash() {
     .await;
     let now = office.desk.get(&handoff).await;
     assert_eq!(now["status"], "done", "{now}");
-    let asked = format!("/sessions/{}/messages", office.chat);
-    let messages = office.desk.get(&asked).await.to_string();
-    assert_eq!(
-        messages.matches("Kai finished").count(),
-        1,
-        "the chat that asked: {messages}"
-    );
-    assert!(messages.contains("the schema is fine"), "{messages}");
+    office.desk.session.clone_from(&office.chat);
+    office.desk.until_said("Reviewed once").await;
+    let messages = office
+        .desk
+        .get(&format!("/sessions/{}/messages", office.chat))
+        .await
+        .to_string();
+    assert_eq!(messages.matches("Reviewed once").count(), 1, "{messages}");
+    assert!(!messages.contains("Kai finished"), "{messages}");
 }
 
 #[tokio::test]
@@ -641,4 +646,46 @@ async fn a_goal_starts_no_job_before_the_start_is_done() {
     };
     let ((), left) = tokio::join!(office.desk.back(), watch);
     assert_eq!(left, "0", "the job started while the start still ran");
+}
+
+#[tokio::test]
+async fn a_report_survives_a_restart_before_and_during_its_turn() {
+    let gates = tempfile::tempdir().expect("gates");
+    let first = gates.path().join("first");
+    let finish = gates.path().join("finish");
+    let mut office=office(json!({
+        "Rhea":[[text("Busy"),wait_for(&first),text("Done")]],
+        "Rhea/home if Task report for the owner":[[text("Reporting"),wait_for(&finish),text("Finished report")]],
+        "Kai":[[text("Results")]]
+    }),json!({})).await;
+    let path = format!("/sessions/{}/messages", office.chat);
+    made(&office.desk, &path, text("Start here")).await;
+    office.desk.until_said("Busy").await;
+    let offer = json!({"chat_kind":"session","chat_id":office.chat,"agent_id":office.kai,
+        "title":"Review the schema","brief":"Review it and report back."});
+    let offer = id(&made(&office.desk, "/handoffs", offer).await);
+    made(
+        &office.desk,
+        &format!("/handoffs/{offer}/accept"),
+        json!({}),
+    )
+    .await;
+    until("handoff done", async || {
+        office.desk.get(&format!("/handoffs/{offer}")).await["status"] == "done"
+    })
+    .await;
+    let pending = "SELECT count(*) FROM entities WHERE kind='task_report'";
+    assert_eq!(office.query(pending), "1");
+    office.desk.crash().await;
+    office.desk.back().await;
+    open(&first);
+    office.desk.until_said("Reporting").await;
+    assert_eq!(office.query(pending), "0");
+    office.desk.crash().await;
+    office.desk.back().await;
+    open(&finish);
+    office.desk.until_said("Finished report").await;
+    let messages = office.desk.get(&path).await.to_string();
+    assert_eq!(messages.matches("Reporting").count(), 1, "{messages}");
+    assert_eq!(messages.matches("Finished report").count(), 1, "{messages}");
 }

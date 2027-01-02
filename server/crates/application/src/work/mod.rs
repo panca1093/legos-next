@@ -12,11 +12,14 @@ pub mod escalate;
 pub mod goals;
 pub mod handoff;
 pub mod home;
+pub mod look;
 pub mod packets;
 pub mod plan;
 pub mod ports;
 mod prompt;
 pub mod questions;
+mod repair;
+pub mod reports;
 pub mod routines;
 pub mod send;
 pub mod state;
@@ -51,7 +54,9 @@ fn in_order(mut records: Vec<Value>) -> Vec<Value> {
 }
 
 pub async fn issues_of(tx: &mut impl Records, goal: &str) -> Result<Vec<Value>> {
-    Ok(in_order(tx.list(Table::Issue, Some(goal)).await?))
+    let mut jobs = tx.list(Table::Issue, Some(goal)).await?;
+    jobs.retain(|job| job["look"] != true);
+    Ok(in_order(jobs))
 }
 
 /// The comments of an issue, oldest first: ids of one millisecond have no order.
@@ -64,7 +69,15 @@ pub async fn comments_of(tx: &mut impl Records, issue: &str) -> Result<Vec<Value
 /// A goal with its issues, checks and progress.
 pub async fn view(tx: &mut impl Records, mut goal: Value) -> Result<Value> {
     let id = text(&goal, "id").to_owned();
-    let issues = issues_of(tx, &id).await?;
+    let (looks, issues): (Vec<_>, Vec<_>) = in_order(tx.list(Table::Issue, Some(&id)).await?)
+        .into_iter()
+        .partition(|i| i["look"] == true);
+    if !looks.is_empty() {
+        goal["looks"] = json!(looks.into_iter().map(public).collect::<Vec<_>>());
+    }
+    if goal["phase"] != "blocked" || goal["status"] != "running" {
+        look::clear(&mut goal);
+    }
     let done = issues
         .iter()
         .filter(|issue| issue["status"] == "done")
@@ -78,6 +91,7 @@ pub async fn view(tx: &mut impl Records, mut goal: Value) -> Result<Value> {
     goal["checks"] = json!(checks.into_iter().map(public).collect::<Vec<_>>());
     goal["issues"] = json!(issues.into_iter().map(public).collect::<Vec<_>>());
     goal["blockers"] = json!(blockers::of(tx, &goal).await?);
+    repair::refresh(&mut goal);
     Ok(goal)
 }
 

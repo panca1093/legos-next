@@ -72,7 +72,7 @@ pub async fn issues_changed(
     sqlx::query_as(
         "SELECT coalesce(json_extract(data,'$.agent_id'),''), coalesce(json_extract(data,'$.space_id'),''),
              coalesce(json_extract(data,'$.status'),''), json_extract(data,'$.updated_at')
-             FROM entities WHERE kind='issue' AND json_extract(data,'$.updated_at')>=?",
+             FROM entities WHERE kind='issue' AND json_extract(data,'$.look') IS NOT 1 AND json_extract(data,'$.updated_at')>=?",
     )
     .bind(from)
     .fetch_all(db)

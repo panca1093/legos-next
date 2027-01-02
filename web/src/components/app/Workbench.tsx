@@ -156,8 +156,7 @@ export function Workbench({ node, nodes, dark, theme, update, onTheme, onSwitchN
   const { tabScope, setTabScope, scopeOf, activeTabScope, visibleTabs } = useScopedTabs(tabs, activeTab, sessions, worktrees);
   const forking = useRef(false);
   function openStudio({ goal, sessionId, spaceId }: Parameters<HomeContext['onStudio']>[0]) {
-    // The owner or a plan made it, so no chat stands behind it.
-    if (goal && !goal.session_id) return openTask(taskOf(goal));
+    if (goal && (!goal.session_id || goal.phase === 'blocked')) return openTask(taskOf(goal));
     const id = goal?.session_id || sessionId;
     const space = goal?.space_id || spaceId;
     if (id) {
