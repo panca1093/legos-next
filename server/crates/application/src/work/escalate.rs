@@ -296,7 +296,10 @@ pub(super) async fn complete_chain(
             && text(issue, "id") != root
             && matches!(text(issue, "status"), "blocked" | "todo")
         {
-            let _ = change_issue(tx, text(issue, "id"), "cancelled", |_| {}).await;
+            let _ = change_issue(tx, text(issue, "id"), "cancelled", |i| {
+                i["human_packet_id"] = Value::Null;
+            })
+            .await;
         }
     }
 

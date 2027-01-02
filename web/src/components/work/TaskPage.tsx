@@ -11,7 +11,7 @@ import { TaskGraph } from './TaskGraph';
 import { ApiError, errorText, type Client, type Schema } from '../../lib/client';
 import { shortTime } from '../../lib/conversations';
 import { ACCEPT_LABEL, answers, criteriaOf, unblock, ways, whose, type Goal, type Unblock } from '../../lib/goals';
-import { afterSent, begun, jobUsage, keyOf, queued, steps, targetOf, threads, unready, type Entry, type Job, type Run, type Target, type Task } from '../../lib/tasks';
+import { afterSent, begun, jobUsage, keyOf, queued, repairMeta, steps, targetOf, threads, unready, type Entry, type Job, type Run, type Target, type Task } from '../../lib/tasks';
 import type { Watch } from '../app/useLiveData';
 import { useTalks } from './useTalks';
 import { Ways, type GoalAction } from './GoalCard';
@@ -199,7 +199,9 @@ function Activity({ api, task, talks: { talks, messages, notes, runs }, agents, 
     {all.map(({ job, entries }) => {
       const shown = entries.filter(has);
       const look = job.look && filter === 'all';
-      const card = look && job.repair && <Repair key={job.repair.id} api={api} task={task} agents={agents} repair={job.repair} onGoal={onGoal} />;
+      const card = look && job.repair && repairMeta(job.repair.kind, job.repair.state)
+        ? <Repair key={job.repair.id} api={api} task={task} agents={agents} repair={job.repair} onGoal={onGoal} />
+        : null;
       const anchor = card && job.repair?.message_id && shown.find(({ message }) => message?.id === job.repair?.message_id);
       const visible = shown.length > 0 || (look && (job.state === 'working' || Boolean(card) || (runs[job.id]?.length ?? 0) > 0));
       return visible && <section key={job.id} className="task-thread" data-job={job.id} aria-label={job.title}>
@@ -222,10 +224,9 @@ function Repair({ api, task, agents, repair, onGoal }: Pick<Props, 'api' | 'task
   const state = repair.state === 'pending' && decision ? decision : repair.state;
   const job = task.goal?.issues?.find(({ id }) => id === repair.issue_id);
   const agent = agents.find(({ id }) => id === job?.agent_id);
-  const [verb, label, icon] = ({
-    retry: ['Retry', 'Try again', 'refresh'], continue: ['Continue', 'Continue', 'play'],
-    answer: ['Answer', 'Send answer', 'check'], message: ['Message', 'Send and try again', 'refresh'],
-  } as const)[repair.kind];
+  const meta = repairMeta(repair.kind, state);
+  if (!meta) return null;
+  const { verb, label, icon, badgeState, badgeLabel } = meta;
   async function approve() {
     if (busy) return;
     setBusy(true);
@@ -243,7 +244,7 @@ function Repair({ api, task, agents, repair, onGoal }: Pick<Props, 'api' | 'task
     <div className="lx-card-head">
       <Icon name={icon} size={15} className="lx-muted" />
       <span className="lx-card-title">{verb} {job?.title || task.title}</span>
-      <Status state={state === 'pending' ? 'needs' : state === 'applied' ? 'done' : 'queued'}>{{ pending: 'Needs you', applied: 'Applied', outdated: 'Outdated' }[state]}</Status>
+      <Status state={badgeState}>{badgeLabel}</Status>
     </div>
     <div className="lx-card-body text-[var(--ink-2)]">
       {state === 'outdated' ? 'This blocker changed or was already resolved.' : <>
@@ -365,7 +366,9 @@ function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, ag
   if (!target) return contextControl ? <div className="task-foot">{contextControl}</div> : null;
   const whoOf = (item: Target) => item.who || (item.agentId ? nameOf(agents, item.agentId) : undefined);
   const name = whoOf(target) || 'the agent';
-  const works = target.mode === 'message' && open.some(({ id, state }) => id === target.id && state === 'working');
+  const working = open.some(({ id, state }) => id === target.id && state === 'working');
+  const works = target.mode === 'message' && working;
+  const queuing = (target.mode === 'message' || target.mode === 'look') && working;
 
   async function send(interrupt = false) {
     const words = text.trim();
@@ -408,8 +411,8 @@ function Write({ api, goal, task, startJob, opened, choice, onChoice, onSent, ag
       onFileError={setFileError}
       disabled={busy}
       canSend={!busy && drafted}
-      sendLabel={works ? 'Queue message' : 'Send message'}
-      sendTitle={works ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
+      sendLabel={queuing ? 'Queue message' : 'Send message'}
+      sendTitle={works ? 'Queue message (Enter), steer (⌘↵)' : queuing ? 'Queue message (Enter)' : 'Send message (Enter)'}
       onSubmit={() => void send()}
       onEnter={(modified) => void send(modified)}
       metaClassName="composer-meta-chat task-write-meta"

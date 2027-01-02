@@ -594,6 +594,7 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 | T-C22 | T13 | A task stops because its tokens, its time, or the tokens of a job are used up | new | agent | The lead looks; the used tokens and time of task and job stay the same | `job_chat.rs` `stopped_task_look_reads_during_and_after_without_spending_job_limits` |
 | T-C23 | T13 | The same while the monthly budget of the lead is spent | new | agent | No turn; the page says the cause as today, and why nobody looked | `job_chat.rs` `stopped_task_look_monthly_budget_explains_why_nobody_looked` |
 | T-C24 | T8, T13 | A look is running, was stopped, or broke, while the owner repairs the task | race | agent, screen | The task gets ready without waiting for it; it is no blocker, no question and no asked lead; the popover counts it apart | `job_chat.rs` `stopped_task_look_never_holds_a_repaired_job`, `stopped_task_look_handles_unpause_no_lead_and_failed_lead_turn`; `repairs.rs` `cancelling_a_task_stops_its_live_lead_and_invalidates_the_offer`; `tasks.test.ts`; `goal.journey.ts` |
+| T-C25 | T8, T11 | A task had a lead escalation answered by the owner, then a job sends a direct question to the owner; or a lead escalates to the owner via `a2a_send` while working | repeat, new | agent | The direct question after an answered escalation starts a lead look; an active in-progress or blocked lead escalation does not | `job_chat.rs` `stopped_task_look_runs_after_answered_escalation_but_skips_active_lead_escalation`, `stopped_task_look_skips_in_progress_lead_escalation_via_a2a_send` |
 
 **Not part of it:** remembering causes and repairs ([backlog](backlog.md#goals-and-work)), new screens beside the card, and tasks of step 6.
 
@@ -642,11 +643,21 @@ Asked by the owner on 2027-01-01, for a design that comes later. A pull request 
 - [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 ; merged as 14292033 on 2027-01-01
 - [x] 4 Learn: the table below
 - [x] 1 Prove 3b: rules and matrix are here. Owner approved both looks on 2027-01-01. Red in "test: pin task reports and owner-approved repairs": no pending reports (0 vs 4), five lead/retry failures, five repair failures, two web assertions and four journeys red.
-- [x] 2 Build 3b: server (`reports.rs`, `look.rs`, `repair.rs`, `running.rs` atomic report handoff, `POST /goals/{id}/repairs/{repair}`, `propose_repair` MCP tool), web (`TaskPage` repair card, lead follow-up, `LeadUsage` outside limits, `Workbench` blocked-task routing), tests, journeys, planted bugs, and `verify-legos` (`GOL-18`, `GOL-19`)
-- [ ] 3 Review 3b · [ ] 4 Learn 3b
+- [x] 2 Build 3b: [PR 144](https://github.com/panca1093/legos-next/pull/144) — server (`reports.rs`, `look.rs`, `repair.rs`, `running.rs` atomic report handoff, `POST /goals/{id}/repairs/{repair}`, `propose_repair` MCP tool), web (`TaskPage` repair card, lead follow-up, `LeadUsage` outside limits, `Workbench` blocked-task routing), tests, journeys, planted bugs, and `verify-legos` (`GOL-18`, `GOL-19`)
+- [ ] 3 Review 3b: Round 1 requested changes (`F1`–`F3`, NIT `F4`); repaired and ready for Round 2 · [x] 4 Learn 3b: the table below
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
 - [ ] 3c: only asked for; waits for the new design
-- Next: run Round 1 `pr-review` on the 3b PR and stop for the owner. 3c waits for the 3b merge
+- Next: run Round 2 `pr-review` on PR 144 and confirm merge with the owner. 3c waits for the 3b merge
+
+### Step 3b review repairs (PR 144)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| `look::request` matched cancelled escalation issues whose `human_packet_id` was still set, skipping lead inspection for a later direct-to-human question (`F1`) | Rule | When skipping work based on an earlier record, match only active records whose linked pending state is still open, and clear the link when closing the record | `T-C25`, `look.rs`, `escalate.rs`, `job_chat.rs` |
+| PR body listed local `/tmp/` screenshot paths instead of embedding screenshots inline (`F2`) | Code | Upload fresh UI screenshots from the head commit to a gist and embed them inline in the PR body before requesting review | PR #144 body |
+| `Repair` in `TaskPage.tsx` destructured `repair.kind` without guarding unknown kinds or states from a newer server (`F3`) | Code | Look up every server enum through a guarded helper that returns `null` for unknown values before rendering or mounting wrappers | `tasks.ts`, `TaskPage.tsx`, `tasks.test.ts` |
+
+Kinds: logic, pr-proof
 
 ### Step 3a review repairs (PR 143)
 

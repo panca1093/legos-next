@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Schema } from './client.ts';
 import type { Message } from './conversations.ts';
-import { afterSent, cronOf, graph, jobUsage, keyOf, queued, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Run, type Target } from './tasks.ts';
+import { afterSent, cronOf, graph, jobUsage, keyOf, queued, repairMeta, repeatOf, steps, targetOf, taskOf, tasksOf, threads, titleOf, unready, whenOf, type Run, type Target } from './tasks.ts';
 import { applyRun, loaded, unread } from './talk.ts';
 
 const issue = (key: string, more: Partial<Schema['Issue']> = {}): Schema['Issue'] => ({ id: `iss_${key}`, key, agent_id: `agt_${key}`, kind: 'edit', title: key, brief: `Do ${key}`, status: 'todo', blocked_by: [], ...more });
@@ -302,4 +302,14 @@ it('keeps the answer selected when a lead starts explaining the same blocker', (
   assert.equal(targetOf([answer, look], {}), answer);
   assert.equal(targetOf([answer, look], { choice: look.id }), look);
   assert.equal(targetOf([answer], { held: look }), look);
+});
+
+it('maps known repair kinds and states and ignores unknown ones from a newer server', () => {
+  assert.deepEqual(repairMeta('retry', 'pending'), { verb: 'Retry', label: 'Try again', icon: 'refresh', badgeState: 'needs', badgeLabel: 'Needs you' });
+  assert.deepEqual(repairMeta('continue', 'applied'), { verb: 'Continue', label: 'Continue', icon: 'play', badgeState: 'done', badgeLabel: 'Applied' });
+  assert.deepEqual(repairMeta('answer', 'outdated'), { verb: 'Answer', label: 'Send answer', icon: 'check', badgeState: 'queued', badgeLabel: 'Outdated' });
+  assert.deepEqual(repairMeta('message', 'pending'), { verb: 'Message', label: 'Send and try again', icon: 'refresh', badgeState: 'needs', badgeLabel: 'Needs you' });
+  assert.equal(repairMeta('rollback', 'pending'), null);
+  assert.equal(repairMeta('retry', 'expired'), null);
+  assert.equal(repairMeta(undefined, 'pending'), null);
 });

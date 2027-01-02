@@ -1603,3 +1603,106 @@ async fn stopped_task_look_handles_unpause_no_lead_and_failed_lead_turn() {
         "{solo_goal}"
     );
 }
+
+#[tokio::test]
+async fn stopped_task_look_runs_after_answered_escalation_but_skips_active_lead_escalation() {
+    let env = server().await;
+    // 1. Positive (F1 / T-C25): job escalates to Rhea, Rhea cannot answer (T11: no look),
+    // owner answers (escalation cancelled), then job sends a direct ESCALATE_APPROVAL
+    // to human while in_progress -> lead MUST inspect this second stop.
+    let b = bench(
+        &env,
+        json!([
+            [report("blocked", json!({"reason":"Which API key?"}))],
+            [
+                ask("Need second choice"),
+                gate("after_ask"),
+                done("Waiting on owner")
+            ],
+            [done("Finished")]
+        ]),
+        json!({
+            "Rhea": [
+                [report("blocked", json!({"reason":"Only owner knows key"}))],
+                [{"text":"Kai needs your second choice to continue."}]
+            ]
+        }),
+    )
+    .await;
+    let id = super::goals::started(
+        &env,
+        &b.team,
+        json!({"title":"Keys","done_criteria":["Done"],"issues":[super::goals::read_issue("a","Kai",json!([]))]}),
+    )
+    .await;
+    let first_stop = at_rest(&env, &id).await;
+    assert_eq!(first_stop["phase"], "blocked");
+    assert!(
+        first_stop["current_look_id"].is_null(),
+        "active T11 escalation must not start a look: {first_stop}"
+    );
+    let blocker_id = store::field(&first_stop["blockers"][0], "id").to_owned();
+    env.call(
+        Method::POST,
+        &format!("/goals/{id}/unblock"),
+        Some(json!({"blocker":blocker_id,"action":"answer","answer":"Use key A"})),
+        200,
+    )
+    .await;
+    wait_for(
+        async || get(&env, &format!("/goals/{id}")).await["phase"] == "blocked",
+        "second direct question blocks the goal while job is in_progress",
+    )
+    .await;
+    let second_stop = get(&env, &format!("/goals/{id}")).await;
+    assert_eq!(second_stop["phase"], "blocked");
+    let look_id = store::field(&second_stop, "current_look_id").to_owned();
+    assert!(
+        !look_id.is_empty(),
+        "direct question after answered escalation must start a lead look: {second_stop}"
+    );
+    wait_for(
+        async || stored(&env, "issue", &look_id).await["status"] == "done",
+        "lead look finishes for second direct question",
+    )
+    .await;
+    b.open("after_ask");
+    env.call(Method::POST, &format!("/goals/{id}/cancel"), None, 202)
+        .await;
+    wait_for(
+        async || env.daemon.turns.active_count() == 0,
+        "first task turns drained",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn stopped_task_look_skips_in_progress_lead_escalation_via_a2a_send() {
+    let env = server().await;
+    // Negative (T11 via in-progress a2a_send): when Rhea escalates to human mid-turn
+    // with a2a_send(ESCALATE_APPROVAL) while the escalation issue is still in_progress,
+    // no lead look may start.
+    let b = bench(
+        &env,
+        json!([[report("blocked", json!({"reason":"Need secret"}))]]),
+        json!({
+            "Rhea": [[
+                ask("Only owner has secret"),
+                report("blocked", json!({"reason":"Only owner has secret"}))
+            ]]
+        }),
+    )
+    .await;
+    let id = super::goals::started(
+        &env,
+        &b.team,
+        json!({"title":"Secrets","done_criteria":["Done"],"issues":[super::goals::read_issue("a","Kai",json!([]))]}),
+    )
+    .await;
+    let stopped = at_rest(&env, &id).await;
+    assert_eq!(stopped["phase"], "blocked");
+    assert!(
+        stopped["current_look_id"].is_null(),
+        "in-progress lead escalation via a2a_send must not start a look: {stopped}"
+    );
+}

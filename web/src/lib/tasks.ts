@@ -78,6 +78,24 @@ function ofHandoff(handoff: Schema['Handoff']): Task {
 /** Whether a task still misses who does it or where, so that it cannot start. */
 export const unready = (task: Task) => task.column === 'planned' && Boolean(task.goal) && (!task.spaceId || task.jobs.some(({ agentId }) => !agentId));
 
+const REPAIR_KIND = {
+  retry: { verb: 'Retry', label: 'Try again', icon: 'refresh' },
+  continue: { verb: 'Continue', label: 'Continue', icon: 'play' },
+  answer: { verb: 'Answer', label: 'Send answer', icon: 'check' },
+  message: { verb: 'Message', label: 'Send and try again', icon: 'refresh' },
+} as const;
+const REPAIR_STATE = {
+  pending: { badgeState: 'needs', badgeLabel: 'Needs you' },
+  applied: { badgeState: 'done', badgeLabel: 'Applied' },
+  outdated: { badgeState: 'queued', badgeLabel: 'Outdated' },
+} as const;
+
+/** Display metadata for a repair offer, or null for unknown kinds or states from a newer server. */
+export function repairMeta(kind?: string, state?: string) {
+  if (!kind || !state || !(kind in REPAIR_KIND) || !(state in REPAIR_STATE)) return null;
+  return { ...REPAIR_KIND[kind as keyof typeof REPAIR_KIND], ...REPAIR_STATE[state as keyof typeof REPAIR_STATE] };
+}
+
 export const taskOf = (record: Goal | Schema['Handoff']): Task => 'chat_external_id' in record ? ofHandoff(record) : ofGoal(record);
 
 export function tasksOf(goals: Goal[], handoffs: Schema['Handoff'][]): Task[] {

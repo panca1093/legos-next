@@ -56,18 +56,33 @@ pub async fn request(
     let stopped = jobs
         .iter()
         .filter(|job| job["status"] == "blocked" || job["status"] == "cancelled");
+    let awaiting: Vec<Value> = tx
+        .escalations(text(&goal, "id"))
+        .await?
+        .into_iter()
+        .filter(|p| p["to"]["kind"] == "human" && p["status"] == "awaiting")
+        .collect();
+    let active_esc_packet = |pid: &str| {
+        jobs.iter().any(|job| {
+            !matches!(text(job, "status"), "cancelled" | "done")
+                && job["escalates"].is_string()
+                && job["human_packet_id"].as_str() == Some(pid)
+        })
+    };
+    let has_active_esc_question = awaiting
+        .iter()
+        .any(|p| p["id"].as_str().is_some_and(&active_esc_packet));
+    let has_other_question = awaiting
+        .iter()
+        .any(|p| p["id"].as_str().is_some_and(|pid| !active_esc_packet(pid)));
     let has_other_blocker = super::state::limit_reached(&goal).is_some()
+        || has_other_question
         || stopped.clone().any(|job| {
             !job["escalates"].is_string()
                 && !(super::blockers::cause_of(job) == domain::work::blocker::Cause::Question
                     && job["escalation"].is_string())
         });
-    if goal["cause"] == "question"
-        && !has_other_blocker
-        && jobs
-            .iter()
-            .any(|job| job["escalates"].is_string() && job["human_packet_id"].is_string())
-    {
+    if goal["cause"] == "question" && !has_other_blocker && has_active_esc_question {
         return Ok(());
     }
     let Ok(space) = open_space(tx, text(&goal, "space_id")).await else {
