@@ -410,6 +410,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_timed_out_check_leaves_no_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = "(touch ready; i=0; while [ ! -f release ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.02; done; [ ! -f release ] || touch escaped) >/dev/null 2>&1 & wait";
+        let (ok, output) = shell(command, dir.path(), 1).await;
+        assert!(!ok && output.contains("timed out"), "{output}");
+        assert!(
+            dir.path().join("ready").exists(),
+            "the descendant never started"
+        );
+        std::fs::write(dir.path().join("release"), "").unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !dir.path().join("escaped").exists(),
+            "a descendant survived the timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_completed_check_returns_even_if_a_descendant_inherits_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ok, output) = shell("sleep 10 & echo done", dir.path(), 2).await;
+        assert_eq!((ok, output.as_str()), (true, "done"));
+    }
+
+    #[tokio::test]
     async fn a_check_command_passes_or_fails_with_its_output() {
         let dir = tempfile::tempdir().unwrap();
         let ran = shell("echo ok", dir.path(), 5).await;
