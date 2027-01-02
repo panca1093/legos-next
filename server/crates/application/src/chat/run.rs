@@ -681,19 +681,17 @@ where
         let msg_id = message["id"].as_str().unwrap_or_default().to_owned();
         let attached = tx.attached_cards(&under.info.id, &msg_id).await?;
         if !attached.is_empty() {
-            let mut merged = message["parts"].as_array().cloned().unwrap_or_default();
-            for card in attached {
+            let mut question_texts = std::collections::BTreeMap::new();
+            for card in &attached {
                 if card["card"] == "question"
                     && let Some(reference) = card["ref"].as_str()
                     && let Some(question) = tx.question_text(reference).await?
                 {
-                    let trimmed = question.trim();
-                    if !trimmed.is_empty() && !words.contains(trimmed) {
-                        merged.push(json!({"type":"text","text":question}));
-                    }
+                    question_texts.insert(reference.to_owned(), question);
                 }
-                super::append_unique_parts(&mut merged, &[card]);
             }
+            let mut merged = message["parts"].as_array().cloned().unwrap_or_default();
+            finalize_attached_cards(&mut merged, attached, &question_texts);
             message["parts"] = Value::Array(merged);
         }
         let ended = Ended {
@@ -850,5 +848,111 @@ where
             usage: reply.usage,
             skills: opened.delivered_skills,
         })
+    }
+}
+
+/// Moves any mid-turn attached cards to the end of `parts` after all prose (including after
+/// restart take-up where `Work::Begun` already held pre-crash cards before post-crash text),
+/// appending `ask_user` fallback text once only when no `type == "text"` part already mentions it.
+fn finalize_attached_cards(
+    parts: &mut Vec<Value>,
+    attached: Vec<Value>,
+    question_texts: &std::collections::BTreeMap<String, String>,
+) {
+    // Strip pre-existing card parts so crash take-up never leaves cards before trailing prose.
+    parts.retain(|part| part["type"] != "card");
+    for card in attached {
+        if card["card"] == "question"
+            && let Some(reference) = card["ref"].as_str()
+            && let Some(question) = question_texts.get(reference)
+        {
+            let trimmed = question.trim();
+            let already_stated = !trimmed.is_empty()
+                && parts.iter().any(|part| {
+                    part["type"] == "text"
+                        && part["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(trimmed))
+                });
+            if !trimmed.is_empty() && !already_stated {
+                parts.push(json!({"type":"text","text":question}));
+            }
+        }
+        super::append_unique_parts(parts, &[card]);
+    }
+}
+
+#[cfg(test)]
+mod card_merge_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn crash_take_up_moves_pre_attached_cards_after_trailing_prose_and_places_question_text_before_card()
+     {
+        let mut parts = vec![
+            json!({"type":"text","text":"Before crash."}),
+            json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+            json!({"type":"card","card":"question","ref":"qst_1"}),
+            json!({"type":"text","text":"After crash."}),
+        ];
+        let attached = vec![
+            json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+            json!({"type":"card","card":"question","ref":"qst_1"}),
+        ];
+        let questions = BTreeMap::from([("qst_1".into(), "Which region?".into())]);
+        finalize_attached_cards(&mut parts, attached, &questions);
+        assert_eq!(
+            parts,
+            vec![
+                json!({"type":"text","text":"Before crash."}),
+                json!({"type":"text","text":"After crash."}),
+                json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+                json!({"type":"text","text":"Which region?"}),
+                json!({"type":"card","card":"question","ref":"qst_1"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn question_dedup_checks_text_before_and_after_tool_parts() {
+        let questions = BTreeMap::from([("qst_1".into(), "Which region?".into())]);
+        let mut stated_before_tool = vec![
+            json!({"type":"text","text":"Before we start: Which region?"}),
+            json!({"type":"tool","tool_call_id":"t1","title":"ask_user"}),
+            json!({"type":"text","text":"Let me know when ready."}),
+        ];
+        finalize_attached_cards(
+            &mut stated_before_tool,
+            vec![json!({"type":"card","card":"question","ref":"qst_1"})],
+            &questions,
+        );
+        assert_eq!(
+            stated_before_tool
+                .iter()
+                .filter(|p| p["type"] == "text"
+                    && p["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("Which region?")))
+                .count(),
+            1
+        );
+        assert_eq!(stated_before_tool.last().unwrap()["card"], "question");
+
+        let mut omitted = vec![
+            json!({"type":"text","text":"One quick detail."}),
+            json!({"type":"tool","tool_call_id":"t1","title":"ask_user"}),
+            json!({"type":"text","text":"Standing by."}),
+        ];
+        finalize_attached_cards(
+            &mut omitted,
+            vec![json!({"type":"card","card":"question","ref":"qst_1"})],
+            &questions,
+        );
+        assert_eq!(omitted[3], json!({"type":"text","text":"Which region?"}));
+        assert_eq!(
+            omitted[4],
+            json!({"type":"card","card":"question","ref":"qst_1"})
+        );
     }
 }

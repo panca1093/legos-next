@@ -195,7 +195,7 @@ async fn a_broken_report_leaves_its_card_and_does_not_run_again() {
         "Rhea/home if Next":[[{"text":"Next report"}]]
     }));
     unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", script.path().join("log")) };
-    ready(&env, &team, "Broken").await;
+    let broken_id = ready(&env, &team, "Broken").await;
     let path = format!("/sessions/{}/messages", team.session);
     wait_for(
         async || {
@@ -208,8 +208,30 @@ async fn a_broken_report_leaves_its_card_and_does_not_run_again() {
         "a failed report",
     )
     .await;
-    let lines = told(&env, &team.session).await;
-    assert!(lines.iter().any(|s| s == "[goal_result]"));
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    assert!(
+        msgs.iter().any(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == broken_id)
+                })
+        }),
+        "standalone goal_result for broken report must stay visible: {msgs:?}"
+    );
+    let failed_reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent" && m["state"] == "failed")
+        .expect("failed report reply");
+    assert!(
+        !failed_reply["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["card"] == "goal_result"),
+        "failed report reply must not adopt goal_result: {failed_reply}"
+    );
     assert_eq!(pending(&env, &team.session).await, 0);
     ready(&env, &team, "Next").await;
     wait_for_session_text(&env, &team.session, "Next report").await;
@@ -262,7 +284,7 @@ async fn an_owner_message_queued_during_a_report_starts_a_fresh_turn() {
     let gate = dir.path().join("finish");
     let script =
         scripts(json!([[{"text":"Reporting now"},{"wait_for":gate}],[{"text":"Follow-up read"}]]));
-    ready(&env, &team, "Read stock").await;
+    let goal_id = ready(&env, &team, "Read stock").await;
     wait_for(async || prompts(&script).len() == 1, "the report to start").await;
     let reply = send_session_body(
         &env,
@@ -275,6 +297,44 @@ async fn an_owner_message_queued_during_a_report_starts_a_fresh_turn() {
     assert_eq!(reply["queued"], true);
     wait_for_session_text(&env, &team.session, "Follow-up read").await;
     assert_eq!(prompts(&script).len(), 1);
+    let msgs = get(&env, &format!("/sessions/{}/messages", team.session)).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let report_msg = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["text"] == "Reporting now"))
+        })
+        .expect("report message");
+    assert!(
+        report_msg["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["card"] == "goal_result" && p["ref"] == goal_id),
+        "report reply must adopt goal_result: {report_msg}"
+    );
+    let follow_up = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["text"] == "Follow-up read"))
+        })
+        .expect("follow-up reply");
+    assert!(
+        !follow_up["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["card"] == "goal_result"),
+        "queued follow-up reply must not inherit report_goals: {follow_up}"
+    );
 }
 
 #[tokio::test]

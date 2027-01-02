@@ -588,4 +588,31 @@ mod tree_tests {
             serde_json::json!({"state":"cancelled","withdrawn":true})
         );
     }
+
+    #[test]
+    fn append_unique_parts_deduplicates_cards_and_keeps_order() {
+        let mut parts = vec![
+            json!({"type":"text","text":"Intro"}),
+            json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+        ];
+        append_unique_parts(
+            &mut parts,
+            &[
+                json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+                json!({"type":"card","card":"goal_proposal","ref":"gol_2"}),
+                json!({"type":"card","card":"goal_result","ref":"gol_1"}),
+                json!({"type":"text","text":"Intro"}),
+            ],
+        );
+        assert_eq!(
+            parts,
+            vec![
+                json!({"type":"text","text":"Intro"}),
+                json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+                json!({"type":"card","card":"goal_proposal","ref":"gol_2"}),
+                json!({"type":"card","card":"goal_result","ref":"gol_1"}),
+                json!({"type":"text","text":"Intro"}),
+            ]
+        );
+    }
 }

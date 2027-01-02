@@ -66,13 +66,12 @@ impl<A: Adapters> Work<A> {
             _ => false,
         };
         if !attached {
-            say(
-                &mut tx,
-                chat,
-                Author::Agent(agent),
-                &[Part::Text(question), card],
-            )
-            .await?;
+            let author = if agent.is_empty() {
+                Author::System
+            } else {
+                Author::Agent(agent)
+            };
+            say(&mut tx, chat, author, &[Part::Text(question), card]).await?;
         }
         tx.commit().await?;
         self.node.notify();

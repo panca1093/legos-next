@@ -3130,14 +3130,41 @@ async fn multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed
         .iter()
         .find(|m| m["author"]["kind"] == "agent")
         .unwrap();
-    let cards: Vec<&str> = first["parts"]
-        .as_array()
-        .unwrap()
+    let parts = first["parts"].as_array().unwrap();
+    let text_at = parts
         .iter()
-        .filter(|p| p["type"] == "card" && p["card"] == "goal_proposal")
-        .filter_map(|p| p["ref"].as_str())
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Two options for you."))
+        })
+        .expect("agent prose");
+    let card_positions: Vec<(usize, &str)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p["type"] == "card" && p["card"] == "goal_proposal")
+        .filter_map(|(i, p)| p["ref"].as_str().map(|r| (i, r)))
         .collect();
-    assert_eq!(cards.len(), 2, "two cards on first agent reply: {first}");
+    assert_eq!(
+        card_positions.len(),
+        2,
+        "two cards on first agent reply: {first}"
+    );
+    assert!(
+        card_positions[0].0 > text_at && card_positions[1].0 > card_positions[0].0,
+        "cards must follow prose in order: {parts:?}"
+    );
+    let mut titles = vec![];
+    for (_, goal_id) in &card_positions {
+        let goal = get(&env, &format!("/goals/{goal_id}")).await;
+        titles.push(goal["title"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(
+        titles,
+        vec!["First offer", "Second offer"],
+        "cards must stay in creation order: {card_positions:?}"
+    );
 
     // Turn 2: empty prose + failed turn after goal_propose committed must still keep its card.
     send_session_msg(&env, &team.session, &store::id("idem"), "another").await;
@@ -3331,6 +3358,12 @@ async fn question_card_sits_inside_agents_reply_without_duplicating_prose() {
             [
                 {"mcp": "ask_user", "args": {"question": "Include archived invoices?"}},
                 {"text": "One more detail needed."}
+            ],
+            [
+                {"text": "Should we include credit notes?"},
+                {"tool": {"sessionUpdate": "tool_call", "toolCallId": "ask-3", "title": "ask_user"}},
+                {"mcp": "ask_user", "args": {"question": "Should we include credit notes?"}},
+                {"text": "Let me know when ready."}
             ]
         ]
     }));
@@ -3418,5 +3451,46 @@ async fn question_card_sits_inside_agents_reply_without_duplicating_prose() {
     assert!(
         q_card_at > q_text_at,
         "question card follows question text: {parts:?}"
+    );
+
+    // Turn 3 (F2): question appears in prose BEFORE a tool_call part, followed by a closing line
+    // AFTER the tool_call part — must still not duplicate the question text.
+    send_session_msg(&env, &team.session, &store::id("idem"), "Yes").await;
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                        >= 3
+                })
+        },
+        "third question reply",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let third = msgs
+        .iter()
+        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+        .nth(2)
+        .unwrap();
+    let parts = third["parts"].as_array().unwrap();
+    let occurrences: usize = parts
+        .iter()
+        .filter_map(|p| (p["type"] == "text").then(|| p["text"].as_str()).flatten())
+        .map(|t| t.matches("Should we include credit notes?").count())
+        .sum();
+    assert_eq!(
+        occurrences, 1,
+        "must not duplicate question text that appeared before a tool part: {parts:?}"
+    );
+    assert!(
+        parts
+            .iter()
+            .any(|p| p["type"] == "card" && p["card"] == "question"),
+        "question card on third reply: {parts:?}"
     );
 }

@@ -777,3 +777,93 @@ async fn a_goal_report_adopts_its_result_card_after_a_crash_mid_turn() {
         "standalone goal_result must be withdrawn after restart take-up: {visible_standalone:?}"
     );
 }
+
+#[tokio::test]
+async fn an_in_turn_offer_stays_after_trailing_prose_after_a_crash_mid_turn() {
+    let gates = tempfile::tempdir().expect("gates");
+    let finish = gates.path().join("finish");
+    let mut office = office(
+        json!({
+            "Rhea": [[
+                text("Before crash."),
+                {"mcp": "goal_propose", "args": {
+                    "title": "Crash-safe plan",
+                    "type": "research",
+                    "done_criteria": ["Verified"],
+                    "issues": [read("a", "Kai", json!([]))]
+                }},
+                wait_for(&finish),
+                text("After crash.")
+            ]]
+        }),
+        json!({}),
+    )
+    .await;
+    let path = format!("/sessions/{}/messages", office.chat);
+    made(&office.desk, &path, text("propose across crash")).await;
+    office.desk.until_said("Before crash.").await;
+    // Wait until the goal_propose MCP call has committed and attached to the streaming message.
+    until("proposal committed before crash", async || {
+        office.desk.get(&path).await["items"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["author"]["kind"] == "agent"
+                        && m["parts"]
+                            .as_array()
+                            .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_proposal"))
+                })
+            })
+    })
+    .await;
+    office.desk.crash().await;
+    office.desk.back().await;
+    open(&finish);
+    until("reply completed after crash", async || {
+        office.desk.get(&path).await["items"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["author"]["kind"] == "agent"
+                        && m["state"] == "completed"
+                        && m["parts"].as_array().is_some_and(|p| {
+                            p.iter().any(|part| {
+                                part["text"]
+                                    .as_str()
+                                    .is_some_and(|t| t.contains("After crash."))
+                            })
+                        })
+                })
+            })
+    })
+    .await;
+    let msgs = office.desk.get(&path).await["items"]
+        .as_array()
+        .expect("items")
+        .clone();
+    let reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+        .expect("completed reply");
+    let parts = reply["parts"].as_array().unwrap();
+    let after_at = parts
+        .iter()
+        .rposition(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("After crash."))
+        })
+        .expect("trailing prose after crash");
+    let cards: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p["type"] == "card" && p["card"] == "goal_proposal")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(cards.len(), 1, "exactly one proposal card: {parts:?}");
+    assert!(
+        cards[0] > after_at,
+        "proposal card must stand after trailing prose across crash take-up: {parts:?}"
+    );
+}
