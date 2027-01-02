@@ -938,8 +938,9 @@ No HTTP, event, database or agent permission changes.
 |---|---|---|---|---|---|---|
 | P1 | R6 | Git initialization lock, clean Studio tree or missing folder | restart | goal start | Replace the leftover | a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost |
 | P2 | R6 | Manual lock, dirty tree, own commit or external path | restart | goal start | Preserve work and lock | same table |
-| P3 | R6 | Command with live descendants | server dies during check | goal restart | Old group ends and retry completes | background steps |
-| P4 | R6 | Command exceeds deadline | timeout | shell | Stop its group only | exec tests |
+| P3 | R6 | Command with live descendants | race, server dies during check | goal restart | Old group ends and retry completes | background steps |
+| P4 | R6 | Command exceeds deadline while another check waits | race, timeout | shell | Stop its group only and let the other finish | a_timed_out_check_leaves_no_descendants |
+| P5 | R6 | File written after the clean probe | race | goal start | Git refuses removal, the file and initialization lock remain | a_write_after_the_probe_keeps_the_lock |
 
 Only descendants in the command's process group are covered. Deliberately detached services are outside this repair.
 

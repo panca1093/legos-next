@@ -187,16 +187,28 @@ async fn clear_leftover(worktrees: &Path, repo: &Path, branch: &str) {
             {
                 return;
             }
-            if git(repo, &["worktree", "unlock", "--", at]).await.is_err() {
-                return;
-            }
         }
-        // Without `--force`, git keeps a worktree with uncommitted files.
-        if git(repo, &["worktree", "remove", "--", at]).await.is_err() {
+        if !remove_leftover(repo, at, initializing).await {
             return;
         }
     }
     let _ = git(repo, &["branch", "-D", "--", branch]).await;
+}
+
+async fn remove_leftover(repo: &Path, at: &str, initializing: bool) -> bool {
+    if initializing && git(repo, &["worktree", "unlock", "--", at]).await.is_err() {
+        return false;
+    }
+    // Without `--force`, git keeps a worktree with uncommitted files.
+    let removed = git(repo, &["worktree", "remove", "--", at]).await.is_ok();
+    if initializing && !removed {
+        let _ = git(
+            repo,
+            &["worktree", "lock", "--reason", "initializing", "--", at],
+        )
+        .await;
+    }
+    removed
 }
 
 /// The folder of an issue that works on no repository.
@@ -410,16 +422,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_write_after_the_probe_keeps_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        std::fs::write(repo.join("file"), "base").unwrap();
+        commit(repo, "start").await.unwrap();
+        let tree = repo.join("tree");
+        let at = tree.to_str().unwrap();
+        add_worktree(repo, "goal/race", at, "main").await.unwrap();
+        git(repo, &["worktree", "lock", "--reason", "initializing", at])
+            .await
+            .unwrap();
+        assert!(
+            git(&tree, &["status", "--porcelain"])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(tree.join("work"), "mine").unwrap();
+        assert!(!remove_leftover(repo, at, true).await);
+        assert_eq!(std::fs::read_to_string(tree.join("work")).unwrap(), "mine");
+        assert!(
+            git(repo, &["worktree", "list", "--porcelain"])
+                .await
+                .unwrap()
+                .lines()
+                .any(|l| l == "locked initializing")
+        );
+    }
+
+    #[tokio::test]
     async fn a_timed_out_check_leaves_no_descendants() {
         let dir = tempfile::tempdir().unwrap();
         let command = "(touch ready; i=0; while [ ! -f release ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.02; done; [ ! -f release ] || touch escaped) >/dev/null 2>&1 & wait";
-        let (ok, output) = shell(command, dir.path(), 1).await;
+        let other = "touch waiting; while [ ! -f release ]; do sleep 0.02; done; echo survived";
+        let expire = async {
+            let result = shell(command, dir.path(), 1).await;
+            assert!(dir.path().join("waiting").exists());
+            std::fs::write(dir.path().join("release"), "").unwrap();
+            result
+        };
+        let ((ok, output), survivor) = tokio::join!(expire, shell(other, dir.path(), 5));
+        assert_eq!(survivor, (true, "survived".to_owned()));
         assert!(!ok && output.contains("timed out"), "{output}");
         assert!(
             dir.path().join("ready").exists(),
             "the descendant never started"
         );
-        std::fs::write(dir.path().join("release"), "").unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(
             !dir.path().join("escaped").exists(),
