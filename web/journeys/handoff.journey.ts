@@ -4,7 +4,10 @@ const offer = (title: string) => ({ mcp: 'handoff', args: { agent: 'Kai', title,
 
 test('handoff: a declined offer starts nothing, an accepted one works apart and reports back', async ({ page, studio }) => {
   const kai = await studio.agent('Kai', 'Builder');
-  studio.script([[offer('Paint the shed')], [offer('Audit the login')]]);
+  studio.script([
+    [offer('Paint the shed'), { text: 'Kai can paint the shed in a separate session.' }],
+    [offer('Audit the login'), { text: 'Let Kai audit the login flow.' }],
+  ]);
   studio.script([[{ text: 'The login is sound.' }]], 'Kai');
   studio.script([[{ text: 'I checked Kai’s audit. The login is sound.' }]], 'Rhea/home if Task report for the owner');
   await studio.open(page);
@@ -12,6 +15,9 @@ test('handoff: a declined offer starts nothing, an accepted one works apart and 
   const card = (title: string) => page.getByTestId('handoff-card').filter({ hasText: title });
   const sessions = async () => (await studio.api(`/spaces/${studio.space}/sessions`)).items;
 
+  const firstReply = page.locator('.agent-message').filter({ hasText: 'Kai can paint the shed in a separate session.' });
+  await expect(firstReply.getByTestId('handoff-card')).toContainText('Paint the shed');
+  await expect(page.locator('.chat-column header', { hasText: 'Legos' })).toHaveCount(0);
   await card('Paint the shed').getByRole('button', { name: 'Decline' }).click();
   await expect(card('Paint the shed')).toContainText('Declined');
   expect(await sessions()).toHaveLength(1);

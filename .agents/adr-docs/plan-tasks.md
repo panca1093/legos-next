@@ -623,31 +623,117 @@ Secrets, money, choices about the product, *Accept* and *Stop* stay with the own
 | T11 | `look.rs`: drop `goal["cause"] == "question"` escalation guard | `studio::tests::work::a_question_goes_up_to_the_user_and_the_answer_comes_back` |
 | T13 | `ending.rs`: add look tokens to `goal["used"]["tokens"]` | `studio::tests::job_chat::stopped_task_look_reads_during_and_after_without_spending_job_limits` |
 
-### For the new design: the agent offers, not the app (3c)
+### Step 3c: the agent offers, not the app
 
-Asked by the owner on 2027-01-01, for a design that comes later. A pull request of its own; the look goes to the owner before the build.
+Asked by the owner on 2027-01-01; design choices approved on 2027-01-02 (`2A`, `3A`, `4A`). A pull request of its own; the look goes to the owner before the build.
 
 | Today | Wanted |
 |---|---|
-| The card of a proposed task is a message of its own, signed *Legos*, below the agent's answer | The card is part of the agent's answer, right after the words that explain the proposal. *Legos* stands nowhere on it |
-| *Decline* adds a second message of *Legos* with the title and "declined", while the card says *Discarded* | The card alone says it, with one word |
+| Proposal, handoff, draft, and question cards are separate `Author::System` messages signed *Legos*, below the agent's answer | Each in-turn offer lives inside the agent's answer message, right after the words that explain it. *Legos* stands nowhere in the chat thread |
+| `goal_result` is a *Legos* card above Rhea's Step 3b report reply | `goal_result` moves into Rhea's completed report message right after her summary (and stays visible without a *Legos* header if the report fails or cannot start) |
+| *Decline* adds a second *Legos* message (`<title>: declined`) while the card already says *Discarded* | *Decline* posts no extra message; the card alone says *Discarded*. *Cancel* on a started task stays a quiet neutral event line |
+| System event lines (`Started:`, `Accepted:`, PR link, `Branch changed:`) and legacy cards show a *Legos* sender header | Legacy cards render without a header; system event lines render as compact neutral event lines with no *Legos* header |
 
-- **Where:** `say(..., Author::System, ...)` in `propose` of `work/plan.rs`, and the same for a handoff (`handoff.rs`) and a draft (`drafts.rs`); `discard` in `actions.rs` writes the second message; `ChatThread.tsx` signs it *Legos*.
-- **To decide in the design:** the card is stored while the turn still writes, so it needs its place in that answer, also after a reload and in a fork; an answer with two proposals; cards from before; and whether the cards for a handoff, a new agent, a result and a repair (T10) follow the same form. Proposed: all of them, because an agent offers each one.
+#### Rules of 3c
+
+| # | Rule |
+|---|---|
+| O1 | In-turn offers (`goal_proposal`, `handoff`, `draft`, `question`) created via MCP during an agent's active turn are stored on that agent's message (`parts`) and appear at the end of that message, right after the agent's explanation text, in order of creation — also when the agent writes no text, after a reload, or if the turn fails/is cancelled after the offer committed |
+| O2 | When an offer is created outside a live streaming agent turn (e.g. direct call without an active turn), it is stored as an `Author::Agent(agent_id)` message, never `Author::System` |
+| O3 | Multiple offers created during one agent turn append in order at the end of that single agent message, deduplicated by `(card, ref)` |
+| O4 | A `goal_result` card is posted immediately when a task enters `review` (without a *Legos* header). When that task's Step 3b report turn finishes (`Completed`), the server atomically appends the `goal_result` card(s) of that report batch to the end of the agent's report message and marks the pre-report standalone `goal_result` message(s) `withdrawn: true` in the same transaction (also across a daemon restart mid-report-turn). If the report turn cannot start or fails (`T6`), the standalone `goal_result` card remains visible |
+| O5 | *Request changes* followed by a second `review` attaches only the second round's `goal_result` to the second report turn, leaving the first round's report message and card intact |
+| O6 | For `handoff` offers inside an agent message, no synthetic `"Offered handoff: ..."` text is prepended and the agent's own explanation text stays visible above the card (while legacy `Author::System` handoff messages keep hiding their synthetic text on non-archived chats). For `ask_user` (`question`), if the agent's reply text does not already contain the question text, the question text is appended before the `question` card inside the agent's message |
+| O7 | Declining a proposed goal (`outcome == "declined"`) posts no second chat message; the proposal card alone shows *Discarded*. Cancelling a started goal (`outcome == "cancelled"`) still posts a quiet system event line (`<title>: cancelled`) |
+| O8 | *Legos* never appears as a message sender header in `ChatThread`: legacy `Author::System` card messages render their card alone without a header, and system event lines (`Started:`, `Accepted:`, PR/branch delivery, `Branch changed:`, `<title>: cancelled`) render as compact neutral event lines with no *Legos* header |
+| O9 | Forking a session (`fork_session`) strips `type == "card"` parts while keeping the agent's explanation text from messages that contained `[text, card]`, so proposals/handoffs/drafts/results cannot be answered twice from a fork |
+
+**Not part of 3c:** `repair` cards in `TaskPage` Activity (already inside the lead's reply since 3b), `permission` cards (already attributed to the requesting agent and hidden once resolved), `home_intro`/`home_name`/`home_entries`/`home_work` cards (already `Author::Agent`), and SQLite migration of historical `Author::System` rows (handled cleanly by `O8`).
+
+#### Boundary Map of 3c
+
+| Surface | Files | Callers / Notes |
+|---|---|---|
+| Active turn card attachment & merge | `server/crates/application/src/chat/{mod,ports,run}.rs`, `server/crates/infrastructure/src/chat/sqlite.rs` | New `ChatStore::attach_parts(chat, message_id, parts)` + `ChatStore::attached_cards(chat, message_id)` + `ChatStore::withdraw_message(chat, message_id)`. `run.rs` merges stored cards onto the end of `message["parts"]` before `save_message` & `Event::MessageCompleted` (preserving `[text, ...cards]` order even when MCP runs before prose). `fork_session` in `sqlite.rs:463` already strips `type == "card"` while keeping text (`O9`). |
+| In-turn offer producers | `server/crates/application/src/work/{plan,handoff,drafts,questions}.rs` | Replace `say(..., Author::System, &[card])` with shared `attach_or_say` using `self.node.source(chat, agent)` (active streaming `message_id`) with `Author::Agent(agent)` fallback (`O1`–`O3`, `O6`). `handoff.rs:452` drops synthetic `"Offered handoff: ..."` text when attached; `questions.rs:60` attaches question card + text deduplicated against prose. |
+| `goal_result` + Step 3b report adoption | `server/crates/application/src/work/{drive,state,reports}.rs`, `server/crates/studio/src/{chat_desk,turn}.rs` | `state::tell_parts` returns `Option<(ChatInfo, String)>` (`result_message_id`); `reports::ready` stores `result_message_id` on `task_report`; `reports::report_to` copies `report_goals: [{goal_id, result_message_id}]` onto `chat` (persisted in `running_turns` for restart take-up, stripped on queued drain in `chat_desk.rs`). On `Completed` report turn, `turn_over` appends `goal_result` cards to the report message and atomically marks pre-report standalone messages `withdrawn: true` + emits `MessageCompleted` (`O4`, `O5`). |
+| Decline vs Cancel | `server/crates/application/src/work/actions.rs` | `discard()` skips `state::tell_chat` when `outcome == "declined"`, keeping `<title>: cancelled` for `cancelled` (`O7`). Existing assertion in `tests/goals.rs:548` updated. |
+| Chat rendering & neutral system lines | `web/src/components/chat/ChatThread.tsx`, `web/src/index.css`, `web/src/lib/conversations.ts` | Remove `'Legos'` sender header completely; scope line 523 handoff-text suppression to `message.author.kind === 'system'` so agent explanation text above a `handoff` card stays visible (`O6`); style standalone system cards without header and system text lines as compact neutral `.system-event` lines using design-system tokens (`O8`). |
+| Tests, journeys & verify-legos | `server/crates/studio/src/tests/{goals,handoff,home,reports}.rs`, `server/crates/studio/tests/background/goals.rs`, `web/src/lib/conversations.test.ts`, `web/journeys/{goal,handoff}.journey.ts`, `.agents/skills/verify-legos/features/{goals-and-board,sessions-and-chat}.md` | Red tests covering `O-C1`–`O-C14`; update `goals.rs:548` (`Declined: declined` removed). |
+
+#### Contract Matrix of 3c
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| O-C1 | O1 | Agent writes explanation and calls `goal_propose` (including MCP call before prose) | new, reload | agent, screen | Single agent message with explanation text followed by `goal_proposal` card; no `Author::System` proposal message | `goals.rs` `a_proposed_goal_card_sits_after_the_agents_words`, `goal.journey.ts` |
+| O-C2 | O1, O6 | Agent calls `handoff`, `draft_propose` (incl. new agent), or `ask_user` during a turn | new, reload | agent, screen | Card sits at the end of that agent's message; `handoff` keeps agent explanation visible; `ask_user` shows question text once without duplicating prose | `handoff.rs` `handoff_card_sits_after_the_agents_words`, `home.rs` `draft_card_sits_after_the_agents_words`, `goals.rs` `question_card_sits_inside_agents_reply_without_duplicating_prose`, `handoff.journey.ts` |
+| O-C3 | O1, O3 | Agent makes two offers in one turn (`goal_propose` + `goal_propose` or `goal_propose` + `handoff`) | repeat | agent | Single agent message ends with both cards in creation order after explanation text, deduplicated by `(card, ref)` | `goals.rs` `multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns` |
+| O-C4 | O1 | Agent calls `goal_propose` with zero prose text, OR turn fails/cancels after `goal_propose` committed | new, race | agent | Committed card stays at the end of that agent message (never overwritten by `save_message`) | `goals.rs` `multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns` |
+| O-C5 | O2 | Offer created without an active streaming turn (`source()` is `None`) | new | API | Stored as `Author::Agent(agent_id)` message, never `Author::System` | `goals.rs` `an_offer_outside_a_live_turn_is_signed_by_the_agent` |
+| O-C6 | O4 | Task enters `review` and Step 3b report turn completes (`Completed`) | new, reload | agent, screen | Report message ends with `goal_result` card right after summary; pre-report standalone `goal_result` message marked `withdrawn: true` in the same tx | `reports.rs` `a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones`, `goal.journey.ts` |
+| O-C7 | O4 | Three tasks enter `review` while chat is busy, then one batched report turn completes | race | agent | Single report message ends with all 3 `goal_result` cards in order; all 3 standalone messages withdrawn | `reports.rs` `batched_report_adopts_all_three_goal_results_and_withdraws_each_standalone` |
+| O-C8 | O4 | Step 3b report turn fails or monthly budget is spent (`T6`) | new | agent | Standalone `goal_result` card stays non-withdrawn and visible in chat (without *Legos* header) | `reports.rs` `a_broken_report_leaves_its_card_and_does_not_run_again`, `spent_budget_drops_the_report_only_and_the_next_task_is_reported` |
+| O-C9 | O4 | Daemon crashes mid-report-turn and host takes up the report turn to completion | restart | agent | `report_goals` survives in `running_turns`; on completion `goal_result` attaches to the report message and withdraws the standalone card | `background/goals.rs` `a_goal_report_adopts_its_result_card_after_a_crash_mid_turn` |
+| O-C10 | O5 | *Request changes* on a ready task, then task reaches `review` a second time | repeat | screen, agent | Second report adopts only round 2's `goal_result`; round 1's report message and card stay intact | `reports.rs` `a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones` |
+| O-C11 | O7 | Owner clicks *Discard* (Decline) on a proposed task vs *Stop* (Cancel) on a running task | new | API, screen | Decline posts no extra chat message (card alone shows *Discarded*); Cancel posts `<title>: cancelled` as a quiet system event line | `goals.rs` `declining_a_proposed_goal_posts_no_second_message_while_cancelling_does`, `goal.journey.ts` |
+| O-C12 | O8 | Chat renders agent-authored offer, legacy `Author::System` card, and system event lines (`Started:`, `Accepted:`, PR link, `Branch changed:`, cancelled) | new, restart | screen | *Legos* appears nowhere in the thread; legacy system cards render without header; system event lines render as compact neutral event lines | `conversations.test.ts`, `goal.journey.ts`, `handoff.journey.ts`, `verify-legos` |
+| O-C13 | O9 | Owner forks a session at or after an agent message containing `[text, card]` | new | API | Forked session keeps the agent's explanation text and strips the `card` part so the offer cannot be answered twice | `goals.rs` `forking_keeps_agent_explanation_text_and_strips_attached_cards` |
+| O-C14 | O1, O4 | Live stream receives `message.completed` with attached cards and withdrawn standalone `goal_result` | reconnect, race | screen | `mergeMessage` replaces streaming message with `[text, ...cards]` and removes withdrawn standalone card immediately without reload | `conversations.test.ts`, `goal.journey.ts` |
+| O-C15 | O1, O6 | Daemon crashes/restarts mid-turn after an MCP offer (`goal_propose`/`ask_user`) committed and before trailing prose arrives | restart | agent | On completion, attached offer cards (and any fallback `ask_user` text immediately before its `question` card) are moved to the end after all pre- and post-crash prose | `run.rs` unit test, `background/goals.rs` `an_in_turn_offer_stays_after_trailing_prose_after_a_crash_mid_turn` |
+| O-C16 | O4 | Owner queues a follow-up message while a task report turn is running; queued turn drains right after | race | agent | Report reply adopts the `goal_result` card; follow-up reply has zero `goal_result` cards (`report_goals` stripped on drain) | `reports.rs` `an_owner_message_queued_during_a_report_starts_a_fresh_turn` |
+
+#### Red on today's code (3c), 2027-01-02
+
+| Test | What today's code answers |
+|---|---|
+| `studio::tests::goals::a_proposed_goal_card_sits_after_the_agents_words` | `proposal card must not be a system message` (separate `author.kind: "system"` card after Rhea's text) |
+| `studio::tests::handoff::handoff_card_sits_after_the_agents_words` | `handoff card must not be a system message` (separate `author.kind: "system"` `"Handoff offer to Other: ..."` card) |
+| `studio::tests::home::draft_card_sits_after_the_agents_words` | `draft card must not be a system message` (separate `author.kind: "system"` card after Mira's text) |
+| `studio::tests::goals::question_card_sits_inside_agents_reply_without_duplicating_prose` | `question card must not be a system message` (separate `author.kind: "system"` card duplicating the question) |
+| `studio::tests::goals::multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns` | `two cards on first agent reply: left 0, right 2` |
+| `studio::tests::goals::an_offer_outside_a_live_turn_is_signed_by_the_agent` | `left: String("system"), right: "agent"` |
+| `studio::tests::goals::declining_a_proposed_goal_posts_no_second_message_while_cancelling_does` | `decline must post no extra chat message: ["[goal_proposal]", "[goal_proposal]", "Skip me: declined"]` |
+| `studio::tests::goals::forking_keeps_agent_explanation_text_and_strips_attached_cards` | `precondition: reply holds proposal card` (agent reply has only text, card lives in separate system message) |
+| `studio::tests::reports::a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones` | `goal_result card adopted into report message` (report message has text only; standalone system card remains) |
+| `studio::tests::reports::batched_report_adopts_all_three_goal_results_and_withdraws_each_standalone` | `all three cards in order: left [], right [g1, g2, g3]` |
+| `studio::tests::background::goals::a_goal_report_adopts_its_result_card_after_a_crash_mid_turn` | `goal_result must attach after restart take-up` (report reply after crash take-up has text only) |
+| `web/src/lib/conversations.test.ts` | `SyntaxError: './conversations.ts' does not provide an export named 'hideHandoffLead'` (`messageChrome`, `hideHandoffLead` missing) |
+
+#### Planted bugs verified before opening the PR (3c)
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| O1, O3 | `infrastructure/src/chat/mod.rs::delta`: overwrite `msg` without preserving stored mid-turn `card` parts | `studio::tests::goals::multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns`, `forking_keeps_agent_explanation_text_and_strips_attached_cards` |
+| O4 | `application/src/work/reports.rs::adopt`: skip `tx.withdraw_message(chat, result_msg)` | `studio::tests::reports::a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones` |
+| O6 | `web/src/lib/conversations.ts::hideHandoffLead`: drop `message.author.kind === 'system'` guard | `web/src/lib/conversations.test.ts` (`O-C2/O-C6`) |
+| O7 | `application/src/work/actions.rs::discard`: drop `if outcome != "declined"` guard | `studio::tests::goals::declining_a_proposed_goal_posts_no_second_message_while_cancelling_does` |
+| O8 | `web/src/lib/conversations.ts::messageChrome`: return `{ showHeader: true, label: 'Legos' }` for system messages | `web/src/lib/conversations.test.ts` (`O-C12`) |
 
 ## Progress (step 3)
 
-- Way: owner review; rules approved by the owner on 2027-01-01; look (`ChatComposer` + `ContextPopover` capsule pill and popover for conversation chats and task pages) approved by the owner on 2027-01-01
+- Way: owner review; 3a rules & look approved 2027-01-01; 3b rules & look approved 2027-01-01; 3c decisions (`2A`, `3A`, `4A`) approved 2027-01-02
 - [x] 1 Prove 3a: Open questions: none. Real-engine measurements (Codex & agy), look in `web/` (light, dark, 390 px), Contract Matrix (`U-C1`–`U-C11`), and red tests recorded and committed
 - [x] 2 Build 3a: [PR 143](https://github.com/panca1093/legos-next/pull/143) — server (`U1`–`U5`, `GET /runs` `chat_id`/`chat_kind` filter), `docs/design-system/components/ContextPopover`, shared `ChatComposer`, journeys (`chat`, `goal`, `handoff`), planted bugs, and real-engine Codex & agy Studio end-to-end tasks
 - [x] 3 Review: Round 2 verified `F1`–`F3`, `F5`, `F6`; `F7` proof refreshed (`b070de8c`); `F4` screenshots embedded and external *Legos Studio Design System* artifact synced by owner on 2027-01-01 ; merged as 14292033 on 2027-01-01
 - [x] 4 Learn: the table below
 - [x] 1 Prove 3b: rules and matrix are here. Owner approved both looks on 2027-01-01. Red in "test: pin task reports and owner-approved repairs": no pending reports (0 vs 4), five lead/retry failures, five repair failures, two web assertions and four journeys red.
 - [x] 2 Build 3b: [PR 144](https://github.com/panca1093/legos-next/pull/144) — server (`reports.rs`, `look.rs`, `repair.rs`, `running.rs` atomic report handoff, `POST /goals/{id}/repairs/{repair}`, `propose_repair` MCP tool), web (`TaskPage` repair card, lead follow-up, `LeadUsage` outside limits, `Workbench` blocked-task routing), tests, journeys, planted bugs, and `verify-legos` (`GOL-18`, `GOL-19`)
-- [ ] 3 Review 3b: Round 1 requested changes (`F1`–`F3`, NIT `F4`); repaired and ready for Round 2 · [x] 4 Learn 3b: the table below
+- [x] 3 Review 3b: Round 2 verified `F1`–`F4` (`✅ APPROVE`, zero new findings); merged as 1d924c3d on 2027-01-02 · [x] 4 Learn 3b: the table below
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
-- [ ] 3c: only asked for; waits for the new design
-- Next: run Round 2 `pr-review` on PR 144 and confirm merge with the owner. 3c waits for the 3b merge
+- [x] 1 Prove 3c: Open questions: none. Rules (`O1`–`O9`), Boundary Map, Contract Matrix (`O-C1`–`O-C16`), and 12 red tests committed in "test: pin agent-authored offers and report card adoption"; approved by the owner on 2027-01-02 (unified Task card visual redesign deferred to [backlog](backlog.md#goals-and-work))
+- [x] 2 Build 3c: [PR 148](https://github.com/panca1093/legos-next/pull/148) — server (`attach_or_say`, `delta` card preservation, `run.rs` `finalize_attached_cards` + `ask_user` text scan, `reports::adopt` + atomic standalone `goal_result` withdrawal across restarts, skip `declined` chat line), web (`messageChrome`, `hideHandoffLead`, headerless legacy cards & quiet `.system-event-message` lines with *Legos* removed), journeys (`goal`, `handoff`), planted bugs, and `verify-legos` (`GOL-19`, `GOL-20`, `SES-3`)
+- [ ] 3 Review 3c: Round 1 requested changes (`F1`–`F5`); repaired `F1`–`F5` + `F7` (`O-C15`, `O-C16`), ready for Round 2 · [x] 4 Learn 3c: the table below
+- Next: run Round 2 `pr-review` on PR #148, confirm green CI, and wait for owner merge confirmation
+
+### Step 3c review repairs (PR 148)
+
+| Finding | Let through by | Lesson | Kept in |
+|---|---|---|---|
+| Crash/restart take-up mid-turn after an MCP offer left the pre-attached card before trailing prose (and `ask_user` fallback text after the `question` card) (`F1`) | Rule | When finalizing a message's `parts` with mid-turn DB attachments, strip pre-existing `type == "card"` parts before appending attached cards so restart take-up cannot leave cards before trailing prose | `O-C15`, `run.rs`, `background/goals.rs` |
+| `run.rs` checked `final_text(&parts)` instead of all `type == "text"` parts when deduplicating `ask_user` text, duplicating the question when prose appeared before and after a `tool` part (`F2`) | Code | Scan all `type == "text"` parts of the message (not `final_text()`, which stops at the last `tool` part) when checking whether an agent's reply already states a text | `O-C2`, `run.rs`, `goals.rs` |
+| `a_broken_report_leaves_its_card_and_does_not_run_again` checked flattened `told()` instead of per-message ownership, missing a planted bug that withdrew standalone `goal_result` onto the failed reply (`F3`) | Test | Assert directly on message `author.kind`, `state`, and `withdrawn` whenever a rule distinguishes which message owns a card | `O-C8`, `reports.rs` |
+| `an_owner_message_queued_during_a_report_starts_a_fresh_turn` did not assert that the drained follow-up reply carried zero `goal_result` cards (`F4`) | Rule | Every field-strip guard added to prevent cross-turn leakage gets its own Contract Matrix row and a negative assertion on the follow-up reply | `O-C16`, `reports.rs` |
+| `multiple_offers_in_one_turn_...` asserted only card count without checking creation order, after-prose placement, or `(card, ref)` deduplication (`F5`) | Test | When a rule names order, placement, and deduplication, pin all three explicitly in tests (including a unit test on `append_unique_parts`) | `O-C3`, `goals.rs`, `chat/mod.rs` |
 
 ### Step 3b review repairs (PR 144)
 

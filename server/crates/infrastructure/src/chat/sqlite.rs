@@ -575,6 +575,65 @@ where
         save_message(self.conn(), message).await
     }
 
+    async fn attach_parts(
+        &mut self,
+        chat: &str,
+        message_id: &str,
+        parts: &[Value],
+    ) -> Result<bool> {
+        let Some(mut msg) = message(self.conn(), message_id, Some(chat)).await? else {
+            return Ok(false);
+        };
+        let mut current = msg["parts"].as_array().cloned().unwrap_or_default();
+        application::chat::append_unique_parts(&mut current, parts);
+        msg["parts"] = Value::Array(current);
+        save_message(self.conn(), &msg).await?;
+        Ok(true)
+    }
+
+    async fn attached_cards(&mut self, chat: &str, message_id: &str) -> Result<Vec<Value>> {
+        let Some(msg) = message(self.conn(), message_id, Some(chat)).await? else {
+            return Ok(vec![]);
+        };
+        Ok(msg["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|part| part["type"] == "card")
+            .cloned()
+            .collect())
+    }
+
+    async fn question_text(&mut self, id: &str) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT json_extract(data, '$.question') FROM entities WHERE kind = 'question' AND id = ?",
+        )
+        .bind(id)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(internal)
+    }
+
+    async fn withdraw_message(&mut self, chat: &ChatInfo, message_id: &str) -> Result<()> {
+        let Some(mut msg) = message(self.conn(), message_id, Some(&chat.id)).await? else {
+            return Ok(());
+        };
+        if msg["withdrawn"] == true {
+            return Ok(());
+        }
+        msg["withdrawn"] = json!(true);
+        save_message(self.conn(), &msg).await?;
+        emit(
+            &mut self.conn,
+            &self.activity,
+            &chat.topic(),
+            "message.completed",
+            &msg,
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn drop_old_pieces(&mut self) -> Result<()> {
         sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
             .execute(self.conn())

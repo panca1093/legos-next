@@ -6,9 +6,9 @@ use domain::work::plan as rules;
 use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
-use super::ports::{Adapters, Records, Table};
+use super::ports::{Adapters, Node, Records, Table};
 use super::{Work, create, open_space, tell_goal, text, view};
-use crate::chat::{Author, Part, say};
+use crate::chat::{Part, attach_or_say};
 use crate::ports::{Changes, Database, Moment, Transaction};
 use crate::require_version;
 
@@ -403,7 +403,8 @@ impl<A: Adapters> Work<A> {
             card: "goal_proposal",
             reference: text(&goal, "id"),
         };
-        say(&mut tx, chat, Author::System, &[card]).await?;
+        let active = self.node.source(chat, agent_id).map(|s| s.turn_id);
+        attach_or_say(&mut tx, chat, agent_id, active.as_deref(), &[card]).await?;
         tx.commit().await?;
         self.node.notify();
         Ok(json!({"goal_id":goal["id"],"status":"proposed"}))

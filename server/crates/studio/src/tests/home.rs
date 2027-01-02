@@ -1489,3 +1489,76 @@ async fn a_revise_over_budget_answers_its_card_and_keeps_the_draft() {
     let after = env.call(Method::GET, &path, None, 200).await;
     assert_eq!(after["state"], "proposed");
 }
+
+#[tokio::test]
+async fn draft_card_sits_after_the_agents_words() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let args = scope_args("goal", doc_goal("Draft inline"));
+    let _script = set_fake_script(json!({
+        "Mira": [[
+            {"mcp": "draft_propose", "args": args},
+            {"text": "Here is the draft you asked for."}
+        ]]
+    }));
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let path = format!("/agents/{agent}/chat/messages");
+    send(&env, &agent, "make a draft").await;
+    wait_for(
+        async || {
+            env.call(Method::GET, &path, None, 200).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|m| {
+                        m["author"]["kind"] == "agent"
+                            && m["state"] == "completed"
+                            && m["parts"].as_array().is_some_and(|p| {
+                                p.iter().any(|part| {
+                                    part["text"]
+                                        .as_str()
+                                        .is_some_and(|t| t.contains("Here is the draft"))
+                                })
+                            })
+                    })
+                })
+        },
+        "mira proposed draft",
+    )
+    .await;
+    let msgs = env.call(Method::GET, &path, None, 200).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        !msgs.iter().any(|m| m["author"]["kind"] == "system"
+            && m["parts"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|part| part["card"] == "draft"))),
+        "draft card must not be a system message: {msgs:?}"
+    );
+    let reply = msgs
+        .iter()
+        .rev()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
+    let parts = reply["parts"].as_array().unwrap();
+    let text_at = parts
+        .iter()
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Here is the draft"))
+        })
+        .expect("agent explanation");
+    let card_at = parts
+        .iter()
+        .position(|p| p["type"] == "card" && p["card"] == "draft")
+        .expect("draft card inside agent reply");
+    assert!(
+        card_at > text_at,
+        "draft card must follow explanation: {parts:?}"
+    );
+}

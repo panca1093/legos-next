@@ -11,7 +11,7 @@ use super::state::{begin_step, tell_chat};
 use super::{Work, create, home, plan, publish, text};
 use crate::chat::ports::{Neighbours, Records as ChatRecords};
 use crate::chat::send::Refusal;
-use crate::chat::{Author, Part, say};
+use crate::chat::{Author, Part, attach_or_say, say};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use domain::chat::ChatKind;
 
@@ -141,7 +141,12 @@ fn nothing_to_continue() -> Error {
 
 impl<A: Adapters> Work<A> {
     /// The home agent proposes a goal, a plan or an agent, or revises an earlier draft.
-    pub async fn draft_propose(&self, chat: &ChatInfo, args: &Value) -> Result<Value> {
+    pub async fn draft_propose(
+        &self,
+        chat: &ChatInfo,
+        agent_id: &str,
+        args: &Value,
+    ) -> Result<Value> {
         let kind = text(args, "kind");
         let spec = payload(kind, &args["payload"])?;
         let title = field(args, "title", 200)?;
@@ -178,7 +183,8 @@ impl<A: Adapters> Work<A> {
             card: "draft",
             reference: text(&draft, "id"),
         };
-        say(&mut tx, chat, Author::System, &[card]).await?;
+        let active = self.node.source(chat, agent_id).map(|s| s.turn_id);
+        attach_or_say(&mut tx, chat, agent_id, active.as_deref(), &[card]).await?;
         let view = shown(&mut tx, draft.clone()).await?;
         tell_draft(&mut tx, chat.topic(), "draft.created", &view).await?;
         tx.commit().await?;

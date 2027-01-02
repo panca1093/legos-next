@@ -5,9 +5,10 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::goals::Read;
-use super::ports::{Adapters, Event, Records, Table};
+use super::ports::{Adapters, Event, Node, Records, Table};
 use super::{Work, packets, publish, text};
-use crate::chat::{Author, Part, say};
+use crate::chat::ports::Records as ChatRecords;
+use crate::chat::{Author, Part, part_values, say};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use crate::required;
 
@@ -57,7 +58,21 @@ impl<A: Adapters> Work<A> {
             card: "question",
             reference: &id,
         };
-        say(&mut tx, chat, Author::System, &[Part::Text(question), card]).await?;
+        let active = self.node.source(chat, agent).map(|s| s.turn_id);
+        let attached = match active.as_deref() {
+            Some(msg_id) if !msg_id.is_empty() => {
+                ChatRecords::attach_parts(&mut tx, &chat.id, msg_id, &part_values(&[card])).await?
+            }
+            _ => false,
+        };
+        if !attached {
+            let author = if agent.is_empty() {
+                Author::System
+            } else {
+                Author::Agent(agent)
+            };
+            say(&mut tx, chat, author, &[Part::Text(question), card]).await?;
+        }
         tx.commit().await?;
         self.node.notify();
         Ok(json!({"question_id":id}))

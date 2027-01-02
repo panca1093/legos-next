@@ -172,6 +172,14 @@ pub struct Writing<'a> {
     pub measured: &'a mut Measured,
 }
 
+/// Summary of a completed, failed, or cancelled turn handed to `Stage::turn_over`.
+pub struct TurnEnd<'a> {
+    pub agent: &'a str,
+    pub run: &'a str,
+    pub end: &'a Ended,
+    pub words: &'a str,
+}
+
 /// What a turn asks of its engine, and of the areas that have not moved.
 pub trait Stage<Tx: Send>: Desk<Tx> {
     type Open: Send;
@@ -260,10 +268,8 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         &self,
         tx: &mut Tx,
         chat: &Self::Chat,
-        agent: &str,
-        run: &str,
-        end: &Ended,
-        words: &str,
+        ended: &TurnEnd<'_>,
+        message: &mut Value,
     ) -> impl Future<Output = std::result::Result<(), Self::Error>> + Send;
     /// The same by itself, when the end could not be saved.
     fn broke(&self, chat: &Self::Chat, agent: &str, error: &str)
@@ -662,7 +668,6 @@ where
                 json!({"retrieval":reading["retrieval"],"included":reading["included"],"learning":"failed","writes":[]})
             }
         };
-        tx.save_message(&message).await?;
         let parts: Vec<(&str, &str)> = message["parts"]
             .as_array()
             .into_iter()
@@ -673,14 +678,37 @@ where
             })
             .collect();
         let words = domain::chat::turn::final_text(&parts);
+        let msg_id = message["id"].as_str().unwrap_or_default().to_owned();
+        let attached = tx.attached_cards(&under.info.id, &msg_id).await?;
+        if !attached.is_empty() {
+            let mut question_texts = std::collections::BTreeMap::new();
+            for card in &attached {
+                if card["card"] == "question"
+                    && let Some(reference) = card["ref"].as_str()
+                    && let Some(question) = tx.question_text(reference).await?
+                {
+                    question_texts.insert(reference.to_owned(), question);
+                }
+            }
+            let mut merged = message["parts"].as_array().cloned().unwrap_or_default();
+            finalize_attached_cards(&mut merged, attached, &question_texts);
+            message["parts"] = Value::Array(merged);
+        }
         let ended = Ended {
             state,
             error: failure,
             usage: outcome.as_ref().and_then(|outcome| outcome.usage),
         };
+        let turn_end = TurnEnd {
+            agent: &under.agent,
+            run: &run.id,
+            end: &ended,
+            words: &words,
+        };
         self.node
-            .turn_over(&mut tx, under.origin, &under.agent, &run.id, &ended, &words)
+            .turn_over(&mut tx, under.origin, &turn_end, &mut message)
             .await?;
+        tx.save_message(&message).await?;
         tx.drop_old_pieces().await?;
         tx.publish(&Event::MessageCompleted {
             topic: under.info.topic(),
@@ -820,5 +848,111 @@ where
             usage: reply.usage,
             skills: opened.delivered_skills,
         })
+    }
+}
+
+/// Moves any mid-turn attached cards to the end of `parts` after all prose (including after
+/// restart take-up where `Work::Begun` already held pre-crash cards before post-crash text),
+/// appending `ask_user` fallback text once only when no `type == "text"` part already mentions it.
+fn finalize_attached_cards(
+    parts: &mut Vec<Value>,
+    attached: Vec<Value>,
+    question_texts: &std::collections::BTreeMap<String, String>,
+) {
+    // Strip pre-existing card parts so crash take-up never leaves cards before trailing prose.
+    parts.retain(|part| part["type"] != "card");
+    for card in attached {
+        if card["card"] == "question"
+            && let Some(reference) = card["ref"].as_str()
+            && let Some(question) = question_texts.get(reference)
+        {
+            let trimmed = question.trim();
+            let already_stated = !trimmed.is_empty()
+                && parts.iter().any(|part| {
+                    part["type"] == "text"
+                        && part["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(trimmed))
+                });
+            if !trimmed.is_empty() && !already_stated {
+                parts.push(json!({"type":"text","text":question}));
+            }
+        }
+        super::append_unique_parts(parts, &[card]);
+    }
+}
+
+#[cfg(test)]
+mod card_merge_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn crash_take_up_moves_pre_attached_cards_after_trailing_prose_and_places_question_text_before_card()
+     {
+        let mut parts = vec![
+            json!({"type":"text","text":"Before crash."}),
+            json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+            json!({"type":"card","card":"question","ref":"qst_1"}),
+            json!({"type":"text","text":"After crash."}),
+        ];
+        let attached = vec![
+            json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+            json!({"type":"card","card":"question","ref":"qst_1"}),
+        ];
+        let questions = BTreeMap::from([("qst_1".into(), "Which region?".into())]);
+        finalize_attached_cards(&mut parts, attached, &questions);
+        assert_eq!(
+            parts,
+            vec![
+                json!({"type":"text","text":"Before crash."}),
+                json!({"type":"text","text":"After crash."}),
+                json!({"type":"card","card":"goal_proposal","ref":"gol_1"}),
+                json!({"type":"text","text":"Which region?"}),
+                json!({"type":"card","card":"question","ref":"qst_1"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn question_dedup_checks_text_before_and_after_tool_parts() {
+        let questions = BTreeMap::from([("qst_1".into(), "Which region?".into())]);
+        let mut stated_before_tool = vec![
+            json!({"type":"text","text":"Before we start: Which region?"}),
+            json!({"type":"tool","tool_call_id":"t1","title":"ask_user"}),
+            json!({"type":"text","text":"Let me know when ready."}),
+        ];
+        finalize_attached_cards(
+            &mut stated_before_tool,
+            vec![json!({"type":"card","card":"question","ref":"qst_1"})],
+            &questions,
+        );
+        assert_eq!(
+            stated_before_tool
+                .iter()
+                .filter(|p| p["type"] == "text"
+                    && p["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("Which region?")))
+                .count(),
+            1
+        );
+        assert_eq!(stated_before_tool.last().unwrap()["card"], "question");
+
+        let mut omitted = vec![
+            json!({"type":"text","text":"One quick detail."}),
+            json!({"type":"tool","tool_call_id":"t1","title":"ask_user"}),
+            json!({"type":"text","text":"Standing by."}),
+        ];
+        finalize_attached_cards(
+            &mut omitted,
+            vec![json!({"type":"card","card":"question","ref":"qst_1"})],
+            &questions,
+        );
+        assert_eq!(omitted[3], json!({"type":"text","text":"Which region?"}));
+        assert_eq!(
+            omitted[4],
+            json!({"type":"card","card":"question","ref":"qst_1"})
+        );
     }
 }

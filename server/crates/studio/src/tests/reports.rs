@@ -61,7 +61,7 @@ async fn one_report_after_the_result_card_and_another_after_changes() {
     wait_for_session_text(&env, &team.session, "First report").await;
     let lines = told(&env, &team.session).await;
     assert!(
-        lines.ends_with(&["[goal_result]".to_string(), "First report".to_string()]),
+        lines.ends_with(&["First report".to_string(), "[goal_result]".to_string()]),
         "{lines:?}"
     );
     assert_eq!(prompts(&script).len(), 1);
@@ -117,7 +117,13 @@ async fn queued_owner_first_then_one_persisted_report_for_only_the_still_ready_t
     wait_for_session_text(&env, s, "Combined report").await;
     let lines = told(&env, s).await;
     assert!(
-        lines.ends_with(&["Owner first".to_string(), "Combined report".to_string()]),
+        lines.ends_with(&[
+            "Owner first".to_string(),
+            "Combined report".to_string(),
+            "[goal_result]".to_string(),
+            "[goal_result]".to_string(),
+            "[goal_result]".to_string(),
+        ]),
         "{lines:?}"
     );
     let reports = prompts(&script);
@@ -189,7 +195,7 @@ async fn a_broken_report_leaves_its_card_and_does_not_run_again() {
         "Rhea/home if Next":[[{"text":"Next report"}]]
     }));
     unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", script.path().join("log")) };
-    ready(&env, &team, "Broken").await;
+    let broken_id = ready(&env, &team, "Broken").await;
     let path = format!("/sessions/{}/messages", team.session);
     wait_for(
         async || {
@@ -202,8 +208,30 @@ async fn a_broken_report_leaves_its_card_and_does_not_run_again() {
         "a failed report",
     )
     .await;
-    let lines = told(&env, &team.session).await;
-    assert!(lines.iter().any(|s| s == "[goal_result]"));
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    assert!(
+        msgs.iter().any(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == broken_id)
+                })
+        }),
+        "standalone goal_result for broken report must stay visible: {msgs:?}"
+    );
+    let failed_reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent" && m["state"] == "failed")
+        .expect("failed report reply");
+    assert!(
+        !failed_reply["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["card"] == "goal_result"),
+        "failed report reply must not adopt goal_result: {failed_reply}"
+    );
     assert_eq!(pending(&env, &team.session).await, 0);
     ready(&env, &team, "Next").await;
     wait_for_session_text(&env, &team.session, "Next report").await;
@@ -256,7 +284,7 @@ async fn an_owner_message_queued_during_a_report_starts_a_fresh_turn() {
     let gate = dir.path().join("finish");
     let script =
         scripts(json!([[{"text":"Reporting now"},{"wait_for":gate}],[{"text":"Follow-up read"}]]));
-    ready(&env, &team, "Read stock").await;
+    let goal_id = ready(&env, &team, "Read stock").await;
     wait_for(async || prompts(&script).len() == 1, "the report to start").await;
     let reply = send_session_body(
         &env,
@@ -269,6 +297,44 @@ async fn an_owner_message_queued_during_a_report_starts_a_fresh_turn() {
     assert_eq!(reply["queued"], true);
     wait_for_session_text(&env, &team.session, "Follow-up read").await;
     assert_eq!(prompts(&script).len(), 1);
+    let msgs = get(&env, &format!("/sessions/{}/messages", team.session)).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let report_msg = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["text"] == "Reporting now"))
+        })
+        .expect("report message");
+    assert!(
+        report_msg["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["card"] == "goal_result" && p["ref"] == goal_id),
+        "report reply must adopt goal_result: {report_msg}"
+    );
+    let follow_up = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["text"] == "Follow-up read"))
+        })
+        .expect("follow-up reply");
+    assert!(
+        !follow_up["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["card"] == "goal_result"),
+        "queued follow-up reply must not inherit report_goals: {follow_up}"
+    );
 }
 
 #[tokio::test]
@@ -412,4 +478,204 @@ async fn deleted_chat_and_chatless_tasks_skip_reports_without_error() {
         .await;
     assert_eq!(pending(&env, "ses_gone").await, 0);
     assert!(prompts(&script).is_empty());
+}
+
+#[tokio::test]
+async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones() {
+    let env = server().await;
+    let team = team(&env).await;
+    let _script = scripts(json!([
+        [{"text": "First task is ready to accept."}],
+        [{"text": "Second round is ready too."}]
+    ]));
+    let id = ready(&env, &team, "Read stock").await;
+    let path = format!("/sessions/{}/messages", team.session);
+    wait_for(
+        async || {
+            get(&env, &path).await["items"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|m| {
+                        m["author"]["kind"] == "agent"
+                            && m["state"] == "completed"
+                            && m["parts"].as_array().is_some_and(|p| {
+                                p.iter()
+                                    .any(|part| part["text"] == "First task is ready to accept.")
+                            })
+                    })
+                })
+        },
+        "first report completed",
+    )
+    .await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let report_msg = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "First task is ready to accept.")
+                })
+        })
+        .expect("report message");
+    let parts = report_msg["parts"].as_array().unwrap();
+    let text_at = parts
+        .iter()
+        .position(|p| p["type"] == "text" && p["text"] == "First task is ready to accept.")
+        .unwrap();
+    let card_at = parts
+        .iter()
+        .position(|p| p["type"] == "card" && p["card"] == "goal_result" && p["ref"] == id)
+        .expect("goal_result card adopted into report message");
+    assert!(
+        card_at > text_at,
+        "goal_result must follow report summary: {parts:?}"
+    );
+    let visible_standalone: Vec<_> = msgs
+        .iter()
+        .filter(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == id)
+                })
+        })
+        .collect();
+    assert!(
+        visible_standalone.is_empty(),
+        "pre-report standalone goal_result must be withdrawn: {visible_standalone:?}"
+    );
+
+    // O-C10: Request changes -> second review attaches only round 2's goal_result, keeping round 1 intact.
+    env.call(
+        Method::POST,
+        &format!("/goals/{id}/reopen"),
+        Some(json!({"text": "Check again", "agent_id": team.kai})),
+        200,
+    )
+    .await;
+    at_rest(&env, &id).await;
+    wait_for_session_text(&env, &team.session, "Second round is ready too.").await;
+    let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
+    let round1 = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "First task is ready to accept.")
+                })
+        })
+        .expect("round 1 report still intact");
+    assert_eq!(
+        round1["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["type"] == "card" && p["card"] == "goal_result" && p["ref"] == id)
+            .count(),
+        1,
+        "round 1 keeps its own goal_result card: {round1}"
+    );
+    let round2 = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "Second round is ready too.")
+                })
+        })
+        .expect("round 2 report");
+    assert_eq!(
+        round2["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["type"] == "card" && p["card"] == "goal_result" && p["ref"] == id)
+            .count(),
+        1,
+        "round 2 adopts its goal_result card: {round2}"
+    );
+    let visible_standalone: Vec<_> = msgs
+        .iter()
+        .filter(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == id)
+                })
+        })
+        .collect();
+    assert!(
+        visible_standalone.is_empty(),
+        "round 2 standalone goal_result also withdrawn: {visible_standalone:?}"
+    );
+}
+
+#[tokio::test]
+async fn batched_report_adopts_all_three_goal_results_and_withdraws_each_standalone() {
+    let env = server().await;
+    let team = team(&env).await;
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("go");
+    let _script = scripts(json!([
+        [{"wait_for": gate}, {"text": "Opening"}],
+        [{"text": "All three are ready."}]
+    ]));
+    let s = &team.session;
+    send_session_body(
+        &env,
+        s,
+        &store::id("idem"),
+        json!({"text": "Hold the chat"}),
+    )
+    .await;
+    let g1 = ready(&env, &team, "Blue stock").await;
+    let g2 = ready(&env, &team, "Grey stock").await;
+    let g3 = ready(&env, &team, "Yellow stock").await;
+    fs::write(gate, "").unwrap();
+    wait_for_session_text(&env, s, "All three are ready.").await;
+    let msgs = get(&env, &format!("/sessions/{s}/messages")).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let report = msgs
+        .iter()
+        .find(|m| {
+            m["author"]["kind"] == "agent"
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["text"] == "All three are ready."))
+        })
+        .expect("batched report");
+    let refs: Vec<&str> = report["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["type"] == "card" && p["card"] == "goal_result")
+        .filter_map(|p| p["ref"].as_str())
+        .collect();
+    assert_eq!(
+        refs,
+        vec![g1.as_str(), g2.as_str(), g3.as_str()],
+        "all three cards in order: {report}"
+    );
+    let visible_standalone: Vec<_> = msgs
+        .iter()
+        .filter(|m| {
+            m["author"]["kind"] == "system"
+                && m["withdrawn"] != true
+                && m["parts"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_result"))
+        })
+        .collect();
+    assert!(
+        visible_standalone.is_empty(),
+        "all three standalone goal_result messages withdrawn: {visible_standalone:?}"
+    );
 }

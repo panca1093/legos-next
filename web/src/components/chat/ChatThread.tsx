@@ -9,7 +9,7 @@ import { type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from '../ui/ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import { morphed, type Schema } from '../../lib/client';
-import { quotesOf, type Message, type Tab } from '../../lib/conversations';
+import { hideHandoffLead, messageChrome, quotesOf, type Message, type Tab } from '../../lib/conversations';
 import type { Goal } from '../../lib/goals';
 import { GoalCard, type GoalAction } from '../work/GoalCard';
 import { HandoffCard } from './HandoffCard';
@@ -508,19 +508,22 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             ? permissions.find((value) => value.id === message.parts[0]?.ref) : undefined;
           if (message.author.kind === 'system' && message.parts.length && message.parts.every((part) => part.type === 'card' && part.card === 'permission') && ask?.state !== 'pending') return null;
           const sender = agents.find((agent) => agent.id === (ask?.agent_id ?? message.author.agent_id));
-          const who = message.author.kind === 'user' ? 'You' : ask || message.author.kind !== 'system' ? sender?.name || 'Agent' : 'Legos';
+          const chrome = messageChrome(message, ask || message.author.kind === 'agent' ? sender?.name || 'Agent' : undefined);
           const time = message.created_at && <MessageTime at={message.completed_at || message.created_at} />;
-          const user = message.author.kind === 'user';
-          const system = message.author.kind === 'system' && !ask;
-          return <article className={`message lx-msg ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} data-message-id={message.id} key={message.id}>
+          const user = chrome.kind === 'user';
+          const kindClass = chrome.kind === 'user' ? 'user-message'
+            : chrome.kind === 'agent' ? 'agent-message'
+            : chrome.kind === 'system-card' ? 'system-message system-card-message'
+            : 'system-message system-event-message';
+          return <article className={`message lx-msg ${kindClass}`} data-message-id={message.id} key={message.id}>
             {sender && <AgentIcon agent={sender} size="md" showTooltip={false} />}
             <div className="message-body">
-              <header className={user ? 'sr-only' : undefined}>
-                <strong>{who}</strong>
+              {(user || chrome.showHeader) && <header className={user ? 'sr-only' : undefined}>
+                <strong>{chrome.label}</strong>
                 {sender?.role && <span>{sender.role}</span>}
-              </header>
+              </header>}
               <MessageParts message={message} card={(part, index) => {
-                if (!archived && part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
+                if (hideHandoffLead(message, index, Boolean(archived))) return null;
                 if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);

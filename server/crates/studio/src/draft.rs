@@ -25,7 +25,7 @@ use crate::{
 pub async fn propose(daemon: &Arc<Daemon>, scope: &mcp::Scope, args: &Value) -> Result<Value> {
     let chat = chat_area::info(&scope.chat);
     Ok(work_area::cases(daemon.clone())
-        .draft_propose(&chat, args)
+        .draft_propose(&chat, &scope.agent, args)
         .await?)
 }
 

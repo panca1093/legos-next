@@ -8,11 +8,14 @@ const report = { mcp: 'issue_report', args: { status: 'done', summary: 'Added th
 
 test('goal: proposed, started, repaired after a failed check, read and accepted as a pull request', async ({ page, studio }) => {
   await studio.agent('Kai', 'Builder');
-  studio.script([[{ text: 'Ready.' }], [{ mcp: 'goal_propose', args: {
-    title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists with greeting'], limits: { minutes: 5, tokens: 100000 },
-    checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
-    issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
-  } }]]);
+  studio.script([[{ text: 'Ready.' }], [
+    { mcp: 'goal_propose', args: {
+      title: 'Add a hello file', type: 'code', done_criteria: ['hello.txt exists with greeting'], limits: { minutes: 5, tokens: 100000 },
+      checks: [{ kind: 'command', spec: { run: 'test -f hello.txt' } }],
+      issues: [{ key: 'impl', agent: 'Kai', kind: 'edit', source: 'repo', title: 'Add a hello file', brief: 'Create hello.txt.' }],
+    } },
+    { text: 'Here is the plan for hello.txt.' },
+  ]]);
   studio.script([[{ text: 'Ready for your review.' }]], 'Rhea/home if Task report for the owner');
   studio.script([[{ write: { path: 'wrong.txt', content: 'oops\n' } }, report]], 'Kai');
   studio.script([[{ write: { path: 'hello.txt', content: 'hello\n' } }, report]], 'Kai/home if Check failed');
@@ -21,9 +24,15 @@ test('goal: proposed, started, repaired after a failed check, read and accepted 
   await expect(page.getByText('Ready.')).toBeVisible();
 
   await send(page, 'propose a hello file');
-  await page.getByRole('button', { name: 'Start task' }).click();
-  const accept = page.getByRole('button', { name: 'Accept and open PR' });
+  const proposalReply = page.locator('.agent-message').filter({ hasText: 'Here is the plan for hello.txt.' });
+  await expect(proposalReply.getByRole('button', { name: 'Start task' })).toBeVisible();
+  await expect(page.locator('.chat-column header', { hasText: 'Legos' })).toHaveCount(0);
+  await proposalReply.getByRole('button', { name: 'Start task' }).click();
+  const reportReply = page.locator('.agent-message').filter({ hasText: 'Ready for your review.' });
+  const accept = reportReply.getByRole('button', { name: 'Accept and open PR' });
   await expect(accept).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Accept and open PR' })).toHaveCount(1);
+  await expect(page.locator('.chat-column header', { hasText: 'Legos' })).toHaveCount(0);
   expect(studio.git('ls-remote', '--heads', 'origin').trim().split('\n')).toHaveLength(1);
 
   const [goal] = (await studio.api(`/spaces/${studio.space}/goals`)).items;
@@ -813,4 +822,23 @@ for (const route of ['card', 'Now']) test(`goal: lead repair stays in Activity u
   await expect(repair).toContainText(route === 'card' ? 'Applied' : 'Outdated');
   await expect(repair.getByRole('button')).toHaveCount(0);
   expect((await read()).issues).toMatchObject([{ id: job.id, status: 'done', attempt: 2 }]);
+});
+
+test('goal: declining a proposal posts no second message and Legos never signs the thread', async ({ page, studio }) => {
+  await studio.agent('Kai', 'Builder');
+  studio.script([[
+    { mcp: 'goal_propose', args: {
+      title: 'Skip this task', type: 'research', done_criteria: ['Checked'],
+      issues: [{ key: 'r', agent: 'Kai', kind: 'read', title: 'Read', brief: 'Read.' }],
+    } },
+    { text: 'I can run this research if you want.' },
+  ]]);
+  await studio.open(page);
+  await studio.startSession(page, 'propose something');
+  const reply = page.locator('.agent-message').filter({ hasText: 'I can run this research if you want.' });
+  await expect(reply.getByRole('button', { name: 'Discard' })).toBeVisible();
+  await reply.getByRole('button', { name: 'Discard' }).click();
+  await expect(reply).toContainText('Discarded');
+  await expect(page.getByText('Skip this task: declined')).toHaveCount(0);
+  await expect(page.locator('.chat-column header', { hasText: 'Legos' })).toHaveCount(0);
 });

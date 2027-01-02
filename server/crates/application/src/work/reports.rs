@@ -8,18 +8,29 @@ use serde_json::{Value, json};
 
 use super::ports::{Adapters, Desk, Node, Records, Table};
 use super::{Work, issues_of, open_space, text};
-use crate::chat::answering;
-use crate::chat::ports::Neighbours;
+use crate::chat::ports::{ChatStore, Neighbours};
 use crate::chat::send::Refusal;
+use crate::chat::{Part, answering, append_unique_parts, part_values};
 use crate::ports::{Database, Transaction};
 
-async fn enqueue(tx: &mut impl Records, chat: &str, task: &Value, status: &str) -> Result<()> {
+async fn enqueue(
+    tx: &mut impl Records,
+    chat: &str,
+    task: &Value,
+    status: &str,
+    result_message_id: Option<&str>,
+) -> Result<()> {
     let id = format!("report:{}", text(task, "id"));
     tx.remove(Table::Report, &id).await?;
     if chat.is_empty() || status.is_empty() {
         return Ok(());
     }
     let mut row = json!({"id":id,"chat_id":chat,"task_id":task["id"],"status":status});
+    if let Some(msg_id) = result_message_id
+        && !msg_id.is_empty()
+    {
+        row["result_message_id"] = json!(msg_id);
+    }
     if status == "failed" {
         row["retry_chat"] = task["session_id"].clone();
         row["retry_agent"] = task["agent"]["id"].clone();
@@ -27,8 +38,13 @@ async fn enqueue(tx: &mut impl Records, chat: &str, task: &Value, status: &str) 
     tx.add(Table::Report, chat, &row).await
 }
 
-pub(super) async fn ready(tx: &mut impl Records, chat: &ChatInfo, goal: &Value) -> Result<()> {
-    enqueue(tx, &chat.id, goal, "review").await
+pub(super) async fn ready(
+    tx: &mut impl Records,
+    chat: &ChatInfo,
+    goal: &Value,
+    result_message_id: &str,
+) -> Result<()> {
+    enqueue(tx, &chat.id, goal, "review", Some(result_message_id)).await
 }
 
 pub async fn handoff(tx: &mut impl Records, task: &Value, stop: &str) -> Result<()> {
@@ -37,7 +53,35 @@ pub async fn handoff(tx: &mut impl Records, task: &Value, stop: &str) -> Result<
         ("completed", "done") => "done",
         _ => "",
     };
-    enqueue(tx, text(task, "chat_id"), task, status).await
+    enqueue(tx, text(task, "chat_id"), task, status, None).await
+}
+
+/// Attaches the report batch's `goal_result` cards to the completed report message and withdraws
+/// their pre-report standalone messages inside the same transaction.
+pub async fn adopt(
+    tx: &mut impl ChatStore,
+    chat: &ChatInfo,
+    report_goals: &[Value],
+    message: &mut Value,
+) -> Result<()> {
+    let mut parts = message["parts"].as_array().cloned().unwrap_or_default();
+    for entry in report_goals {
+        let goal_id = text(entry, "goal_id");
+        if goal_id.is_empty() {
+            continue;
+        }
+        let card = Part::Card {
+            card: "goal_result",
+            reference: goal_id,
+        };
+        append_unique_parts(&mut parts, &part_values(&[card]));
+        let result_msg = text(entry, "result_message_id");
+        if !result_msg.is_empty() {
+            tx.withdraw_message(chat, result_msg).await?;
+        }
+    }
+    message["parts"] = Value::Array(parts);
+    Ok(())
 }
 
 /// Clears the reserved report once its turn is durably running, finished, or failed.
@@ -177,9 +221,22 @@ impl<A: Adapters> Work<A> {
             return tx.commit().await;
         }
         let run = tx.new_id("run");
+        let report_goals: Vec<Value> = batch
+            .iter()
+            .filter(|row| row["status"] == "review")
+            .map(|row| {
+                json!({
+                    "goal_id": row["task_id"],
+                    "result_message_id": row["result_message_id"],
+                })
+            })
+            .collect();
         let turn = match target(&mut tx, id).await {
             Ok((kind, mut chat, agent)) => {
                 chat["report_run"] = json!(run);
+                if !report_goals.is_empty() {
+                    chat["report_goals"] = json!(report_goals);
+                }
                 match self.node.admit_chat(&mut tx, kind, &chat, &agent).await {
                     Ok(turn) => Some(turn),
                     Err(Refusal::Busy(_)) => return tx.commit().await,

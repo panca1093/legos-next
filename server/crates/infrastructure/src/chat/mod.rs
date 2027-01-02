@@ -247,8 +247,24 @@ pub async fn delta(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(internal)?;
-    save_message(&mut tx, msg).await?;
-    running::advance(&mut tx, field(msg, "id"), at).await?;
+    let id = field(msg, "id");
+    let mut to_save = msg.clone();
+    if let Some(stored) = message(&mut tx, id, None).await? {
+        let cards: Vec<Value> = stored["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|part| part["type"] == "card")
+            .cloned()
+            .collect();
+        if !cards.is_empty() {
+            let mut parts = to_save["parts"].as_array().cloned().unwrap_or_default();
+            application::chat::append_unique_parts(&mut parts, &cards);
+            to_save["parts"] = Value::Array(parts);
+        }
+    }
+    save_message(&mut tx, &to_save).await?;
+    running::advance(&mut tx, id, at).await?;
     emit(&mut tx, activity, topic, "message.delta", delta).await?;
     tx.commit().await.map_err(internal)?;
     Ok(())

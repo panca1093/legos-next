@@ -12,7 +12,7 @@ use application::chat::run::{
     TurnChat, Writing,
 };
 use domain::chat::prompt::{Source, Space};
-use domain::chat::turn::{Ended, EngineUsage, TurnState};
+use domain::chat::turn::{EngineUsage, TurnState};
 use infrastructure::chat::listen::{self, Listener, Progress, RunStats, Scene, Task};
 use infrastructure::chat::peers::{self, Delivery, Live, Seat, Tools};
 use infrastructure::chat::running;
@@ -632,26 +632,39 @@ impl Stage<Tx> for Running {
         &self,
         tx: &mut Tx,
         chat: &Chat,
-        agent: &str,
-        run: &str,
-        end: &Ended,
-        words: &str,
+        ended: &turn_run::TurnEnd<'_>,
+        message: &mut Value,
     ) -> Result<()> {
         let stopping = self.0.shutting_down.load(Ordering::Acquire);
         if chat.kind == Kind::Issue {
             let mut tx = work_area::within(tx.conn());
-            return Ok(ending::on_issue_turn(&mut tx, chat.id(), run, end, stopping).await?);
+            return Ok(
+                ending::on_issue_turn(&mut tx, chat.id(), ended.run, ended.end, stopping).await?,
+            );
         }
         // A turn that a stop broke off is no result: the next server finds the handoff lost.
-        if stopping && end.state != TurnState::Completed {
+        if stopping && ended.end.state != TurnState::Completed {
             return Ok(());
         }
         if let Some(run) = chat.data["report_run"].as_str() {
             application::work::reports::clear(&mut work_area::within(tx.conn()), chat.id(), run)
                 .await?;
         }
-        let (state, error) = (end.state.name(), end.error.as_deref());
-        crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await
+        if ended.end.state == TurnState::Completed
+            && let Some(goals) = chat.data["report_goals"].as_array()
+            && !goals.is_empty()
+        {
+            let info = chat_area::info(chat);
+            application::work::reports::adopt(
+                &mut work_area::within(tx.conn()),
+                &info,
+                goals,
+                message,
+            )
+            .await?;
+        }
+        let (state, error) = (ended.end.state.name(), ended.end.error.as_deref());
+        crate::goal::handoff::on_turn(tx.conn(), chat, ended.agent, state, error, ended.words).await
     }
 
     async fn broke(&self, chat: &Chat, agent: &str, error: &str) {
