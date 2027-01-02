@@ -178,7 +178,8 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
   </div>;
 
   if (!dropdown) return menu;
-  return <div ref={root} className="relative min-w-0" onBlur={event => {
+  // WebKit does not focus a clicked button: focus goes to this wrapper, not outside, which would close the menu.
+  return <div ref={root} tabIndex={-1} className="relative min-w-0" onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" ref={trigger} aria-expanded={open} aria-controls={open ? menuId : undefined}

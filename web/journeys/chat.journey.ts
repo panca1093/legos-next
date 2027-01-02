@@ -1,4 +1,4 @@
-import { expect, send, test } from './studio';
+import { expect, openSettings, send, test } from './studio';
 
 test('chat: a reply grows, one is stopped, and history is there once', async ({ page, studio }) => {
   studio.script([
@@ -146,4 +146,19 @@ test('chat: context popover under the shared composer shows context, cache and c
   await expect(panel).toContainText('Context unknown');
   await expect(panel).toContainText('0%');
   await expect(panel).toContainText('1,000');
+});
+
+test('chat: the harness dropdown stays open on a click inside it', async ({ page, studio }) => {
+  await studio.open(page);
+  await openSettings(page, 'General');
+  await page.getByRole('button', { name: /^Open/ }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Model/ }).click();
+  const dropdown = page.getByRole('button', { name: /^Choose harness and model/ });
+  await dropdown.click();
+  // The empty edge of the list takes no focus of its own.
+  await page.locator('[aria-label="Models"]').click({ position: { x: 1, y: 1 } });
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'true');
+  await dropdown.click();
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'false');
 });

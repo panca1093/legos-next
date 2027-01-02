@@ -356,7 +356,7 @@ export function EngineSetup({ api, onboarding = false, initial, onReady }: {
     </Row>;
   } else if (panel.s === 'api_key') {
     const keyLabel = engine?.key === 'claude' ? 'Anthropic API key'
-      : engine?.key === 'opencode' ? 'OpenAI API key'
+      : engine?.key === 'opencode' ? 'OpenAI or OpenRouter API key'
         : (engine?.key === 'antigravity' || engine?.key === 'gemini') ? 'Gemini API key'
           : 'API key';
     body = <Row icon={panel.submitting ? spinner : <KeyRound className="h-4 w-4 text-[var(--ink-muted)]" />}>

@@ -42,7 +42,7 @@ Use disposable homes and a stub browser opener. Record only version, command sha
 |---|---|---|---|
 | Codex | `codex login` | `codex login --device-auth` | Browser callback succeeds without code entry locally. Device link and code remain available remotely. |
 | GitHub Copilot | `copilot login --web-flow` if supported | `copilot login --device-code` | Check flags on 1.0.125 and handle older PATH versions. Verify CLI account after sign-in. |
-| OpenCode | Use a supported provider’s browser method | Use its supported device method or existing credentials | Verify the selected integration on 2.4.3. Free model discovery alone cannot establish authentication. |
+| OpenCode | Use a supported provider’s browser method | Use its supported device method or existing credentials | Verify the selected integration on 2.7.0. Free model discovery alone cannot establish authentication. |
 | Claude Code, Antigravity, Gemini CLI, Kimi Code | Preserve existing recipes | Preserve their supported remote paths | Regression checks only. Kimi global uses device authorization. Gemini still needs Google code paste. |
 
 If a CLI cannot support a reliable browser callback, retain its working flow. Never silently retry a rejected login or launch two simultaneous authorizations.
@@ -58,7 +58,7 @@ If a CLI cannot support a reliable browser callback, retain its working flow. Ne
 
 ## 3. Resolve OpenCode v2 and provider selection separately
 
-- In `server/crates/infrastructure/src/engines/install.rs`, `server/crates/infrastructure/src/engines/acp.rs` and `server/crates/infrastructure/src/engines/session.rs`, resolve a compatible v2 executable consistently for prepare, status, login, test and chat. Check `opencode2` and `opencode` with bounded version and capability checks, including standalone login support. Prefer compatible PATH installs, then the managed pin `@opencode/cli@2.4.3`. Leave v1 untouched. Test v1 only, v2 only, both aliases, broken binaries and a managed fallback.
+- In `server/crates/infrastructure/src/engines/install.rs`, `server/crates/infrastructure/src/engines/acp.rs` and `server/crates/infrastructure/src/engines/session.rs`, resolve a compatible v2 executable consistently for prepare, status, login, test and chat. Check `opencode2` and `opencode` with bounded version and capability checks, including standalone login support. Prefer compatible PATH installs, then the managed pin `@opencode/cli@2.7.0`. Leave v1 untouched. Test v1 only, v2 only, both aliases, broken binaries and a managed fallback.
 - Current G7 hardcodes ChatGPT headless login and accepts any nonempty connection. Inspect the CLI’s supported integration discovery and machine-readable output first. Reuse a working configured provider. For new login, show only methods Studio can complete and verify the intended provider after login. Do not display a generic terminal or accept arbitrary CLI arguments from the UI.
 - **Decision before expanding provider scope:** the owner allowed any provider for G7. ChatGPT is the current choice. If native provider selection requires a new UI, handling secrets or a curated provider list, present the options for owner review. Keep working ChatGPT login in the meantime. Do not block the Codex and Copilot fix on this decision.
 
@@ -161,7 +161,7 @@ D33, spec §4: login checks and PTY sign-in for Claude Code, Codex and Antigravi
 
 ### Engines wave 1 (G7)
 
-Onboarding offers Claude Code, Codex and Antigravity as square cards. These CLIs open the local browser and use codes on remote nodes or by request. Studio’s Hire agent drawer also offers Gemini CLI, Kimi Code, GitHub Copilot and OpenCode v2.4.3 with managed installs, sign-in and ACP probes. Pi checks its existing provider setup. Adds optional macOS desktop API key sign-in (stored in macOS Keychain, process-scoped, non-generating provider verification) for Claude Code, Antigravity, Gemini CLI and OpenCode; Codex, Kimi Code, GitHub Copilot and Pi stay account/existing-credentials-only under D33 (listed under PR #54 Spec questions for explicit owner approval). Real-account and live API-key chat turns pending owner verification.
+Onboarding offers Claude Code, Codex and Antigravity as square cards. These CLIs open the local browser and use codes on remote nodes or by request. Studio’s Hire agent drawer also offers Gemini CLI, Kimi Code, GitHub Copilot and OpenCode v2.7.0 with managed installs, sign-in and ACP probes. Pi checks its existing provider setup. Adds optional macOS desktop API key sign-in (stored in macOS Keychain, process-scoped, non-generating provider verification) for Claude Code, Antigravity, Gemini CLI and OpenCode (an `sk-or-` key for OpenCode is an OpenRouter key, 2027-01-02); Codex, Kimi Code, GitHub Copilot and Pi stay account/existing-credentials-only under D33 (listed under PR #54 Spec questions for explicit owner approval). Real-account and live API-key chat turns pending owner verification.
 
 ### Subscription usage
 
@@ -185,3 +185,26 @@ D35: Cursor (installer script) and Grok. **Not built; not in v0.3.0**
 | Silent installs run third-party code | Exact version pins, checksums for tarballs, official installer only for Cursor; nothing runs before the user chooses that engine |
 | Node.js is missing on the user's machine | `studio doctor` and the detail panel name it in one sentence |
 | Large first downloads look stuck (agy about 86 MB) | The 5-second "takes a minute the first time" line (spec §2) |
+
+## OpenRouter key for OpenCode (2027-01-02)
+
+Asked and approved by the owner in chat. Way: direct, on that approval. Open questions: none. The managed OpenCode pin moves from 2.4.3 to 2.7.0.
+
+R1: an OpenCode key that starts with `sk-or-` is an OpenRouter key; every other key stays an OpenAI key. The one key slot per engine is unchanged.
+
+R2: an OpenRouter management key is refused, because it cannot chat.
+
+The new pin counts for new installs only: an OpenCode on `PATH` or already in Studio's folder stays.
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| C1 | R1 | `sk-or-` key that OpenRouter accepts | new | API, screen | Checked at `/api/v1/key`, stored, engine gets `OPENROUTER_API_KEY` | `api_key_wave1_gemini_and_opencode_enabled_others_unsupported`, verify-legos G7 §5 |
+| C2 | R1 | `sk-or-` key that OpenRouter refuses | new | API, screen | `api_key_rejected`, nothing stored | same test and walk |
+| C3 | R1 | Any other key | new | API | Checked at OpenAI, engine gets `OPENAI_API_KEY` | same test |
+| C4 | R1 | `sk-or-` key while an OpenAI key is stored | repeat | API | The one slot holds the OpenRouter key; a refused key leaves the old one | same test |
+| C5 | R1 | A stored key | restart | agent | The variable comes from the stored key's prefix, as in C1 and C3 | `a_key_stored_before_boot_is_known_after_set_node_id`, `an_opencode_key_is_checked_and_named_by_its_provider` |
+| C6 | R2 | `sk-or-` management key | new | API | `api_key_rejected` that names the reason, nothing stored | wave 1 test |
+
+No `race` row: saving a key is the shared path of every engine and is unchanged.
+
+Not covered: both keys at once, OpenRouter for other engines, a chat turn with a real key (owner-run, spends tokens).

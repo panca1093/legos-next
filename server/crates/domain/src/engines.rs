@@ -173,9 +173,9 @@ pub const REGISTRY: &[RegistryEntry] = &[
         command: "opencode",
         args: &["acp"],
         read_only_enforced: false,
-        install_hint: "npm i -g @opencode/cli@2.4.3",
+        install_hint: "npm i -g @opencode/cli@2.7.0",
         install: Install::Npm {
-            packages: &["@opencode/cli@2.4.3"],
+            packages: &["@opencode/cli@2.7.0"],
             node_min: (20, 0),
         },
         env: &[],

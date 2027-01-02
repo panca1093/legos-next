@@ -12,6 +12,18 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
 const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const OPENAI_MODELS_URL: &str = "https://api.openai.com/v1/models";
+// OpenRouter's `/models` is public and would pass any key.
+const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/api/v1/key";
+const OPENROUTER_KEY_PREFIX: &str = "sk-or-";
+
+/// The check address and the variable of an OpenCode key.
+fn opencode_provider(secret: &str) -> (&'static str, &'static str) {
+    if secret.starts_with(OPENROUTER_KEY_PREFIX) {
+        (OPENROUTER_KEY_URL, "OPENROUTER_API_KEY")
+    } else {
+        (OPENAI_MODELS_URL, "OPENAI_API_KEY")
+    }
+}
 
 const ENGINES: [&str; 4] = ["claude", "antigravity", "gemini", "opencode"];
 
@@ -238,6 +250,7 @@ impl KeyStore for TestFileKeyStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifyError {
     Rejected,
+    ManagementKey,
     Network,
     Unsupported,
 }
@@ -255,6 +268,8 @@ pub struct ApiKeys {
     gemini_url: Mutex<Option<String>>,
     #[cfg(any(test, debug_assertions))]
     openai_url: Mutex<Option<String>>,
+    #[cfg(any(test, debug_assertions))]
+    openrouter_url: Mutex<Option<String>>,
 }
 
 impl ApiKeys {
@@ -294,6 +309,12 @@ impl ApiKeys {
                     .ok()
                     .filter(|s| !s.is_empty()),
             ),
+            #[cfg(any(test, debug_assertions))]
+            openrouter_url: Mutex::new(
+                std::env::var("STUDIO_TEST_OPENROUTER_URL")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ),
         }
     }
 
@@ -309,6 +330,7 @@ impl ApiKeys {
                 anthropic_url: Mutex::new(None),
                 gemini_url: Mutex::new(None),
                 openai_url: Mutex::new(None),
+                openrouter_url: Mutex::new(None),
             },
             store,
         )
@@ -341,6 +363,11 @@ impl ApiKeys {
     #[cfg(any(test, debug_assertions))]
     pub fn set_test_openai_endpoint(&self, openai: Option<String>) {
         *self.openai_url.lock().unwrap() = openai;
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn set_test_openrouter_endpoint(&self, openrouter: Option<String>) {
+        *self.openrouter_url.lock().unwrap() = openrouter;
     }
 
     pub fn get(&self, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
@@ -411,7 +438,7 @@ impl ApiKeys {
                 value: secret.to_owned(),
             }),
             "opencode" => Some(EngineAuth::EnvVar {
-                name: "OPENAI_API_KEY",
+                name: opencode_provider(secret).1,
                 value: secret.to_owned(),
             }),
             _ => None,
@@ -469,15 +496,19 @@ impl ApiKeys {
                     .map_err(|_| VerifyError::Network)?
             }
             "opencode" => {
+                let default = opencode_provider(secret).0;
                 #[cfg(any(test, debug_assertions))]
-                let url = self
-                    .openai_url
-                    .lock()
-                    .unwrap()
-                    .clone()
-                    .unwrap_or_else(|| OPENAI_MODELS_URL.into());
+                let url = if default == OPENROUTER_KEY_URL {
+                    &self.openrouter_url
+                } else {
+                    &self.openai_url
+                }
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| default.into());
                 #[cfg(not(any(test, debug_assertions)))]
-                let url = OPENAI_MODELS_URL.to_owned();
+                let url = default.to_owned();
                 client
                     .get(url)
                     .bearer_auth(secret)
@@ -489,6 +520,14 @@ impl ApiKeys {
         };
         let status = resp.status().as_u16();
         if (200..300).contains(&status) {
+            // A management key passes the check and cannot chat.
+            if engine_key == "opencode" && opencode_provider(secret).0 == OPENROUTER_KEY_URL {
+                let body = resp.bytes().await.map_err(|_| VerifyError::Network)?;
+                let info: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                if info["data"]["is_management_key"] == true {
+                    return Err(VerifyError::ManagementKey);
+                }
+            }
             Ok(())
         } else if matches!(status, 400 | 401 | 403) {
             Err(VerifyError::Rejected)
@@ -539,6 +578,18 @@ mod tests {
         keys.set_node_id("node".into());
         store.set_locked(true);
         assert!(keys.engine_auth("gemini").is_err());
+    }
+
+    #[test]
+    fn an_opencode_key_is_checked_and_named_by_its_provider() {
+        assert_eq!(
+            opencode_provider("sk-or-x"),
+            ("https://openrouter.ai/api/v1/key", "OPENROUTER_API_KEY")
+        );
+        assert_eq!(
+            opencode_provider("sk-x"),
+            ("https://api.openai.com/v1/models", "OPENAI_API_KEY")
+        );
     }
 
     #[test]
