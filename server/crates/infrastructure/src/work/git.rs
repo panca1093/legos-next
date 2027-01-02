@@ -121,7 +121,7 @@ pub async fn http_status(method: &str, url: &str) -> String {
 
 /// The command of a check: whether it passed, and the end of what it printed.
 pub async fn shell(command: &str, tree: &Path, seconds: u64) -> (bool, String) {
-    exec::text("sh", &["-c", command], tree, seconds, false).await
+    exec::check(command, tree, seconds).await
 }
 
 /// A worktree of `repo` under Studio's folder, on a new branch from `base`.

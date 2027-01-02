@@ -212,6 +212,10 @@ async fn a_half_made_worktree_is_replaced() {
         if has_commits {
             git(&folder, &["commit", "-q", "--allow-empty", "-m", "kept"]);
         }
+        git(
+            &repo,
+            &["worktree", "lock", "--reason", "initializing", &at],
+        );
         let tip = || {
             let asked = Command::new("git")
                 .args(["log", "-1", "--format=%H %s", &branch])
