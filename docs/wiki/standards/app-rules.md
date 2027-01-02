@@ -19,6 +19,9 @@ Each rule was compared with the code on 2026-12-24.[^old-docs] Where the code do
 - **A client that was away gets the events it missed once, in order.** The rules are in [API and stream](../api.md).
 - **What belongs to one user of a record stays with that user.** When several chats, goals or devices come to share a record, their start, position and choices move out of it (2026-12-29).
 - **What every record or call must carry is a required field or parameter,** not a key in free JSON, so that the compiler names each place that lacks it (2026-12-29). Older code does not do this everywhere.
+- **Who copies a record copies what is stored under its id** (2027-01-02).
+- **A query by a parent id that child records carry too also names the kind of record,** and a test shows that the child records are left out (2027-01-02).
+- **Before a client listens for an event on a topic,** see that the server publishes it there for every kind of record that uses that client code (2027-01-02).
 - **One writer.** Start a writing transaction with `BEGIN IMMEDIATE`, keep it short, and do no slow work inside.
 - **Never hold a lock for the whole server** while git, an engine or the network is working. Known places that still do: removing a worktree, and renewing the sign-in of an MCP connection ([backlog](../../../.agents/adr-docs/backlog.md)).
 
