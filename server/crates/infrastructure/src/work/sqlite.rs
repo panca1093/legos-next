@@ -2,7 +2,7 @@
 
 use std::ops::DerefMut;
 
-use application::work::ports::{Event, PacketFilter, Records, Table};
+use application::work::ports::{Event, PacketFilter, Records, Recovery, Table};
 use domain::chat::Attachment;
 use domain::ops::Waiting;
 use domain::{Error, Result};
@@ -17,6 +17,7 @@ fn kind(table: Table) -> &'static str {
     match table {
         Table::Goal => "goal",
         Table::Issue => "issue",
+        Table::LookWait => "look_wait",
         Table::Check => "check",
         Table::Comment => "comment",
         Table::Routine => "routine",
@@ -30,6 +31,7 @@ fn kind(table: Table) -> &'static str {
         Table::Draft => "draft",
         Table::AgentChat => "agent_chat",
         Table::Handoff => "handoff",
+        Table::Report => "task_report",
         Table::Question => "question",
         Table::Budget => "budget",
         Table::Permission => "permission",
@@ -192,6 +194,14 @@ where
         Ok(())
     }
 
+    async fn queued_message(&mut self, chat: &str) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data,'$.state')='queued')")
+            .bind(chat)
+            .fetch_one(self.conn())
+            .await
+            .map_err(internal)
+    }
+
     async fn has_messages(&mut self, chat: &str) -> Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
             .bind(chat)
@@ -221,7 +231,7 @@ where
             .is_some_and(|probe| probe["mcp_http"] == false))
     }
 
-    async fn repair_after_restart(&mut self) -> Result<Vec<String>> {
+    async fn repair_after_restart(&mut self) -> Result<Recovery> {
         const WHY: &str = "interrupted by a daemon restart";
         // A job without a turn that goes on.
         const LOST: &str = "kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review') AND COALESCE(json_extract(data,'$.run_id'),'') NOT IN (SELECT json_extract(data,'$.run_id') FROM running_turns)";
@@ -230,13 +240,30 @@ where
         let stopped = format!(
             "UPDATE entities SET data=json_set(data,'$.status','todo','$.wake_reason','message','$.report',NULL) WHERE {LOST} AND json_extract(data,'$.stopped_run')=json_extract(data,'$.run_id') AND parent IN (SELECT id FROM entities WHERE kind='goal' AND json_extract(data,'$.status')='running')"
         );
+        let lost_leads = format!(
+            "UPDATE entities SET data=json_set(data,'$.status','done','$.reason','{WHY}') WHERE {LOST} AND json_extract(data,'$.look')=1 RETURNING data"
+        );
+        let lost_looks = parsed(
+            sqlx::query_scalar(sqlx::AssertSqlSafe(lost_leads.as_str()))
+                .fetch_all(self.conn())
+                .await
+                .map_err(internal)?,
+        )?;
+        sqlx::query(sqlx::AssertSqlSafe(stopped.as_str()))
+            .execute(self.conn())
+            .await
+            .map_err(internal)?;
         let lost_goals = format!("SELECT parent FROM entities WHERE {LOST}");
-        // The jobs are blocked after the goals and checks, which ask which of them are lost.
+        let blocked = format!(
+            "UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','{WHY}') WHERE {GOES_ON} AND id IN ({lost_goals}) RETURNING data"
+        );
+        let stopped = parsed(
+            sqlx::query_scalar(sqlx::AssertSqlSafe(blocked.as_str()))
+                .fetch_all(self.conn())
+                .await
+                .map_err(internal)?,
+        )?;
         let statements = [
-            stopped,
-            format!(
-                "UPDATE entities SET data=json_set(data,'$.phase','blocked','$.cause','interrupted','$.reason','{WHY}') WHERE {GOES_ON} AND id IN ({lost_goals})"
-            ),
             format!(
                 "UPDATE entities SET data=json_set(data,'$.state','failed','$.evidence','{WHY}') WHERE kind='check' AND json_extract(data,'$.state')='running' AND parent IN ({lost_goals})"
             ),
@@ -249,9 +276,6 @@ where
             format!(
                 "UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','{WHY}') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'"
             ),
-            format!(
-                "UPDATE entities SET data=json_set(data,'$.status','failed','$.error','{WHY}') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND id NOT IN (SELECT COALESCE(json_extract(data,'$.chat.handoff_id'),'') FROM running_turns) AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending')"
-            ),
         ];
         for statement in &statements {
             sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
@@ -259,14 +283,29 @@ where
                 .await
                 .map_err(internal)?;
         }
-        // A job still at work has a turn that goes on: its goal is driven when that is over.
-        let goals = format!(
-            "SELECT id FROM entities WHERE {GOES_ON} AND id NOT IN (SELECT parent FROM entities WHERE kind='issue' AND json_extract(data,'$.status') IN ('in_progress','in_review'))"
+        let interrupted = format!(
+            "UPDATE entities SET data=json_set(data,'$.status','failed','$.error','{WHY}') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND id NOT IN (SELECT COALESCE(json_extract(data,'$.chat.handoff_id'),'') FROM running_turns) AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.agent_id')=json_extract(entities.data,'$.agent.id') AND json_extract(waiting.data,'$.state')='pending') RETURNING data"
         );
-        sqlx::query_scalar(sqlx::AssertSqlSafe(goals.as_str()))
+        let lost: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(interrupted.as_str()))
             .fetch_all(self.conn())
             .await
-            .map_err(internal)
+            .map_err(internal)?;
+        for handoff in parsed(lost)? {
+            application::work::reports::handoff(self, &handoff, "failed").await?;
+        }
+        // A job still at work has a turn that goes on: its goal is driven when that is over.
+        let goals = format!(
+            "SELECT id FROM entities WHERE {GOES_ON} AND id NOT IN (SELECT parent FROM entities WHERE kind='issue' AND json_extract(data,'$.look') IS NOT 1 AND json_extract(data,'$.status') IN ('in_progress','in_review'))"
+        );
+        let resume = sqlx::query_scalar(sqlx::AssertSqlSafe(goals.as_str()))
+            .fetch_all(self.conn())
+            .await
+            .map_err(internal)?;
+        Ok(Recovery {
+            resume,
+            stopped,
+            lost_looks,
+        })
     }
 
     async fn cancel_checks(&mut self, goal: &str) -> Result<()> {

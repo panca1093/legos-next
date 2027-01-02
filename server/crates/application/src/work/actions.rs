@@ -10,7 +10,7 @@ use super::plan::attach;
 use super::ports::{Adapters, Node, Records, Table};
 use super::prompt::with_files;
 use super::state::{begin, change_check, change_goal, change_issue, drive_state, editable};
-use super::{Work, blockers, create, issues_of, public, state, text, view};
+use super::{Work, blockers, create, public, state, text, view};
 use crate::ports::{Changes, Database, Moment, Transaction};
 
 fn refused(detail: &str) -> Error {
@@ -110,14 +110,19 @@ impl<A: Adapters> Work<A> {
                 "The goal is not paused"
             }));
         }
-        let goal = self
-            .change_goal(id, None, |goal| {
-                // It may have reached its review since the look above.
-                if goal["status"] == "running" {
-                    goal["paused"] = json!(paused);
-                }
-            })
-            .await?;
+        let mut tx = self.db.begin().await?;
+        let goal = change_goal(&mut tx, id, None, |goal| {
+            // It may have reached its review since the look above.
+            if goal["status"] == "running" {
+                goal["paused"] = json!(paused);
+            }
+        })
+        .await?;
+        if !paused && goal["status"] == "running" && goal["phase"] == "blocked" {
+            super::look::request(&mut tx, goal.clone()).await?;
+        }
+        tx.commit().await?;
+        self.node.notify();
         if !paused && goal["phase"] != "blocked" {
             self.node.drive(id);
         }
@@ -140,29 +145,50 @@ impl<A: Adapters> Work<A> {
                 "Files come only with an answer",
             ));
         }
-        let goal = self.current(id).await?;
-        let Some((blocker, action)) = blockers::listed(&goal, blocker, kind) else {
+        let mut tx = self.db.begin().await?;
+        let (goal, _) = tx.get(Table::Goal, id).await?;
+        let goal = view(&mut tx, goal).await?;
+        let Some(listed) = blockers::listed(&goal, blocker, kind) else {
             return Err(refused("This does not help the goal to go on any more"));
         };
+        self.apply_action(tx, id, listed, answer, files).await
+    }
+
+    pub(super) async fn apply_action(
+        &self,
+        mut tx: super::Tx<A>,
+        id: &str,
+        (blocker, action): (&Value, &Value),
+        answer: Option<&str>,
+        files: Vec<Attachment>,
+    ) -> Result<Value> {
         let job = text(blocker, "issue_id");
+        let kind = text(action, "kind");
         match kind {
             "answer" => {
                 if answer.is_none() && files.is_empty() {
                     let detail = "answer is required for a question";
                     return Err(Error::new(Kind::Validation, detail));
                 }
-                match text(blocker, "packet_id") {
-                    "" => {
-                        let answer = answer.unwrap_or_default();
-                        self.answer_job(job, answer, files).await?;
-                    }
-                    packet => {
-                        self.complete_packet(packet, answer, files).await?;
-                    }
+                if let Some(packet) = blocker["packet_id"].as_str() {
+                    self.complete_in(tx, packet, answer, files).await?;
+                    return self.current(id).await;
+                }
+                let (issue, _) = tx.get(Table::Issue, job).await?;
+                let added = attach(&mut tx, id, files).await?;
+                let answer = &with_files(answer.unwrap_or_default(), added);
+                if !answer_chain(&mut tx, &issue, answer).await? {
+                    change_issue(&mut tx, job, "todo", |issue| {
+                        let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
+                        issue["brief"] = json!(brief);
+                        issue["reason"] = Value::Null;
+                        issue["wake_reason"] = json!("answered");
+                    })
+                    .await?;
                 }
             }
             "retry" | "raise_job_tokens" => {
-                self.change_issue(job, "todo", |issue| {
+                change_issue(&mut tx, job, "todo", |issue| {
                     if let Some(tokens) = action["tokens"].as_i64() {
                         issue["token_budget"] = json!(tokens);
                     }
@@ -170,45 +196,28 @@ impl<A: Adapters> Work<A> {
                     issue["wake_reason"] = json!("retried");
                 })
                 .await?;
-                self.resume(id).await?;
             }
-            _ => {
-                self.change_goal(id, None, |goal| {
-                    for key in ["tokens", "minutes"] {
-                        if let Some(total) = action[key].as_i64() {
-                            goal["limits"][key] = json!(total);
-                        }
+            _ => {}
+        }
+        change_goal(&mut tx, id, None, |goal| {
+            if kind == "raise_limits" {
+                for key in ["tokens", "minutes"] {
+                    if let Some(total) = action[key].as_i64() {
+                        goal["limits"][key] = json!(total);
                     }
-                    // The user asks again, so a failing check has its repairs again.
-                    if kind == "continue" && goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
-                        goal["fix_rounds"] = json!(0);
-                    }
-                })
-                .await?;
-                self.resume(id).await?;
+                }
             }
-        }
-        self.current(id).await
-    }
-
-    /// Answers a job whose question has no packet, from before every question had one.
-    async fn answer_job(&self, id: &str, answer: &str, files: Vec<Attachment>) -> Result<()> {
-        let mut tx = self.db.begin().await?;
-        let (issue, _) = tx.get(Table::Issue, id).await?;
-        let added = attach(&mut tx, text(&issue, "goal_id"), files).await?;
-        let answer = &with_files(answer, added);
-        if !answer_chain(&mut tx, &issue, answer).await? {
-            state::change_issue(&mut tx, id, "todo", |issue| {
-                let brief = format!("{}\n\nAnswer: {answer}", text(issue, "brief"));
-                issue["brief"] = json!(brief);
-                issue["reason"] = Value::Null;
-                issue["wake_reason"] = json!("answered");
-            })
-            .await?;
-        }
+            // The user asks again, so a failing check has its repairs again.
+            if kind == "continue" && goal["fix_rounds"].as_i64() >= Some(MAX_FIX_ROUNDS) {
+                goal["fix_rounds"] = json!(0);
+            }
+            drive_state(goal, Some("working"));
+        })
+        .await?;
         tx.commit().await?;
         self.node.notify();
-        self.resume(text(&issue, "goal_id")).await
+        self.node.drive(id);
+        self.current(id).await
     }
 
     pub async fn start(&self, id: &str) -> Result<Value> {
@@ -231,9 +240,12 @@ impl<A: Adapters> Work<A> {
             })
             .await?;
         let mut tx = self.db.begin().await?;
-        for issue in issues_of(&mut tx, id).await? {
+        for issue in tx.list(Table::Issue, Some(id)).await? {
             if matches!(text(&issue, "status"), "in_progress" | "in_review") {
                 self.node.stop_turn(text(&issue, "id"));
+            }
+            if issue["look"] == true {
+                super::look::dequeue(&mut tx, text(&issue, "id")).await?;
             }
         }
         tx.cancel_checks(id).await?;
@@ -256,7 +268,13 @@ impl<A: Adapters> Work<A> {
     }
 
     pub async fn cancel_issue(&self, id: &str) -> Result<Value> {
-        let issue = self.change_issue(id, "cancelled", |_| {}).await?;
+        let mut tx = self.db.begin().await?;
+        if tx.get(Table::Issue, id).await?.0["look"] == true {
+            return Err(refused("A lead conversation is not a job"));
+        }
+        let issue = change_issue(&mut tx, id, "cancelled", |_| {}).await?;
+        tx.commit().await?;
+        self.node.notify();
         self.node.stop_turn(id);
         Ok(public(issue))
     }

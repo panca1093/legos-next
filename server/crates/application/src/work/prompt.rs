@@ -85,6 +85,7 @@ pub(super) fn told(
     checks: &[Value],
     packets: &[Value],
     comments: &[Value],
+    job_conversations: &str,
 ) -> Told {
     let kind = text(issue, "kind");
     let wake_reason = match text(issue, "wake_reason") {
@@ -130,7 +131,7 @@ pub(super) fn told(
         .into_iter()
         .rev()
         .collect();
-    let wake = json!({
+    let mut wake = json!({
         "reason": wake_reason,
         "parent_chain": parent_chain,
         "sub_issues": sub_issues,
@@ -198,6 +199,24 @@ pub(super) fn told(
             prompt.push('\n');
         }
     }
+    if issue["look"] == true {
+        wake["look"] = json!(true);
+        prompt.push_str(&format!(
+            "Current blockers: {}\nChecks and evidence: {}\n",
+            goal["blockers"],
+            json!(checks)
+        ));
+        if !job_conversations.is_empty() {
+            prompt.push_str("Job conversations:\n");
+            prompt.push_str(job_conversations);
+        }
+        return Told {
+            prompt,
+            wake_reason: wake_reason.to_owned(),
+            wake,
+            last_comment_seq: max_comment_seq,
+        };
+    }
     prompt.push_str(&scope_section(goal, issue, all_issues, checks));
     if kind == "review" {
         prompt.push_str("\nReview the candidate in the current directory without changing it. Report verdict approve, or changes with notes.\n");
@@ -264,6 +283,7 @@ mod tests {
                 &checks,
                 &[],
                 &[],
+                "",
             )
             .prompt;
             let expected = "\nDone when:\n- List all three shops\n- Quote currency\n- command: ";
@@ -275,6 +295,7 @@ mod tests {
                 &checks[1..],
                 &[],
                 &[],
+                "",
             )
             .prompt;
             assert!(

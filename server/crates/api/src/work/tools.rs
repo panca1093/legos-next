@@ -68,6 +68,18 @@ pub fn draft_tools() -> Vec<Value> {
             "payload":{"type":"object","description":"goal: {title,outcome,scope,done_criteria[],type?,space_id?}; plan: {title,goals:[same as goal],space_id?}; agent: {name,purpose,why,engine_id}","properties":{"goals":{"type":"array","items":goal}}}}}})]
 }
 
+pub fn repair() -> Value {
+    json!({
+        "name":"propose_repair",
+        "description":"Offer a repair for a listed blocker in this task. Only the owner can run it. Use the exact blocker_id. For answer, give the proposed answer. For message, give instructions to send before retrying a failed job. Never supply secrets, spending decisions or product choices.",
+        "inputSchema":{"type":"object","additionalProperties":false,"required":["blocker_id","kind"],"properties":{
+            "blocker_id":{"type":"string"},
+            "kind":{"enum":["retry","continue","answer","message"]},
+            "text":{"type":"string","description":"Required only for answer or message"}
+        }}
+    })
+}
+
 fn packet_tools(kind: ChatKind) -> Vec<Value> {
     let a2a_send = json!({
         "name": "a2a_send",

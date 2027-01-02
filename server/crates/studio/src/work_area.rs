@@ -100,6 +100,9 @@ impl Node for Running {
     fn stop_turn(&self, issue: &str) {
         self.0.turns.stop(issue);
     }
+    fn busy_chat(&self, chat: &str) -> bool {
+        self.0.turns.busy(chat)
+    }
     fn is_stopping(&self) -> bool {
         self.0.shutting_down.load(Ordering::Acquire)
     }

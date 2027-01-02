@@ -9,13 +9,14 @@ export type Job = {
   state: RunState; label: string; after: string[]; reason?: string; summary?: string; usedTokens?: number | null;
   /** What it asked higher up when it was stuck, oldest first: each is the turn of a lead. */
   asked: Job[]; question?: string; feedback?: boolean;
+  look?: boolean; repair?: Schema['Repair'];
   /** The owner's own words: what they wrote with Request changes. */
   yours?: boolean; files?: Schema['AttachedFile'][];
 };
 /** Work given to one agent or to several. Today it is stored as a goal or as a handoff. */
 export type Task = {
   id: string; title: string; column: Column; state: RunState; label: string; spaceId?: string; sessionId?: string; leadId?: string;
-  jobs: Job[]; need?: string; paused: boolean; goal?: Goal; handoff?: Schema['Handoff'];
+  jobs: Job[]; looks: Job[]; need?: string; paused: boolean; goal?: Goal; handoff?: Schema['Handoff'];
 };
 
 const JOB: Record<NonNullable<Issue['status']>, [RunState, string]> = {
@@ -36,6 +37,7 @@ function jobs(issues: Issue[]): Job[] {
     const asker = issue.escalates && all.find(({ id }) => id === issue.escalates);
     const job: Job = {
       id: issue.id || key, key, title: issue.title || key, brief: issue.brief || '', agentId: issue.agent_id || undefined, kind: issue.kind || 'edit', state, label,
+      look: issue.look, repair: issue.repair,
       feedback: generated && !key.startsWith('review-'), yours: generated && key.startsWith('followup-'), files: issue.files,
       after: waited ? all.filter((job) => !waited.has(job.key)).map((job) => job.key) : issue.blocked_by || [],
       reason: issue.reason || undefined, summary: (issue.report?.summary as string | undefined) || undefined, usedTokens: issue.used_tokens ?? null, question: issue.question, asked: [],
@@ -56,7 +58,7 @@ function ofGoal(goal: Goal): Task {
           : goal.paused ? ['queued', 'Paused'] : ['working', goal.phase === 'checking' ? 'Checking' : COLUMN_LABEL.working];
   return {
     id: goal.id || '', title: goal.title || 'Task', column: at, state, label, spaceId: goal.space_id || undefined, sessionId: goal.session_id || undefined, leadId: goal.origin?.by === 'user' ? 'you' : goal.proposed_by,
-    jobs: jobs(goal.issues || []), need: needsText(goal), paused: Boolean(goal.paused) && goal.status === 'running', goal,
+    jobs: jobs(goal.issues || []), looks: jobs(goal.looks || []), need: needsText(goal), paused: Boolean(goal.paused) && goal.status === 'running', goal,
   };
 }
 
@@ -69,12 +71,30 @@ function ofHandoff(handoff: Schema['Handoff']): Task {
     id: handoff.id, title: handoff.title, column: at, state, label, spaceId: handoff.space_id || undefined, paused: false, handoff,
     sessionId: handoff.chat_kind === 'session' ? handoff.chat_external_id : undefined, leadId: agent.id || undefined,
     need: handoff.status === 'failed' ? handoff.error || 'Stopped' : undefined,
-    jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], asked: [], summary: handoff.result || undefined }],
+    looks: [], jobs: [{ id: handoff.id, key: handoff.id, title: handoff.title, brief: handoff.brief, agentId: agent.id || undefined, agentName: agent.name, kind: 'edit', state, label, after: [], asked: [], summary: handoff.result || undefined }],
   };
 }
 
 /** Whether a task still misses who does it or where, so that it cannot start. */
 export const unready = (task: Task) => task.column === 'planned' && Boolean(task.goal) && (!task.spaceId || task.jobs.some(({ agentId }) => !agentId));
+
+const REPAIR_KIND = {
+  retry: { verb: 'Retry', label: 'Try again', icon: 'refresh' },
+  continue: { verb: 'Continue', label: 'Continue', icon: 'play' },
+  answer: { verb: 'Answer', label: 'Send answer', icon: 'check' },
+  message: { verb: 'Message', label: 'Send and try again', icon: 'refresh' },
+} as const;
+const REPAIR_STATE = {
+  pending: { badgeState: 'needs', badgeLabel: 'Needs you' },
+  applied: { badgeState: 'done', badgeLabel: 'Applied' },
+  outdated: { badgeState: 'queued', badgeLabel: 'Outdated' },
+} as const;
+
+/** Display metadata for a repair offer, or null for unknown kinds or states from a newer server. */
+export function repairMeta(kind?: string, state?: string) {
+  if (!kind || !state || !(kind in REPAIR_KIND) || !(state in REPAIR_STATE)) return null;
+  return { ...REPAIR_KIND[kind as keyof typeof REPAIR_KIND], ...REPAIR_STATE[state as keyof typeof REPAIR_STATE] };
+}
 
 export const taskOf = (record: Goal | Schema['Handoff']): Task => 'chat_external_id' in record ? ofHandoff(record) : ofGoal(record);
 
@@ -110,13 +130,13 @@ export function graph(all: Job[]): { nodes: Node[]; edges: [string, string][] } 
   return { nodes, edges: all.flatMap((job) => job.after.filter((key) => byKey.has(key)).map((key): [string, string] => [key, job.key])) };
 }
 
-export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: Schema['AttachedFile'][] };
+export type Entry = { id: string; at: string; from: string; to: string; kind: 'Task' | 'Feedback' | 'Note' | 'Retry' | 'Said' | 'Question' | 'Answer' | 'Blocked' | 'Result' | 'Verdict'; text: string; message?: Message; files?: Schema['AttachedFile'][] };
 /** A message to a job, unread until a turn has begun with it. */
 export type Note = Schema['IssueComment'];
 export type Thread = { job: Job; n: number; entries: Entry[] };
 
 /** A note waits only while its job can still read it; else it is an ordinary message. */
-const waits = (task: Task, job: Job, { author, read_at }: Note) => author === 'user' && !read_at && task.goal?.status === 'running' && job.state !== 'done' && job.state !== 'failed';
+const waits = (task: Task, job: Job, { author, read_at }: Note) => author === 'user' && !read_at && task.goal?.status === 'running' && (job.look ? job.id === task.goal.current_look_id : job.state !== 'done' && job.state !== 'failed');
 
 /** A message that a turn has read stands where that turn's answer begins, however close the two times are. */
 function placeOf(note: Note, own: Message[]) {
@@ -128,7 +148,7 @@ function placeOf(note: Note, own: Message[]) {
 
 /** The messages that no turn has read yet, oldest first. */
 export function queued(task: Task, notes: Record<string, Note[]>) {
-  return task.jobs.flatMap((job) => [job, ...job.asked]).flatMap((job) => (notes[job.id] || []).filter((note) => waits(task, job, note)).map((note) => ({ id: `${job.id}:${note.id}`, at: note.created_at, from: 'you', text: note.body, files: note.files })))
+  return [...task.jobs, ...task.looks].flatMap((job) => [job, ...job.asked]).flatMap((job) => (notes[job.id] || []).filter((note) => waits(task, job, note)).map((note) => ({ id: `${job.id}:${note.id}`, at: note.created_at, from: 'you', text: note.body, files: note.files })))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
@@ -153,7 +173,8 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
         const by = message.author.kind;
         const text = wordsOf(message);
         // A handed-off session begins with the brief, which stands above already.
-        if (by === 'system' || text === job.brief.trim()) return [];
+        if (by === 'system') return task.goal && text.startsWith('Retrying ') ? [entry(message.id, { at: message.created_at, from: '', to: '', kind: 'Retry', text })] : [];
+        if (text === job.brief.trim()) return [];
         if (by === 'user') return [entry(message.id, { at: message.created_at, from: 'you', to: agent, kind: 'Note', text })];
         return [entry(message.id, { at: message.created_at, from: message.author.agent_id || agent, to, kind: 'Said', text, message })];
       }),
@@ -163,7 +184,7 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
   const byTime = (entries: Entry[]) => entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   // A job that never started is shown only for what was written to it and will not be read.
   const left = (job: Job) => (notes[job.id] || []).some((note) => !waits(task, job, note));
-  return task.jobs.filter((job) => begun(job) || left(job)).map((job): Thread => {
+  const work = task.jobs.filter((job) => begun(job) || left(job)).map((job): Thread => {
     const lead = task.leadId || '';
     const { agent, entry, entries, start, end, repeats } = said(job, lead);
     if (!begun(job)) return { job, n: task.jobs.indexOf(job) + 1, entries: byTime(entries) };
@@ -184,15 +205,18 @@ export function threads(task: Task, messages: Record<string, Message[]>, notes: 
     return { job, n: task.jobs.indexOf(job) + 1, entries: [
       entry('given', { at: start, from: job.yours ? 'you' : lead, to: agent, kind: job.yours ? 'Note' : job.feedback ? 'Feedback' : 'Task', text: brief || job.title, files: job.files }), ...byTime([...entries, ...hops]), ...answer] };
   }).sort((a, b) => Date.parse(a.entries[0].at) - Date.parse(b.entries[0].at) || a.n - b.n);
+  return work.concat(task.looks.map((job, index) => ({
+    job, n: work.length + index + 1, entries: byTime(said(job, 'you').entries),
+  })));
 }
 
 /** Whom the box of a task page writes to: a job, a blocker of the task, or the review. */
-export type Target = { mode: 'message' | 'answer' | 'review'; id: string; job?: string; title: string; agentId?: string; who?: string; state: string; blocker?: Schema['Blocker'] };
+export type Target = { mode: 'message' | 'answer' | 'review' | 'look'; id: string; job?: string; title: string; agentId?: string; who?: string; state: string; blocker?: Schema['Blocker'] };
 
 /** A draft stays with whom it was written for, also when that has ended, until the server refuses it and there is another. */
 export function targetOf(targets: Target[], { held, refused, choice, startJob }: { held?: Target; refused?: boolean; choice?: string; startJob?: string }): Target | undefined {
   if (held && !(refused && targets.length)) return targets.find(({ mode, id }) => mode === held.mode && id === held.id) || held;
-  return targets.find(({ id }) => id === choice) || targets.find(({ job }) => job && job === startJob) || targets.find(({ state }) => state === 'working') || targets[0];
+  return targets.find(({ id }) => id === choice) || targets.find(({ job }) => job && job === startJob) || targets.find(({ mode, state }) => mode === 'message' && state === 'working') || targets[0];
 }
 
 /** What stays in the editor after `sent` went out: only what was typed since. */

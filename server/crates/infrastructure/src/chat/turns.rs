@@ -256,6 +256,18 @@ impl<Q: Queued> Turns<Q> {
             }
         }
     }
+
+    pub fn stop_all(&self) {
+        if let Ok(active) = self.active.lock() {
+            for item in active.values() {
+                item.stop.send_replace(true);
+            }
+        }
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.lock().map_or(0, |active| active.len())
+    }
 }
 
 #[cfg(test)]

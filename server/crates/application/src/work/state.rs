@@ -7,7 +7,7 @@ use domain::{Error, Kind, Result};
 use serde_json::{Value, json};
 
 use super::ports::{Event, Records, Table};
-use super::{issues_of, packets, tell_goal, tell_issue, text};
+use super::{issues_of, look, packets, tell_goal, tell_issue, text};
 use crate::chat::ports::ChatStore;
 use crate::chat::send::GoalReply;
 use crate::chat::{Author, Part, say};
@@ -54,6 +54,7 @@ pub fn drive_state(goal: &mut Value, phase: Option<&str>) {
     if goal["phase"] == "blocked" && phase == Some("working") {
         goal["paused"] = json!(false);
     }
+    look::clear(goal);
     goal["phase"] = json!(phase);
     goal["reason"] = Value::Null;
     goal["cause"] = Value::Null;
@@ -109,7 +110,9 @@ pub async fn change_issue(
     change: impl FnOnce(&mut Value) + Send,
 ) -> Result<Value> {
     let (mut issue, _) = tx.get(Table::Issue, id).await?;
-    rules::issue_step(text(&issue, "status"), to)?;
+    if !(issue["look"] == true && issue["status"] == "done" && to == "todo") {
+        rules::issue_step(text(&issue, "status"), to)?;
+    }
     let from = text(&issue, "status").to_owned();
     issue["status"] = json!(to);
     issue["cause"] = Value::Null;
@@ -184,18 +187,26 @@ pub async fn change_check(
 
 /// Writes to the chat that a goal came from, when it came from one.
 pub async fn tell_chat(tx: &mut impl ChatStore, goal: &Value, words: &str) -> Result<()> {
-    tell_parts(tx, goal, &[Part::Text(words)]).await
+    tell_parts(tx, goal, &[Part::Text(words)]).await.map(|_| ())
 }
 
-pub async fn tell_parts(tx: &mut impl ChatStore, goal: &Value, parts: &[Part<'_>]) -> Result<()> {
+pub async fn tell_parts(
+    tx: &mut impl ChatStore,
+    goal: &Value,
+    parts: &[Part<'_>],
+) -> Result<Option<ChatInfo>> {
     let (kind, id) = match (text(goal, "agent_chat_agent_id"), text(goal, "session_id")) {
-        ("", "") => return Ok(()),
+        ("", "") => return Ok(None),
         ("", session) => (ChatKind::Session, session),
         (agent, _) => (ChatKind::Agent, agent),
     };
-    let chat = tx.ensure(kind, id).await?;
+    let chat = match tx.ensure(kind, id).await {
+        Ok(chat) => chat,
+        Err(error) if error.kind == Kind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
     say(tx, &chat, Author::System, parts).await?;
-    Ok(())
+    Ok(Some(chat))
 }
 
 /// A later plan step starts only through Continue plan, which checks the order.

@@ -40,7 +40,7 @@ export const FAULTS = [
   { journey: 'handoff', where: 'server', what: 'the session is led by the agent that offered, not the one chosen',
     file: 'server/crates/application/src/work/handoff.rs', find: 'lead_agent_id: agent["id"].as_str()', put: 'lead_agent_id: handoff["from_agent_id"].as_str()' },
   { journey: 'handoff', where: 'server', what: 'the result is never told to the chat that asked',
-    file: 'server/crates/application/src/work/handoff.rs', find: 'if let Some(origin) = origin {', put: 'if let Some(origin) = origin.filter(|_| false) {' },
+    file: 'server/crates/application/src/work/handoff.rs', find: 'super::reports::handoff(tx, &handoff, stop).await', put: 'Ok(())' },
   { journey: 'handoff', where: 'screen', what: 'declining starts the work',
     file: 'web/src/components/chat/HandoffCard.tsx', find: `(action === 'accept' ? onAccept : onDecline)(id)`, put: 'onAccept(id)' },
   { journey: 'terminal', where: 'server', what: 'the shell ends when its view closes',

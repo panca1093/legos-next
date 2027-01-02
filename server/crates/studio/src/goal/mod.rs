@@ -16,7 +16,7 @@ use crate::{
 };
 use application::chat::run::IssueChat;
 use application::work::ending;
-use application::work::ports::{Admission, Records};
+use application::work::ports::Admission;
 use domain::Kind as ErrorKind;
 use domain::chat::turn::{Ended, TurnState};
 use domain::work::blocker::Cause;
@@ -25,6 +25,45 @@ pub mod handoff;
 mod plan;
 
 pub use plan::{propose, report};
+
+pub fn start_reports(daemon: Arc<Daemon>) {
+    laravel::task::spawn(async move {
+        let mut changed = daemon.changed.subscribe();
+        let active = Arc::new(application::work::drivers::Drivers::default());
+        let cases = work_area::cases(daemon.clone());
+        while !daemon.shutting_down.load(Ordering::Acquire) {
+            if let Err(error) = cases.deliver_reports().await {
+                eprintln!("Could not deliver task reports: {error}");
+            }
+            match cases.pending_looks().await {
+                Err(error) => eprintln!("Could not read stopped tasks: {error}"),
+                Ok(ids) => {
+                    for id in ids {
+                        if active.is_driven(&id) {
+                            continue;
+                        }
+                        let active = active.clone();
+                        let daemon = daemon.clone();
+                        laravel::task::spawn(async move {
+                            let Some(_driver) = active.claim(&id) else {
+                                return;
+                            };
+                            if let Err(error) =
+                                work_area::cases(daemon.clone()).inspect_stop(&id).await
+                            {
+                                eprintln!("Could not inspect stopped task: {error}");
+                            }
+                        });
+                    }
+                }
+            }
+            tokio::select! {
+                _=changed.changed()=>tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                _=tokio::time::sleep(std::time::Duration::from_secs(2))=>{}
+            }
+        }
+    });
+}
 
 pub fn spawn(daemon: Arc<Daemon>, id: String) {
     laravel::task::spawn(async move {
@@ -87,7 +126,7 @@ pub(crate) async fn taken_up(
 pub async fn recover() -> Result<Vec<String>> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let goals = work_area::within(&mut tx).repair_after_restart().await?;
+    let goals = application::work::look::recover(&mut work_area::within(&mut tx)).await?;
     tx.commit().await?;
     Ok(goals)
 }

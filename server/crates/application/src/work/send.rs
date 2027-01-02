@@ -304,7 +304,17 @@ impl<A: Adapters> Work<A> {
         answer: Option<&str>,
         files: Vec<Attachment>,
     ) -> Result<Value> {
-        let mut tx = self.db.begin().await?;
+        self.complete_in(self.db.begin().await?, id, answer, files)
+            .await
+    }
+
+    pub(super) async fn complete_in(
+        &self,
+        mut tx: super::Tx<A>,
+        id: &str,
+        answer: Option<&str>,
+        files: Vec<Attachment>,
+    ) -> Result<Value> {
         let current = tx.packet(id).await?;
         if current["to"]["kind"] != "human" {
             return Err(refused(

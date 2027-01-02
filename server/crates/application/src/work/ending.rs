@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::escalate::on_issue_done;
 use super::plan::strings;
 use super::ports::{Event, Records, Table};
-use super::state::{change_issue, tell_chat};
+use super::state::change_issue;
 use super::{comments_of, issues_of, publish, text};
 use crate::chat::ports::ChatStore;
 use crate::ports::{Events, Moment};
@@ -45,6 +45,9 @@ pub async fn on_issue_turn(
     let unwanted = status == "cancelled" || goal["status"] == "discarded";
     if stopping && end.state != TurnState::Completed && !unwanted {
         return Ok(());
+    }
+    if latest["look"] == true {
+        return super::look::finish(tx, &goal, latest, run, end, used).await;
     }
     goal["used"]["tokens"] = json!(goal["used"]["tokens"].as_i64().unwrap_or(0) + used);
     tx.save(&goal).await?;
@@ -146,7 +149,23 @@ pub async fn on_issue_turn(
                 "Retrying {} ({attempt}/{MAX_TRANSIENT_RETRIES}): {error}",
                 text(&latest, "key")
             );
-            tell_chat(tx, &goal, &words).await?;
+            let chat = domain::chat::ChatInfo {
+                kind: domain::chat::ChatKind::Issue,
+                id: id.to_owned(),
+                space_id: text(&goal, "space_id").into(),
+                agent_id: text(&latest, "agent_id").into(),
+                goal_id,
+                source_id: None,
+                access: None,
+                read_only: true,
+            };
+            crate::chat::say(
+                tx,
+                &chat,
+                crate::chat::Author::System,
+                &[crate::chat::Part::Text(&words)],
+            )
+            .await?;
             return Ok(());
         }
     }

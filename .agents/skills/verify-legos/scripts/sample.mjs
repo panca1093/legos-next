@@ -58,6 +58,7 @@ export const SCRIPT = {
   'Iris/home if reason: assigned\n- goal: Accept coupons at checkout': [[{ text: 'The rules and the texts are here.' }, report({ status: 'blocked', summary: '', reason: 'May two coupons be used in one order? The brief does not say.' })]],
   'Rhea/home if Escalated approval request': [[{ text: 'I look at what we agreed for the checkout.' }, report({ summary: 'No, one coupon for each order. Test that the second one is refused.' })]],
   'Rhea/home if Plan the release notes': [goal('Write the release notes', 'NOTES.md')],
+  'Rhea/home if Task report for the owner': [[{ text: 'The checks passed and the task is ready for your review.' }]],
   Kai: [[{ write: { path: 'health.go', content: 'package main\n' } }, { write: { path: 'retry.go', content: 'package main\n\nconst retries = 3\n' } }, report(), { cost: 0.42 }]],
   Iris: [[report({ verdict: 'approve', summary: 'It retries safely.', notes: [{ file: 'retry.go', line: 3, text: 'Three tries may be too many when the provider is down.' }] })]],
 };
@@ -116,9 +117,10 @@ export async function fill({ api, call, state, dir }) {
     return until(title, async () => (await api(`/spaces/${space}/goals`)).items.find((item) => item.title === title));
   };
   const reviewed = async (text, title) => {
-    const { id } = await proposed(text, title);
+    const { id, session_id } = await proposed(text, title);
     await api(`/goals/${id}/start`, 'POST');
     await until(`${title} in review`, async () => (await api(`/goals/${id}`)).status === 'review');
+    await until(`${title} reported`, async () => (await api(`/sessions/${session_id}/messages`)).items.filter((m) => m.author.kind === 'agent' && m.state === 'completed').length >= 2);
     return id;
   };
   await api(`/goals/${await reviewed('Plan the health check', 'Add a health check')}/accept`, 'POST');

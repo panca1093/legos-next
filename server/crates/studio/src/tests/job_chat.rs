@@ -152,7 +152,7 @@ async fn until_status(env: &Env, goal: &str, want: &[&str]) {
 
 /// Holds the writing of the database while these requests arrive: none of them has saved anything
 /// when the others look. A wait does not prove anything here, it only lets them get that far.
-async fn while_held<T>(env: &Env, requests: impl Future<Output = T>) -> T {
+pub(super) async fn while_held<T>(env: &Env, requests: impl Future<Output = T>) -> T {
     let mut requests = std::pin::pin!(requests);
     env.app
         .scope(async || {
@@ -1221,4 +1221,488 @@ async fn a_turn_that_ends_after_the_task_was_stopped_takes_no_message() {
         })
         .await;
     assert_eq!(stored(&env, "issue", id).await["status"], "done");
+}
+
+async fn stop_for_look(env: &Env, b: &Bench, used: Value) -> String {
+    let id=seeded(env,&b.team,json!({"status":"running","phase":"working","used":used}),
+        &[json!({"status":"blocked","cause":"failed","reason":"export timed out","used_tokens":81})],&[]).await;
+    env.app
+        .scope(async || {
+            crate::work_area::cases(env.daemon.clone())
+                .block(
+                    &id,
+                    domain::work::blocker::Cause::Failed,
+                    "export timed out",
+                )
+                .await
+                .unwrap()
+        })
+        .await;
+    id
+}
+
+#[tokio::test]
+async fn stopped_task_look_reads_during_and_after_without_spending_job_limits() {
+    let env = server().await;
+    let b=bench(&env,json!([]),json!({"Rhea":[[gate("answer"),{"text":"Timeout"},{"usage":{"totalTokens":37}}],[{"text":"First"},{"usage":{"totalTokens":41}}],[{"text":"Second"},{"usage":{"totalTokens":53}}]]})).await;
+    let used = json!({"minutes":30,"tokens":80000});
+    let id = stop_for_look(&env, &b, used.clone()).await;
+    let path = format!("/goals/{id}");
+    let before = get(&env, &path).await;
+    assert_eq!(before["looks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(before["blockers"].as_array().unwrap().len(), 2);
+    let lead = store::field(&before, "current_look_id");
+    assert!(b.asked(1).await[0].contains("export timed out"));
+    said(&env, lead, "first question").await;
+    said(&env, lead, "another question").await;
+    b.open("answer");
+    let finished = async |attempt: i64| {
+        wait_for(
+            async || {
+                let now = stored(&env, "issue", lead).await;
+                now["status"] == "done" && now["attempt"] == attempt
+            },
+            "lead reply",
+        )
+        .await;
+    };
+    finished(2).await;
+    said(&env, lead, "after completion").await;
+    finished(3).await;
+    let prompts = b.prompts();
+    assert_eq!(prompts.len(), 3);
+    assert!(prompts[1].contains("first question\n- user: another question"));
+    assert!(prompts[2].contains("after completion"));
+    assert_eq!(read_by_a_turn(&comments(&env, lead).await), [true; 3]);
+    let after = get(&env, &path).await;
+    for key in ["used", "issues", "progress", "blockers", "phase"] {
+        assert_eq!(before[key], after[key], "{key}");
+    }
+    assert_eq!(after["used"], used);
+    assert_eq!(after["looks"][0]["used_tokens"], 131);
+    assert!(after["looks"][0]["escalates"].is_null());
+    assert!(super::goals::told(&env, &b.team.session).await.is_empty());
+}
+
+#[tokio::test]
+async fn stopped_task_look_never_holds_a_repaired_job() {
+    let env = server().await;
+    let b = bench(
+        &env,
+        json!([[done("Recovered")]]),
+        json!({"Rhea":[[gate("release"),{"text":"Late"}]]}),
+    )
+    .await;
+    let id = stop_for_look(&env, &b, json!({"minutes":0,"tokens":10})).await;
+    let path = format!("/goals/{id}");
+    let goal = get(&env, &path).await;
+    let lead = store::field(&goal, "current_look_id");
+    assert!(!lead.is_empty());
+    b.asked(1).await;
+    let body = json!({"blocker":goal["blockers"][0]["id"],"action":"retry"});
+    env.call(Method::POST, &format!("{path}/unblock"), Some(body), 200)
+        .await;
+    let ready = at_rest(&env, &id).await;
+    b.open("release");
+    assert_eq!(ready["status"], "review");
+    assert_eq!(ready["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(say(&env, lead, json!({"body":"too late"})).await.0, 409);
+    wait_for(
+        async || stored(&env, "issue", lead).await["status"] != "in_progress",
+        "look ended",
+    )
+    .await;
+    assert_eq!(get(&env, &path).await["status"], "review");
+}
+
+#[tokio::test]
+async fn stopped_task_look_monthly_budget_explains_why_nobody_looked() {
+    let env = server().await;
+    let b = bench(&env, json!([]), json!({})).await;
+    super::spaces::put(&env,"run","ses_1",json!({"id":"run_1","space_id":b.team.space,"agent_id":b.team.rhea,"engine":"eng_fake","state":"ended","cost":2.0,"created_at":store::now()})).await;
+    sql(
+        &env,
+        "UPDATE entities SET data=json_set(data,'$.budget_monthly_usd',1) WHERE id=?",
+        &b.team.rhea,
+    )
+    .await;
+    let id = stop_for_look(&env, &b, json!({"minutes":30,"tokens":80000})).await;
+    let path = format!("/goals/{id}");
+    let goal = get(&env, &path).await;
+    assert!(goal["current_look_id"].is_string() || goal["look_error"].is_string());
+    wait_for(
+        async || get(&env, &path).await["look_error"].is_string(),
+        "budget reason",
+    )
+    .await;
+    assert!(store::field(&get(&env, &path).await, "look_error").contains("budget"));
+    assert!(b.prompts().is_empty());
+}
+
+#[tokio::test]
+async fn stopped_task_look_covers_every_cause_and_repeated_stops() {
+    use domain::work::blocker::Cause;
+    let env = server().await;
+    let b = bench(&env, json!([]), json!({"Rhea":[[{"text":"Evidence"}]]})).await;
+    let work = crate::work_area::cases(env.daemon.clone());
+    let id = seeded(
+        &env,
+        &b.team,
+        json!({"status":"running","phase":"working"}),
+        &[],
+        &[],
+    )
+    .await;
+    let path = format!("/goals/{id}");
+    for (n, cause) in [
+        Cause::Failed,
+        Cause::Failed,
+        Cause::Failed,
+        Cause::Question,
+        Cause::Limits,
+        Cause::JobTokens,
+        Cause::Checks,
+        Cause::NoFixer,
+        Cause::NoReviewer,
+        Cause::Cancelled,
+        Cause::Waits,
+        Cause::Interrupted,
+        Cause::Unexpected,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        env.app
+            .scope(async || {
+                work.change_goal(&id, None, |g| {
+                    application::work::state::drive_state(g, Some("working"))
+                })
+                .await
+                .unwrap();
+                work.block(&id, cause, "blocked").await.unwrap();
+                work.block(&id, cause, "blocked").await.unwrap();
+            })
+            .await;
+        let now = get(&env, &path).await;
+        assert_eq!(now["looks"].as_array().map(Vec::len), Some(n + 1));
+        let lead = store::field(&now, "current_look_id");
+        wait_for(
+            async || stored(&env, "issue", lead).await["status"] == "done",
+            "lead completed",
+        )
+        .await;
+        assert_eq!(b.prompts().len(), n + 1);
+    }
+}
+
+#[tokio::test]
+async fn stopped_task_look_skips_paused_and_unenforceable_engines() {
+    let env = server().await;
+    let b = bench(&env, json!([]), json!({})).await;
+    let id = seeded(
+        &env,
+        &b.team,
+        json!({"status":"running","phase":"working","paused":true}),
+        &[],
+        &[],
+    )
+    .await;
+    env.app
+        .scope(async || {
+            crate::work_area::cases(env.daemon.clone())
+                .block(&id, domain::work::blocker::Cause::Failed, "failed")
+                .await
+                .unwrap()
+        })
+        .await;
+    assert!(get(&env, &format!("/goals/{id}")).await["current_look_id"].is_null());
+    sql(
+        &env,
+        "UPDATE entities SET data=json_set(data,'$.engine_id','eng_askmode') WHERE id=?",
+        &b.team.rhea,
+    )
+    .await;
+    let id = stop_for_look(&env, &b, json!({"minutes":2,"tokens":150})).await;
+    let path = format!("/goals/{id}");
+    let goal = get(&env, &path).await;
+    assert!(goal["current_look_id"].is_string() || goal["look_error"].is_string());
+    wait_for(
+        async || get(&env, &path).await["look_error"].is_string(),
+        "read-only reason",
+    )
+    .await;
+    assert!(b.prompts().is_empty());
+}
+
+#[tokio::test]
+async fn stopped_task_look_restart_distinguishes_a_lost_job_and_a_lost_explanation() {
+    let env = server().await;
+    let b = bench(
+        &env,
+        json!([]),
+        json!({"Rhea":[[{"text":"Lost connection"}]]}),
+    )
+    .await;
+    let running = json!({"status":"running","phase":"working"});
+    let a = seeded(
+        &env,
+        &b.team,
+        running.clone(),
+        &[json!({"status":"in_progress","run_id":"run_lost"})],
+        &[],
+    )
+    .await;
+    let b_id = seeded(
+        &env,
+        &b.team,
+        running,
+        &[json!({"status":"in_progress","look":true,"run_id":"run_lost_lead"})],
+        &[],
+    )
+    .await;
+    let c_look = store::id("iss");
+    let c_id = seeded(
+        &env,
+        &b.team,
+        json!({"status":"running","phase":"blocked","cause":"failed","current_look_id":c_look}),
+        &[
+            json!({"status":"blocked","cause":"failed","reason":"boom"}),
+            json!({"id":c_look,"agent_id":b.team.rhea,"status":"in_progress","look":true,"run_id":"run_lost_initial"}),
+        ],
+        &[],
+    )
+    .await;
+    let recover = async || {
+        env.app
+            .scope(async || crate::goal::recover().await.unwrap())
+            .await
+    };
+    let resumed = recover().await;
+    assert!(resumed.contains(&b_id));
+    assert!(!resumed.contains(&a));
+    let path = format!("/goals/{a}");
+    let goal = get(&env, &path).await;
+    let lead = store::field(&goal, "current_look_id");
+    assert!(!lead.is_empty());
+    wait_for(
+        async || stored(&env, "issue", lead).await["status"] == "done",
+        "one look after restart",
+    )
+    .await;
+    wait_for(
+        async || {
+            stored(&env, "issue", &c_look).await["status"] == "done"
+                && stored(&env, "issue", &c_look).await["ended_run"].is_string()
+        },
+        "initial lost look re-queued and completed",
+    )
+    .await;
+    recover().await;
+    assert_eq!(get(&env, &path).await["current_look_id"], lead);
+    assert_eq!(
+        get(&env, &format!("/goals/{c_id}")).await["current_look_id"],
+        c_look
+    );
+    assert_eq!(b.prompts().len(), 2);
+    let repaired = get(&env, &format!("/goals/{b_id}")).await;
+    assert_eq!(repaired["phase"], "working");
+    assert_eq!(repaired["looks"][0]["status"], "done");
+}
+
+#[tokio::test]
+async fn stopped_task_look_includes_job_conversation_and_no_automatic_repair() {
+    let env = server().await;
+    let b = bench(
+        &env,
+        json!([[{"text":"The CSV header mismatched"}]]),
+        json!({"Rhea":[[{"text":"The export stopped."}]]}),
+    )
+    .await;
+    let id = super::goals::started(
+        &env,
+        &b.team,
+        json!({"title":"Export","done_criteria":["Exports once"],"issues":[super::goals::read_issue("a","Kai",json!([]))]}),
+    )
+    .await;
+    let goal = at_rest(&env, &id).await;
+    let look = store::field(&goal, "current_look_id");
+    assert!(!look.is_empty());
+    let asks = b.asked(2).await;
+    assert!(asks[1].contains("The CSV header mismatched"), "{}", asks[1]);
+    assert!(asks[1].contains("propose_repair"));
+    wait_for(
+        async || stored(&env, "issue", look).await["status"] == "done",
+        "lead inspected",
+    )
+    .await;
+    assert_eq!(
+        super::goals::told(&env, &b.team.session).await,
+        ["[goal_proposal]", "Started: Export"]
+    );
+    assert_eq!(get(&env, &format!("/goals/{id}")).await["phase"], "blocked");
+}
+
+#[tokio::test]
+async fn stopped_task_look_handles_unpause_no_lead_and_failed_lead_turn() {
+    let env = server().await;
+    let b = bench(
+        &env,
+        json!([]),
+        json!({"Rhea":[[{"stop":"refusal"}],[{"text":"Now explained"}]]}),
+    )
+    .await;
+    // 1. Paused while blocked skips look until resumed; resuming requests a look; if lead fails, look_error is set.
+    let id = seeded(
+        &env,
+        &b.team,
+        json!({"status":"running","phase":"working","paused":true}),
+        &[json!({"status":"blocked","cause":"failed","reason":"timeout"})],
+        &[],
+    )
+    .await;
+    env.app
+        .scope(async || {
+            crate::work_area::cases(env.daemon.clone())
+                .block(&id, domain::work::blocker::Cause::Failed, "timeout")
+                .await
+                .unwrap()
+        })
+        .await;
+    assert!(get(&env, &format!("/goals/{id}")).await["current_look_id"].is_null());
+    env.call(Method::POST, &format!("/goals/{id}/resume"), None, 200)
+        .await;
+    let after_resume = get(&env, &format!("/goals/{id}")).await;
+    let look_id = store::field(&after_resume, "current_look_id").to_owned();
+    assert!(!look_id.is_empty());
+    wait_for(
+        async || get(&env, &format!("/goals/{id}")).await["look_error"].is_string(),
+        "failed lead turn records look_error",
+    )
+    .await;
+    assert!(
+        store::field(&get(&env, &format!("/goals/{id}")).await, "look_error").contains("refusal")
+    );
+
+    // 2. When nobody in the space can receive the inspection, look_error says so and no turn starts.
+    let rhea_path = format!("/agents/{}", b.team.rhea);
+    let (_, _, etag) = env.call_raw(Method::GET, &rhea_path, None, &[]).await;
+    let (status, body, _) = env
+        .call_raw(
+            Method::PATCH,
+            &rhea_path,
+            Some(json!({"can_receive": false})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let solo = stop_for_look(&env, &b, json!({"minutes":1,"tokens":10})).await;
+    let solo_goal = get(&env, &format!("/goals/{solo}")).await;
+    assert!(solo_goal["current_look_id"].is_null());
+    assert!(
+        store::field(&solo_goal, "look_error").contains("No lead is available"),
+        "{solo_goal}"
+    );
+}
+
+#[tokio::test]
+async fn stopped_task_look_runs_after_answered_escalation_but_skips_active_lead_escalation() {
+    let env = server().await;
+    // 1. Positive (F1 / T-C25): job escalates to Rhea, Rhea cannot answer (T11: no look),
+    // owner answers (escalation cancelled), then job sends a direct ESCALATE_APPROVAL
+    // to human while in_progress -> lead MUST inspect this second stop.
+    let b = bench(
+        &env,
+        json!([
+            [report("blocked", json!({"reason":"Which API key?"}))],
+            [
+                ask("Need second choice"),
+                gate("after_ask"),
+                done("Waiting on owner")
+            ],
+            [done("Finished")]
+        ]),
+        json!({
+            "Rhea": [
+                [report("blocked", json!({"reason":"Only owner knows key"}))],
+                [{"text":"Kai needs your second choice to continue."}]
+            ]
+        }),
+    )
+    .await;
+    let id = super::goals::started(
+        &env,
+        &b.team,
+        json!({"title":"Keys","done_criteria":["Done"],"issues":[super::goals::read_issue("a","Kai",json!([]))]}),
+    )
+    .await;
+    let first_stop = at_rest(&env, &id).await;
+    assert_eq!(first_stop["phase"], "blocked");
+    assert!(
+        first_stop["current_look_id"].is_null(),
+        "active T11 escalation must not start a look: {first_stop}"
+    );
+    let blocker_id = store::field(&first_stop["blockers"][0], "id").to_owned();
+    env.call(
+        Method::POST,
+        &format!("/goals/{id}/unblock"),
+        Some(json!({"blocker":blocker_id,"action":"answer","answer":"Use key A"})),
+        200,
+    )
+    .await;
+    wait_for(
+        async || get(&env, &format!("/goals/{id}")).await["phase"] == "blocked",
+        "second direct question blocks the goal while job is in_progress",
+    )
+    .await;
+    let second_stop = get(&env, &format!("/goals/{id}")).await;
+    assert_eq!(second_stop["phase"], "blocked");
+    let look_id = store::field(&second_stop, "current_look_id").to_owned();
+    assert!(
+        !look_id.is_empty(),
+        "direct question after answered escalation must start a lead look: {second_stop}"
+    );
+    wait_for(
+        async || stored(&env, "issue", &look_id).await["status"] == "done",
+        "lead look finishes for second direct question",
+    )
+    .await;
+    b.open("after_ask");
+    env.call(Method::POST, &format!("/goals/{id}/cancel"), None, 202)
+        .await;
+    wait_for(
+        async || env.daemon.turns.active_count() == 0,
+        "first task turns drained",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn stopped_task_look_skips_in_progress_lead_escalation_via_a2a_send() {
+    let env = server().await;
+    // Negative (T11 via in-progress a2a_send): when Rhea escalates to human mid-turn
+    // with a2a_send(ESCALATE_APPROVAL) while the escalation issue is still in_progress,
+    // no lead look may start.
+    let b = bench(
+        &env,
+        json!([[report("blocked", json!({"reason":"Need secret"}))]]),
+        json!({
+            "Rhea": [[
+                ask("Only owner has secret"),
+                report("blocked", json!({"reason":"Only owner has secret"}))
+            ]]
+        }),
+    )
+    .await;
+    let id = super::goals::started(
+        &env,
+        &b.team,
+        json!({"title":"Secrets","done_criteria":["Done"],"issues":[super::goals::read_issue("a","Kai",json!([]))]}),
+    )
+    .await;
+    let stopped = at_rest(&env, &id).await;
+    assert_eq!(stopped["phase"], "blocked");
+    assert!(
+        stopped["current_look_id"].is_null(),
+        "in-progress lead escalation via a2a_send must not start a look: {stopped}"
+    );
 }

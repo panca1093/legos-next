@@ -215,7 +215,7 @@ struct Around<'a> {
 impl Around<'_> {
     async fn selection(&self) -> Result<mcp::Selection> {
         let mut db = store::connection().await?;
-        mcp::select(
+        let mut selected = mcp::select(
             &mut db,
             &self.daemon.config.data,
             &self.engine.key,
@@ -223,7 +223,13 @@ impl Around<'_> {
             self.chat_kind,
             mcp::negotiated(&self.engine.key),
         )
-        .await
+        .await?;
+        if self.chat.kind == Kind::Issue && self.chat.data["wake"]["look"] == true {
+            selected.servers.clear();
+            selected.skills.clear();
+            selected.installed.clear();
+        }
+        Ok(selected)
     }
 }
 
@@ -347,7 +353,7 @@ fn turn_chat(chat: &Chat) -> TurnChat {
         handoff_id: text("handoff_id"),
         model: data["model"].clone(),
         effort: data["effort"].clone(),
-        run_id: text("run_id"),
+        run_id: text("report_run").or_else(|| text("run_id")),
     })
 }
 
@@ -639,6 +645,10 @@ impl Stage<Tx> for Running {
         // A turn that a stop broke off is no result: the next server finds the handoff lost.
         if stopping && end.state != TurnState::Completed {
             return Ok(());
+        }
+        if let Some(run) = chat.data["report_run"].as_str() {
+            application::work::reports::clear(&mut work_area::within(tx.conn()), chat.id(), run)
+                .await?;
         }
         let (state, error) = (end.state.name(), end.error.as_deref());
         crate::goal::handoff::on_turn(tx.conn(), chat, agent, state, error, words).await

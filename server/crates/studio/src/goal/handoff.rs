@@ -52,6 +52,9 @@ pub(crate) async fn turn_failed(
 ) -> Result<()> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(run) = chat.data["report_run"].as_str() {
+        application::work::reports::clear(&mut work_area::within(&mut tx), chat.id(), run).await?;
+    }
     on_turn(&mut tx, chat, agent_id, "failed", Some(error), "").await?;
     tx.commit().await?;
     hub::notify(daemon);

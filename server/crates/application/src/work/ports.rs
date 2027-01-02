@@ -25,6 +25,7 @@ use domain::memory::Source;
 pub enum Table {
     Goal,
     Issue,
+    LookWait,
     Check,
     Comment,
     Routine,
@@ -38,6 +39,7 @@ pub enum Table {
     Draft,
     AgentChat,
     Handoff,
+    Report,
     Question,
     Budget,
     Permission,
@@ -61,6 +63,12 @@ pub struct PacketFilter {
     pub status: Option<String>,
     pub cursor: Option<i64>,
     pub limit: i64,
+}
+
+pub struct Recovery {
+    pub resume: Vec<String>,
+    pub stopped: Vec<Value>,
+    pub lost_looks: Vec<Value>,
 }
 
 /// The records of this area inside one transaction.
@@ -97,6 +105,7 @@ pub trait Records: Send {
         path: &str,
         answer: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    fn queued_message(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
     fn has_messages(&mut self, chat: &str) -> impl Future<Output = Result<bool>> + Send;
     /// The runs of an issue as clients see them, oldest first.
     fn issue_runs(&mut self, issue: &str) -> impl Future<Output = Result<Vec<Value>>> + Send;
@@ -106,7 +115,7 @@ pub trait Records: Send {
     fn lacks_mcp(&mut self, engine: &str) -> impl Future<Output = Result<bool>> + Send;
     /// Ends what was running when the daemon stopped, but for the turns that go on. Names the
     /// running goals that may go on by themselves.
-    fn repair_after_restart(&mut self) -> impl Future<Output = Result<Vec<String>>> + Send;
+    fn repair_after_restart(&mut self) -> impl Future<Output = Result<Recovery>> + Send;
     /// Removes the issues and checks of a goal.
     fn clear_plan(&mut self, goal: &str) -> impl Future<Output = Result<()>> + Send;
     /// Puts a goal under another space.
@@ -211,6 +220,7 @@ pub trait Node: Changes {
     /// Makes sure that somebody drives this goal.
     fn drive(&self, goal: &str);
     fn stop_turn(&self, issue: &str);
+    fn busy_chat(&self, chat: &str) -> bool;
     fn is_stopping(&self) -> bool;
     /// Where a note that the running turn of this agent saves comes from.
     fn source(&self, chat: &ChatInfo, agent: &str) -> Option<Source>;

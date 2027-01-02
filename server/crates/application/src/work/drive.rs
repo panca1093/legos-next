@@ -17,7 +17,7 @@ use super::ports::{Adapters, Desk, Event, Node, Records, Table};
 use super::prompt::{self, Told};
 use super::state::{
     change_check, change_goal, change_issue, drive_state, limit_reached, stand_still, tell_changes,
-    tell_chat, tell_parts,
+    tell_parts,
 };
 use super::{Work, blockers, comments_of, create, issues_of, open_space, tell_issue, text, view};
 use crate::chat::Part;
@@ -68,7 +68,70 @@ async fn mark_read(
     Ok(())
 }
 
-/// Stands a running goal still and says so in its chat.
+/// Compact transcript of the stopped (or recent) jobs for a lead inspecting a blocked task.
+async fn job_transcripts(
+    tx: &mut (impl Records + crate::chat::ports::Records),
+    issues: &[Value],
+) -> Result<String> {
+    let mut picked: Vec<&Value> = issues
+        .iter()
+        .filter(|job| matches!(text(job, "status"), "blocked" | "cancelled" | "in_progress"))
+        .collect();
+    if picked.is_empty() {
+        picked = issues.iter().collect();
+    }
+    let mut out = String::new();
+    for job in picked {
+        let id = text(job, "id");
+        let raw = tx.messages(id, 0, 20, true).await?;
+        let mut lines = vec![];
+        for row in raw {
+            let Ok(msg) = serde_json::from_str::<Value>(&row) else {
+                continue;
+            };
+            let author = text(&msg["author"], "kind");
+            let mut body = String::new();
+            for part in msg["parts"].as_array().into_iter().flatten() {
+                if let Some(said) = part["text"].as_str().filter(|s| !s.trim().is_empty()) {
+                    if !body.is_empty() {
+                        body.push(' ');
+                    }
+                    body.push_str(said.trim());
+                } else if part["type"] == "tool" {
+                    let title = text(part, "title");
+                    let status = text(part, "status");
+                    if !title.is_empty() {
+                        if !body.is_empty() {
+                            body.push(' ');
+                        }
+                        body.push_str(&format!("[tool {title}: {status}]"));
+                    }
+                }
+            }
+            if body.is_empty()
+                && let Some(err) = msg["error"].as_str()
+            {
+                body.push_str(err);
+            }
+            if !body.is_empty() {
+                let clipped: String = body.chars().take(600).collect();
+                lines.push(format!("  - {author}: {clipped}"));
+            }
+        }
+        if !lines.is_empty() {
+            out.push_str(&format!(
+                "- {} ({}, status={}):\n{}\n",
+                text(job, "title"),
+                text(job, "key"),
+                text(job, "status"),
+                lines.join("\n")
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The stop and its lead conversation share a transaction.
 async fn needs_you(
     tx: &mut (impl Records + Events<Event> + Moment + ChatStore),
     id: &str,
@@ -79,8 +142,7 @@ async fn needs_you(
         return Ok(());
     }
     let goal = change_goal(tx, id, None, |goal| stand_still(goal, cause, reason)).await?;
-    let words = format!("Needs you: {} ({reason})", text(&goal, "title"));
-    tell_chat(tx, &goal, &words).await
+    super::look::request(tx, goal).await
 }
 
 impl<A: Adapters> Work<A> {
@@ -264,12 +326,13 @@ impl<A: Adapters> Work<A> {
                             drive_state(&mut after, None);
                             tx.save(&after).await?;
                             tell_changes(&mut tx, &before, &after).await?;
-                            let words = format!("Ready for review: {}", text(&after, "title"));
                             let card = Part::Card {
                                 card: "goal_result",
                                 reference: id,
                             };
-                            tell_parts(&mut tx, &after, &[Part::Text(&words), card]).await?;
+                            if let Some(chat) = tell_parts(&mut tx, &after, &[card]).await? {
+                                super::reports::ready(&mut tx, &chat, &after).await?;
+                            }
                             tx.commit().await?;
                             self.node.notify();
                             true
@@ -355,17 +418,25 @@ impl<A: Adapters> Work<A> {
         Ok(sha)
     }
 
-    async fn run_issue(&self, goal: &Value, issue: &Value) -> Result<bool> {
+    pub(super) async fn run_issue(&self, goal: &Value, issue: &Value) -> Result<bool> {
         let id = text(issue, "id").to_owned();
         let kind = text(issue, "kind");
-        let (agent, checks, all_issues, packets) = {
+        let look = issue["look"] == true;
+        let (agent, checks, all_issues, packets, transcripts) = {
             let mut tx = self.db.read().await?;
             let goal_id = text(goal, "id");
+            let all_issues = issues_of(&mut tx, goal_id).await?;
+            let transcripts = if look {
+                job_transcripts(&mut tx, &all_issues).await?
+            } else {
+                String::new()
+            };
             (
                 tx.get(Table::Agent, text(issue, "agent_id")).await?.0,
                 Records::list(&mut tx, Table::Check, Some(goal_id)).await?,
-                issues_of(&mut tx, goal_id).await?,
+                all_issues,
                 tx.packets_to(goal_id, text(issue, "agent_id")).await?,
+                transcripts,
             )
         };
         if let Some(limit) = issue["token_budget"].as_i64()
@@ -379,6 +450,7 @@ impl<A: Adapters> Work<A> {
             return Ok(true);
         }
         let cwd = match (kind, goal["candidate"].is_object()) {
+            (_, true) if look => self.candidate_path(goal).await?,
             ("edit", false) => {
                 return Err(Error::new(
                     Kind::InvalidTransition,
@@ -410,12 +482,18 @@ impl<A: Adapters> Work<A> {
             if current["status"] != "running" || latest["status"] != "todo" {
                 return Ok(false);
             }
+            if look && !super::look::current(&current, &latest) {
+                return Ok(false);
+            }
             if current["paused"] == true {
                 keep_review(&mut tx, issue).await?;
                 tx.commit().await?;
                 return Ok(false);
             }
             let (agent, _) = tx.get(Table::Agent, text(&agent, "id")).await?;
+            if look {
+                super::look::check_lead(&mut tx, &current, &agent).await?;
+            }
             // Read in the write that starts the turn, so that no message slips between.
             let comments = comments_of(&mut tx, &id).await?;
             let Told {
@@ -423,7 +501,15 @@ impl<A: Adapters> Work<A> {
                 wake_reason,
                 wake,
                 last_comment_seq,
-            } = prompt::told(goal, &latest, &all_issues, &checks, &packets, &comments);
+            } = prompt::told(
+                goal,
+                &latest,
+                &all_issues,
+                &checks,
+                &packets,
+                &comments,
+                &transcripts,
+            );
             let chat = IssueChat {
                 issue_id: id.clone(),
                 space_id: text(goal, "space_id").to_owned(),
@@ -457,12 +543,21 @@ impl<A: Adapters> Work<A> {
                         }
                     })
                     .await?;
+                    if look {
+                        super::look::dequeue(&mut tx, &id).await?;
+                    }
                     on_issue_started(&mut tx, &started_issue).await?;
                     tx.stop_waiting(&id).await?;
                     mark_read(&mut tx, &latest, comments).await?;
                     tx.commit().await?;
                     self.node.notify();
                     break (turn, prompt);
+                }
+                Err(Refusal::Budget(_)) if look => {
+                    return Err(Error::new(
+                        Kind::InvalidTransition,
+                        "The lead’s monthly budget is spent.",
+                    ));
                 }
                 Err(Refusal::Budget(_)) => {
                     let waiting = Waiting {

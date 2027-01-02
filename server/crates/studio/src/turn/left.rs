@@ -83,7 +83,7 @@ pub fn take_up(daemon: &Arc<Daemon>, turns: Vec<Ready>) {
             skills: serde_json::from_value(data["delivered_skills"].clone()).unwrap_or_default(),
             left,
         };
-        let job = (chat.kind == Kind::Issue).then(|| {
+        let job = (chat.kind == Kind::Issue && chat.data["wake"]["look"] != true).then(|| {
             (
                 field(&chat.data, "goal_id").to_owned(),
                 chat.id().to_owned(),
