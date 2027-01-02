@@ -1,6 +1,6 @@
 # Plan: Tasks
 
-Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)), step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)) and step 3a are built, 3b to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
+Status: step 1 is built ([PR 127](https://github.com/panca1093/legos-next/pull/127)); blocked-task causes ([PR 130](https://github.com/panca1093/legos-next/pull/130)) too; step 2a ([PR 139](https://github.com/panca1093/legos-next/pull/139)), step 2b ([PR 141](https://github.com/panca1093/legos-next/pull/141)), step 3a ([PR 143](https://github.com/panca1093/legos-next/pull/143)) and step 3b are built, 3c to 8 are left · Started 2026-12-27 · Spec: [spec-tasks.md](spec-tasks.md) · Row 11 of the [refactor route](plan-refactor.md)
 
 **The idea of the order:** first the screens over the records of today, then the records behind them. The screens read one view of a task (`web/src/lib/tasks.ts`), so a later step changes that file and not the pages. After every step the app can be released.
 
