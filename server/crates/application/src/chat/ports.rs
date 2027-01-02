@@ -94,6 +94,27 @@ pub trait Records: Send {
         state: &str,
     ) -> impl Future<Output = Result<Value>> + Send;
     fn save_message(&mut self, message: &Value) -> impl Future<Output = Result<()>> + Send;
+    /// Appends parts (deduplicating cards by `(card, ref)`) to an existing message. False if absent.
+    fn attach_parts(
+        &mut self,
+        chat: &str,
+        message_id: &str,
+        parts: &[Value],
+    ) -> impl Future<Output = Result<bool>> + Send;
+    /// Card parts currently stored on a message in SQLite (used to preserve mid-turn offers).
+    fn attached_cards(
+        &mut self,
+        chat: &str,
+        message_id: &str,
+    ) -> impl Future<Output = Result<Vec<Value>>> + Send;
+    /// Stored prompt text of a pending or answered question card.
+    fn question_text(&mut self, id: &str) -> impl Future<Output = Result<Option<String>>> + Send;
+    /// Marks a stored message `withdrawn: true` and broadcasts `message.completed`.
+    fn withdraw_message(
+        &mut self,
+        chat: &ChatInfo,
+        message_id: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Pieces of replies that are older than an hour; the messages have them.
     fn drop_old_pieces(&mut self) -> impl Future<Output = Result<()>> + Send;
 

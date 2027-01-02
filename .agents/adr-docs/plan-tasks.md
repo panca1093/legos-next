@@ -697,6 +697,16 @@ Asked by the owner on 2027-01-01; design choices approved on 2027-01-02 (`2A`, `
 | `studio::tests::background::goals::a_goal_report_adopts_its_result_card_after_a_crash_mid_turn` | `goal_result must attach after restart take-up` (report reply after crash take-up has text only) |
 | `web/src/lib/conversations.test.ts` | `SyntaxError: './conversations.ts' does not provide an export named 'hideHandoffLead'` (`messageChrome`, `hideHandoffLead` missing) |
 
+#### Planted bugs verified before opening the PR (3c)
+
+| Rule | Planted bug | Caught by |
+|---|---|---|
+| O1, O3 | `infrastructure/src/chat/mod.rs::delta`: overwrite `msg` without preserving stored mid-turn `card` parts | `studio::tests::goals::multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed_turns`, `forking_keeps_agent_explanation_text_and_strips_attached_cards` |
+| O4 | `application/src/work/reports.rs::adopt`: skip `tx.withdraw_message(chat, result_msg)` | `studio::tests::reports::a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_ones` |
+| O6 | `web/src/lib/conversations.ts::hideHandoffLead`: drop `message.author.kind === 'system'` guard | `web/src/lib/conversations.test.ts` (`O-C2/O-C6`) |
+| O7 | `application/src/work/actions.rs::discard`: drop `if outcome != "declined"` guard | `studio::tests::goals::declining_a_proposed_goal_posts_no_second_message_while_cancelling_does` |
+| O8 | `web/src/lib/conversations.ts::messageChrome`: return `{ showHeader: true, label: 'Legos' }` for system messages | `web/src/lib/conversations.test.ts` (`O-C12`) |
+
 ## Progress (step 3)
 
 - Way: owner review; 3a rules & look approved 2027-01-01; 3b rules & look approved 2027-01-01; 3c decisions (`2A`, `3A`, `4A`) approved 2027-01-02
@@ -708,8 +718,10 @@ Asked by the owner on 2027-01-01; design choices approved on 2027-01-02 (`2A`, `
 - [x] 2 Build 3b: [PR 144](https://github.com/panca1093/legos-next/pull/144) — server (`reports.rs`, `look.rs`, `repair.rs`, `running.rs` atomic report handoff, `POST /goals/{id}/repairs/{repair}`, `propose_repair` MCP tool), web (`TaskPage` repair card, lead follow-up, `LeadUsage` outside limits, `Workbench` blocked-task routing), tests, journeys, planted bugs, and `verify-legos` (`GOL-18`, `GOL-19`)
 - [x] 3 Review 3b: Round 2 verified `F1`–`F4` (`✅ APPROVE`, zero new findings); merged as 1d924c3d on 2027-01-02 · [x] 4 Learn 3b: the table below
 - [x] The bug of the missing criteria: [PR 142](https://github.com/panca1093/legos-next/pull/142), merged as e5220873 on 2027-01-01
-- [ ] 1 Prove 3c: Open questions: none. Rules (`O1`–`O9`), Boundary Map, Contract Matrix (`O-C1`–`O-C14`), and 12 red tests committed in "test: pin agent-authored offers and report card adoption"; awaiting owner approval before Step 2 Build
-- Next: get owner approval on Step 3c Prove (rules, Contract Matrix, red tests, and whether a sample-data look preview is wanted before Build), then build 3c on `agy/agent-offers`
+- [x] 1 Prove 3c: Open questions: none. Rules (`O1`–`O9`), Boundary Map, Contract Matrix (`O-C1`–`O-C14`), and 12 red tests committed in "test: pin agent-authored offers and report card adoption" (`9ed9430e`); approved by the owner on 2027-01-02 (unified Task card visual redesign deferred to [backlog](backlog.md#goals-and-work))
+- [x] 2 Build 3c: branch `agy/agent-offers` — server (`attach_or_say`, `delta` card preservation, `run.rs` card merge & `ask_user` deduplication, `reports::adopt` + atomic standalone `goal_result` withdrawal across restarts, skip `declined` chat line), web (`messageChrome`, `hideHandoffLead`, headerless legacy cards & quiet `.system-event-message` lines with *Legos* removed), journeys (`goal`, `handoff`), planted bugs, and `verify-legos` (`GOL-19`, `GOL-20`, `SES-3`)
+- [ ] 3 Review 3c: open PR and run `pr-review`
+- Next: open PR for Step 3c on `agy/agent-offers`, run `pr-review`, and wait for green CI + owner merge confirmation
 
 ### Step 3b review repairs (PR 144)
 

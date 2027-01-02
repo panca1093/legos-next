@@ -249,8 +249,10 @@ impl<A: Adapters> Work<A> {
             }
         }
         tx.cancel_checks(id).await?;
-        let words = format!("{}: {}", text(&goal, "title"), outcome);
-        state::tell_chat(&mut tx, &goal, &words).await?;
+        if outcome != "declined" {
+            let words = format!("{}: {}", text(&goal, "title"), outcome);
+            state::tell_chat(&mut tx, &goal, &words).await?;
+        }
         tx.commit().await?;
         self.node.notify();
         self.current(id).await

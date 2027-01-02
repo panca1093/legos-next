@@ -1123,7 +1123,7 @@ async fn a_handoff_drops_its_report_after_the_space_is_archived() {
         .scope(async || store::connection().await.unwrap())
         .await;
     let found: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND (data LIKE '%finished%' OR json_extract(data,'$.author.kind')='agent')",
+        "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND data NOT LIKE '%\"card\":\"handoff\"%' AND (data LIKE '%finished%' OR json_extract(data,'$.author.kind')='agent')",
     )
     .bind(origin)
     .fetch_one(&mut *db)
@@ -1664,9 +1664,9 @@ async fn handoff_card_sits_after_the_agents_words() {
             env.call(Method::GET, &path, None, 200).await["items"]
                 .as_array()
                 .is_some_and(|items| {
-                    items.iter().any(|m| {
-                        m["author"]["kind"] == "agent" && m["state"] == "completed"
-                    })
+                    items
+                        .iter()
+                        .any(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
                 })
         },
         "rhea offered handoff",
@@ -1683,19 +1683,33 @@ async fn handoff_card_sits_after_the_agents_words() {
                 .is_some_and(|p| p.iter().any(|part| part["card"] == "handoff"))),
         "handoff card must not be a system message: {msgs:?}"
     );
-    let reply = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
     let parts = reply["parts"].as_array().unwrap();
     let text_at = parts
         .iter()
-        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("I can hand this off")))
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("I can hand this off"))
+        })
         .expect("agent explanation text");
     let card_at = parts
         .iter()
         .position(|p| p["type"] == "card" && p["card"] == "handoff")
         .expect("handoff card inside agent reply");
-    assert!(card_at > text_at, "handoff card must follow explanation: {parts:?}");
     assert!(
-        !parts.iter().any(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.starts_with("Offered handoff:"))),
+        card_at > text_at,
+        "handoff card must follow explanation: {parts:?}"
+    );
+    assert!(
+        !parts.iter().any(|p| p["type"] == "text"
+            && p["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("Offered handoff:"))),
         "no synthetic Offered handoff text on agent message: {parts:?}"
     );
 }

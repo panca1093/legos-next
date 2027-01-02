@@ -172,6 +172,14 @@ pub struct Writing<'a> {
     pub measured: &'a mut Measured,
 }
 
+/// Summary of a completed, failed, or cancelled turn handed to `Stage::turn_over`.
+pub struct TurnEnd<'a> {
+    pub agent: &'a str,
+    pub run: &'a str,
+    pub end: &'a Ended,
+    pub words: &'a str,
+}
+
 /// What a turn asks of its engine, and of the areas that have not moved.
 pub trait Stage<Tx: Send>: Desk<Tx> {
     type Open: Send;
@@ -260,10 +268,8 @@ pub trait Stage<Tx: Send>: Desk<Tx> {
         &self,
         tx: &mut Tx,
         chat: &Self::Chat,
-        agent: &str,
-        run: &str,
-        end: &Ended,
-        words: &str,
+        ended: &TurnEnd<'_>,
+        message: &mut Value,
     ) -> impl Future<Output = std::result::Result<(), Self::Error>> + Send;
     /// The same by itself, when the end could not be saved.
     fn broke(&self, chat: &Self::Chat, agent: &str, error: &str)
@@ -662,7 +668,6 @@ where
                 json!({"retrieval":reading["retrieval"],"included":reading["included"],"learning":"failed","writes":[]})
             }
         };
-        tx.save_message(&message).await?;
         let parts: Vec<(&str, &str)> = message["parts"]
             .as_array()
             .into_iter()
@@ -673,14 +678,39 @@ where
             })
             .collect();
         let words = domain::chat::turn::final_text(&parts);
+        let msg_id = message["id"].as_str().unwrap_or_default().to_owned();
+        let attached = tx.attached_cards(&under.info.id, &msg_id).await?;
+        if !attached.is_empty() {
+            let mut merged = message["parts"].as_array().cloned().unwrap_or_default();
+            for card in attached {
+                if card["card"] == "question"
+                    && let Some(reference) = card["ref"].as_str()
+                    && let Some(question) = tx.question_text(reference).await?
+                {
+                    let trimmed = question.trim();
+                    if !trimmed.is_empty() && !words.contains(trimmed) {
+                        merged.push(json!({"type":"text","text":question}));
+                    }
+                }
+                super::append_unique_parts(&mut merged, &[card]);
+            }
+            message["parts"] = Value::Array(merged);
+        }
         let ended = Ended {
             state,
             error: failure,
             usage: outcome.as_ref().and_then(|outcome| outcome.usage),
         };
+        let turn_end = TurnEnd {
+            agent: &under.agent,
+            run: &run.id,
+            end: &ended,
+            words: &words,
+        };
         self.node
-            .turn_over(&mut tx, under.origin, &under.agent, &run.id, &ended, &words)
+            .turn_over(&mut tx, under.origin, &turn_end, &mut message)
             .await?;
+        tx.save_message(&message).await?;
         tx.drop_old_pieces().await?;
         tx.publish(&Event::MessageCompleted {
             topic: under.info.topic(),

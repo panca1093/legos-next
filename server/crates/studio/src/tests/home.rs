@@ -1514,9 +1514,13 @@ async fn draft_card_sits_after_the_agents_words() {
                     items.iter().any(|m| {
                         m["author"]["kind"] == "agent"
                             && m["state"] == "completed"
-                            && m["parts"]
-                                .as_array()
-                                .is_some_and(|p| p.iter().any(|part| part["text"].as_str().is_some_and(|t| t.contains("Here is the draft"))))
+                            && m["parts"].as_array().is_some_and(|p| {
+                                p.iter().any(|part| {
+                                    part["text"]
+                                        .as_str()
+                                        .is_some_and(|t| t.contains("Here is the draft"))
+                                })
+                            })
                     })
                 })
         },
@@ -1542,11 +1546,19 @@ async fn draft_card_sits_after_the_agents_words() {
     let parts = reply["parts"].as_array().unwrap();
     let text_at = parts
         .iter()
-        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("Here is the draft")))
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Here is the draft"))
+        })
         .expect("agent explanation");
     let card_at = parts
         .iter()
         .position(|p| p["type"] == "card" && p["card"] == "draft")
         .expect("draft card inside agent reply");
-    assert!(card_at > text_at, "draft card must follow explanation: {parts:?}");
+    assert!(
+        card_at > text_at,
+        "draft card must follow explanation: {parts:?}"
+    );
 }

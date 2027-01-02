@@ -330,8 +330,10 @@ impl<A: Adapters> Work<A> {
                                 card: "goal_result",
                                 reference: id,
                             };
-                            if let Some(chat) = tell_parts(&mut tx, &after, &[card]).await? {
-                                super::reports::ready(&mut tx, &chat, &after).await?;
+                            if let Some((chat, message_id)) =
+                                tell_parts(&mut tx, &after, &[card]).await?
+                            {
+                                super::reports::ready(&mut tx, &chat, &after, &message_id).await?;
                             }
                             tx.commit().await?;
                             self.node.notify();

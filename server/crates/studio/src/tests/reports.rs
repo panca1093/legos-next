@@ -61,7 +61,7 @@ async fn one_report_after_the_result_card_and_another_after_changes() {
     wait_for_session_text(&env, &team.session, "First report").await;
     let lines = told(&env, &team.session).await;
     assert!(
-        lines.ends_with(&["[goal_result]".to_string(), "First report".to_string()]),
+        lines.ends_with(&["First report".to_string(), "[goal_result]".to_string()]),
         "{lines:?}"
     );
     assert_eq!(prompts(&script).len(), 1);
@@ -117,7 +117,13 @@ async fn queued_owner_first_then_one_persisted_report_for_only_the_still_ready_t
     wait_for_session_text(&env, s, "Combined report").await;
     let lines = told(&env, s).await;
     assert!(
-        lines.ends_with(&["Owner first".to_string(), "Combined report".to_string()]),
+        lines.ends_with(&[
+            "Owner first".to_string(),
+            "Combined report".to_string(),
+            "[goal_result]".to_string(),
+            "[goal_result]".to_string(),
+            "[goal_result]".to_string(),
+        ]),
         "{lines:?}"
     );
     let reports = prompts(&script);
@@ -432,9 +438,10 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
                     items.iter().any(|m| {
                         m["author"]["kind"] == "agent"
                             && m["state"] == "completed"
-                            && m["parts"]
-                                .as_array()
-                                .is_some_and(|p| p.iter().any(|part| part["text"] == "First task is ready to accept."))
+                            && m["parts"].as_array().is_some_and(|p| {
+                                p.iter()
+                                    .any(|part| part["text"] == "First task is ready to accept.")
+                            })
                     })
                 })
         },
@@ -446,9 +453,10 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
         .iter()
         .find(|m| {
             m["author"]["kind"] == "agent"
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["text"] == "First task is ready to accept."))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "First task is ready to accept.")
+                })
         })
         .expect("report message");
     let parts = report_msg["parts"].as_array().unwrap();
@@ -460,15 +468,19 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
         .iter()
         .position(|p| p["type"] == "card" && p["card"] == "goal_result" && p["ref"] == id)
         .expect("goal_result card adopted into report message");
-    assert!(card_at > text_at, "goal_result must follow report summary: {parts:?}");
+    assert!(
+        card_at > text_at,
+        "goal_result must follow report summary: {parts:?}"
+    );
     let visible_standalone: Vec<_> = msgs
         .iter()
         .filter(|m| {
             m["author"]["kind"] == "system"
                 && m["withdrawn"] != true
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_result" && part["ref"] == id))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == id)
+                })
         })
         .collect();
     assert!(
@@ -491,9 +503,10 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
         .iter()
         .find(|m| {
             m["author"]["kind"] == "agent"
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["text"] == "First task is ready to accept."))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "First task is ready to accept.")
+                })
         })
         .expect("round 1 report still intact");
     assert_eq!(
@@ -510,9 +523,10 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
         .iter()
         .find(|m| {
             m["author"]["kind"] == "agent"
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["text"] == "Second round is ready too."))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["text"] == "Second round is ready too.")
+                })
         })
         .expect("round 2 report");
     assert_eq!(
@@ -530,9 +544,10 @@ async fn a_completed_report_adopts_goal_result_cards_and_withdraws_standalone_on
         .filter(|m| {
             m["author"]["kind"] == "system"
                 && m["withdrawn"] != true
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_result" && part["ref"] == id))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == id)
+                })
         })
         .collect();
     assert!(
@@ -552,7 +567,13 @@ async fn batched_report_adopts_all_three_goal_results_and_withdraws_each_standal
         [{"text": "All three are ready."}]
     ]));
     let s = &team.session;
-    send_session_body(&env, s, &store::id("idem"), json!({"text": "Hold the chat"})).await;
+    send_session_body(
+        &env,
+        s,
+        &store::id("idem"),
+        json!({"text": "Hold the chat"}),
+    )
+    .await;
     let g1 = ready(&env, &team, "Blue stock").await;
     let g2 = ready(&env, &team, "Grey stock").await;
     let g3 = ready(&env, &team, "Yellow stock").await;
@@ -578,7 +599,11 @@ async fn batched_report_adopts_all_three_goal_results_and_withdraws_each_standal
         .filter(|p| p["type"] == "card" && p["card"] == "goal_result")
         .filter_map(|p| p["ref"].as_str())
         .collect();
-    assert_eq!(refs, vec![g1.as_str(), g2.as_str(), g3.as_str()], "all three cards in order: {report}");
+    assert_eq!(
+        refs,
+        vec![g1.as_str(), g2.as_str(), g3.as_str()],
+        "all three cards in order: {report}"
+    );
     let visible_standalone: Vec<_> = msgs
         .iter()
         .filter(|m| {

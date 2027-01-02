@@ -194,7 +194,7 @@ pub async fn tell_parts(
     tx: &mut impl ChatStore,
     goal: &Value,
     parts: &[Part<'_>],
-) -> Result<Option<ChatInfo>> {
+) -> Result<Option<(ChatInfo, String)>> {
     let (kind, id) = match (text(goal, "agent_chat_agent_id"), text(goal, "session_id")) {
         ("", "") => return Ok(None),
         ("", session) => (ChatKind::Session, session),
@@ -205,8 +205,8 @@ pub async fn tell_parts(
         Err(error) if error.kind == Kind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    say(tx, &chat, Author::System, parts).await?;
-    Ok(Some(chat))
+    let message_id = say(tx, &chat, Author::System, parts).await?;
+    Ok(Some((chat, message_id)))
 }
 
 /// A later plan step starts only through Continue plan, which checks the order.

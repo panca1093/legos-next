@@ -52,9 +52,41 @@ pub enum Author<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
 pub enum Part<'a> {
     Text(&'a str),
     Card { card: &'a str, reference: &'a str },
+}
+
+pub fn part_values(parts: &[Part<'_>]) -> Vec<serde_json::Value> {
+    parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => json!({"type":"text","text":text}),
+            Part::Card { card, reference } => {
+                json!({"type":"card","card":card,"ref":reference})
+            }
+        })
+        .collect()
+}
+
+/// Appends parts to `target`, skipping any card whose `(card, ref)` is already present.
+pub fn append_unique_parts(target: &mut Vec<serde_json::Value>, incoming: &[serde_json::Value]) {
+    for part in incoming {
+        if part["type"] == "card" {
+            let kind = part["card"].as_str();
+            let reference = part["ref"].as_str();
+            let seen = target.iter().any(|existing| {
+                existing["type"] == "card"
+                    && existing["card"].as_str() == kind
+                    && existing["ref"].as_str() == reference
+            });
+            if seen {
+                continue;
+            }
+        }
+        target.push(part.clone());
+    }
 }
 
 /// Writes a finished message and tells it. Returns its id.
@@ -70,17 +102,32 @@ pub async fn say(
         Author::User { device: None } => json!({"kind":"user"}),
         Author::User { device: Some(id) } => json!({"kind":"user","device_id":id}),
     };
-    let parts = parts
-        .iter()
-        .map(|part| match part {
-            Part::Text(text) => json!({"type":"text","text":text}),
-            Part::Card { card, reference } => {
-                json!({"type":"card","card":card,"ref":reference})
-            }
-        })
-        .collect();
+    let parts = serde_json::Value::Array(part_values(parts));
     let message = tx.post(chat, author, parts, "completed").await?;
     Ok(message["id"].as_str().unwrap_or_default().into())
+}
+
+/// Attaches parts to the agent's active streaming message when one exists; otherwise posts a
+/// standalone message signed by that agent (falling back to system only when no agent id exists).
+pub async fn attach_or_say(
+    tx: &mut impl ChatStore,
+    chat: &ChatInfo,
+    agent: &str,
+    active_message_id: Option<&str>,
+    parts: &[Part<'_>],
+) -> Result<String> {
+    if let Some(id) = active_message_id
+        && !id.is_empty()
+        && tx.attach_parts(&chat.id, id, &part_values(parts)).await?
+    {
+        return Ok(id.to_owned());
+    }
+    let author = if agent.is_empty() {
+        Author::System
+    } else {
+        Author::Agent(agent)
+    };
+    say(tx, chat, author, parts).await
 }
 
 /// The agents that answer this text, the first one first. An empty text means the lead.

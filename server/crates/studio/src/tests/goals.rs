@@ -163,7 +163,11 @@ fn edit_plan(checks: Value) -> Value {
 /// What the lead's chat was told, oldest first.
 pub(super) async fn told(env: &Env, session: &str) -> Vec<String> {
     let list = get(env, &format!("/sessions/{session}/messages")).await;
-    let messages = list["items"].as_array().unwrap().iter();
+    let messages = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["withdrawn"] != true);
     messages
         .flat_map(|message| message["parts"].as_array().unwrap())
         .map(|part| match part["card"].as_str() {
@@ -544,11 +548,7 @@ async fn goals_are_listed_started_declined_and_cancelled() {
     );
     assert_eq!(
         told(&env, &team.session).await[2..],
-        [
-            "Declined: declined",
-            "Started: Cancelled",
-            "Cancelled: cancelled"
-        ]
+        ["Started: Cancelled", "Cancelled: cancelled"]
     );
     let steps = events(&env, "goal.status_changed").await;
     let steps: Vec<_> = steps
@@ -3046,9 +3046,9 @@ async fn a_proposed_goal_card_sits_after_the_agents_words() {
             get(&env, &path).await["items"]
                 .as_array()
                 .is_some_and(|items| {
-                    items.iter().any(|m| {
-                        m["author"]["kind"] == "agent" && m["state"] == "completed"
-                    })
+                    items
+                        .iter()
+                        .any(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
                 })
         },
         "rhea finished proposing",
@@ -3069,7 +3069,12 @@ async fn a_proposed_goal_card_sits_after_the_agents_words() {
     let parts = reply["parts"].as_array().unwrap();
     let text_at = parts
         .iter()
-        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("I drafted a plan")))
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("I drafted a plan"))
+        })
         .expect("agent text");
     let card_at = parts
         .iter()
@@ -3121,7 +3126,10 @@ async fn multiple_offers_in_one_turn_attach_in_order_and_survive_empty_or_failed
     )
     .await;
     let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
-    let first = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let first = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
     let cards: Vec<&str> = first["parts"]
         .as_array()
         .unwrap()
@@ -3180,9 +3188,10 @@ async fn an_offer_outside_a_live_turn_is_signed_by_the_agent() {
     let card_msg = msgs
         .iter()
         .find(|m| {
-            m["parts"]
-                .as_array()
-                .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_proposal" && part["ref"] == goal_id))
+            m["parts"].as_array().is_some_and(|p| {
+                p.iter()
+                    .any(|part| part["card"] == "goal_proposal" && part["ref"] == goal_id)
+            })
         })
         .expect("proposal card message");
     assert_eq!(card_msg["author"]["kind"], "agent", "{card_msg}");
@@ -3201,8 +3210,16 @@ async fn declining_a_proposed_goal_posts_no_second_message_while_cancelling_does
             "issues": [read_issue("a", "Kai", json!([]))]
         })
     };
-    let g1 = store::field(&propose(&env, &team, plan("Skip me")).await.unwrap(), "goal_id").to_owned();
-    let g2 = store::field(&propose(&env, &team, plan("Stop me")).await.unwrap(), "goal_id").to_owned();
+    let g1 = store::field(
+        &propose(&env, &team, plan("Skip me")).await.unwrap(),
+        "goal_id",
+    )
+    .to_owned();
+    let g2 = store::field(
+        &propose(&env, &team, plan("Stop me")).await.unwrap(),
+        "goal_id",
+    )
+    .to_owned();
     env.call(Method::POST, &format!("/goals/{g1}/decline"), None, 200)
         .await;
     let lines = told(&env, &team.session).await;
@@ -3245,16 +3262,19 @@ async fn forking_keeps_agent_explanation_text_and_strips_attached_cards() {
             get(&env, &path).await["items"]
                 .as_array()
                 .is_some_and(|items| {
-                    items.iter().any(|m| {
-                        m["author"]["kind"] == "agent" && m["state"] == "completed"
-                    })
+                    items
+                        .iter()
+                        .any(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
                 })
         },
         "rhea replied",
     )
     .await;
     let msgs = get(&env, &path).await["items"].as_array().unwrap().clone();
-    let reply = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let reply = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
     assert!(
         reply["parts"]
             .as_array()
@@ -3272,8 +3292,11 @@ async fn forking_keeps_agent_explanation_text_and_strips_attached_cards() {
             201,
         )
         .await;
-    let fork_msgs = get(&env, &format!("/sessions/{}/messages", store::field(&forked, "id"))).await
-        ["items"]
+    let fork_msgs = get(
+        &env,
+        &format!("/sessions/{}/messages", store::field(&forked, "id")),
+    )
+    .await["items"]
         .as_array()
         .unwrap()
         .clone();
@@ -3283,7 +3306,10 @@ async fn forking_keeps_agent_explanation_text_and_strips_attached_cards() {
         .expect("fork kept agent explanation");
     let parts = fork_reply["parts"].as_array().unwrap();
     assert!(
-        parts.iter().any(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("Keep this explanation in forks."))),
+        parts.iter().any(|p| p["type"] == "text"
+            && p["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Keep this explanation in forks."))),
         "{parts:?}"
     );
     assert!(
@@ -3331,16 +3357,24 @@ async fn question_card_sits_inside_agents_reply_without_duplicating_prose() {
                 .is_some_and(|p| p.iter().any(|part| part["card"] == "question"))),
         "question card must not be a system message: {msgs:?}"
     );
-    let first = msgs.iter().find(|m| m["author"]["kind"] == "agent").unwrap();
+    let first = msgs
+        .iter()
+        .find(|m| m["author"]["kind"] == "agent")
+        .unwrap();
     let parts = first["parts"].as_array().unwrap();
     let text_occurrences: usize = parts
         .iter()
         .filter_map(|p| p["text"].as_str())
         .map(|t| t.matches("Which region should we audit?").count())
         .sum();
-    assert_eq!(text_occurrences, 1, "must not duplicate question text already in prose: {parts:?}");
+    assert_eq!(
+        text_occurrences, 1,
+        "must not duplicate question text already in prose: {parts:?}"
+    );
     assert!(
-        parts.iter().any(|p| p["type"] == "card" && p["card"] == "question"),
+        parts
+            .iter()
+            .any(|p| p["type"] == "card" && p["card"] == "question"),
         "question card must sit on agent reply: {parts:?}"
     );
 
@@ -3370,11 +3404,19 @@ async fn question_card_sits_inside_agents_reply_without_duplicating_prose() {
     let parts = second["parts"].as_array().unwrap();
     let q_text_at = parts
         .iter()
-        .position(|p| p["type"] == "text" && p["text"].as_str().is_some_and(|t| t.contains("Include archived invoices?")))
+        .position(|p| {
+            p["type"] == "text"
+                && p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Include archived invoices?"))
+        })
         .expect("question text appended when prose omitted it");
     let q_card_at = parts
         .iter()
         .position(|p| p["type"] == "card" && p["card"] == "question")
         .expect("question card on second reply");
-    assert!(q_card_at > q_text_at, "question card follows question text: {parts:?}");
+    assert!(
+        q_card_at > q_text_at,
+        "question card follows question text: {parts:?}"
+    );
 }

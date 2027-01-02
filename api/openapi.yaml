@@ -2880,7 +2880,7 @@ components:
         created_at: {type: string, format: date-time}
         state: {type: string, enum: [queued, streaming, completed, cancelled, failed]}
         completed_at: {type: string, format: date-time, description: When the agent finished this message. Missing while it is streaming and on older messages.}
-        withdrawn: {type: boolean, description: The user took this queued message back before it was sent. Clients leave it out of the chat.}
+        withdrawn: {type: boolean, description: "Withdrawn from the chat (e.g. a queued message taken back by the user, or a pre-report goal_result card adopted into the completed report message). Clients leave it out of the chat."}
         error: {type: string}
 
     GoalStatus: {type: string, enum: [proposed, running, review, done, discarded]}
@@ -3287,7 +3287,7 @@ components:
         created_at: {type: string, format: date-time}
         state: {type: string, enum: [queued, streaming, completed, cancelled, failed]}
         completed_at: {type: string, format: date-time, description: When the agent finished this message. Missing while it is streaming and on older messages.}
-        withdrawn: {type: boolean, description: The user took this queued message back before it was sent. Clients leave it out of the chat.}
+        withdrawn: {type: boolean, description: "Withdrawn from the chat (e.g. a queued message taken back by the user, or a pre-report goal_result card adopted into the completed report message). Clients leave it out of the chat."}
         error: {type: string}
     ActivityRow:
       type: object

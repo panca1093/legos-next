@@ -766,9 +766,10 @@ async fn a_goal_report_adopts_its_result_card_after_a_crash_mid_turn() {
         .filter(|m| {
             m["author"]["kind"] == "system"
                 && m["withdrawn"] != true
-                && m["parts"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|part| part["card"] == "goal_result" && part["ref"] == goal))
+                && m["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|part| part["card"] == "goal_result" && part["ref"] == goal)
+                })
         })
         .collect();
     assert!(

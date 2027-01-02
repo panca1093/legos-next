@@ -295,6 +295,7 @@ impl Desk<Tx> for Running {
         let mut next = chat.clone();
         if let Some(record) = next.data.as_object_mut() {
             record.remove("report_run");
+            record.remove("report_goals");
         }
         turn::start(self.0.clone(), next, slot, text, trigger);
     }

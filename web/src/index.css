@@ -642,6 +642,9 @@ code { font-family: var(--font-mono); }
 .user-message .message-text { color: var(--ink); font-size: var(--type-body-size); }
 .system-message .message-body { color: var(--muted); }
 .system-message .lx-card { color: var(--ink); }
+.system-event-message .message-body { gap: var(--space-1); }
+.system-event-message .markdown, .system-event-message .message-text { color: var(--muted); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.agent-message .lx-card { margin-top: var(--space-1); }
 .working { display: flex; align-items: center; gap: var(--space-2); color: var(--accent); }
 .tool-row {
   display: flex;

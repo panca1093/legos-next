@@ -11,7 +11,7 @@ use super::{Work, open_space, publish, text};
 use crate::chat::ports::{ChatStore, Neighbours};
 use crate::chat::send::Refusal;
 use crate::chat::sessions::{self, Draft};
-use crate::chat::{Author, Part, answering, level, say};
+use crate::chat::{Author, Part, answering, attach_or_say, level, say};
 use crate::ports::{Changes, Database, Events, Moment, Transaction};
 use crate::required;
 use domain::chat::{PreparedWorktree, Repo, WorktreeAsk};
@@ -387,6 +387,7 @@ async fn create_offer(
     engines: &[Harness],
     chat: &ChatInfo,
     from_agent_id: &str,
+    active_message_id: Option<&str>,
     explicit_space: Option<&str>,
     offer: Offer,
 ) -> Result<Value> {
@@ -410,11 +411,6 @@ async fn create_offer(
     let checked = check_target(tx, engines, &space_id, from_agent_id, level, &target).await?;
     let agent = display(&checked, &target);
     let id = tx.new_id("hof");
-    let label = match &offer.model_id {
-        Some(model) => format!("{} ({model})", text(&agent, "name")),
-        None => text(&agent, "name").to_owned(),
-    };
-    let words = format!("Handoff offer to {label}: {}", offer.title);
     let mut handoff = json!({
         "id": id,
         "chat_id": chat.id,
@@ -449,7 +445,7 @@ async fn create_offer(
         card: "handoff",
         reference: &id,
     };
-    say(tx, chat, Author::System, &[Part::Text(&words), card]).await?;
+    attach_or_say(tx, chat, from_agent_id, active_message_id, &[card]).await?;
     tell(tx, &handoff, "handoff.created").await?;
     Ok(handoff)
 }
@@ -607,8 +603,18 @@ impl<A: Adapters> Work<A> {
     pub async fn offer(&self, chat: &ChatInfo, from: &str, args: &Value) -> Result<Value> {
         let offer = parse(args, true)?;
         let engines = self.node.engines();
+        let active = self.node.source(chat, from).map(|s| s.turn_id);
         let mut tx = self.db.begin().await?;
-        let handoff = create_offer(&mut tx, &engines, chat, from, None, offer).await?;
+        let handoff = create_offer(
+            &mut tx,
+            &engines,
+            chat,
+            from,
+            active.as_deref(),
+            None,
+            offer,
+        )
+        .await?;
         tx.commit().await?;
         self.node.notify();
         Ok(json!({
@@ -641,8 +647,16 @@ impl<A: Adapters> Work<A> {
             .ok()
             .and_then(|agents| agents.first().map(|agent| agent.id.clone()))
             .unwrap_or_default();
-        let handoff =
-            create_offer(&mut tx, &engines, &chat, &from, explicit.as_deref(), offer).await?;
+        let handoff = create_offer(
+            &mut tx,
+            &engines,
+            &chat,
+            &from,
+            None,
+            explicit.as_deref(),
+            offer,
+        )
+        .await?;
         tx.commit().await?;
         self.node.notify();
         Ok(view(handoff))

@@ -87,3 +87,27 @@ export function shortTime(iso?: string): string {
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
+
+export type MessageChrome = {
+  kind: 'user' | 'agent' | 'system-card' | 'system-event';
+  showHeader: boolean;
+  label: string;
+};
+
+/** How a chat message renders its header and container. System messages never show a "Legos" header. */
+export function messageChrome(message: Message, agentName?: string): MessageChrome {
+  if (message.author.kind === 'user') return { kind: 'user', showHeader: false, label: 'You' };
+  if (message.author.kind === 'agent' || agentName) {
+    return { kind: 'agent', showHeader: true, label: agentName || 'Agent' };
+  }
+  const hasCard = message.parts.some((part) => part.type === 'card');
+  return { kind: hasCard ? 'system-card' : 'system-event', showHeader: false, label: '' };
+}
+
+/** Legacy system handoff messages carried synthetic lead text before the card; agent messages keep their own words. */
+export function hideHandoffLead(message: Message, index: number, archived: boolean): boolean {
+  return !archived
+    && message.author.kind === 'system'
+    && message.parts[index]?.type === 'text'
+    && message.parts[index + 1]?.card === 'handoff';
+}
