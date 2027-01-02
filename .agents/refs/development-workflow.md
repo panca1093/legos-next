@@ -8,7 +8,7 @@ architecture (big ideas only, discussed outside this workflow)
 1. Prove        read > decide > Contract Matrix > try > red tests -> owner review, or go
 2. Build        green step by step, self-audit, app tried         -> pull request
 3. Review       pr-review with Review Ledger, fix, repeat         -> merge
-4. Learn        each finding: log lesson & kind, keep PR focused  -> Contract Matrix/test now, standards/checks in own PR
+4. Learn        each finding: log lesson, keep PR focused         -> Contract Matrix/test now, standards/checks in own PR
 ```
 
 - **Step 1 has an order:** no test before every question is answered, because a test on a guess proves the guess. Parts can run in parallel inside it ([step 1](../skills/zone-dev/steps/1-prove.md)).
