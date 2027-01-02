@@ -121,7 +121,7 @@ pub async fn http_status(method: &str, url: &str) -> String {
 
 /// The command of a check: whether it passed, and the end of what it printed.
 pub async fn shell(command: &str, tree: &Path, seconds: u64) -> (bool, String) {
-    exec::text("sh", &["-c", command], tree, seconds, false).await
+    exec::check(command, tree, seconds).await
 }
 
 /// A worktree of `repo` under Studio's folder, on a new branch from `base`.
@@ -168,18 +168,47 @@ async fn clear_leftover(worktrees: &Path, repo: &Path, branch: &str) {
     let checked_out = format!("branch {full}");
     let at = list.split("\n\n").find_map(|tree| {
         let path = tree.lines().next()?.strip_prefix("worktree ")?;
-        tree.lines().any(|line| line == checked_out).then_some(path)
+        let initializing = tree.lines().any(|line| line == "locked initializing");
+        tree.lines()
+            .any(|line| line == checked_out)
+            .then_some((path, initializing))
     });
-    if let Some(at) = at {
+    if let Some((at, initializing)) = at {
         let ours = Path::new(at).parent().map(Path::canonicalize);
-        // Without `--force`, git keeps a worktree with uncommitted files.
-        if !matches!((ours, worktrees.canonicalize()), (Some(Ok(a)), Ok(b)) if a == b)
-            || git(repo, &["worktree", "remove", "--", at]).await.is_err()
-        {
+        if !matches!((ours, worktrees.canonicalize()), (Some(Ok(a)), Ok(b)) if a == b) {
+            return;
+        }
+        if initializing {
+            let path = Path::new(at);
+            if !matches!(path.try_exists(), Ok(false))
+                && !git(path, &["status", "--porcelain", "--ignored"])
+                    .await
+                    .is_ok_and(|s| s.is_empty())
+            {
+                return;
+            }
+        }
+        if !remove_leftover(repo, at, initializing).await {
             return;
         }
     }
     let _ = git(repo, &["branch", "-D", "--", branch]).await;
+}
+
+async fn remove_leftover(repo: &Path, at: &str, initializing: bool) -> bool {
+    if initializing && git(repo, &["worktree", "unlock", "--", at]).await.is_err() {
+        return false;
+    }
+    // Without `--force`, git keeps a worktree with uncommitted files.
+    let removed = git(repo, &["worktree", "remove", "--", at]).await.is_ok();
+    if initializing && !removed {
+        let _ = git(
+            repo,
+            &["worktree", "lock", "--reason", "initializing", "--", at],
+        )
+        .await;
+    }
+    removed
 }
 
 /// The folder of an issue that works on no repository.
@@ -218,6 +247,10 @@ mod tests {
         for (n, (left, replaced)) in [
             ("a branch alone", true),
             ("a clean worktree", true),
+            ("manual lock", false),
+            ("dirty initialization", false),
+            ("locked initialization", true),
+            ("missing initialization", true),
             ("a worktree whose folder is gone", true),
             ("an uncommitted file", false),
             ("a commit", false),
@@ -237,9 +270,23 @@ mod tests {
             } else {
                 add_worktree(&repo, &branch, folder, "main").await.unwrap();
             }
+            if left.contains("initialization") || left == "manual lock" {
+                let reason = if left == "manual lock" {
+                    "keep"
+                } else {
+                    "initializing"
+                };
+                git(&repo, &["worktree", "lock", "--reason", reason, folder])
+                    .await
+                    .unwrap();
+            }
             match left {
-                "a worktree whose folder is gone" => std::fs::remove_dir_all(&at).unwrap(),
-                "an uncommitted file" => std::fs::write(at.join("work"), "mine").unwrap(),
+                "a worktree whose folder is gone" | "missing initialization" => {
+                    std::fs::remove_dir_all(&at).unwrap()
+                }
+                "an uncommitted file" | "dirty initialization" => {
+                    std::fs::write(at.join("work"), "mine").unwrap()
+                }
                 "a commit" => drop(git(&at, &commit).await.unwrap()),
                 _ => (),
             }
@@ -250,6 +297,11 @@ mod tests {
                 let after = git(&repo, &["rev-parse", &branch]).await.unwrap();
                 assert_eq!(after, tip, "{left}");
                 assert!(at.exists(), "{left}");
+                if matches!(left, "manual lock" | "dirty initialization") {
+                    git(&repo, &["worktree", "unlock", folder])
+                        .await
+                        .expect("lock preserved");
+                }
             }
         }
     }
@@ -367,6 +419,69 @@ mod tests {
         assert_eq!(origin_behind(&repo, shown).await.as_deref(), Some(asked));
         push(&repo, shown, "HEAD", "goal/x").await.unwrap();
         assert!(git(&bare, &["rev-parse", "goal/x"]).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_write_after_the_probe_keeps_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]).await.unwrap();
+        std::fs::write(repo.join("file"), "base").unwrap();
+        commit(repo, "start").await.unwrap();
+        let tree = repo.join("tree");
+        let at = tree.to_str().unwrap();
+        add_worktree(repo, "goal/race", at, "main").await.unwrap();
+        git(repo, &["worktree", "lock", "--reason", "initializing", at])
+            .await
+            .unwrap();
+        assert!(
+            git(&tree, &["status", "--porcelain"])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(tree.join("work"), "mine").unwrap();
+        assert!(!remove_leftover(repo, at, true).await);
+        assert_eq!(std::fs::read_to_string(tree.join("work")).unwrap(), "mine");
+        assert!(
+            git(repo, &["worktree", "list", "--porcelain"])
+                .await
+                .unwrap()
+                .lines()
+                .any(|l| l == "locked initializing")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_check_leaves_no_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = "(touch ready; i=0; while [ ! -f release ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.02; done; [ ! -f release ] || touch escaped) >/dev/null 2>&1 & wait";
+        let other = "touch waiting; while [ ! -f release ]; do sleep 0.02; done; echo survived";
+        let expire = async {
+            let result = shell(command, dir.path(), 1).await;
+            assert!(dir.path().join("waiting").exists());
+            std::fs::write(dir.path().join("release"), "").unwrap();
+            result
+        };
+        let ((ok, output), survivor) = tokio::join!(expire, shell(other, dir.path(), 5));
+        assert_eq!(survivor, (true, "survived".to_owned()));
+        assert!(!ok && output.contains("timed out"), "{output}");
+        assert!(
+            dir.path().join("ready").exists(),
+            "the descendant never started"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !dir.path().join("escaped").exists(),
+            "a descendant survived the timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_completed_check_returns_even_if_a_descendant_inherits_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ok, output) = shell("sleep 10 & echo done", dir.path(), 2).await;
+        assert_eq!((ok, output.as_str()), (true, "done"));
     }
 
     #[tokio::test]

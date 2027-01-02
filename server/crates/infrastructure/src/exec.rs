@@ -138,6 +138,52 @@ async fn run_child(
     }
 }
 
+pub async fn check(command: &str, cwd: &Path, seconds: u64) -> (bool, String) {
+    // The watchdog kills its private group when the server's pipe closes, even after SIGKILL.
+    let wrapper = r#"exec 3<&0
+        (IFS= read -r _ <&3; kill -KILL 0) </dev/null >/dev/null 2>&1 &
+        exec 3<&-
+        sh -c "$1" </dev/null"#;
+    let read = async {
+        let mut child = process::command("/bin/sh")
+            .args(["-c", wrapper, "sh", command])
+            .current_dir(cwd)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let lifetime = child.stdin.take().expect("stdin is piped");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let wait = async {
+            let status = child.wait().await;
+            drop(lifetime);
+            status
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let (status, _, _) = tokio::try_join!(
+            wait,
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err),
+        )?;
+        Ok::<Out, std::io::Error>(Out {
+            ok: status.success(),
+            overflow: false,
+            stdout: out,
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+        })
+    };
+    match tokio::time::timeout(Duration::from_secs(seconds), read).await {
+        Ok(Ok(out)) => (out.ok, out.text()),
+        Ok(Err(error)) => (false, format!("could not run sh: {error}")),
+        Err(_) => (false, format!("sh timed out after {seconds} s")),
+    }
+}
+
 pub async fn text(
     program: &str,
     args: &[&str],

@@ -927,3 +927,36 @@ No new `race` rows: `goal_propose` validates and writes or replaces `done_criter
 | Moving a chat-proposed task to another space in `TaskDrawer` preserved `done_criteria` without a test (`F2`) | Rule | Every new field copied when a form replaces one record with another gets its own Contract Matrix row and an assertion that fails if the copy is removed | `A-C7`, `web/journeys/goal.journey.ts` |
 
 Kinds: weak-test
+
+## Phase 1 — interrupted goal setup and command checks
+
+Direct bug repair under step 2a R6 and app/server acceptance 14. Open questions: none.
+Boundary: goal drive → WorkArea → add_tree → clear_leftover. Command checks → shell → exec.
+No HTTP, event, database or agent permission changes.
+
+| Case | Rule | State / Input | History | Entry | Expected | Proof |
+|---|---|---|---|---|---|---|
+| P1 | R6 | Git initialization lock, clean Studio tree or missing folder | restart | goal start | Replace the leftover | a_left_over_goal_branch_is_replaced_only_when_nothing_is_lost |
+| P2 | R6 | Manual lock, dirty tree, own commit or external path | restart | goal start | Preserve work and lock | same table |
+| P3 | R6 | Command with live descendants | race, server dies during check | goal restart | Old group ends and retry completes | background steps |
+| P4 | R6 | Command exceeds deadline while another check waits | race, timeout | shell | Stop its group only and let the other finish | a_timed_out_check_leaves_no_descendants |
+| P5 | R6 | File written after the clean probe | race | goal start | Git refuses removal, the file and initialization lock remain | a_write_after_the_probe_keeps_the_lock |
+
+Only descendants in the command's process group are covered. Deliberately detached services are outside this repair.
+
+Git probe: paused a checkout in a smudge filter. Porcelain showed `locked initializing`. Red P1: `fatal: a branch named goal/4 already exists`.
+Red P3 and P4: `killed: a descendant survived the check` and `a descendant survived the timeout`.
+The previous shell-only cleanup missed both.
+
+| Case | Result |
+|---|---|
+| P1, P2 | The Git table passed. Only the exact porcelain reason `initializing` is eligible for unlocking. Git cannot distinguish a person using that same reason. A partial checkout that looks dirty stays blocked. |
+| P3 | `steps::a_check_that_was_cut_off_runs_again` passed for kill, stop and update. A watcher in the command's private group reads a pipe held by the server. EOF ends the group even if the server cannot run cleanup. |
+| P4 | `a_timed_out_check_leaves_no_descendants` passed. `a_completed_check_returns_even_if_a_descendant_inherits_its_output` also passed for normal exit. |
+
+### Progress
+
+- [x] Prove: red tests in dd9f9ef5 and 48f5913e.
+- [x] Build: 750b5f07 and 9d12ddb9. Isolated Studio with fakeengine replaced an initialization-locked worktree on the same branch. The command passed and Work Items opened the task with status `review`. All 43 journeys passed.
+- [ ] Review and learn: results in the pull request.
+- Next: owner review of the verification map. The separate manual GOL-14 and real-engine release checks remain in the backlog.
